@@ -26,3 +26,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0003 — Persistent red-green evaluation](rfcs/0003-query-engine.md)
 - [0004 — Executable semantics and runtime ABI](rfcs/0004-executable-semantics.md)
 - [0005 — Attached tests, policies and evidence](rfcs/0005-evidence.md)
+- [0006 — Contract verification](rfcs/0006-contracts.md)

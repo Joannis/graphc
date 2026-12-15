@@ -1,0 +1,55 @@
+# RFC 0006 — Contract queries for acyclic pure functions
+
+Accepted for the bit-vector subset. A contract node names a subject and contains
+`contract.requires`, `contract.ensures` and an ordered array `contract.assumptions` of
+contract UUIDs. The builder sorts the assumption IDs and rejects duplicates.
+Predicates use [the same typed expressions](0004-executable-semantics.md) as functions,
+with `["result"]` available only in the postcondition. They cannot call functions or
+assert. A proof node contains just the UUID of its required contract. It requests
+verification of that statement. No node can supply its own proof status.
+
+## Meaning
+
+The claim is that the precondition is well defined, and for each input meeting it,
+evaluation is safe and the postcondition is well defined and true. GraphC also rejects
+an empty precondition domain. Preconditions restrict the theorem. Calls made outside
+the verifier do not implicitly check them at runtime. Use an assertion for an executable
+guard. This initial verification assumes the compiler, solver and runtime implement
+the documented semantics. It establishes no time, memory or external behavior bound.
+
+We use Z3's [fixed-size bit vectors](https://microsoft.github.io/z3guide/docs/theories/Bitvectors/)
+with the [SMT-LIB signed operations](https://smt-lib.org/logics-all.shtml), width 64,
+and Booleans. Arithmetic wraps. Division and remainder have explicit guards for zero
+and signed overflow, consistent with the lowering's restrictions on
+[MLIR integer arithmetic](https://mlir.llvm.org/docs/Dialects/ArithOps/).
+Each safety check records its violation only on the active path. Subsequent evaluation
+excludes failing paths. Only selected branches contribute obligations.
+
+Z3 checks the existence of a violation. UNSAT proves the obligation relative to these
+assumptions. SAT with no abstract calls yields a concrete counterexample, including
+signed inputs, reason and the return value when available. SAT with abstract callee
+results is conservatively unknown. The contract may allow values the implementation
+never returns. Solver errors, resource exhaustion and timeout remain inconclusive.
+A nonzero timeout and resource limit apply per solver check. Expanded expression
+translation is capped at 65,536 operations. No independent proof certificates are emitted.
+
+## Composition
+
+Require exactly one proved contract per direct callee. Check each call's precondition
+on the active path. Only then substitute a fresh symbolic result constrained by the
+established postcondition. Distinct calls can receive distinct symbolic results.
+This conservative approximation can miss true theorems. Reject cyclic assumptions,
+unproved dependencies and excessive call depth. Recursive termination proofs are
+outside this fragment.
+
+The subject query reads the type-checked implementation. The caller proof reads the
+callee's statement, signature, effects and validated proof outcome. A successful
+outcome includes the statement digest and static depth bound. It excludes the
+implementation trace, which belongs to the evidence key. Re-proving the same
+guarantee at the same depth can therefore keep a caller green. This gives no
+permission to reuse tests or inlined code on the same basis.
+
+Solver version, logic, semantics, limits and seed are part of the proof-query
+environment. The `critical` policy requires a proven contract on each function as
+well as the default policy. The strength of a statement remains a specification
+review decision. A trivial postcondition only establishes safe evaluation.

@@ -3,6 +3,11 @@ list(APPEND CMAKE_PREFIX_PATH /opt/homebrew/opt/llvm@22 /usr/lib/llvm-22)
 find_package(LLVM ${GRAPHC_LLVM_VERSION} EXACT REQUIRED CONFIG)
 find_package(MLIR ${GRAPHC_LLVM_VERSION} EXACT REQUIRED CONFIG)
 find_package(SQLite3 3.37 REQUIRED)
+find_path(GRAPHC_Z3_INCLUDE NAMES z3++.h HINTS /opt/homebrew/opt/z3/include REQUIRED)
+find_library(GRAPHC_Z3_LIBRARY NAMES z3 HINTS /opt/homebrew/opt/z3/lib REQUIRED)
+add_library(graphc_z3 INTERFACE)
+target_include_directories(graphc_z3 SYSTEM INTERFACE "${GRAPHC_Z3_INCLUDE}")
+target_link_libraries(graphc_z3 INTERFACE "${GRAPHC_Z3_LIBRARY}")
 message(STATUS "GraphC toolchain: LLVM ${LLVM_PACKAGE_VERSION} at ${LLVM_DIR}, MLIR at ${MLIR_DIR}")
 
 # Use a single shared LLVM to avoid registering globals in multiple runtimes.

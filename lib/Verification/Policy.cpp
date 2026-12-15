@@ -16,14 +16,17 @@ Status parseStatus(std::string_view s) {
 }
 
 Evidence evaluate(Engine &engine, const Node &node) {
-  if (node.kind != NodeKind::Test)
-    throw Error("unsupported", "formal verification is unavailable for this node",
-                node.id.str());
-  auto result = engine.run("run_test", node.id);
+  const char *query = node.kind == NodeKind::Test       ? "run_test"
+                      : node.kind == NodeKind::Contract ? "verify_contract"
+                                                        : "verify_proof";
+  auto result = engine.run(query, node.id);
   auto observation = decode(result.bytes);
   auto status = parseStatus(observation.at("status").string());
-  if (status == Status::Proven || status == Status::Disproven)
+  if (node.kind == NodeKind::Test &&
+      (status == Status::Proven || status == Status::Disproven))
     throw Error("evidence", "a test cannot establish a formal result", node.id.str());
+  if (node.kind != NodeKind::Test && status == Status::Passed)
+    throw Error("evidence", "a formal obligation requires proof", node.id.str());
   auto key = hash("verification", result.identity.hex() + result.inputs.hex());
   return {node.id,
           NodeID::parse(observation.at("subject").string()),
@@ -49,11 +52,13 @@ std::string_view name(Policy p) {
     return "default";
   case Policy::Tested:
     return "tested";
+  case Policy::Critical:
+    return "critical";
   }
   throw Error("policy", "invalid verification policy");
 }
 Policy policy(std::string_view s) {
-  for (auto p : {Policy::Default, Policy::Tested})
+  for (auto p : {Policy::Default, Policy::Tested, Policy::Critical})
     if (s == name(p))
       return p;
   throw Error("policy", "unknown verification policy: " + std::string(s));
@@ -91,7 +96,7 @@ Value statistics(const Engine &engine, bool verbose) {
       tests += s.executions;
     if (name == "compile")
       compilations += s.executions;
-    if (name == "type_check" || name == "verify_contract")
+    if (name == "type_check" || name == "verify_contract" || name == "verify_proof")
       checks += s.executions;
     if (verbose) {
       Array nodes;
@@ -107,7 +112,8 @@ Value statistics(const Engine &engine, bool verbose) {
                                    {"failures", s.failures}});
     }
   }
-  Object result{{"jit_links", engine.events("jit_link")},
+  Object result{{"solver_checks", engine.events("solver_check")},
+                {"jit_links", engine.events("jit_link")},
                 {"compilation_executions", compilations},
                 {"test_executions", tests},
                 {"verification_executions", checks},
@@ -137,7 +143,7 @@ Value Report::value(const Engine &engine, bool verbose) const {
 
 Report verify(Engine &engine, Policy required) {
   Report report{required, 0, {}, {}};
-  std::set<NodeID> untested;
+  std::set<NodeID> untested, unproven;
   for (const auto &[id, node] : engine.view().nodes()) {
     if (node->kind != NodeKind::Function)
       continue;
@@ -145,6 +151,7 @@ Report verify(Engine &engine, Policy required) {
       engine.run("type_check", id);
       ++report.checked;
       untested.insert(id);
+      unproven.insert(id);
     } catch (const Error &e) {
       report.diagnostics.push_back(diagnostic(e));
     }
@@ -157,6 +164,8 @@ Report verify(Engine &engine, Policy required) {
       report.evidence.push_back(evaluate(engine, *node));
       if (node->kind == NodeKind::Test)
         untested.erase(report.evidence.back().subject);
+      else if (node->kind == NodeKind::Contract)
+        unproven.erase(report.evidence.back().subject);
     } catch (const Error &e) {
       report.diagnostics.push_back(
           diagnostic(Error(e.code, e.what(), e.node.empty() ? id.str() : e.node)));
@@ -166,6 +175,10 @@ Report verify(Engine &engine, Policy required) {
     for (auto id : untested)
       report.diagnostics.push_back(
           diagnostic(Error("missing_test", "function requires a test", id.str())));
+  if (required == Policy::Critical)
+    for (auto id : unproven)
+      report.diagnostics.push_back(diagnostic(
+          Error("missing_contract", "function requires a verified contract", id.str())));
   return report;
 }
 

@@ -33,6 +33,8 @@ Object demo(int argc, char **argv) {
                         Array{"if", Array{"gt", x, 0}, Array{"mul", x, 2}, 0},
                         Object{{"name", "double_positive"}}));
     tx.put(makeTest(NodeID::named("graphc.demo.example"), id, {21}, 42));
+    tx.put(makeContract(NodeID::named("graphc.demo.even"), id, true,
+                        Array{"eq", Array{"rem", Array{"result"}, 2}, 0}));
     snapshot = tx.commit();
   }
   auto target = Target::native();
@@ -78,8 +80,9 @@ Value verifyStore(int argc, char **argv) {
     else if (flag == "--policy" && i + 1 < argc)
       required = policy(argv[++i]);
     else
-      throw Error("usage",
-                  "graphc verify DB [--policy default|tested] [--verbose] [--no-cache]");
+      throw Error(
+          "usage",
+          "graphc verify DB [--policy default|tested|critical] [--verbose] [--no-cache]");
   }
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "verification requires an existing store");

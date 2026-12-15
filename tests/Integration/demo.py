@@ -32,9 +32,11 @@ with tempfile.TemporaryDirectory() as tmp:
     checked, cached, recomputed = verify(), verify(), verify("--no-cache")
     assert checked["ok"] and checked["stats"]["test_executions"] == 1
     assert checked["results"] == cached["results"] == recomputed["results"]
-    assert checked["results"][0]["status"] == "passed"
+    assert {row["kind"]: row["status"] for row in checked["results"]} == {
+        "test": "passed", "contract": "proven"}
+    assert checked["stats"]["solver_checks"] == 1
     for field in ("compilation_executions", "test_executions", "verification_executions",
-                  "query_executions", "jit_links"):
+                  "query_executions", "jit_links", "solver_checks"):
         assert cached["stats"][field] == 0, cached
     assert cached["stats"]["cache_validations"] > 0
     assert recomputed["stats"]["test_executions"] == 1

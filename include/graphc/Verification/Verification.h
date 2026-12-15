@@ -14,7 +14,7 @@ enum class Status {
   Unsupported,
   Stale
 };
-enum class Policy { Default, Tested };
+enum class Policy { Default, Tested, Critical };
 enum class Access { Implementation, Specification };
 std::string_view name(Status status);
 std::string_view name(Policy policy);
@@ -44,7 +44,16 @@ struct Report {
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected,
               Value metadata = Object{});
 Node testNode(NodeID id, Value payload, Value metadata = Object{});
-void registerVerification(Engine &engine, const Target &target, const Runner &runner);
+Node makeContract(NodeID id, NodeID subject, Value pre, Value post,
+                  std::vector<NodeID> assumptions = {}, Value metadata = Object{});
+Node contractNode(NodeID id, Value payload, Value metadata = Object{});
+Node makeProof(NodeID id, NodeID contract, Value metadata = Object{});
+struct SolverOptions {
+  unsigned timeoutMs = 3000;
+  unsigned resourceLimit = 5'000'000;
+};
+void registerVerification(Engine &engine, const Target &target, const Runner &runner,
+                          SolverOptions solver = {});
 Report verify(Engine &engine, Policy required = Policy::Default);
 Value statistics(const Engine &engine, bool verbose = false);
 Value diagnostic(const Error &error);

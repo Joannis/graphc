@@ -6,7 +6,8 @@ SQLite store holds immutable program revisions and the evidence behind reusable 
 
 ## Build from a clean checkout
 
-Use CMake 3.25+, Ninja, Python 3.10+ for tests, SQLite 3.37+ and the **22.1.8**
+Use CMake 3.25+, Ninja, Python 3.10+ for tests, SQLite 3.37+, Z3
+with C++ headers (tested with 4.8.12 and 4.16.0) and the **22.1.8**
 LLVM and MLIR development packages with shared LLVM and MLIR libraries. The build uses
 LLVM's BLAKE3 implementation. CMake prefers a system GoogleTest 1.14+ and otherwise
 downloads a SHA-256 pinned GoogleTest 1.17.0 archive at configure time. Install
@@ -58,17 +59,19 @@ The last process bypasses query caches. The CLI will only create new object file
 
 ## Verify attached tests
 
-The demo also creates a unit-test node. In the same shell run
+The demo also creates a unit test and a formal obligation that the result is even.
+In the same shell run
 
 ```sh
 build/dev/graphc verify "$work/program.sqlite" --policy tested --verbose
-build/dev/graphc verify "$work/program.sqlite" --policy tested
+build/dev/graphc verify "$work/program.sqlite" --policy critical
 ```
 
 The second process should report zero compilation, test and verification executions,
 with cache validations reported separately. Use `--no-cache` to recompute. Verification
 exits 0 on success, 2 on unmet policy and 1 on a command error. See the
-[evidence and policy model](docs/rfcs/0005-evidence.md).
+[evidence and policy model](docs/rfcs/0005-evidence.md) and
+[contract proof scope](docs/rfcs/0006-contracts.md).
 
 ## Scope
 

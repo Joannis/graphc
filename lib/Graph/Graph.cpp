@@ -94,6 +94,8 @@ Value Node::projection(DependencyKind facet) const {
   if (facet == DependencyKind::ABI)
     include("layout");
   if (facet == DependencyKind::Contract) {
+    if (kind == NodeKind::Contract)
+      include("subject");
     include("effects");
     include("resources");
   }

@@ -1,0 +1,135 @@
+#include "Solver.h"
+#include <algorithm>
+
+namespace graphc {
+namespace {
+using detail::Specification;
+
+std::vector<NodeID> references(const Value &payload) {
+  const auto &contract = payload.at("contract");
+  if (payload.object().size() != 2 || contract.object().size() != 3)
+    throw Error("contract",
+                "expected subject and contract with requires, ensures and assumptions");
+  contract.at("requires");
+  contract.at("ensures");
+  std::vector<NodeID> assumptions;
+  for (const auto &id : contract.at("assumptions").array())
+    assumptions.push_back(NodeID::parse(id.string()));
+  return assumptions;
+}
+std::vector<Dependency> edges(NodeID subject, const std::vector<NodeID> &assumptions) {
+  std::vector<Dependency> result{{subject, DependencyKind::Implementation}};
+  for (auto id : assumptions)
+    result.push_back({id, DependencyKind::Contract});
+  std::sort(result.begin(), result.end());
+  return result;
+}
+Specification predicates(const Value &contract, const Signature &sig) {
+  return {checkPredicate(contract.at("requires"), sig, false),
+          checkPredicate(contract.at("ensures"), sig, true)};
+}
+
+std::string outcome(NodeID subject, Status status, Object details) {
+  return encode(Object{
+      {"status", name(status)}, {"subject", subject.str()}, {"details", std::move(details)}});
+}
+
+std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
+  auto node = ctx.read(id);
+  if (node.kind != NodeKind::Contract)
+    throw Error("contract", "expected a contract", id.str());
+  auto subject = NodeID::parse(node.payload.at("subject").string());
+  auto assumptions = references(node.payload);
+  if (edges(subject, assumptions) != node.dependencies ||
+      !std::is_sorted(assumptions.begin(), assumptions.end()))
+    throw Error("contract", "contract edges or assumption order mismatch", id.str());
+  try {
+    auto fn = Function::deserialize(ctx.query("type_check", subject));
+    auto spec = predicates(node.payload.at("contract"), fn.sig);
+    std::map<NodeID, Specification> callees;
+    int64_t depth = 1;
+    if (fn.callees.size() != assumptions.size())
+      throw Error("unsupported", "supply one proved contract for each direct callee");
+    for (auto assumed : assumptions) {
+      if (assumed == id || ctx.kind(assumed) != NodeKind::Contract)
+        throw Error("unsupported", "invalid or recursive proof assumption");
+      auto projection = ctx.facet(assumed, DependencyKind::Contract);
+      auto callee = NodeID::parse(projection.at("subject").string());
+      if (callee == subject || !fn.callees.contains(callee) || callees.contains(callee))
+        throw Error("unsupported",
+                    "each assumption must describe a distinct non-recursive callee");
+      // The child's output is the checked guarantee, not its implementation or
+      // proof transcript. It can only be reused after validating the child's trace.
+      auto guarantee = decode(ctx.query("verify_contract", assumed));
+      if (guarantee.at("status").string() != "proven" ||
+          guarantee.at("subject").string() != callee.str()) {
+        ctx.nonReusable();
+        return outcome(
+            subject, Status::Unsupported,
+            {{"reason", "unestablished assumption"}, {"obligation", assumed.str()}});
+      }
+      depth = std::max(depth, 1 + guarantee.at("details").at("depth_bound").integer());
+      callees.emplace(callee, predicates(projection.at("contract"), fn.callees.at(callee)));
+    }
+    if (depth > MaxCallDepth)
+      throw Error("unsupported", "static call depth exceeds the execution limit");
+    auto result = detail::prove(ctx, fn, spec, callees, options);
+    if (result.status == Status::Timeout || result.status == Status::Unknown)
+      ctx.nonReusable();
+    result.details.emplace("depth_bound", depth);
+    result.details.emplace("statement", hash("statement", encode(node.payload)).hex());
+    return outcome(subject, result.status, std::move(result.details));
+  } catch (const Error &error) {
+    if (error.code != "unsupported" && error.code != "query_cycle")
+      throw;
+    ctx.nonReusable();
+    return outcome(subject, Status::Unsupported, {{"reason", error.what()}});
+  }
+}
+
+std::string verifyProof(Context &ctx, NodeID id, const Value &) {
+  auto node = ctx.read(id);
+  auto contract = NodeID::parse(node.payload.at("contract").string());
+  if (node.kind != NodeKind::Proof || node.payload.object().size() != 1 ||
+      node.dependencies != std::vector<Dependency>{{contract, DependencyKind::Contract}} ||
+      ctx.kind(contract) != NodeKind::Contract)
+    throw Error("proof", "expected a reference to a contract obligation", id.str());
+  return ctx.query("verify_contract", contract);
+}
+} // namespace
+
+Node makeContract(NodeID id, NodeID subject, Value pre, Value post,
+                  std::vector<NodeID> assumptions, Value metadata) {
+  std::sort(assumptions.begin(), assumptions.end());
+  if (std::adjacent_find(assumptions.begin(), assumptions.end()) != assumptions.end())
+    throw Error("contract", "duplicate contract assumption", id.str());
+  Array ids;
+  for (auto assumption : assumptions)
+    ids.emplace_back(assumption.str());
+  Object formula{{"requires", std::move(pre)},
+                 {"ensures", std::move(post)},
+                 {"assumptions", std::move(ids)}};
+  return Node(id, NodeKind::Contract,
+              Object{{"subject", subject.str()}, {"contract", std::move(formula)}},
+              edges(subject, assumptions), std::move(metadata));
+}
+Node contractNode(NodeID id, Value payload, Value metadata) {
+  const auto &contract = payload.at("contract");
+  return makeContract(id, NodeID::parse(payload.at("subject").string()),
+                      contract.at("requires"), contract.at("ensures"), references(payload),
+                      std::move(metadata));
+}
+Node makeProof(NodeID id, NodeID contract, Value metadata) {
+  return Node(id, NodeKind::Proof, Object{{"contract", contract.str()}},
+              {{contract, DependencyKind::Contract}}, std::move(metadata));
+}
+
+void detail::registerContracts(Engine &engine, SolverOptions options) {
+  auto environment = solverIdentity(options);
+  engine.define("verify_contract", "1", environment,
+                [options](Context &ctx, NodeID id, const Value &) {
+                  return verifyContract(ctx, id, options);
+                });
+  engine.define("verify_proof", "1", environment, verifyProof);
+}
+} // namespace graphc

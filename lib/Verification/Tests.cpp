@@ -1,3 +1,4 @@
+#include "Solver.h"
 #include "graphc/Verification/Verification.h"
 
 namespace graphc {
@@ -60,8 +61,10 @@ Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metad
                          {"expected", std::move(expected)}},
                   std::move(metadata));
 }
-void registerVerification(Engine &engine, const Target &target, const Runner &runner) {
+void registerVerification(Engine &engine, const Target &target, const Runner &runner,
+                          SolverOptions solver) {
   registerCompiler(engine, target);
+  detail::registerContracts(engine, solver);
   engine.define(
       "run_test", "1",
       Object{{"target", target.identity()}, {"runtime", runner.identity()}, {"semantics", 1}},
