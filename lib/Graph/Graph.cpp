@@ -1,0 +1,209 @@
+#include "graphc/Graph/Graph.h"
+#include <algorithm>
+#include <array>
+#include <set>
+
+namespace graphc {
+namespace {
+using namespace std::literals;
+constexpr std::array Kinds = {"function"sv,  "type"sv,     "constant"sv, "operation"sv,
+                              "interface"sv, "contract"sv, "test"sv,     "proof"sv,
+                              "effect"sv,    "external"sv, "module"sv,   "environment"sv};
+constexpr std::array Facets = {"implementation"sv, "interface"sv,  "contract"sv,
+                               "effects"sv,        "layout"sv,     "abi"sv,
+                               "resources"sv,      "environment"sv};
+
+template <typename E, typename Names> std::string_view toName(E e, const Names &names) {
+  if (static_cast<size_t>(e) >= names.size())
+    throw Error("kind", "invalid kind");
+  return names[static_cast<size_t>(e)];
+}
+
+template <typename E, typename Names> E fromName(std::string_view s, const Names &names) {
+  auto it = std::find(names.begin(), names.end(), s);
+  if (it == names.end())
+    throw Error("kind", "unknown kind '" + std::string(s) + "'");
+  return static_cast<E>(it - names.begin());
+}
+
+std::vector<Dependency> normalize(std::vector<Dependency> deps) {
+  std::sort(deps.begin(), deps.end());
+  deps.erase(std::unique(deps.begin(), deps.end()), deps.end());
+  return deps;
+}
+
+void append(std::string &out, const auto &id) {
+  out.append(reinterpret_cast<const char *>(id.bytes.data()), id.bytes.size());
+}
+} // namespace
+
+std::string_view name(NodeKind k) { return toName(k, Kinds); }
+std::string_view name(DependencyKind k) { return toName(k, Facets); }
+NodeKind nodeKind(std::string_view s) { return fromName<NodeKind>(s, Kinds); }
+DependencyKind dependencyKind(std::string_view s) {
+  return fromName<DependencyKind>(s, Facets);
+}
+
+Node::Node(NodeID id, NodeKind kind, Value payload, std::vector<Dependency> deps,
+           Value metadata)
+    : id(id), kind(kind), payload(std::move(payload)),
+      dependencies(normalize(std::move(deps))), metadata(std::move(metadata)),
+      revision(hash("revision", canonical())) {
+  this->payload.object();
+  this->metadata.object();
+  (void)encode(this->metadata);
+}
+
+std::string Node::canonical() const {
+  Array edges;
+  edges.reserve(dependencies.size());
+  for (const auto &edge : dependencies)
+    edges.emplace_back(Array{edge.target.str(), name(edge.kind)});
+  return encode(Array{name(kind), payload, std::move(edges)});
+}
+
+Node Node::fromBytes(NodeID id, std::string_view bytes, Value metadata) {
+  auto value = decode(bytes);
+  const auto &parts = value.array();
+  if (parts.size() != 3)
+    throw Error("encoding", "invalid node record", id.str());
+  std::vector<Dependency> deps;
+  for (const auto &entry : parts[2].array()) {
+    const auto &edge = entry.array();
+    if (edge.size() != 2)
+      throw Error("encoding", "invalid edge", id.str());
+    deps.push_back({NodeID::parse(edge[0].string()), dependencyKind(edge[1].string())});
+    if (deps.size() > 1 && deps[deps.size() - 2] >= deps.back())
+      throw Error("encoding", "noncanonical edge order", id.str());
+  }
+  return Node(id, nodeKind(parts[0].string()), parts[1], std::move(deps),
+              std::move(metadata));
+}
+
+Digest Node::fingerprint(DependencyKind facet) const {
+  if (facet == DependencyKind::Implementation)
+    return revision;
+  Object fields;
+  auto include = [&](std::string_view field) {
+    if (auto *v = payload.find(field))
+      fields.emplace(field, *v);
+  };
+  include(name(facet));
+  if (facet == DependencyKind::ABI || facet == DependencyKind::Contract)
+    include("interface");
+  if (facet == DependencyKind::ABI)
+    include("layout");
+  if (facet == DependencyKind::Contract) {
+    include("effects");
+    include("resources");
+  }
+  return hash("facet", encode(Array{name(kind), name(facet), std::move(fields)}));
+}
+
+Snapshot::Snapshot(SnapshotID number, std::shared_ptr<const Bindings> bindings)
+    : number(number), bindings(std::move(bindings)) {
+  std::string entries;
+  entries.reserve(nodes().size() * 48);
+  for (const auto &[id, node] : nodes()) {
+    for (const auto &edge : node->dependencies)
+      if (!nodes().contains(edge.target))
+        throw Error("dangling", "unresolved dependency " + edge.target.str(), id.str());
+    append(entries, id);
+    append(entries, node->revision);
+  }
+  content = hash("snapshot", entries);
+}
+
+const Node *Snapshot::find(NodeID id) const {
+  auto it = nodes().find(id);
+  return it == nodes().end() ? nullptr : it->second.get();
+}
+const Node &Snapshot::at(NodeID id) const {
+  if (auto *node = find(id))
+    return *node;
+  throw Error("missing_node", "unknown node", id.str());
+}
+std::vector<Dependency> Snapshot::dependents(NodeID id) const {
+  std::vector<Dependency> result;
+  for (const auto &[other, node] : nodes())
+    for (const auto &edge : node->dependencies)
+      if (edge.target == id)
+        result.push_back({other, edge.kind});
+  return result;
+}
+
+// Iterative Kosaraju. Visit the transpose first to emit dependency components
+// before their users. Sorted members give each SCC a traversal-independent key.
+std::map<NodeID, Digest> Snapshot::resolved() const {
+  using enum DependencyKind;
+  std::map<NodeID, std::vector<NodeID>> reverse;
+  for (const auto &[id, node] : nodes())
+    for (auto edge : node->dependencies)
+      if (edge.kind == Implementation)
+        reverse[edge.target].push_back(id);
+
+  std::vector<NodeID> order;
+  std::set<NodeID> seen;
+  for (const auto &[root, node] : nodes()) {
+    if (!seen.insert(root).second)
+      continue;
+    std::vector<std::pair<NodeID, size_t>> stack{{root, 0}};
+    while (!stack.empty()) {
+      auto &[id, index] = stack.back();
+      const auto &users = reverse[id];
+      if (index == users.size()) {
+        order.push_back(id);
+        stack.pop_back();
+      } else {
+        auto next = users[index++];
+        if (seen.insert(next).second)
+          stack.emplace_back(next, 0);
+      }
+    }
+  }
+
+  seen.clear();
+  std::map<NodeID, Digest> result;
+  while (!order.empty()) {
+    auto root = order.back();
+    order.pop_back();
+    if (!seen.insert(root).second)
+      continue;
+    std::vector<NodeID> members{root};
+    for (size_t i = 0; i < members.size(); ++i)
+      for (auto edge : at(members[i]).dependencies)
+        if (edge.kind == Implementation && seen.insert(edge.target).second)
+          members.push_back(edge.target);
+    std::sort(members.begin(), members.end());
+    std::string bytes;
+    for (auto id : members) {
+      const auto &node = at(id);
+      append(bytes, id);
+      append(bytes, node.revision);
+      // The local revision encodes edge identities, kinds and order. The extra
+      // hash keeps member records fixed-width even across different SCCs.
+      std::string inputs;
+      for (auto edge : node.dependencies) {
+        if (edge.kind != Implementation) {
+          inputs.push_back(1);
+          append(inputs, at(edge.target).fingerprint(edge.kind));
+        } else if (auto it = result.find(edge.target); it != result.end()) {
+          inputs.push_back(1);
+          append(inputs, it->second);
+        } else {
+          inputs.push_back(0);
+        }
+      }
+      append(bytes, hash("scc-inputs", inputs));
+    }
+    auto group = hash("scc", bytes);
+    for (auto id : members) {
+      std::string identity;
+      append(identity, group);
+      append(identity, id);
+      result.emplace(id, hash("member", identity));
+    }
+  }
+  return result;
+}
+} // namespace graphc

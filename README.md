@@ -2,7 +2,7 @@
 
 GraphC is an out-of-tree C++20 compiler infrastructure for persistent, typed semantic graphs.
 Agents edit logical nodes in transactions. LLVM and MLIR handle compilation. A local
-SQLite store will hold immutable program revisions and the evidence behind reusable work.
+SQLite store holds immutable program revisions and the evidence behind reusable work.
 
 ## Build from a clean checkout
 
@@ -41,6 +41,7 @@ Use `-DCMAKE_PREFIX_PATH=/prefix` at configure time for a custom installation.
 
 ## Status
 
-The bootstrap links the pinned toolchain and tests both the C++ libraries and structured
-CLI. See [architecture](docs/architecture.md), [invariants](docs/invariants.md)
+The graph library supports immutable, content-addressed revisions, typed edges,
+snapshots, branch transactions and cycle-aware fingerprints. The linked toolchain and
+structured CLI have smoke tests. See [architecture](docs/architecture.md), [invariants](docs/invariants.md)
 and [development instructions](AGENTS.md).

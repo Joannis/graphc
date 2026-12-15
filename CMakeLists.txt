@@ -16,6 +16,14 @@ if(GRAPHC_SANITIZE)
   target_link_options(graphc_options INTERFACE -fsanitize=address,undefined)
 endif()
 
+add_library(graphc_graph
+  lib/Graph/Database.cpp
+  lib/Graph/Graph.cpp
+  lib/Graph/Store.cpp
+  lib/Graph/Identity.cpp
+  lib/Graph/Value.cpp)
+target_link_libraries(graphc_graph PUBLIC graphc_options PRIVATE graphc_llvm SQLite::SQLite3)
+
 add_executable(graphc tools/graphc/main.cpp)
 target_link_libraries(graphc PRIVATE graphc_options graphc_llvm SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")

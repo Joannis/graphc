@@ -15,3 +15,51 @@ historical reads and isolation. Measure before introducing persistent trees.
 Fingerprint selected dependency facets independently. A full revision is a safe local
 fallback when the consuming query cannot justify a narrower read. Resolve transitive
 reads separately and group cycles deterministically.
+
+## Version 1 byte format
+
+All lengths and counts are unsigned 32-bit big-endian integers. Strings are valid UTF-8
+bytes prefixed by byte length, without Unicode normalization. A value starts with ASCII
+`GCV` and byte 1 followed by exactly one tagged item. Nested items omit the header.
+
+| Tag | Body |
+| --- | --- |
+| 0, 1, 2 | null, false, true respectively, no body |
+| 3 | signed two's-complement 64-bit integer, big-endian |
+| 4 | string |
+| 5 | count, ordered items |
+| 6 | count, strictly increasing string keys (without item tag) each followed by an item |
+
+Inputs are bounded to 16 MiB, depth 128 and one million items. Reject unknown versions,
+truncation, trailing bytes, noncanonical maps and unsupported scalar types.
+
+Digests use BLAKE3-256 over ASCII `GraphC`, byte 1, one byte domain length, the nonempty
+domain and the message. Hex text uses lowercase. UUIDs in values use canonical lowercase
+hyphenated text. Random IDs use UUIDv4. Deterministic imports take the first 16 bytes of
+the `uuid` digest of the name, setting the UUIDv8 version and RFC variant bits.
+
+- `revision` hashes a value array of kind name, payload map and sorted unique edge pairs
+  of target UUID and facet name. Order by UUID bytes then DependencyKind ordinal. No
+  resolved references enter the encoding.
+- `snapshot` hashes concatenated 16-byte IDs and 32-byte revisions in ID order.
+  SQLite snapshot numbers are local history references. Metadata (including provenance)
+  uses an independent encoded map in each binding.
+- `facet` hashes a value array of node kind, facet name and selected payload fields.
+  Implementation uses the full revision. ABI includes interface and layout. Contract
+  includes interface, effects and resources. Other facets select their namesake field.
+- For `resolved()`, follow implementation edges transitively. Other edges read a local
+  projection only. Within each implementation SCC, sort members by ID. For each member
+  concatenate ID, local revision and `scc-inputs` digest of its ordered reads. Internal
+  edges encode byte 0, other reads byte 1 followed by a digest. Hash the resulting fixed
+  width records under `scc`. Each result is the `member` digest of group digest and ID.
+  A consumer needing a transitive layout or contract must explicitly record those reads.
+- `blob` hashes opaque bytes. Reads rehash blobs, revisions and snapshot bindings.
+  Hash checking detects corruption. The local database and the process controlling its
+  filesystem permissions remain trusted.
+
+Schema 1 uses SQLite application ID 0x47524331, STRICT tables, foreign keys, WAL for
+file stores and FULL synchronization. It refuses to adopt unrelated databases. An
+uncommitted preview has ID zero. Each commit copies all bindings, sharing revision and
+edge rows. Opening a snapshot currently loads and validates the whole graph. Queries
+against an existing snapshot have indexed UUID lookup. SQL reverse lookups use the
+target and binding indexes. There is no garbage collection yet.

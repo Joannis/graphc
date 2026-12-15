@@ -1,0 +1,85 @@
+#pragma once
+
+#include "graphc/Graph/Identity.h"
+#include "graphc/Graph/Value.h"
+#include <memory>
+#include <optional>
+
+namespace graphc {
+
+enum class NodeKind : uint8_t {
+  Function,
+  Type,
+  Constant,
+  Operation,
+  Interface,
+  Contract,
+  Test,
+  Proof,
+  Effect,
+  External,
+  Module,
+  Environment
+};
+enum class DependencyKind : uint8_t {
+  Implementation,
+  Interface,
+  Contract,
+  Effect,
+  Layout,
+  ABI,
+  Resource,
+  Environment
+};
+std::string_view name(NodeKind);
+std::string_view name(DependencyKind);
+NodeKind nodeKind(std::string_view);
+DependencyKind dependencyKind(std::string_view);
+
+struct Dependency {
+  NodeID target;
+  DependencyKind kind;
+  auto operator<=>(const Dependency &) const = default;
+};
+
+class Node {
+public:
+  const NodeID id;
+  const NodeKind kind;
+  const Value payload;
+  const std::vector<Dependency> dependencies;
+  const Value metadata;
+  const Digest revision;
+
+  Node(NodeID id, NodeKind kind, Value payload, std::vector<Dependency> deps = {},
+       Value metadata = Object{});
+  std::string canonical() const;
+  static Node fromBytes(NodeID id, std::string_view bytes, Value metadata);
+  Digest fingerprint(DependencyKind) const;
+};
+
+using SnapshotID = int64_t;
+using Bindings = std::map<NodeID, std::shared_ptr<const Node>>;
+
+class Snapshot {
+public:
+  SnapshotID id() const { return number; }
+  Digest digest() const { return content; }
+  const Bindings &nodes() const { return *bindings; }
+  const Node &at(NodeID id) const;
+  const Node *find(NodeID id) const;
+  std::vector<Dependency> dependents(NodeID id) const;
+  // Transitive implementation identity, including terminal reads of other facets.
+  // Recursive groups are hashed together. This operation never recurses on the C++ stack.
+  std::map<NodeID, Digest> resolved() const;
+
+private:
+  friend class Store;
+  friend class Transaction;
+  Snapshot(SnapshotID number, std::shared_ptr<const Bindings> bindings);
+  SnapshotID number;
+  std::shared_ptr<const Bindings> bindings;
+  Digest content;
+};
+
+} // namespace graphc

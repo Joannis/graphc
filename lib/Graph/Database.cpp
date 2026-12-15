@@ -1,0 +1,126 @@
+#include "Database.h"
+#include "graphc/Graph/Identity.h"
+
+namespace graphc::detail {
+namespace {
+constexpr int Application = 0x47524331; // GRC1
+constexpr int Schema = 1;
+
+void createSchema(Database &db) {
+  db.execute(R"sql(
+    PRAGMA application_id = 0x47524331;
+    PRAGMA user_version = 1;
+    CREATE TABLE revisions(
+      hash TEXT PRIMARY KEY, payload BLOB NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE edges(
+      revision TEXT REFERENCES revisions(hash), target TEXT, kind TEXT,
+      PRIMARY KEY(revision,target,kind)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX by_target ON edges(target,revision,kind);
+    CREATE TABLE snapshots(
+      id INTEGER PRIMARY KEY, parent INTEGER REFERENCES snapshots(id), digest TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE bindings(
+      snapshot INTEGER REFERENCES snapshots(id), node TEXT,
+      revision TEXT NOT NULL REFERENCES revisions(hash), metadata BLOB NOT NULL,
+      PRIMARY KEY(snapshot,node)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX by_revision ON bindings(revision,snapshot,node);
+    CREATE TABLE roots(
+      name TEXT PRIMARY KEY, snapshot INTEGER NOT NULL REFERENCES snapshots(id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE blobs(
+      hash TEXT PRIMARY KEY, data BLOB NOT NULL
+    ) STRICT, WITHOUT ROWID;
+  )sql");
+  Statement(db, "INSERT INTO snapshots(id,digest) VALUES(1,?)")
+      .text(1, hash("snapshot", "").hex())
+      .run();
+  db.execute("INSERT INTO roots VALUES('main',1)");
+}
+int64_t scalar(const Database &db, const char *sql) {
+  Statement query(db, sql);
+  if (!query.step())
+    throw Error("database", "expected a scalar");
+  return query.number(0);
+}
+} // namespace
+
+Database::Database(const std::string &path) {
+  if (path.empty() || path.find('\0') != path.npos)
+    throw Error("database", "invalid database path");
+  sqlite3 *raw = nullptr;
+  int rc = sqlite3_open_v2(path.c_str(), &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+                           nullptr);
+  handle.reset(raw);
+  if (rc != SQLITE_OK)
+    fail();
+  sqlite3_busy_timeout(get(), 5000);
+  execute("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF");
+  if (scalar(*this, "PRAGMA application_id") == 0) {
+    Write write(*this);
+    if (!scalar(*this, "PRAGMA application_id") && !scalar(*this, "PRAGMA user_version") &&
+        !scalar(*this, "SELECT count(*) FROM sqlite_schema"))
+      createSchema(*this);
+    write.commit();
+  }
+  if (scalar(*this, "PRAGMA application_id") != Application ||
+      scalar(*this, "PRAGMA user_version") != Schema)
+    throw Error("schema", "not a supported GraphC store");
+  execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
+}
+void Database::execute(const char *sql) const {
+  if (sqlite3_exec(get(), sql, nullptr, nullptr, nullptr) != SQLITE_OK)
+    fail();
+}
+void Database::fail() const {
+  throw Error("database", get() ? sqlite3_errmsg(get()) : "cannot open SQLite");
+}
+
+Statement::Statement(const Database &db, const char *sql) : db(db) {
+  sqlite3_stmt *raw = nullptr;
+  int rc = sqlite3_prepare_v2(db.get(), sql, -1, &raw, nullptr);
+  stmt.reset(raw);
+  if (rc != SQLITE_OK)
+    db.fail();
+}
+Statement &Statement::text(int index, std::string_view v) {
+  if (sqlite3_bind_text64(stmt.get(), index, v.empty() ? "" : v.data(), v.size(),
+                          SQLITE_TRANSIENT, SQLITE_UTF8) != SQLITE_OK)
+    db.fail();
+  return *this;
+}
+Statement &Statement::blob(int index, std::string_view v) {
+  if (sqlite3_bind_blob64(stmt.get(), index, v.empty() ? "" : v.data(), v.size(),
+                          SQLITE_TRANSIENT) != SQLITE_OK)
+    db.fail();
+  return *this;
+}
+Statement &Statement::integer(int index, int64_t n) {
+  if (sqlite3_bind_int64(stmt.get(), index, n) != SQLITE_OK)
+    db.fail();
+  return *this;
+}
+bool Statement::step() {
+  int rc = sqlite3_step(stmt.get());
+  if (rc != SQLITE_ROW && rc != SQLITE_DONE)
+    db.fail();
+  return rc == SQLITE_ROW;
+}
+void Statement::run() {
+  if (step())
+    throw Error("database", "unexpected row");
+  sqlite3_reset(stmt.get());
+  sqlite3_clear_bindings(stmt.get());
+}
+std::string Statement::string(int col) const {
+  auto *data = static_cast<const char *>(sqlite3_column_blob(stmt.get(), col));
+  int size = sqlite3_column_bytes(stmt.get(), col);
+  if (!data && size)
+    db.fail();
+  return std::string(data ? data : "", size);
+}
+int64_t Statement::number(int col) const { return sqlite3_column_int64(stmt.get(), col); }
+
+} // namespace graphc::detail

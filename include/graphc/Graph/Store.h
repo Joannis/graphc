@@ -1,0 +1,64 @@
+#pragma once
+
+#include "graphc/Graph/Graph.h"
+#include <mutex>
+
+namespace graphc {
+namespace detail {
+class Database;
+}
+class Store;
+class Cache;
+
+class Transaction {
+public:
+  Transaction(const Transaction &) = delete;
+  Transaction &operator=(const Transaction &) = delete;
+  Transaction(Transaction &&) = default;
+  const Snapshot &base() const { return original; }
+  const Node *find(NodeID id) const;
+  void put(Node node);
+  void erase(NodeID id);
+  Snapshot preview() const;
+  Snapshot commit();
+
+private:
+  friend class Store;
+  Transaction(Store &store, std::string branch, Snapshot snapshot);
+  Bindings &write();
+  Store &store;
+  std::string branch;
+  Snapshot original;
+  std::shared_ptr<Bindings> staged;
+  bool closed = false;
+};
+
+// One connection per Store. Snapshots can outlive their store. A transaction
+// borrows the connection only when it commits.
+class Store {
+public:
+  explicit Store(const std::string &filename);
+  ~Store();
+  Store(const Store &) = delete;
+  Store &operator=(const Store &) = delete;
+
+  Snapshot head(std::string_view branch = "main") const;
+  Snapshot snapshot(SnapshotID number) const;
+  Transaction begin(std::string_view branch = "main");
+  void branch(std::string_view name, SnapshotID from);
+  std::vector<SnapshotID> history(std::string_view branch = "main") const;
+  std::vector<Dependency> dependents(SnapshotID snapshot, NodeID id) const;
+
+  Digest putBlob(std::string_view bytes);
+  std::string blob(Digest id) const;
+
+private:
+  friend class Transaction;
+  friend class Cache;
+  std::unique_ptr<detail::Database> db;
+  mutable std::mutex mutex;
+  Snapshot commit(const Transaction &tx);
+  SnapshotID root(std::string_view branch) const;
+};
+
+} // namespace graphc
