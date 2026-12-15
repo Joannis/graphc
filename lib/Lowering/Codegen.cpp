@@ -1,0 +1,97 @@
+#include "graphc/Lowering/Compiler.h"
+#include <llvm/AsmParser/Parser.h>
+#include <llvm/Config/llvm-config.h>
+#include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Support/SourceMgr.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/TargetParser/Host.h>
+
+namespace graphc {
+namespace {
+std::unique_ptr<llvm::TargetMachine> machine(const Target &target) {
+  static std::once_flag initialized;
+  std::call_once(initialized, [] {
+    if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter())
+      throw Error("target", "LLVM native target initialization failed");
+  });
+  llvm::Triple triple(target.triple);
+  std::string diagnostics;
+  auto *backend = llvm::TargetRegistry::lookupTarget(triple, diagnostics);
+  if (!backend)
+    throw Error("target", diagnostics);
+  auto level =
+      target.optimization == 0 ? llvm::CodeGenOptLevel::None : llvm::CodeGenOptLevel::Default;
+  std::unique_ptr<llvm::TargetMachine> result(
+      backend->createTargetMachine(triple, target.cpu, target.features, llvm::TargetOptions{},
+                                   llvm::Reloc::PIC_, std::nullopt, level));
+  if (!result)
+    throw Error("target", "cannot create LLVM target machine");
+  return result;
+}
+} // namespace
+
+Target Target::native(unsigned optimization) {
+  if (optimization != 0 && optimization != 2)
+    throw Error("options", "machine code optimization must be 0 or 2");
+  Target target{llvm::sys::getDefaultTargetTriple(), "generic", "", "", optimization};
+  target.layout = machine(target)->createDataLayout().getStringRepresentation();
+  return target;
+}
+Value Target::identity() const {
+  return Object{{"triple", triple},
+                {"cpu", cpu},
+                {"features", features},
+                {"layout", layout},
+                {"optimization", optimization},
+                {"llvm", LLVM_VERSION_STRING},
+                {"mlir", LLVM_VERSION_STRING},
+                {"relocation", "pic"},
+                {"abi", 1},
+                {"inline", false},
+                {"lto", false}};
+}
+
+std::string emitObject(std::string_view text, NodeID id, const Target &target) {
+  llvm::SMDiagnostic diag;
+  llvm::LLVMContext ctx;
+  auto module = llvm::parseAssemblyString(llvm::StringRef(text), diag, ctx);
+  if (!module)
+    throw Error("llvm_ir", diag.getMessage().str(), id.str());
+  auto backend = machine(target);
+  if (module->getTargetTriple() != backend->getTargetTriple() ||
+      module->getDataLayout() != backend->createDataLayout())
+    throw Error("target", "incompatible target triple or data layout", id.str());
+  std::string diagnostics;
+  llvm::raw_string_ostream os(diagnostics);
+  if (llvm::verifyModule(*module, &os))
+    throw Error("llvm_ir", diagnostics, id.str());
+  llvm::SmallVector<char, 0> bytes;
+  llvm::raw_svector_ostream stream(bytes);
+  llvm::legacy::PassManager passes;
+  if (backend->addPassesToEmitFile(passes, stream, nullptr, llvm::CodeGenFileType::ObjectFile,
+                                   false))
+    throw Error("target", "cannot emit native object", id.str());
+  passes.run(*module);
+  return std::string(bytes.begin(), bytes.end());
+}
+
+void registerCompiler(Engine &engine, const Target &target) {
+  registerSemantics(engine);
+  engine.define("mlir", "1", Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 1}},
+                [](Context &ctx, NodeID id, const Value &) {
+                  return materialize(Function::deserialize(ctx.query("type_check", id)));
+                });
+  engine.define("llvm_ir", "1", target.identity(),
+                [target](Context &ctx, NodeID id, const Value &) {
+                  return lowerMLIR(ctx.query("mlir", id), id, target);
+                });
+  engine.define("compile", "1", target.identity(),
+                [target](Context &ctx, NodeID id, const Value &) {
+                  return emitObject(ctx.query("llvm_ir", id), id, target);
+                });
+}
+} // namespace graphc

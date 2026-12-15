@@ -27,8 +27,36 @@ target_link_libraries(graphc_graph PUBLIC graphc_options PRIVATE graphc_llvm SQL
 add_library(graphc_query lib/Query/Query.cpp lib/Query/Cache.cpp)
 target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3)
 
+add_library(graphc_semantics lib/Semantics/Function.cpp lib/Semantics/Check.cpp)
+target_link_libraries(graphc_semantics PUBLIC graphc_query)
+
+add_subdirectory(include/graphc/Dialect/Semantic)
+add_library(graphc_dialect lib/Dialect/Semantic/Sem.cpp)
+add_dependencies(graphc_dialect GraphCSemIncGen)
+target_include_directories(graphc_dialect SYSTEM PUBLIC "${CMAKE_BINARY_DIR}/include")
+target_link_libraries(graphc_dialect PUBLIC graphc_mlir graphc_graph)
+
+add_library(graphc_abi lib/Lowering/ABI.cpp)
+target_link_libraries(graphc_abi PUBLIC graphc_graph)
+add_library(graphc_compiler lib/Lowering/Materialize.cpp lib/Lowering/Lower.cpp
+  lib/Lowering/Codegen.cpp)
+target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE graphc_dialect)
+add_dependencies(graphc_compiler GraphCSemIncGen)
+
+add_library(graphc_runtime lib/Runtime/Runner.cpp)
+target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE graphc_llvm)
+add_executable(graph-runner tools/graph-runner/main.cpp)
+target_link_libraries(graph-runner PRIVATE graphc_abi graphc_llvm)
+if(GRAPHC_SANITIZE)
+  target_compile_definitions(graph-runner PRIVATE GRAPHC_SANITIZED)
+endif()
+add_dependencies(graphc_runtime graph-runner)
+
+add_executable(graph-opt tools/graph-opt/main.cpp)
+target_link_libraries(graph-opt PRIVATE graphc_compiler)
+
 add_executable(graphc tools/graphc/main.cpp)
-target_link_libraries(graphc PRIVATE graphc_options graphc_llvm SQLite::SQLite3)
+target_link_libraries(graphc PRIVATE graphc_runtime graphc_llvm SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
 if(BUILD_TESTING)

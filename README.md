@@ -39,10 +39,29 @@ build/dev/graphc version
 The `release` and `sanitize` presets enable optimized and ASan/UBSan builds respectively.
 Use `-DCMAKE_PREFIX_PATH=/prefix` at configure time for a custom installation.
 
-## Status
+## Compile and execute a graph
 
-The graph library supports immutable, content-addressed revisions, typed edges,
-snapshots, branch transactions and cycle-aware fingerprints. The query library caches
-tracked reads and output fingerprints across restarts. The linked toolchain and
-structured CLI have smoke tests. See [architecture](docs/architecture.md), [invariants](docs/invariants.md)
+Use a fresh database. These commands start three separate processes.
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc demo "$work/program.sqlite" --object "$work/first.o"
+build/dev/graphc demo "$work/program.sqlite" --object "$work/second.o"
+cmp "$work/first.o" "$work/second.o"
+build/dev/graphc demo "$work/program.sqlite" --no-cache
+```
+
+The example creates a typed function, doubles 21 when positive and returns 42. The first
+process compiles one object. The next reports `compilation_executions: 0` and one JIT link.
+The last process bypasses query caches. The CLI will only create new object files.
+`graph-opt --lower-to-llvm` and `graph-opt --emit-llvm` read MLIR from stdin.
+
+## Scope
+
+Functions support wrapping signed 64-bit arithmetic, Booleans, comparisons, lazy
+conditionals, assertions and calls. See [semantics and worker limits](docs/rfcs/0004-executable-semantics.md).
+Run the CLI alongside its matching `graph-runner`. Use a trusted local store. The bounded
+worker is a separate process with no general OS sandbox.
+
+See [architecture](docs/architecture.md), [invariants](docs/invariants.md)
 and [development instructions](AGENTS.md).

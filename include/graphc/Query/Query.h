@@ -44,6 +44,7 @@ public:
   Context(const Context &) = delete;
   SemanticRead read(NodeID);
   bool exists(NodeID);
+  NodeKind kind(NodeID);
   Value facet(NodeID, DependencyKind);
   Digest resolved(NodeID);
   std::string query(std::string_view name, NodeID id, const Value &parameters = {});

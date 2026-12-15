@@ -33,6 +33,11 @@ bool Context::exists(NodeID id) {
   trace.emplace_back(Array{"exists", id.str(), present});
   return present;
 }
+NodeKind Context::kind(NodeID id) {
+  auto k = require(id).kind;
+  trace.emplace_back(Array{"kind", id.str(), name(k)});
+  return k;
+}
 Value Context::facet(NodeID id, DependencyKind kind) {
   const auto &node = require(id);
   trace.emplace_back(Array{"facet", id.str(), name(kind), node.fingerprint(kind).hex()});
@@ -89,6 +94,10 @@ bool Engine::validate(const Value &trace) {
     auto id = NodeID::parse(fields[1].string());
     if (type == "exists" && fields.size() == 3) {
       if ((snapshot.find(id) != nullptr) != fields[2].boolean())
+        return false;
+    } else if (type == "kind" && fields.size() == 3) {
+      auto *node = snapshot.find(id);
+      if (!node || name(node->kind) != fields[2].string())
         return false;
     } else if (type == "facet" && fields.size() == 4) {
       auto *node = snapshot.find(id);

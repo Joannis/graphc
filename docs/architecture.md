@@ -24,3 +24,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0001 — Out-of-tree toolchain](rfcs/0001-toolchain.md)
 - [0002 — Graph identity and snapshots](rfcs/0002-identities.md)
 - [0003 — Persistent red-green evaluation](rfcs/0003-query-engine.md)
+- [0004 — Executable semantics and runtime ABI](rfcs/0004-executable-semantics.md)
