@@ -15,8 +15,9 @@ template <class Call> void expectFailure(std::string code, Call call, NodeID nod
     FAIL() << "expected " << code;
   } catch (const Error &error) {
     EXPECT_EQ(error.code, code) << error.what();
-    if (code != "timeout")
+    if (code != "timeout") {
       EXPECT_EQ(error.node, node.str());
+    }
   }
 }
 

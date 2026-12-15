@@ -49,6 +49,7 @@ public:
   Digest resolved(NodeID);
   std::string query(std::string_view name, NodeID id, const Value &parameters = {});
   void nonReusable() { reusable = false; }
+  void event(std::string_view event);
 
 private:
   friend class Engine;
@@ -72,6 +73,8 @@ public:
   QueryResult run(std::string_view name, NodeID id, const Value &parameters = {});
   const QueryStats &stats(std::string_view name) const;
   const auto &statistics() const { return counters; }
+  uint64_t events(std::string_view event) const;
+  void event(std::string_view event) { ++eventsByName[std::string(event)]; }
   const Snapshot &view() const { return snapshot; }
   CacheMode cacheMode() const { return mode; }
 
@@ -88,6 +91,7 @@ private:
   bool started = false;
   std::map<std::string, Definition, std::less<>> definitions;
   std::map<std::string, QueryStats, std::less<>> counters;
+  std::map<std::string, uint64_t, std::less<>> eventsByName;
   std::map<Digest, QueryResult> memo;
   std::set<Digest> active;
   std::optional<std::map<NodeID, Digest>> groups;

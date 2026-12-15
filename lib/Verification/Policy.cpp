@@ -1,0 +1,190 @@
+#include "graphc/Verification/Verification.h"
+#include <algorithm>
+#include <array>
+
+namespace graphc {
+namespace {
+constexpr std::array<std::string_view, 9> StatusNames{
+    "not_evaluated", "passed",  "failed",      "proven", "disproven",
+    "unknown",       "timeout", "unsupported", "stale"};
+
+Status parseStatus(std::string_view s) {
+  auto pos = std::find(StatusNames.begin(), StatusNames.end(), s);
+  if (pos == StatusNames.end())
+    throw Error("evidence", "unrecognized verification result");
+  return static_cast<Status>(pos - StatusNames.begin());
+}
+
+Evidence evaluate(Engine &engine, const Node &node) {
+  if (node.kind != NodeKind::Test)
+    throw Error("unsupported", "formal verification is unavailable for this node",
+                node.id.str());
+  auto result = engine.run("run_test", node.id);
+  auto observation = decode(result.bytes);
+  auto status = parseStatus(observation.at("status").string());
+  if (status == Status::Proven || status == Status::Disproven)
+    throw Error("evidence", "a test cannot establish a formal result", node.id.str());
+  auto key = hash("verification", result.identity.hex() + result.inputs.hex());
+  return {node.id,
+          NodeID::parse(observation.at("subject").string()),
+          node.kind,
+          status,
+          key,
+          result.output,
+          result.reusable,
+          observation.at("details")};
+}
+bool satisfied(const Evidence &e) {
+  return e.kind == NodeKind::Test ? e.status == Status::Passed : e.status == Status::Proven;
+}
+void rejectChange(NodeID id, std::string reason) {
+  throw Error("protected", std::move(reason) + " requires specification access", id.str());
+}
+} // namespace
+
+std::string_view name(Status status) { return StatusNames.at(static_cast<size_t>(status)); }
+std::string_view name(Policy p) {
+  switch (p) {
+  case Policy::Default:
+    return "default";
+  case Policy::Tested:
+    return "tested";
+  }
+  throw Error("policy", "invalid verification policy");
+}
+Policy policy(std::string_view s) {
+  for (auto p : {Policy::Default, Policy::Tested})
+    if (s == name(p))
+      return p;
+  throw Error("policy", "unknown verification policy: " + std::string(s));
+}
+
+Value diagnostic(const Error &e) {
+  return Object{{"error", e.code}, {"message", e.what()}, {"node", e.node}};
+}
+
+Value Evidence::value() const {
+  return Object{{"obligation", obligation.str()},
+                {"subject", subject.str()},
+                {"kind", name(kind)},
+                {"status", name(status)},
+                {"key", key.hex()},
+                {"evidence", output.hex()},
+                {"reusable", reusable},
+                {"details", details}};
+}
+
+bool Report::ok() const {
+  return diagnostics.empty() && std::all_of(evidence.begin(), evidence.end(), satisfied);
+}
+
+Value statistics(const Engine &engine, bool verbose) {
+  uint64_t validations = 0, executed = 0, reused = 0, hits = 0, checks = 0, tests = 0,
+           compilations = 0;
+  Object queries;
+  for (const auto &[name, s] : engine.statistics()) {
+    validations += s.validations;
+    executed += s.executions;
+    reused += s.reused;
+    hits += s.memoryHits;
+    if (name == "run_test")
+      tests += s.executions;
+    if (name == "compile")
+      compilations += s.executions;
+    if (name == "type_check" || name == "verify_contract")
+      checks += s.executions;
+    if (verbose) {
+      Array nodes;
+      for (auto id : s.executedNodes)
+        nodes.emplace_back(id.str());
+      queries.emplace(name, Object{{"executed", s.executions},
+                                   {"reused", s.reused},
+                                   {"memory_hits", s.memoryHits},
+                                   {"validations", s.validations},
+                                   {"nodes", std::move(nodes)},
+                                   {"unchanged", s.unchangedOutputs},
+                                   {"changed", s.changedOutputs},
+                                   {"failures", s.failures}});
+    }
+  }
+  Object result{{"jit_links", engine.events("jit_link")},
+                {"compilation_executions", compilations},
+                {"test_executions", tests},
+                {"verification_executions", checks},
+                {"query_executions", executed},
+                {"query_reused", reused},
+                {"cache_validations", validations},
+                {"memory_hits", hits}};
+  if (verbose)
+    result["queries"] = std::move(queries);
+  return result;
+}
+
+Value Report::value(const Engine &engine, bool verbose) const {
+  Array observations;
+  for (const auto &entry : evidence)
+    if (verbose || !satisfied(entry))
+      observations.push_back(entry.value());
+  return Object{{"ok", ok()},
+                {"policy", name(required)},
+                {"checked", checked},
+                {"obligations", evidence.size()},
+                {"results", std::move(observations)},
+                {"diagnostics", diagnostics},
+                {"stats", statistics(engine, verbose)},
+                {"snapshot", engine.view().digest().hex()}};
+}
+
+Report verify(Engine &engine, Policy required) {
+  Report report{required, 0, {}, {}};
+  std::set<NodeID> untested;
+  for (const auto &[id, node] : engine.view().nodes()) {
+    if (node->kind != NodeKind::Function)
+      continue;
+    try {
+      engine.run("type_check", id);
+      ++report.checked;
+      untested.insert(id);
+    } catch (const Error &e) {
+      report.diagnostics.push_back(diagnostic(e));
+    }
+  }
+  for (const auto &[id, node] : engine.view().nodes()) {
+    if (node->kind != NodeKind::Test && node->kind != NodeKind::Contract &&
+        node->kind != NodeKind::Proof)
+      continue;
+    try {
+      report.evidence.push_back(evaluate(engine, *node));
+      if (node->kind == NodeKind::Test)
+        untested.erase(report.evidence.back().subject);
+    } catch (const Error &e) {
+      report.diagnostics.push_back(
+          diagnostic(Error(e.code, e.what(), e.node.empty() ? id.str() : e.node)));
+    }
+  }
+  if (required == Policy::Tested)
+    for (auto id : untested)
+      report.diagnostics.push_back(
+          diagnostic(Error("missing_test", "function requires a test", id.str())));
+  return report;
+}
+
+void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {
+  if (access == Access::Specification)
+    return;
+  for (const auto &[id, old] : base.nodes()) {
+    auto *node = candidate.find(id);
+    if (node && node->revision == old->revision)
+      continue;
+    if (!node)
+      rejectChange(id, "removal");
+    if (old->kind != NodeKind::Function || node->kind != NodeKind::Function)
+      rejectChange(id, "specification change");
+    for (auto facet : {DependencyKind::Interface, DependencyKind::Contract,
+                       DependencyKind::Effect, DependencyKind::Layout, DependencyKind::ABI,
+                       DependencyKind::Resource, DependencyKind::Environment})
+      if (old->fingerprint(facet) != node->fingerprint(facet))
+        rejectChange(id, "change to " + std::string(name(facet)));
+  }
+}
+} // namespace graphc

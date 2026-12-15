@@ -14,6 +14,12 @@ struct ActiveFrame {
 using Clock = std::chrono::steady_clock;
 } // namespace
 
+void Context::event(std::string_view event) { engine.event(event); }
+uint64_t Engine::events(std::string_view event) const {
+  auto it = eventsByName.find(event);
+  return it == eventsByName.end() ? 0 : it->second;
+}
+
 const Node &Context::require(NodeID id) {
   if (auto *node = engine.snapshot.find(id))
     return *node;

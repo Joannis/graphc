@@ -1,16 +1,15 @@
-#include "graphc/Runtime/Runner.h"
+#include "graphc/API/JSON.h"
+#include "graphc/Verification/Verification.h"
 #include <llvm/Config/llvm-config.h>
 #include <llvm/Support/FileSystem.h>
-#include <llvm/Support/JSON.h>
 #include <llvm/Support/raw_ostream.h>
 #include <sqlite3.h>
 #include <string_view>
 
 namespace {
 using namespace graphc;
-namespace json = llvm::json;
 
-json::Object demo(int argc, char **argv) {
+Object demo(int argc, char **argv) {
   CacheMode mode = CacheMode::Persistent;
   std::string objectPath;
   for (int i = 3; i < argc; ++i) {
@@ -33,6 +32,7 @@ json::Object demo(int argc, char **argv) {
     tx.put(makeFunction(id, Signature{{Type::I64}, Type::I64},
                         Array{"if", Array{"gt", x, 0}, Array{"mul", x, 2}, 0},
                         Object{{"name", "double_positive"}}));
+    tx.put(makeTest(NodeID::named("graphc.demo.example"), id, {21}, 42));
     snapshot = tx.commit();
   }
   auto target = Target::native();
@@ -41,14 +41,14 @@ json::Object demo(int argc, char **argv) {
   std::string object;
   auto value = Runner::sibling(argv[0]).execute(engine, id, Array{21}, &object);
   const auto &stats = engine.stats("compile");
-  json::Object result{{"node", id.str()},
-                      {"snapshot", snapshot.digest().hex()},
-                      {"target", target.triple},
-                      {"result", value.integer()},
-                      {"compilation_executions", stats.executions},
-                      {"compilation_reused", stats.reused},
-                      {"cache_validations", stats.validations},
-                      {"jit_links", 1}};
+  Object result{{"node", id.str()},
+                {"snapshot", snapshot.digest().hex()},
+                {"target", target.triple},
+                {"result", value.integer()},
+                {"compilation_executions", stats.executions},
+                {"compilation_reused", stats.reused},
+                {"cache_validations", stats.validations},
+                {"jit_links", 1}};
   if (!objectPath.empty()) {
     std::error_code ec;
     llvm::raw_fd_ostream out(objectPath, ec, llvm::sys::fs::CD_CreateNew);
@@ -65,30 +65,54 @@ json::Object demo(int argc, char **argv) {
   return result;
 }
 
-json::Object command(int argc, char **argv) {
+Value verifyStore(int argc, char **argv) {
+  CacheMode mode = CacheMode::Persistent;
+  bool verbose = false;
+  Policy required = Policy::Default;
+  for (int i = 3; i < argc; ++i) {
+    std::string_view flag(argv[i]);
+    if (flag == "--no-cache")
+      mode = CacheMode::Disabled;
+    else if (flag == "--verbose")
+      verbose = true;
+    else if (flag == "--policy" && i + 1 < argc)
+      required = policy(argv[++i]);
+    else
+      throw Error("usage",
+                  "graphc verify DB [--policy default|tested] [--verbose] [--no-cache]");
+  }
+  if (!std::filesystem::is_regular_file(argv[2]))
+    throw Error("database", "verification requires an existing store");
+  Store store(argv[2]);
+  Engine engine(store, store.head(), mode);
+  registerVerification(engine, Target::native(), Runner::sibling(argv[0]));
+  return verify(engine, required).value(engine, verbose);
+}
+
+Value command(int argc, char **argv) {
   if (argc == 2 && std::string_view(argv[1]) == "version")
-    return json::Object{{"graphc", GRAPHC_VERSION},
-                        {"llvm", LLVM_VERSION_STRING},
-                        {"sqlite", sqlite3_libversion()},
-                        {"protocol", 1}};
+    return Object{{"graphc", GRAPHC_VERSION},
+                  {"llvm", LLVM_VERSION_STRING},
+                  {"sqlite", sqlite3_libversion()},
+                  {"protocol", 1}};
   if (argc >= 3 && std::string_view(argv[1]) == "demo")
     return demo(argc, argv);
-  throw Error("usage", "graphc version | graphc demo DB [--no-cache] [--object FILE]");
+  if (argc >= 3 && std::string_view(argv[1]) == "verify")
+    return verifyStore(argc, argv);
+  throw Error("usage", "graphc version | graphc demo DB | graphc verify DB");
 }
 } // namespace
 
 int main(int argc, char **argv) {
   try {
-    llvm::outs() << llvm::json::Value(command(argc, argv)) << '\n';
-    return 0;
+    auto result = command(argc, argv);
+    llvm::outs() << graphc::json(result) << '\n';
+    return result.find("ok") && !result.at("ok").boolean() ? 2 : 0;
   } catch (const graphc::Error &error) {
-    llvm::errs() << llvm::json::Value(llvm::json::Object{{"error", error.code},
-                                                         {"message", error.what()},
-                                                         {"node", error.node}})
-                 << '\n';
+    llvm::errs() << graphc::json(graphc::diagnostic(error)) << '\n';
   } catch (const std::exception &error) {
-    llvm::errs() << llvm::json::Value(
-                        llvm::json::Object{{"error", "internal"}, {"message", error.what()}})
+    llvm::errs() << graphc::json(
+                        graphc::Object{{"error", "internal"}, {"message", error.what()}})
                  << '\n';
   }
   return 1;

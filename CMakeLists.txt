@@ -52,11 +52,17 @@ if(GRAPHC_SANITIZE)
 endif()
 add_dependencies(graphc_runtime graph-runner)
 
+add_library(graphc_verification lib/Verification/Policy.cpp lib/Verification/Tests.cpp)
+target_link_libraries(graphc_verification PUBLIC graphc_runtime)
+
 add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
+add_library(graphc_api lib/API/JSON.cpp)
+target_link_libraries(graphc_api PUBLIC graphc_verification PRIVATE graphc_llvm)
+
 add_executable(graphc tools/graphc/main.cpp)
-target_link_libraries(graphc PRIVATE graphc_runtime graphc_llvm SQLite::SQLite3)
+target_link_libraries(graphc PRIVATE graphc_api graphc_llvm SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
 if(BUILD_TESTING)

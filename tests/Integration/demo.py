@@ -26,3 +26,15 @@ with tempfile.TemporaryDirectory() as tmp:
     blocked = subprocess.run([cli, "demo", db, "--object", db], capture_output=True)
     assert blocked.returncode == 1 and json.loads(blocked.stderr)["error"] == "file"
     assert build("after")[0]["compilation_executions"] == 0
+    def verify(*options):
+        return json.loads(subprocess.check_output(
+            [cli, "verify", db, "--policy", "tested", "--verbose", *options]))
+    checked, cached, recomputed = verify(), verify(), verify("--no-cache")
+    assert checked["ok"] and checked["stats"]["test_executions"] == 1
+    assert checked["results"] == cached["results"] == recomputed["results"]
+    assert checked["results"][0]["status"] == "passed"
+    for field in ("compilation_executions", "test_executions", "verification_executions",
+                  "query_executions", "jit_links"):
+        assert cached["stats"][field] == 0, cached
+    assert cached["stats"]["cache_validations"] > 0
+    assert recomputed["stats"]["test_executions"] == 1

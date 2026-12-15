@@ -56,6 +56,20 @@ process compiles one object. The next reports `compilation_executions: 0` and on
 The last process bypasses query caches. The CLI will only create new object files.
 `graph-opt --lower-to-llvm` and `graph-opt --emit-llvm` read MLIR from stdin.
 
+## Verify attached tests
+
+The demo also creates a unit-test node. In the same shell run
+
+```sh
+build/dev/graphc verify "$work/program.sqlite" --policy tested --verbose
+build/dev/graphc verify "$work/program.sqlite" --policy tested
+```
+
+The second process should report zero compilation, test and verification executions,
+with cache validations reported separately. Use `--no-cache` to recompute. Verification
+exits 0 on success, 2 on unmet policy and 1 on a command error. See the
+[evidence and policy model](docs/rfcs/0005-evidence.md).
+
 ## Scope
 
 Functions support wrapping signed 64-bit arithmetic, Booleans, comparisons, lazy

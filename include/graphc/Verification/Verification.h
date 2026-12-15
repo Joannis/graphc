@@ -1,0 +1,54 @@
+#pragma once
+
+#include "graphc/Runtime/Runner.h"
+
+namespace graphc {
+enum class Status {
+  NotEvaluated,
+  Passed,
+  Failed,
+  Proven,
+  Disproven,
+  Unknown,
+  Timeout,
+  Unsupported,
+  Stale
+};
+enum class Policy { Default, Tested };
+enum class Access { Implementation, Specification };
+std::string_view name(Status status);
+std::string_view name(Policy policy);
+Policy policy(std::string_view name);
+
+struct Evidence {
+  NodeID obligation;
+  NodeID subject;
+  NodeKind kind;
+  Status status;
+  Digest key;
+  Digest output;
+  bool reusable;
+  Value details;
+  Value value() const;
+};
+
+struct Report {
+  Policy required;
+  size_t checked = 0;
+  std::vector<Evidence> evidence;
+  Array diagnostics;
+  bool ok() const;
+  Value value(const Engine &engine, bool verbose = false) const;
+};
+
+Node makeTest(NodeID id, NodeID subject, Array args, Value expected,
+              Value metadata = Object{});
+Node testNode(NodeID id, Value payload, Value metadata = Object{});
+void registerVerification(Engine &engine, const Target &target, const Runner &runner);
+Report verify(Engine &engine, Policy required = Policy::Default);
+Value statistics(const Engine &engine, bool verbose = false);
+Value diagnostic(const Error &error);
+
+// Enforce specification ownership independently of success or failure.
+void authorize(const Snapshot &base, const Snapshot &candidate, Access access);
+} // namespace graphc
