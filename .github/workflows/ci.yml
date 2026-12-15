@@ -1,0 +1,27 @@
+name: GraphC
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, preset: release }
+          - { os: macos-15, preset: release }
+          - { os: ubuntu-24.04, preset: sanitize }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo bash cmake/install-noble.sh
+      - if: runner.os == 'macOS'
+        run: brew install llvm@22 ninja googletest z3
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }} --parallel 2
+      - run: ctest --preset ${{ matrix.preset }}
+        env:
+          UBSAN_OPTIONS: halt_on_error=1

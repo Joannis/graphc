@@ -1,0 +1,25 @@
+# Architecture
+
+GraphC has one persistent program representation. A snapshot resolves UUIDs to immutable
+semantic revisions. Compiler IR and cached artifacts can be discarded and derived again.
+The following boundaries describe the design. The README tracks implemented features.
+
+1. **Graph** owns canonical data, identities, typed edges, SQLite transactions and roots.
+2. **Query** validates recorded reads of graph facets and child query results. It compares
+   outputs after recomputation so an unchanged result stops propagation.
+3. **Semantics** checks signatures, operation types and effects before lowering or proof.
+4. **Verification** resolves test and contract obligations. Each record says what ran,
+   which assumptions it used and which status it established.
+5. **Dialect and lowering** materialize a snapshot as MLIR, verify it, lower to the LLVM
+   dialect and translate to LLVM IR. Node UUIDs provide stable locations.
+6. **Runtime** emits target-specific objects. A separate bounded worker links and executes
+   an explicit set of objects. Agents cannot supply arbitrary native objects as graph data.
+7. **API** provides structured operations shared by a native library, CLI and stdio MCP.
+   A transaction can be inspected and checked before it moves a branch head.
+8. **Artifact exchange** requires explicit worker trust and compatible inputs. The local
+   store is sufficient to build and verify programs without a network service.
+
+## Decisions
+
+- [0001 — Out-of-tree toolchain](rfcs/0001-toolchain.md)
+- [0002 — Graph identity and snapshots](rfcs/0002-identities.md)

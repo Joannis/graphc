@@ -1,0 +1,17 @@
+# GraphC invariants
+
+- A UUID identifies an entity across edits. A digest identifies immutable canonical content.
+  A snapshot contains at most one binding per UUID. References resolve inside that snapshot.
+- Hash inputs have explicit domains and versions. Sort unordered collections and preserve
+  order where it carries semantics. Keep paths, timestamps, allocation order and comments
+  out of semantic identities.
+- A transaction can only advance the branch head it observed. Failed writes leave the
+  previous head readable. Old snapshots retain their original resolution.
+- A reusable result is justified by all relevant reads, environment, toolchain and options.
+  When the set of inputs is uncertain, recompute or reject the operation.
+- A cached test pass is empirical evidence for its inputs. Only the formal verifier may
+  report a proof, scoped to a property and assumptions. Inconclusive states fail closed.
+- Specification changes require separate authority. Attaching or editing a test must
+  never change the compiled semantics of its subject.
+- Treat graph payloads and serialized inputs as untrusted. Keep native execution out of
+  privileged authoring processes. Document the limits of any execution isolation.

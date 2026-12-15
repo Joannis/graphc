@@ -1,0 +1,11 @@
+/build/
+/CMakeUserPresets.json
+/compile_commands.json
+.cache/
+.DS_Store
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+__pycache__/
+*.pyc
