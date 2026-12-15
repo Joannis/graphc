@@ -1,0 +1,189 @@
+#include "graphc/Query/Query.h"
+#include "Cache.h"
+#include <chrono>
+#include <limits>
+
+namespace graphc {
+namespace {
+struct ActiveFrame {
+  std::set<Digest> &active;
+  Digest key;
+  ~ActiveFrame() { active.erase(key); }
+};
+
+using Clock = std::chrono::steady_clock;
+} // namespace
+
+const Node &Context::require(NodeID id) {
+  if (auto *node = engine.snapshot.find(id))
+    return *node;
+  // A body might recover from a missing input. The absence is a real read.
+  trace.emplace_back(Array{"exists", id.str(), false});
+  throw Error("missing_node", "unknown node", id.str());
+}
+
+SemanticRead Context::read(NodeID id) {
+  const auto &node = require(id);
+  trace.emplace_back(
+      Array{"facet", id.str(), name(DependencyKind::Implementation), node.revision.hex()});
+  return {node.kind, node.payload, node.dependencies, node.revision};
+}
+bool Context::exists(NodeID id) {
+  bool present = engine.snapshot.find(id) != nullptr;
+  trace.emplace_back(Array{"exists", id.str(), present});
+  return present;
+}
+Value Context::facet(NodeID id, DependencyKind kind) {
+  const auto &node = require(id);
+  trace.emplace_back(Array{"facet", id.str(), name(kind), node.fingerprint(kind).hex()});
+  return node.projection(kind);
+}
+Digest Context::resolved(NodeID id) {
+  require(id);
+  auto digest = engine.resolved(id);
+  trace.emplace_back(Array{"resolved", id.str(), digest.hex()});
+  return digest;
+}
+std::string Context::query(std::string_view name, NodeID id, const Value &parameters) {
+  try {
+    auto result = engine.run(name, id, parameters);
+    trace.emplace_back(Array{"query", id.str(), name, parameters, result.output.hex()});
+    reusable &= result.reusable;
+    return std::move(result.bytes);
+  } catch (...) {
+    // A failed child has no output fingerprint to validate on the next run.
+    nonReusable();
+    throw;
+  }
+}
+
+void Engine::define(std::string name, std::string version, Value environment,
+                    QueryBody body) {
+  if (started || name.empty() || version.empty() || !body || definitions.contains(name))
+    throw Error("query_definition", "invalid, duplicate or late query definition: " + name);
+  counters.try_emplace(name);
+  definitions.emplace(std::move(name), Definition{std::move(version), std::move(environment),
+                                                  std::move(body)});
+}
+
+const QueryStats &Engine::stats(std::string_view name) const {
+  auto it = counters.find(name);
+  if (it == counters.end())
+    throw Error("unknown_query", std::string(name));
+  return it->second;
+}
+
+Digest Engine::resolved(NodeID id) {
+  snapshot.at(id);
+  if (!groups)
+    groups = snapshot.resolved();
+  return groups->at(id);
+}
+
+bool Engine::validate(const Value &trace) {
+  for (const auto &read : trace.array()) {
+    const auto &fields = read.array();
+    if (fields.size() < 3)
+      throw Error("corrupt", "invalid query dependency");
+    const auto &type = fields[0].string();
+    auto id = NodeID::parse(fields[1].string());
+    if (type == "exists" && fields.size() == 3) {
+      if ((snapshot.find(id) != nullptr) != fields[2].boolean())
+        return false;
+    } else if (type == "facet" && fields.size() == 4) {
+      auto *node = snapshot.find(id);
+      if (!node ||
+          node->fingerprint(dependencyKind(fields[2].string())).hex() != fields[3].string())
+        return false;
+    } else if (type == "resolved" && fields.size() == 3) {
+      if (!snapshot.find(id) || resolved(id).hex() != fields[2].string())
+        return false;
+    } else if (type == "query" && fields.size() == 5) {
+      // Only a child's observable output propagates. A changed implementation
+      // or environment forces the child to run before we can compare outputs.
+      if (!definitions.contains(fields[2].string()))
+        return false;
+      auto child = run(fields[2].string(), id, fields[3]);
+      if (!child.reusable || child.output.hex() != fields[4].string())
+        return false;
+    } else {
+      throw Error("corrupt", "unknown query dependency");
+    }
+  }
+  return true;
+}
+
+QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameters) {
+  started = true;
+  auto it = definitions.find(name);
+  if (it == definitions.end())
+    throw Error("unknown_query", std::string(name), id.str());
+  const auto &definition = it->second;
+  auto &stats = counters.at(it->first);
+  auto identity = encode(
+      Array{1, name, definition.version, id.str(), parameters, definition.environment});
+  auto key = hash("query", identity);
+  if (auto hit = memo.find(key); hit != memo.end()) {
+    ++stats.memoryHits;
+    return hit->second;
+  }
+  if (active.size() >= 128 || !active.insert(key).second)
+    throw Error("query_cycle", "cyclic or excessively deep query: " + std::string(name),
+                id.str());
+  ActiveFrame frame{active, key};
+  Cache cache(store);
+  std::optional<Digest> previous;
+  if (mode == CacheMode::Persistent) {
+    // Older versions matter on branch changes and after reverting an edit.
+    int64_t before = std::numeric_limits<int64_t>::max();
+    while (true) {
+      auto candidates = cache.load(key, before);
+      if (candidates.empty())
+        break;
+      for (const auto &candidate : candidates) {
+        if (!previous)
+          previous = candidate.output;
+        ++stats.validations;
+        if (validate(decode(candidate.trace))) {
+          auto bytes = store.blob(candidate.output);
+          ++stats.reused;
+          QueryResult result{key, candidate.inputs, candidate.output, std::move(bytes), true};
+          memo.emplace(key, result);
+          return result;
+        }
+      }
+      before = candidates.back().seq;
+      if (candidates.size() < 16)
+        break;
+    }
+  }
+  ++stats.executions;
+  stats.executedNodes.push_back(id);
+  auto start = Clock::now();
+  try {
+    Context context(*this);
+    auto bytes = definition.body(context, id, parameters);
+    auto nanos =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+    stats.durationNanos += nanos;
+    auto trace = encode(std::move(context.trace));
+    QueryResult result{key, hash("inputs", trace), hash("blob", bytes), std::move(bytes),
+                       context.reusable};
+    if (previous) {
+      if (*previous == result.output)
+        ++stats.unchangedOutputs;
+      else
+        ++stats.changedOutputs;
+    }
+    if (mode == CacheMode::Persistent && context.reusable) {
+      cache.record(result, identity, trace, nanos);
+      memo.emplace(key, result);
+    }
+    return result;
+  } catch (...) {
+    ++stats.failures;
+    throw;
+  }
+}
+
+} // namespace graphc

@@ -80,9 +80,9 @@ Node Node::fromBytes(NodeID id, std::string_view bytes, Value metadata) {
               std::move(metadata));
 }
 
-Digest Node::fingerprint(DependencyKind facet) const {
+Value Node::projection(DependencyKind facet) const {
   if (facet == DependencyKind::Implementation)
-    return revision;
+    return payload;
   Object fields;
   auto include = [&](std::string_view field) {
     if (auto *v = payload.find(field))
@@ -97,7 +97,13 @@ Digest Node::fingerprint(DependencyKind facet) const {
     include("effects");
     include("resources");
   }
-  return hash("facet", encode(Array{name(kind), name(facet), std::move(fields)}));
+  return fields;
+}
+
+Digest Node::fingerprint(DependencyKind facet) const {
+  if (facet == DependencyKind::Implementation)
+    return revision;
+  return hash("facet", encode(Array{name(kind), name(facet), projection(facet)}));
 }
 
 Snapshot::Snapshot(SnapshotID number, std::shared_ptr<const Bindings> bindings)

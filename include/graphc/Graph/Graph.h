@@ -55,6 +55,7 @@ public:
        Value metadata = Object{});
   std::string canonical() const;
   static Node fromBytes(NodeID id, std::string_view bytes, Value metadata);
+  Value projection(DependencyKind) const;
   Digest fingerprint(DependencyKind) const;
 };
 

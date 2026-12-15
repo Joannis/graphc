@@ -24,6 +24,9 @@ add_library(graphc_graph
   lib/Graph/Value.cpp)
 target_link_libraries(graphc_graph PUBLIC graphc_options PRIVATE graphc_llvm SQLite::SQLite3)
 
+add_library(graphc_query lib/Query/Query.cpp lib/Query/Cache.cpp)
+target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3)
+
 add_executable(graphc tools/graphc/main.cpp)
 target_link_libraries(graphc PRIVATE graphc_options graphc_llvm SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")

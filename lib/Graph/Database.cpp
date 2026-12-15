@@ -4,7 +4,7 @@
 namespace graphc::detail {
 namespace {
 constexpr int Application = 0x47524331; // GRC1
-constexpr int Schema = 1;
+constexpr int Schema = 2;
 
 void createSchema(Database &db) {
   db.execute(R"sql(
@@ -39,6 +39,21 @@ void createSchema(Database &db) {
       .run();
   db.execute("INSERT INTO roots VALUES('main',1)");
 }
+
+void addQueryCache(Database &db) {
+  db.execute(R"sql(
+    CREATE TABLE query_results(
+      seq INTEGER PRIMARY KEY,
+      query_hash TEXT NOT NULL, input_hash TEXT NOT NULL,
+      output_hash TEXT NOT NULL REFERENCES blobs(hash),
+      identity BLOB NOT NULL, trace BLOB NOT NULL, checksum TEXT NOT NULL,
+      duration_ns INTEGER NOT NULL,
+      UNIQUE(query_hash,input_hash)
+    ) STRICT;
+    CREATE INDEX queries_by_recency ON query_results(query_hash,seq DESC);
+    PRAGMA user_version=2;
+  )sql");
+}
 int64_t scalar(const Database &db, const char *sql) {
   Statement query(db, sql);
   if (!query.step())
@@ -65,8 +80,15 @@ Database::Database(const std::string &path) {
       createSchema(*this);
     write.commit();
   }
-  if (scalar(*this, "PRAGMA application_id") != Application ||
-      scalar(*this, "PRAGMA user_version") != Schema)
+  if (scalar(*this, "PRAGMA application_id") != Application)
+    throw Error("schema", "not a GraphC store");
+  if (scalar(*this, "PRAGMA user_version") == 1) {
+    Write write(*this);
+    if (scalar(*this, "PRAGMA user_version") == 1)
+      addQueryCache(*this);
+    write.commit();
+  }
+  if (scalar(*this, "PRAGMA user_version") != Schema)
     throw Error("schema", "not a supported GraphC store");
   execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
 }

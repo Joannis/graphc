@@ -1,0 +1,243 @@
+#include "graphc/Query/Query.h"
+#include "../TestStore.h"
+#include <gtest/gtest.h>
+#include <random>
+#include <sqlite3.h>
+
+namespace graphc::test {
+namespace {
+
+const NodeID A = NodeID::named("app"), B = NodeID::named("leaf"),
+             C = NodeID::named("unrelated");
+
+Node constant(NodeID id, int value, std::string type = "i64") {
+  return Node(id, NodeKind::Constant,
+              Object{{"value", value}, {"interface", std::move(type)}});
+}
+Snapshot setup(Store &store) {
+  auto tx = store.begin();
+  tx.put(Node(A, NodeKind::Module, Object{}, {{B, DependencyKind::Implementation}}));
+  tx.put(constant(B, 1));
+  tx.put(constant(C, 100));
+  return tx.commit();
+}
+
+void define(Engine &engine, std::string version = "1", Value env = {}) {
+  engine.define("parity", version, env, [](Context &ctx, NodeID id, const Value &) {
+    return std::to_string(ctx.read(id).payload.at("value").integer() % 2);
+  });
+  engine.define("app", "1", {}, [](Context &ctx, NodeID id, const Value &p) {
+    auto root = ctx.read(id);
+    return p.string() + ctx.query("parity", root.dependencies.at(0).target);
+  });
+  engine.define("signature", "1", {}, [](Context &ctx, NodeID id, const Value &) {
+    return ctx.facet(id, DependencyKind::Interface).at("interface").string();
+  });
+  engine.define("closure", "1", {}, [](Context &ctx, NodeID id, const Value &) {
+    return ctx.resolved(id).hex();
+  });
+}
+void build(Engine &e, std::string expected) {
+  EXPECT_EQ(e.run("app", A, "result=").bytes, "result=" + expected);
+  EXPECT_EQ(e.run("parity", C).bytes, "0");
+  EXPECT_EQ(e.run("signature", B).bytes, "i64");
+  EXPECT_FALSE(e.run("closure", A).bytes.empty());
+}
+
+TEST(Query, PersistentRedGreenAndUnrelatedReuse) {
+  TemporaryStore tmp;
+  {
+    Store store(tmp.file);
+    Engine cold(store, setup(store));
+    define(cold);
+    build(cold, "1");
+    EXPECT_EQ(cold.stats("app").executions, 1u);
+    EXPECT_EQ(cold.stats("parity").executions, 2u);
+  }
+  Store store(tmp.file);
+  auto original = store.head();
+  Engine warm(store, original);
+  define(warm);
+  build(warm, "1");
+  for (const auto &[name, stats] : warm.statistics()) {
+    EXPECT_EQ(stats.executions, 0u) << name;
+    EXPECT_GT(stats.reused, 0u) << name;
+  }
+  auto tx = store.begin();
+  tx.put(constant(B, 3));
+  Engine sameOutput(store, tx.commit());
+  define(sameOutput);
+  build(sameOutput, "1");
+  EXPECT_EQ(sameOutput.stats("parity").executedNodes, (std::vector{B}));
+  EXPECT_EQ(sameOutput.stats("parity").unchangedOutputs, 1u);
+  EXPECT_EQ(sameOutput.stats("app").executions, 0u);
+  EXPECT_EQ(sameOutput.stats("closure").executions, 1u);
+  EXPECT_EQ(sameOutput.stats("signature").executions, 0u);
+
+  auto again = store.begin();
+  again.put(constant(B, 4));
+  Engine changed(store, again.commit());
+  define(changed);
+  build(changed, "0");
+  EXPECT_EQ(changed.stats("parity").executedNodes, (std::vector{B}));
+  EXPECT_EQ(changed.stats("app").changedOutputs, 1u);
+  EXPECT_EQ(changed.stats("app").executions, 1u);
+  EXPECT_EQ(changed.stats("signature").executions, 0u);
+
+  Engine reverted(store, original);
+  define(reverted);
+  build(reverted, "1");
+  for (const auto &[name, stats] : reverted.statistics())
+    EXPECT_EQ(stats.executions, 0u) << name;
+}
+
+TEST(Query, ToolchainEnvironmentOptionsAndDisabledMode) {
+  Store store(":memory:");
+  auto snap = setup(store);
+  Engine e1(store, snap);
+  define(e1);
+  auto baseline = e1.run("app", A, "x");
+  EXPECT_EQ(e1.run("app", A, "x").output, baseline.output);
+  EXPECT_EQ(e1.stats("app").memoryHits, 1u);
+  EXPECT_EQ(e1.run("app", A, "y").bytes, "y1");
+  EXPECT_EQ(e1.stats("app").executions, 2u);
+
+  Engine e2(store, snap);
+  define(e2, "2", "host-a");
+  EXPECT_EQ(e2.run("app", A, "x").output, baseline.output);
+  EXPECT_EQ(e2.stats("parity").executions, 1u);
+  EXPECT_EQ(e2.stats("app").executions, 0u);
+  Engine e3(store, snap);
+  define(e3, "2", "host-b");
+  e3.run("app", A, "x");
+  EXPECT_EQ(e3.stats("parity").executions, 1u);
+  Engine e4(store, snap);
+  define(e4, "3", "host-b");
+  e4.run("app", A, "x");
+  EXPECT_EQ(e4.stats("parity").executions, 1u);
+
+  Engine fresh(store, snap, CacheMode::Disabled);
+  define(fresh);
+  for (int i = 0; i < 2; ++i)
+    EXPECT_EQ(fresh.run("app", A, "x").output, baseline.output);
+  EXPECT_EQ(fresh.stats("parity").executions, 2u);
+  EXPECT_EQ(fresh.stats("app").executions, 2u);
+  EXPECT_EQ(fresh.stats("app").reused, 0u);
+  EXPECT_EQ(fresh.stats("app").validations, 0u);
+}
+
+TEST(Query, DynamicReadsAndAbsenceAreTracked) {
+  Store store(":memory:");
+  auto evaluate = [&](Snapshot snapshot, std::string expected, int executions) {
+    Engine engine(store, snapshot);
+    engine.define("maybe", "1", {}, [](Context &ctx, NodeID id, const Value &) {
+      if (!ctx.exists(id))
+        return std::string("missing");
+      auto selected = ctx.read(id).payload.at("value").integer() == 0 ? B : C;
+      return std::to_string(ctx.read(selected).payload.at("value").integer());
+    });
+    EXPECT_EQ(engine.run("maybe", A).bytes, expected);
+    EXPECT_EQ(engine.stats("maybe").executions, executions);
+  };
+  evaluate(store.head(), "missing", 1);
+  auto tx = store.begin();
+  tx.put(constant(A, 0));
+  tx.put(constant(B, 5));
+  tx.put(constant(C, 7));
+  evaluate(tx.preview(), "5", 1);
+  tx.put(constant(C, 8));
+  evaluate(tx.preview(), "5", 0);
+  tx.put(constant(A, 1));
+  evaluate(tx.preview(), "8", 1);
+  tx.erase(B);
+  evaluate(tx.preview(), "8", 0);
+  tx.erase(A);
+  evaluate(tx.preview(), "missing", 0);
+}
+
+TEST(Query, RecoveringFromAMissingReadOrFailedChildCannotHideDependencies) {
+  Store store(":memory:");
+  auto configure = [](Engine &engine) {
+    define(engine);
+    engine.define("recover", "1", {}, [](Context &ctx, NodeID id, const Value &child) {
+      try {
+        if (child.boolean())
+          return ctx.query("parity", id);
+        return std::to_string(ctx.read(id).payload.at("value").integer());
+      } catch (const Error &) {
+        return std::string("missing");
+      }
+    });
+  };
+  Engine initial(store, store.head());
+  configure(initial);
+  EXPECT_EQ(initial.run("recover", B, false).bytes, "missing");
+  EXPECT_FALSE(initial.run("recover", B, true).reusable);
+  Engine after(store, setup(store));
+  configure(after);
+  EXPECT_EQ(after.run("recover", B, false).bytes, "1");
+  EXPECT_EQ(after.run("recover", B, true).bytes, "1");
+}
+
+TEST(Query, NeverPersistCyclesFailuresOrUncontrolledEffects) {
+  Store store(":memory:");
+  Engine e(store, store.head());
+  int attempts = 0;
+  e.define("volatile", "1", {}, [&](Context &ctx, NodeID, const Value &) {
+    ctx.nonReusable();
+    return std::to_string(++attempts);
+  });
+  e.define("parent", "1", {},
+           [](Context &ctx, NodeID id, const Value &) { return ctx.query("volatile", id); });
+  e.define("cycle", "1", {},
+           [](Context &ctx, NodeID id, const Value &) { return ctx.query("cycle", id); });
+  e.define("throw", "1", {}, [](Context &, NodeID, const Value &) -> std::string {
+    throw Error("failure", "reject");
+  });
+  for (int i = 0; i < 2; ++i) {
+    EXPECT_THROW(e.run("cycle", A), Error);
+    EXPECT_THROW(e.run("throw", B), Error);
+    EXPECT_FALSE(e.run("parent", A).reusable);
+  }
+  EXPECT_EQ(attempts, 2);
+  EXPECT_EQ(e.stats("cycle").failures, 2u);
+  EXPECT_EQ(e.stats("throw").failures, 2u);
+  EXPECT_THROW(define(e), Error);
+}
+
+TEST(Query, RandomEditsAgreeWithFullRecomputation) {
+  Store store(":memory:");
+  setup(store);
+  auto tx = store.begin();
+  std::mt19937 rng(44);
+  for (int i = 0; i < 100; ++i) {
+    tx.put(constant(rng() % 2 ? B : C, int(rng() % 50)));
+    auto snap = tx.preview();
+    Engine inc(store, snap), fresh(store, snap, CacheMode::Disabled);
+    define(inc);
+    define(fresh);
+    auto param = std::to_string(i % 4);
+    EXPECT_EQ(inc.run("app", A, param).bytes, fresh.run("app", A, param).bytes);
+    EXPECT_EQ(inc.run("closure", A).bytes, fresh.run("closure", A).bytes);
+    EXPECT_EQ(inc.run("parity", C).bytes, fresh.run("parity", C).bytes);
+  }
+}
+
+TEST(Query, CorruptionFailsClosed) {
+  TemporaryStore temp;
+  Store store(temp.file);
+  Engine first(store, setup(store));
+  define(first);
+  first.run("parity", B);
+  sqlite3 *db = nullptr;
+  ASSERT_EQ(sqlite3_open(temp.file.c_str(), &db), SQLITE_OK);
+  ASSERT_EQ(
+      sqlite3_exec(db, "UPDATE query_results SET trace = X'00'", nullptr, nullptr, nullptr),
+      SQLITE_OK);
+  sqlite3_close(db);
+  Engine warm(store, store.head());
+  define(warm);
+  EXPECT_THROW(warm.run("parity", B), Error);
+}
+} // namespace
+} // namespace graphc::test

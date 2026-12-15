@@ -42,6 +42,7 @@ Use `-DCMAKE_PREFIX_PATH=/prefix` at configure time for a custom installation.
 ## Status
 
 The graph library supports immutable, content-addressed revisions, typed edges,
-snapshots, branch transactions and cycle-aware fingerprints. The linked toolchain and
+snapshots, branch transactions and cycle-aware fingerprints. The query library caches
+tracked reads and output fingerprints across restarts. The linked toolchain and
 structured CLI have smoke tests. See [architecture](docs/architecture.md), [invariants](docs/invariants.md)
 and [development instructions](AGENTS.md).

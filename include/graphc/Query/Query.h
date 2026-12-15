@@ -1,0 +1,97 @@
+#pragma once
+
+#include "graphc/Graph/Store.h"
+#include <functional>
+#include <set>
+
+namespace graphc {
+
+enum class CacheMode { Persistent, Disabled };
+
+struct QueryStats {
+  uint64_t executions = 0;
+  uint64_t reused = 0;
+  uint64_t memoryHits = 0;
+  uint64_t validations = 0;
+  uint64_t unchangedOutputs = 0;
+  uint64_t changedOutputs = 0;
+  uint64_t failures = 0;
+  uint64_t durationNanos = 0;
+  std::vector<NodeID> executedNodes;
+};
+
+struct QueryResult {
+  Digest identity;
+  Digest inputs;
+  Digest output;
+  std::string bytes;
+  bool reusable;
+};
+
+struct SemanticRead {
+  NodeKind kind;
+  const Value &payload;
+  const std::vector<Dependency> &dependencies;
+  Digest revision;
+};
+
+class Engine;
+
+// Query bodies receive only tracked graph access. Inputs outside the graph
+// must be declared in parameters or the registration's environment.
+class Context {
+public:
+  Context(const Context &) = delete;
+  SemanticRead read(NodeID);
+  bool exists(NodeID);
+  Value facet(NodeID, DependencyKind);
+  Digest resolved(NodeID);
+  std::string query(std::string_view name, NodeID id, const Value &parameters = {});
+  void nonReusable() { reusable = false; }
+
+private:
+  friend class Engine;
+  explicit Context(Engine &engine) : engine(engine) {}
+  const Node &require(NodeID);
+  Engine &engine;
+  Array trace;
+  bool reusable = true;
+};
+
+using QueryBody = std::function<std::string(Context &, NodeID, const Value &)>;
+
+// One engine per immutable snapshot. Definitions freeze on the first run.
+// Use separate engines for concurrent request evaluation.
+class Engine {
+public:
+  Engine(Store &store, Snapshot snapshot, CacheMode mode = CacheMode::Persistent)
+      : store(store), snapshot(std::move(snapshot)), mode(mode) {}
+  Engine(const Engine &) = delete;
+  void define(std::string name, std::string version, Value environment, QueryBody body);
+  QueryResult run(std::string_view name, NodeID id, const Value &parameters = {});
+  const QueryStats &stats(std::string_view name) const;
+  const auto &statistics() const { return counters; }
+  const Snapshot &view() const { return snapshot; }
+  CacheMode cacheMode() const { return mode; }
+
+private:
+  friend class Context;
+  struct Definition {
+    std::string version;
+    Value environment;
+    QueryBody body;
+  };
+  Store &store;
+  Snapshot snapshot;
+  CacheMode mode;
+  bool started = false;
+  std::map<std::string, Definition, std::less<>> definitions;
+  std::map<std::string, QueryStats, std::less<>> counters;
+  std::map<Digest, QueryResult> memo;
+  std::set<Digest> active;
+  std::optional<std::map<NodeID, Digest>> groups;
+  Digest resolved(NodeID id);
+  bool validate(const Value &trace);
+};
+
+} // namespace graphc
