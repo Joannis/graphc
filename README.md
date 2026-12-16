@@ -124,3 +124,10 @@ Only trust producers authorized to supply native code and evidence. See
 [RFC 0008](docs/rfcs/0008-cache-exchange.md) for the trust model and revocation.
 The [manual CI handoff](.github/workflows/handoff.yml) builds on two separate runners
 and transfers only synthetic cache data.
+
+## Measure incremental work
+
+Use `--jobs 4` with `graphc verify`, `graphc call`, `graphc apply`, `graphc session`
+or `graph-mcp` to allow four parallel workers. One worker is the default.
+See [benchmarks](benchmarks/README.md) for graph shapes, counters, cache-disabled
+comparisons, parallel scaling and optional MCP token measurements.

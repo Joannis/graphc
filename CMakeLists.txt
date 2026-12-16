@@ -81,3 +81,15 @@ include(cmake/QueryVersions.cmake)
 if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()
+
+option(GRAPHC_BUILD_BENCHMARKS "Build the graph and compiler benchmark driver" ${BUILD_TESTING})
+if(GRAPHC_BUILD_BENCHMARKS)
+  add_executable(graph-bench benchmarks/main.cpp benchmarks/Program.cpp)
+  target_link_libraries(graph-bench PRIVATE graphc_api)
+  if(BUILD_TESTING)
+    add_test(NAME bench.smoke COMMAND ${Python3_EXECUTABLE}
+      ${PROJECT_SOURCE_DIR}/benchmarks/run.py --bin $<TARGET_FILE_DIR:graph-bench>
+      --sizes 10 --jobs 2)
+    set_tests_properties(bench.smoke PROPERTIES TIMEOUT 180)
+  endif()
+endif()

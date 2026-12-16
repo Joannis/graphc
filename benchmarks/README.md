@@ -1,0 +1,70 @@
+# GraphC benchmarks
+
+Build the release preset with tests enabled, or set `GRAPHC_BUILD_BENCHMARKS=ON`.
+Each size, topology and worker count uses a fresh process, a temporary SQLite
+file and deterministic logical IDs. The full pipeline run compiles every function
+several times, including independent recomputation. Allow several GiB of temporary
+storage and enough time for native code generation on the larger graphs.
+
+```sh
+python3 benchmarks/run.py --sizes 100 1000 10000 100000 --jobs 4 > build/matrix.jsonl
+python3 benchmarks/run.py --sizes 1000 --jobs 1 2 4 8 --shapes chain > build/scaling.jsonl
+build/release/graph-bench 1000000 chain 1 graph > build/million.jsonl
+```
+
+The `graph` workload measures persistence, loading, reverse lookup and SCC resolution
+only. The `pipeline` workload also compiles and verifies the graph. Every row reports
+elapsed monotonic nanoseconds, closed-store bytes and cumulative peak resident bytes
+in the parent process. The worker's memory is outside this count. File creation and
+SQLite synchronization are included in graph writes. Loading validates the graph.
+The process reopens the store between phases. OS page caches remain in place.
+
+## Graphs and checks
+
+Sizes count all nodes. For a graph of size N, N−4 pure functions form a chain, binary
+tree, overlapping two-successor DAG (`shared`), many callers of one leaf (`fanout`),
+or a sequence of mutually recursive pairs ending in two acyclic functions
+(`recursive`). The remaining nodes are two tests and two contracts. They cover the
+leaf and its direct caller. That caller's proof relies exclusively on the leaf's
+contract. The fixed number of obligations isolates changes in graph and artifact
+work. No claim is made about test coverage of the other functions or proof of
+recursive termination. Full-graph linking is outside these measurements.
+
+1. Cold compilation runs all units. Cold verification checks all function types and
+   effects, runs tests and establishes both contracts. It can reuse the artifacts
+   and type checks from compilation. Each stage has its own engine.
+2. Warm compilation and verification use new engines. Both must execute zero queries.
+   A third engine measures lookup-only type checking using the warm store. Divide
+   `lookup_ns` by `lookup_count` for the mean elapsed cost per validation at that
+   worker count, including scheduling, trace replay, blob reads and digest checks.
+3. Edit the leaf's behavior on negative inputs, outside the verified domain.
+   In the fan-out case this edits the common target. Exactly one unit recompiles,
+   both tests rerun, and only the leaf proof is recomputed.
+4. Rewrite the same leaf's positive branch with equivalent modular arithmetic.
+   Check the same invalidation boundary.
+5. Replace the leaf test's input and expected result. One test must run without
+   compilation or proof work.
+
+For each distinct snapshot, a second pass disables both in-memory and persistent query
+reuse. Compare every native object digest, verification key, status, detail and evidence
+digest. The warm phase compares against the cold phase's independent results. Disabled
+verification includes the compiler and solver work that nested requests repeat.
+Missing results, changed outputs or unexpected execution counts fail the process.
+
+## MCP tokens
+
+The optional tokenizer is outside the compiler and CI dependency set. Run it locally.
+
+```sh
+python3 -m venv build/bench-venv
+build/bench-venv/bin/python -m pip install tiktoken==0.14.0
+build/bench-venv/bin/python examples/agent.py --bin build/release --tokens
+```
+
+This counts `o200k_base` tokens per raw newline-delimited message for Demo F's active
+MCP session. It includes initialization, tool discovery and both the structured and
+text result representations. Requests go to GraphC and responses come from GraphC.
+Setup of the initial graph and the independent final restart check are excluded.
+The tokenizer can download its vocabulary on first use. No program is sent to a model.
+Random UUIDs make the exact token count vary between runs. Actual billing depends
+on how a client formats and routes messages.

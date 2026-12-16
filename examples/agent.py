@@ -9,12 +9,14 @@ import tempfile
 
 
 class Client:
-    def __init__(self, binary, database, *options):
+    def __init__(self, binary, database, *options, tokenizer=None):
         self.process = subprocess.Popen(
             [binary, "--db", database, *options], text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.sequence = 0
         self.request_bytes = self.response_bytes = 0
+        self.tokenizer = tokenizer
+        self.request_tokens = self.response_tokens = 0
         self.initialize()
 
     def initialize(self):
@@ -27,6 +29,8 @@ class Client:
     def send(self, message):
         line = json.dumps(message, separators=(",", ":")) + "\n"
         self.request_bytes += len(line.encode())
+        if self.tokenizer:
+            self.request_tokens += len(self.tokenizer.encode_ordinary(line))
         self.process.stdin.write(line)
         self.process.stdin.flush()
 
@@ -35,6 +39,8 @@ class Client:
         self.send({"jsonrpc": "2.0", "id": self.sequence, "method": method, "params": params})
         response = self.process.stdout.readline()
         self.response_bytes += len(response.encode())
+        if self.tokenizer:
+            self.response_tokens += len(self.tokenizer.encode_ordinary(response))
         reply = json.loads(response)
         assert reply["jsonrpc"] == "2.0" and reply["id"] == self.sequence, reply
         assert "error" not in reply, reply
@@ -69,7 +75,7 @@ def contract(subject, post, assumptions=(), pre=True):
         "requires": pre, "ensures": post, "assumptions": list(assumptions)}}
 
 
-def demo(binary, database):
+def demo(binary, database, tokenizer=None):
     with Client(binary, database, "--policy", "critical") as client:
         call = client.call
         tx = call("begin")["tx"]
@@ -79,7 +85,7 @@ def demo(binary, database):
              payload=contract(fn["id"], ["eq", RESULT, ["add", ARG, 1]]))
         initial = call("commit", tx=tx)
 
-    with Client(binary, database, "--policy", "critical") as client:
+    with Client(binary, database, "--policy", "critical", tokenizer=tokenizer) as client:
         call = client.call
         tools = client.rpc("tools/list", {})["tools"]
         assert any(t["name"] == "graph.mutate" for t in tools)
@@ -117,6 +123,11 @@ def demo(binary, database):
         assert published["stats"]["query_executions"] == 0
         assert call("query", tx=tx, id=subject, error=True)["error"] == "transaction"
         wire = {"requests": client.request_bytes, "responses": client.response_bytes}
+        tokens = {}
+        if tokenizer:
+            tokens["mcp_wire_tokens"] = {"encoding": tokenizer.name,
+                                         "requests": client.request_tokens,
+                                         "responses": client.response_tokens}
 
     with Client(binary, database) as client:
         actual = client.call("execute", id=subject, args=[41])
@@ -124,12 +135,18 @@ def demo(binary, database):
         assert client.call("verify")["stats"]["query_executions"] == 0
     return {"demo": "F", "subject": subject, "counterexamples": cases["total"],
             "result": actual["result"], "committed": published["committed"],
-            "commit_stats": published["stats"], "mcp_wire_bytes": wire}
+            "commit_stats": published["stats"], "mcp_wire_bytes": wire, **tokens}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=Path("build/dev"))
+    parser.add_argument("--tokens", action="store_true", help="measure wire tokens using tiktoken")
     options = parser.parse_args()
+    encoding = None
+    if options.tokens:
+        import tiktoken
+        encoding = tiktoken.get_encoding("o200k_base")
     with tempfile.TemporaryDirectory() as tmp:
-        print(json.dumps(demo(options.bin / "graph-mcp", Path(tmp) / "agent.sqlite"), indent=2))
+        print(json.dumps(demo(options.bin / "graph-mcp", Path(tmp) / "agent.sqlite", encoding),
+                         indent=2))
