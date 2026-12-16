@@ -71,6 +71,18 @@ struct NodeSet {
   size_t count;
 };
 
+enum class SearchMode { Text, Name, ID };
+struct SearchOptions {
+  SearchMode mode = SearchMode::Text;
+  std::optional<NodeKind> kind{};
+  size_t offset = 0, limit = 25;
+};
+struct SearchPage {
+  size_t total = 0;
+  std::vector<NodeID> ids;
+  bool operator==(const SearchPage &) const = default;
+};
+
 class Snapshot {
 public:
   SnapshotID id() const { return number; }
@@ -80,6 +92,9 @@ public:
   size_t size() const;
   // An empty filter selects every UUID without decoding payloads.
   std::vector<NodeID> select(std::initializer_list<NodeKind> kinds = {}) const;
+  // Match a display-name substring or canonical UUID prefix. Name mode
+  // requires exact names. ID mode considers only UUID prefixes.
+  SearchPage search(std::string_view text, SearchOptions options = {}) const;
   // Semantic identity of one kind's sorted UUID and revision pairs.
   NodeSet group(NodeKind kind) const;
   // A detached view of exactly these bindings. Reject missing or dangling

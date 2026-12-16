@@ -43,6 +43,30 @@ retain its SQLite connection after the store goes out of scope. The store and
 its snapshots synchronize lazy reads on the same connection. Loaded bindings
 remain stable during concurrent reads and complete materialization.
 
+### Discovery
+
+A snapshot search counts all matches but retains only a page of matching
+UUIDs. The API decodes node payloads for returned summaries, so a selected
+corrupt node still produces an error. A search does not check the integrity
+of every unselected payload.
+
+The first name search indexes names in memory on each relevant immutable
+page. Validate the notes hash and lengths before decoding metadata. Retain
+only named slots and their strings for this lookup. The index is populated
+under the connection mutex and shared by forks that retain the page.
+Replacing a page for a metadata-only rename starts a new index even though
+the semantic digest is unchanged. No persistent format changes are needed.
+
+Canonical UUID prefixes form inclusive binary intervals. ID-only searches
+skip out-of-range pages without inspecting metadata. Default text search
+still scans names for a substring match, even if the request itself looks
+like a UUID. A binding contributes at most one result. Mode `name` checks
+whole-string equality on explicit string names. Order is always UUID order.
+There is no full-text index and a repeated name search remains linear in
+the number of candidate bindings.
+
+### Drafts
+
 A draft forks a copy-on-write map of replacements and tombstones. Resolve outgoing
 edges of every new payload and ensure no unchanged node references a deleted ID.
 Historical `origins(revision,node)` entries allow reverse lookup through

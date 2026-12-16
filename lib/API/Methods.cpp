@@ -54,6 +54,8 @@ Object property(std::string_view key) {
     result["enum"] = Array{"default", "tested", "critical", "release"};
   if (key == "topic")
     result["enum"] = topics();
+  if (key == "match")
+    result["enum"] = Array{"text", "name", "id"};
   if (key == "suite")
     result["enum"] = Array{"unit", "integration", "property", "fuzz"};
   if (key == "predicate")
@@ -161,9 +163,10 @@ const std::vector<Method> &methods() {
        {"id"},
        view({"operation", "target", "path", "site", "depth", "verbose"}, true)},
       {"graph.search",
-       "Find node names or UUIDs, optionally filtered by kind.",
+       "Find a name substring or UUID prefix in text. Use match name for exact names, "
+       "match id for UUID prefixes only. Optional kind filter.",
        {},
-       view({"text", "kind"}, true)},
+       view({"text", "kind", "match"}, true)},
       {"graph.dependencies", "List direct typed dependencies.", {"id"}, view({}, true)},
       {"graph.dependents",
        "List reverse dependencies and attached obligations.",

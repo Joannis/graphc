@@ -1,5 +1,6 @@
 #include "Pages.h"
 #include "Hasher.h"
+#include "Search.h"
 #include <algorithm>
 #include <cstring>
 
@@ -74,33 +75,65 @@ struct Pages::Page {
       if (kind(i) > NodeKind::Environment || (i && id(i - 1) >= id(i)))
         corrupt();
   }
+  template <class Consume> void readNotes(Database &db, Consume consume) const {
+    auto statement = db.cached("SELECT data FROM page_notes WHERE hash=?");
+    if (!statement->text(1, notesKey.hex()).step())
+      corrupt();
+    auto buffer = statement->string(0);
+    if (hash("binding-notes", buffer) != notesKey)
+      corrupt();
+    std::string_view input(buffer);
+    for (size_t i = 0; i < size(); ++i) {
+      if (input.size() < 4)
+        corrupt();
+      size_t length = 0;
+      for (unsigned char byte : input.substr(0, 4))
+        length = (length << 8) | byte;
+      input.remove_prefix(4);
+      if (length > input.size())
+        corrupt();
+      consume(i, input.substr(0, length));
+      input.remove_prefix(length);
+    }
+    if (!input.empty())
+      corrupt();
+  }
+
   const std::string &metadata(Database &db, size_t index) {
     if (notes.empty()) {
-      auto statement = db.cached("SELECT data FROM page_notes WHERE hash=?");
-      if (!statement->text(1, notesKey.hex()).step())
-        corrupt();
-      auto buffer = statement->string(0);
-      if (hash("binding-notes", buffer) != notesKey)
-        corrupt();
-      std::string_view input(buffer);
       std::vector<std::string> values;
-      for (size_t i = 0; i < size(); ++i) {
-        if (input.size() < 4)
-          corrupt();
-        size_t length = 0;
-        for (unsigned char byte : input.substr(0, 4))
-          length = (length << 8) | byte;
-        input.remove_prefix(4);
-        if (length > input.size())
-          corrupt();
-        values.emplace_back(input.substr(0, length));
-        input.remove_prefix(length);
-      }
-      if (!input.empty())
-        corrupt();
+      values.reserve(size());
+      readNotes(db, [&](size_t, std::string_view note) { values.emplace_back(note); });
       notes = std::move(values);
     }
     return notes[index];
+  }
+
+  // Retain only the names for discovery, even when the metadata also
+  // contains substantial provenance. Each immutable page initializes this
+  // index under the shared database mutex and never modifies it again.
+  using Names = std::vector<std::pair<size_t, std::string>>;
+  std::optional<Names> names;
+  const Names &nameTable(Database &db) {
+    std::lock_guard lock(db.mutex);
+    if (names)
+      return *names;
+    Names result;
+    static const std::string empty = encode(Object{});
+    auto append = [&](size_t i, std::string_view note) {
+      if (note == empty)
+        return;
+      auto metadata = decode(note);
+      if (auto *value = metadata.find("name"))
+        if (auto *text = std::get_if<std::string>(&value->data))
+          result.emplace_back(i, *text);
+    };
+    if (notes.empty())
+      readNotes(db, append);
+    else
+      for (size_t i = 0; i < notes.size(); ++i)
+        append(i, notes[i]);
+    return names.emplace(std::move(result));
   }
 };
 
@@ -352,6 +385,25 @@ std::vector<NodeID> Pages::select(std::initializer_list<NodeKind> kinds) const {
           std::find(kinds.begin(), kinds.end(), page->kind(i)) != kinds.end())
         ids.push_back(page->id(i));
   return ids;
+}
+
+void Pages::search(Search &query) const {
+  for (const auto &[first, page] : directory) {
+    if (!query.inRange(first, page->id(page->size() - 1)))
+      continue;
+    if (query.options.kind &&
+        page->kinds.find(static_cast<char>(*query.options.kind)) == std::string::npos)
+      continue;
+    const auto *names = query.names() ? &page->nameTable(*db) : nullptr;
+    size_t index = 0;
+    for (size_t i = 0; i < page->size(); ++i) {
+      const std::string *label = nullptr;
+      if (names && index < names->size() && (*names)[index].first == i)
+        label = &(*names)[index++].second;
+      if (query.accepts(page->kind(i)))
+        query.consider(page->id(i), label);
+    }
+  }
 }
 
 NodeSet Pages::group(NodeKind kind) const {

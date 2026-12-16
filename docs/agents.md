@@ -122,7 +122,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | Operation | Arguments and behavior |
 | --- | --- |
 | graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
-| graph.search | Optional case-sensitive name substring or UUID prefix in `text`, optional `kind`. Returns stable IDs and local revisions. |
+| graph.search | Optional `text` matches a case-sensitive display name substring or canonical UUID prefix. Set `match` to `name` for exact display names or `id` for UUID prefixes only. Filter by `kind`. Returns stable IDs and local revisions. |
 | graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects and pinned contract revisions. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
 | graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `input`, `expected_output`, `dependencies` or `fingerprints` as needed. |
@@ -150,6 +150,13 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.branches | List current branch heads in name order. Each item has `branch`, local `commit` and semantic `snapshot`. |
 | graph.history | List commits newest first from a branch or pinned snapshot. Supply `id` to see changes to one binding. |
 | graph.merge | Stage changes from `source` branch into `tx`. Supply `if_source` with the reviewed commit number to reject a moved source. Resolve node conflicts separately before commit. |
+
+For a known UUID, use `graph.query`. If only its prefix is available,
+`graph.search` with `"match":"id"` bypasses display names entirely. Use
+canonical lowercase digits and include dashes at the normal UUID positions.
+Exact name searches can have several matches. The names are for discovery
+and may change without changing the semantic snapshot digest. Pin the
+numeric commit when paging.
 
 For a public entry, copy `public_interface` from `graph.exports` to
 `expect_interface` in `graph.execute` or `graph.compile` to check the binding.

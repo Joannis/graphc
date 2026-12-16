@@ -19,6 +19,24 @@ python3 benchmarks/summarize.py --scaling build/scaling.jsonl
 python3 benchmarks/summarize.py build/million.jsonl
 ```
 
+### Named discovery
+
+```sh
+python3 benchmarks/discovery.py --bin build/release --nodes 1000000 > build/discovery.jsonl
+```
+
+The seeder gives each chain function the display name `bench.fn.INDEX`.
+For a side-by-side comparison, pass `--reference /path/to/old/bin`
+pointing to the previous compatible `graphc` binary directory. The script
+compares complete default search responses on the same store. It checks
+exact-name and UUID-only results, repeats discovery over MCP, pages
+through the last matches and tests draft isolation during a rename.
+Each CLI measurement spans a new process. Peak resident memory uses the
+child's `wait4` data. MCP times cover one round trip in an initialized
+stdio session. No program compilation or tests run in this trial.
+
+### Graph and pipeline
+
 The `graph` workload measures persistence, loading, reverse lookup and SCC resolution
 only. The `pipeline` workload also compiles and verifies the graph. Every row reports
 elapsed monotonic nanoseconds, closed-store bytes and cumulative peak resident bytes

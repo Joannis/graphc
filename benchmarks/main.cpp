@@ -305,14 +305,15 @@ struct Trial {
 };
 
 int run(int argc, char **argv) {
-  if (argc == 5 && std::string_view(argv[1]) == "seed") {
+  if ((argc == 5 || (argc == 6 && std::string_view(argv[5]) == "--names")) &&
+      std::string_view(argv[1]) == "seed") {
     Program program(number(argv[2]), argv[3]);
     std::filesystem::path destination(argv[4]);
     if (!std::filesystem::create_directory(destination))
       throw Error("benchmark", "the output directory must be new");
     Store store((destination / "program.sqlite").string());
     auto tx = store.begin();
-    program.create(tx);
+    program.create(tx, argc == 6);
     auto snapshot = tx.commit();
     std::cout << json(Object{{"nodes", snapshot.size()},
                              {"snapshot", snapshot.digest().hex()},

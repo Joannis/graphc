@@ -5,6 +5,7 @@
 #include <set>
 
 namespace graphc::detail {
+class Search;
 
 // A directory of immutable, sorted binding pages. Only UUIDs, revisions and
 // kinds are needed for routing. Payloads and metadata are checked on demand.
@@ -27,6 +28,7 @@ public:
   const std::vector<Dependency> &incoming(NodeID id) const;
   std::vector<NodeID> changesFrom(const Pages &) const;
   std::vector<NodeID> select(std::initializer_list<NodeKind>) const;
+  void search(Search &) const;
   NodeSet group(NodeKind) const;
   Digest digest() const { return content; }
   size_t size() const { return count; }

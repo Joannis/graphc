@@ -65,6 +65,8 @@ async def exercise(binary, database):
         tx = (await call("begin"))["tx"]
         await call("batch", tx=tx, changes=changes)
         subject = (await call("search", kind="function", tx=tx))["items"][0]["id"]
+        assert (await call("search", tx=tx, text="increment", match="name"))["total"] == 1
+        assert (await call("search", tx=tx, text=subject[:19], match="id"))["items"][0]["id"] == subject
         selected = await call("expressions", tx=tx, id=subject, operation="integer")
         plan = await call("extract", tx=tx, id=subject, path="", if_revision=selected["revision"],
                           name="helper", preview=True)

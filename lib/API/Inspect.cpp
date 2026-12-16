@@ -330,20 +330,31 @@ Value evidence(Store &store, const SessionOptions &options, const Snapshot &snap
   return std::move(rows).finish(std::move(result));
 }
 
+void Page::search(const Snapshot &snapshot, const Value &args) {
+  SearchOptions options;
+  options.limit = limit;
+  options.offset = offset;
+  if (args.find("kind"))
+    options.kind = nodeKind(args.at("kind").string());
+  auto mode = text(args, "match", "text");
+  if (mode == "id")
+    options.mode = SearchMode::ID;
+  else if (mode == "name")
+    options.mode = SearchMode::Name;
+  else if (mode != "text")
+    throw Error("field", "match must be text, id or name");
+  if (options.mode != SearchMode::Text && !args.find("text"))
+    throw Error("field", "match requires text");
+  auto found = snapshot.search(text(args, "text"), options);
+  total = found.total;
+  for (auto id : found.ids)
+    items.push_back(summary(snapshot.at(id)));
+}
+
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) {
   Page rows(args);
   if (op == "graph.search") {
-    auto needle = text(args, "text");
-    std::optional<NodeKind> kind;
-    if (args.find("kind"))
-      kind = nodeKind(args.at("kind").string());
-    for (auto uuid : kind ? snapshot.select({*kind}) : snapshot.select()) {
-      if (!needle.empty() &&
-          text(snapshot.at(uuid).metadata, "name").find(needle) == std::string::npos &&
-          !uuid.str().starts_with(needle))
-        continue;
-      rows.append([&] { return summary(snapshot.at(uuid)); });
-    }
+    rows.search(snapshot, args);
   } else {
     auto uuid = id(args);
     const auto &node = snapshot.at(uuid);

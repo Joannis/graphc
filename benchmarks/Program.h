@@ -18,7 +18,7 @@ struct Program {
                downstream = NodeID::named("downstream");
   size_t subjects() const { return perFunction ? functions.size() : 2; }
   size_t size() const { return functions.size() + subjects() * 2; }
-  void create(Transaction &tx) const;
+  void create(Transaction &tx, bool named = false) const;
   void mutate(Transaction &tx, std::string_view phase) const;
   std::vector<QueryRequest> requests(std::string_view name) const;
 

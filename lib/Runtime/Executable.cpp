@@ -144,24 +144,18 @@ NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
   auto exports = publicExports(snapshot);
   if (!exports.names.empty())
     return exports.resolve(requested);
-  auto functions = snapshot.select({NodeKind::Function});
-  if (functions.empty())
+  auto functions = snapshot.search("", {SearchMode::ID, NodeKind::Function, 0, 1});
+  if (!functions.total)
     throw Error("empty", "no functions to run");
-  if (functions.size() == 1 && !requested)
-    return functions.front();
-  auto expected = requested.value_or("main");
-  std::optional<NodeID> chosen;
-  for (auto id : functions) {
-    auto *label = snapshot.at(id).metadata.find("name");
-    if (label && label->string() == expected) {
-      if (chosen)
-        throw Error("ambiguous_entry", "multiple matching functions, use --root UUID");
-      chosen = id;
-    }
-  }
-  if (!chosen)
+  if (functions.total == 1 && !requested)
+    return functions.ids.front();
+  auto matches = snapshot.search(requested.value_or("main"),
+                                 {SearchMode::Name, NodeKind::Function, 0, 1});
+  if (matches.total > 1)
+    throw Error("ambiguous_entry", "multiple matching functions, use --root UUID");
+  if (!matches.total)
     throw Error("missing_entry", "select a function with --entry NAME or --root UUID");
-  return *chosen;
+  return matches.ids.front();
 }
 
 NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,

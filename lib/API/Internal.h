@@ -37,6 +37,7 @@ Value exports(Engine &engine, const Value &args);
 // Count all matches but only materialize the requested window.
 struct Page {
   explicit Page(const Value &args);
+  void search(const Snapshot &, const Value &args);
   template <class Build> void append(Build build) {
     if (total++ >= offset && items.size() < limit)
       items.emplace_back(build());

@@ -35,6 +35,7 @@ add_library(graphc_graph
   lib/Graph/Database.cpp
   lib/Graph/Graph.cpp
   lib/Graph/Pages.cpp
+  lib/Graph/Search.cpp
   lib/Graph/Store.cpp
   lib/Graph/Identity.cpp
   lib/Graph/Value.cpp)
@@ -131,6 +132,9 @@ if(GRAPHC_BUILD_BENCHMARKS)
     add_test(NAME bench.restart COMMAND ${Python3_EXECUTABLE}
       ${PROJECT_SOURCE_DIR}/benchmarks/restart.py --bin $<TARGET_FILE_DIR:graph-bench>
       --nodes 1100 --edits 2)
-    set_tests_properties(bench.restart PROPERTIES TIMEOUT 180)
+    add_test(NAME bench.discovery COMMAND ${Python3_EXECUTABLE}
+      ${PROJECT_SOURCE_DIR}/benchmarks/discovery.py --bin $<TARGET_FILE_DIR:graph-bench>
+      --nodes 2100)
+    set_tests_properties(bench.restart bench.discovery PROPERTIES TIMEOUT 180)
   endif()
 endif()

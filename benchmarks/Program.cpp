@@ -57,9 +57,13 @@ Value Program::body(size_t i) const {
   return Array{"if", Array{"lt", x, 0}, call(i - 1), call(i + 1)};
 }
 
-void Program::create(Transaction &tx) const {
-  for (size_t i = 0; i < functions.size(); ++i)
-    tx.put(makeFunction(functions[i], unary, body(i)));
+void Program::create(Transaction &tx, bool named) const {
+  for (size_t i = 0; i < functions.size(); ++i) {
+    Object metadata;
+    if (named)
+      metadata.emplace("name", "bench.fn." + std::to_string(i));
+    tx.put(makeFunction(functions[i], unary, body(i), std::move(metadata)));
+  }
   tx.put(makeTest(unit, leaf, {0}, 1));
   tx.put(makeTest(integration, caller, {0}, 2));
   tx.put(makeContract(guarantee, leaf, Array{"ge", x, 0},
