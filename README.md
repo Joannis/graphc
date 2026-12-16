@@ -119,6 +119,24 @@ python3 examples/refactor.py --bin build/dev --db "$work/telemetry.sqlite"
 build/dev/graphc run "$work/telemetry.sqlite" -O2 --branch alerts --stdin -- 10 < examples/readings.csv
 ```
 
+## Build a binary filter
+
+The [Base64 agent](examples/base64_filter.py) creates three functions, ten
+tests and two contracts. This example uses both byte capabilities. The
+worker's `--stdout` mode and the standalone program write the encoded
+bytes without a trailing newline.
+
+```sh
+work=$(mktemp -d)
+python3 examples/base64_filter.py --bin build/dev --db "$work/filter.sqlite"
+printf GraphC | build/dev/graphc run "$work/filter.sqlite" -O2 --stdin --stdout
+build/dev/graphc build "$work/filter.sqlite" -O2 --policy release --exe "$work/encode"
+"$work/encode" < examples/readings.csv
+```
+
+The first filter invocation emits `R3JhcGhD`. The encoder accepts up to
+12 MiB. Read [how the contracts and byte tests fit together](docs/base64.md).
+
 ## Compile a checksum tool
 
 The [Adler-32 graph](examples/adler32.json) takes a read-only snapshot of
