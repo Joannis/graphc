@@ -151,7 +151,7 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
       Array{1, name, definition.version, id.str(), parameters, definition.environment});
   auto key = hash("query", identity);
   std::optional<Batch::Lease> lease;
-  if (batch && mode != CacheMode::Disabled) {
+  if (batch && &batch->parent != this && mode != CacheMode::Disabled) {
     lease.emplace(*batch, *this, key, id);
     if (lease->cached) {
       ++stats.memoryHits;
@@ -212,7 +212,10 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
         ++stats.changedOutputs;
     }
     if (mode == CacheMode::Persistent && context.reusable) {
-      cache.record(result, identity, trace, nanos);
+      if (batch)
+        batch->record({result, std::move(identity), std::move(trace), nanos});
+      else
+        cache.record(result, identity, trace, nanos);
       remember(result);
     }
     return result;

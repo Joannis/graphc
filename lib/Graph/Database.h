@@ -6,15 +6,21 @@
 
 namespace graphc::detail {
 
+class Statement;
+class Lease;
+
 class Database {
 public:
   explicit Database(const std::string &path);
   void execute(const char *sql) const;
   sqlite3 *get() const { return handle.get(); }
   [[noreturn]] void fail() const;
+  // Only for short, non-nested statements under the connection's Store mutex.
+  Lease cached(const char *sql);
 
 private:
   std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> handle{nullptr, sqlite3_close_v2};
+  std::map<std::string, std::unique_ptr<Statement>, std::less<>> statements;
 };
 
 class Statement {
@@ -25,12 +31,24 @@ public:
   Statement &integer(int index, int64_t n);
   bool step();
   void run();
+  void reset();
   std::string string(int col) const;
   int64_t number(int col) const;
 
 private:
   const Database &db;
   std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt{nullptr, sqlite3_finalize};
+};
+
+class Lease {
+public:
+  explicit Lease(Statement &statement) : statement(statement) {}
+  Lease(const Lease &) = delete;
+  ~Lease() { statement.reset(); }
+  Statement *operator->() const { return &statement; }
+
+private:
+  Statement &statement;
 };
 
 class Write {

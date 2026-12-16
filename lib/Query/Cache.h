@@ -9,6 +9,12 @@ struct Candidate {
   Digest output;
   std::string trace;
 };
+struct PendingResult {
+  QueryResult result;
+  std::string identity;
+  std::string trace;
+  int64_t duration;
+};
 
 // The engine and the trusted cache exchange share one insertion path.
 class Cache {
@@ -17,6 +23,7 @@ public:
   std::vector<Candidate> load(Digest identity, int64_t before);
   void record(const QueryResult &result, std::string_view identity, std::string_view trace,
               int64_t duration);
+  void record(std::span<const PendingResult> entries);
   static bool insert(detail::Database &db, const QueryResult &result,
                      std::string_view identity, std::string_view trace, int64_t duration,
                      std::string_view worker);

@@ -107,6 +107,13 @@ void Database::fail() const {
   throw Error("database", get() ? sqlite3_errmsg(get()) : "cannot open SQLite");
 }
 
+Lease Database::cached(const char *sql) {
+  auto it = statements.find(sql);
+  if (it == statements.end())
+    it = statements.emplace(sql, std::make_unique<Statement>(*this, sql)).first;
+  return Lease(*it->second);
+}
+
 Statement::Statement(const Database &db, const char *sql) : db(db) {
   sqlite3_stmt *raw = nullptr;
   int rc = sqlite3_prepare_v2(db.get(), sql, -1, &raw, nullptr);
@@ -140,6 +147,9 @@ bool Statement::step() {
 void Statement::run() {
   if (step())
     throw Error("database", "unexpected row");
+  reset();
+}
+void Statement::reset() {
   sqlite3_reset(stmt.get());
   sqlite3_clear_bindings(stmt.get());
 }

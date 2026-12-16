@@ -253,5 +253,43 @@ TEST(Query, CorruptionFailsClosed) {
   define(warm);
   EXPECT_THROW(warm.run("parity", B), Error);
 }
+
+TEST(Query, FailedBatchRollsBackAndDiscardsTentativeMemoEntries) {
+  for (unsigned jobs : {1u, 4u}) {
+    TemporaryStore temp;
+    Store store(temp.file);
+    auto snapshot = setup(store);
+    Engine engine(store, snapshot);
+    auto configure = [](Engine &e) {
+      e.define("param", "1", {}, [](Context &ctx, NodeID id, const Value &param) {
+        return encode(Array{ctx.read(id).payload, param});
+      });
+    };
+    configure(engine);
+    std::vector<QueryRequest> tasks;
+    for (int i = 0; i < 32; ++i)
+      tasks.push_back({"param", B, i});
+    auto sql = [&](const char *statement) {
+      sqlite3 *raw = nullptr;
+      ASSERT_EQ(sqlite3_open(temp.file.c_str(), &raw), SQLITE_OK);
+      std::unique_ptr<sqlite3, decltype(&sqlite3_close)> database(raw, sqlite3_close);
+      ASSERT_EQ(sqlite3_exec(raw, statement, nullptr, nullptr, nullptr), SQLITE_OK);
+    };
+    sql("CREATE TRIGGER injection BEFORE INSERT ON query_results "
+        "WHEN (SELECT count(*) FROM query_results)=2 "
+        "BEGIN SELECT RAISE(ABORT,'write failure'); END");
+    EXPECT_THROW(engine.runMany(tasks, jobs), Error);
+    sql("DROP TRIGGER injection");
+    auto retried = engine.runMany(tasks, jobs);
+    EXPECT_EQ(engine.stats("param").executions, 64u);
+    EXPECT_EQ(engine.stats("param").memoryHits, 0u);
+    Engine reopened(store, snapshot, CacheMode::LookupOnly);
+    configure(reopened);
+    auto reused = reopened.runMany(tasks, jobs);
+    for (size_t i = 0; i < tasks.size(); ++i)
+      EXPECT_EQ(retried[i].get().output, reused[i].get().output);
+    EXPECT_EQ(reopened.stats("param").reused, 32u);
+  }
+}
 } // namespace
 } // namespace graphc::test

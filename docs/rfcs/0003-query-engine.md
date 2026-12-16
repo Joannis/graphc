@@ -55,3 +55,13 @@ Statistics merge after joining the worker threads. Execution order is not a sema
 A child error during validation can change its parent's control flow. Re-evaluate the
 parent to let it handle the failure, marking a recovered result non-reusable. Always
 surface store corruption and conflicting outputs.
+
+For a synchronous batch, buffer completed reusable observations in dependency order.
+Flush after 128 records or when accumulated encoded data reaches 4 MiB. A single record
+can exceed that threshold. Each group uses a short SQLite transaction with full WAL
+synchronization. No database write lock spans compilation, solver calls or test execution.
+The caller sees a successful batch only after its last group commits. A failed write
+discards tentative in-memory entries and fails the batch. Earlier durable groups remain
+valid independently. A crash can lose buffered work. Single `run` calls continue to
+persist each new reusable observation immediately. Hot SQL statements are reset and
+reused under the store mutex.

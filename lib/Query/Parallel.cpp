@@ -27,6 +27,42 @@ Digest Engine::Batch::resolved(NodeID id) {
   return parent.groups->at(id);
 }
 
+void Engine::Batch::record(PendingResult entry) {
+  std::lock_guard lock(writeMutex);
+  if (writeError)
+    std::rethrow_exception(writeError);
+  pendingBytes += entry.result.bytes.size() + entry.identity.size() + entry.trace.size();
+  pending.push_back(std::move(entry));
+  if (pending.size() >= 128 || pendingBytes >= 4 * 1024 * 1024)
+    flush();
+}
+
+void Engine::Batch::flush() {
+  if (pending.empty())
+    return;
+  try {
+    Cache(parent.store).record(pending);
+    pending.clear();
+    pendingBytes = 0;
+  } catch (...) {
+    writeError = std::current_exception();
+    throw;
+  }
+}
+
+void Engine::Batch::finish() {
+  // Only called after all workers join. A write failure fails the entire
+  // batch even if a body caught an exception from a nested query.
+  try {
+    if (writeError)
+      std::rethrow_exception(writeError);
+    flush();
+  } catch (...) {
+    parent.memo.clear();
+    throw;
+  }
+}
+
 Engine::Batch::Lease::Lease(Batch &state, Engine &worker, Digest identity, NodeID id)
     : batch(state), key(identity) {
   std::unique_lock lock(batch.mutex);
@@ -96,12 +132,15 @@ std::vector<QueryOutcome> Engine::runMany(std::span<const QueryRequest> requests
       }
     }
   };
+  Batch state(*this);
   if (jobs == 1 || requests.size() < 2) {
+    batch = &state;
     evaluate(*this);
+    batch = nullptr;
+    state.finish();
     return output;
   }
 
-  Batch state(*this);
   auto count = std::min<size_t>(jobs, requests.size());
   std::vector<std::unique_ptr<Engine>> workers;
   for (size_t i = 0; i < count; ++i) {
@@ -111,10 +150,14 @@ std::vector<QueryOutcome> Engine::runMany(std::span<const QueryRequest> requests
       worker->counters.try_emplace(name);
     worker->batch = &state;
   }
-  {
+  try {
     std::vector<std::jthread> threads;
     for (auto &worker : workers)
       threads.emplace_back(evaluate, std::ref(*worker));
+  } catch (...) {
+    // Thread creation failed. The remaining buffer has not been persisted.
+    memo.clear();
+    throw;
   }
   for (const auto &worker : workers) {
     for (const auto &[name, stats] : worker->counters)
@@ -124,6 +167,7 @@ std::vector<QueryOutcome> Engine::runMany(std::span<const QueryRequest> requests
   }
   for (auto &[_, stats] : counters)
     std::sort(stats.executedNodes.begin(), stats.executedNodes.end());
+  state.finish();
   return output;
 }
 } // namespace graphc
