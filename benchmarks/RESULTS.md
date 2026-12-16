@@ -354,3 +354,45 @@ ran. No solver or machine code generation ran during the edits. The initial
 verification includes durable cache population. The disabled run bypasses it.
 Use `python3 benchmarks/restart.py --nodes 1000000 --jobs 4 --edits 5` with
 the release preset to reproduce the experiment.
+
+## One million nodes with an object catalog
+
+Release binaries from `6d5b9c9`, four workers and the same chain shape. This
+trial includes a native object for every function. It uses two tests and two
+contracts. Each row measures a separate CLI process including startup, disk
+access and shutdown. Test and leaf edits include a verified commit. Query
+counts include staging. The measurements describe a shared development host
+during other builds. No OS page-cache reset was performed.
+
+| Operation | Seconds | Queries executed | Compilations | Tests |
+| --- | ---: | ---: | ---: | ---: |
+| Seed the store | 48.537 | 0 | 0 | 0 |
+| First verification | 177.405 | 1,000,006 | 2 | 2 |
+| Reopen and verify | 0.266 | 0 | 0 | 0 |
+| Compile remaining units, persist objects and catalog | 1,972.975 | 2,999,982 | 999,994 | 0 |
+| Reopen and request all 999,996 object identities | 0.583 | 0 | 0 | 0 |
+| Test-only commit, range of five | 0.246–0.265 | 1 each | 0 | 1 each |
+| Verify each edited graph | 0.169–0.171 | 0 | 0 | 0 |
+| Request all object identities after the test edits | 0.269 | 0 | 0 | 0 |
+| Cache-disabled build after the test edits | 200.874 | 3,999,984 | 999,996 | 0 |
+| Cache-disabled verification after the test edits | 12.489 | 1,000,016 | 3 | 2 |
+| Change leaf behavior outside its contract domain | 0.282 | 7 | 1 | 2 |
+| Request all object identities after the leaf change | 0.625 | 0 | 0 | 0 |
+| Cache-disabled build after the leaf change | 194.627 | 3,999,984 | 999,996 | 0 |
+| Reopen and verify the leaf change | 0.177 | 0 | 0 | 0 |
+| Cache-disabled verification after the leaf change | 13.768 | 1,000,016 | 3 | 2 |
+
+The warm build validates the packed catalog and returns the digest over ordered
+object identities. It excludes fetching and rehashing every object body,
+exporting files and linking. The leaf commit recompiled the changed unit in
+the course of testing it. The next build carried 999,995 entries and validated
+four query records for the remaining unit. Each independent build bypassed
+the catalog and recomputed every object from the graph. The matching
+object-set digests began with `2ed059ad2771` after the test edits and
+`154c053401f3` after the leaf edit. Both independent verification runs
+matched the snapshot, checked count, all four results and diagnostics.
+Final store size was 20,114,919,424 bytes. Cold persistent writes dominated
+the runtime. A fresh build with disabled caches avoids those writes.
+
+Reproduce with the release preset at that commit and
+`python3 benchmarks/restart.py --nodes 1000000 --jobs 4 --edits 5 --build`.
