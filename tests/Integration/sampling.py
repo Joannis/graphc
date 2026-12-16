@@ -46,6 +46,14 @@ with tempfile.TemporaryDirectory() as work:
         bad = first["details"]["counterexample"]
         assert bad == {"reason": "division", "args": [1, 0], "case": 1}
         assert call("execute", tx=tx, id=fn, args=bad["args"], error=True)["error"] == "division"
+        failed_batch = call("execute", tx=tx, id=fn, inputs=[[3, 2], [4, 2], bad["args"]], error=True)
+        assert failed_batch["error"] == "division" and failed_batch["case"] == 2
+        assert call("execute", id=fn, args=[3, 2], inputs=[[3, 2]], error=True)["error"] == "arguments"
+        assert call("execute", id=fn, error=True)["error"] == "arguments"
+        for invalid in ([], [[0, 0]] * 257, [[1, 1], [True, 1]], [[0, 0], 4]):
+            assert call("execute", id=fn, inputs=invalid, error=True)["error"] in ("type", "limit")
+        results = call("execute", id=fn, inputs=[[3, 2], [-3, 2], bad["args"]])
+        assert results["results"] == [1, -1, 0] and results["stats"]["jit_links"] == 1
         assert call("execute", id=fn, args=bad["args"])["result"] == 0
         assert call("remove", tx=tx, id=prop, error=True)["error"] == "protected"
         call("abort", tx=tx)

@@ -18,6 +18,7 @@ enum class Policy { Default, Tested, Critical, Release };
 enum class TestSuite { Unit, Integration, Property, Fuzz };
 enum class Access { Implementation, Specification };
 std::string_view name(Status status);
+Status parseStatus(std::string_view value);
 std::string_view name(Policy policy);
 Policy policy(std::string_view name);
 

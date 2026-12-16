@@ -69,7 +69,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
-| graph.execute | `id` and `args` matching the signature. Returns a typed scalar. |
+| graph.execute | `id` and one `args` array for a scalar `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. |
 | graph.verify | Check the snapshot or one `id`. An explicit `policy` applies only to a full snapshot. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.evidence | Read matching cached evidence for `id` without executing checks. Optional `verbose` includes details. Use `from` for a previous committed view. |
 | graph.counterexamples | Resolve and list failed observations and solver witnesses, optionally scoped to one `id`. |

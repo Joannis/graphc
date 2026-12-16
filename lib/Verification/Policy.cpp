@@ -1,20 +1,8 @@
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
-#include <array>
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 9> StatusNames{
-    "not_evaluated", "passed",  "failed",      "proven", "disproven",
-    "unknown",       "timeout", "unsupported", "stale"};
-
-Status parseStatus(std::string_view s) {
-  auto pos = std::find(StatusNames.begin(), StatusNames.end(), s);
-  if (pos == StatusNames.end())
-    throw Error("evidence", "unrecognized verification result");
-  return static_cast<Status>(pos - StatusNames.begin());
-}
-
 const char *obligationQuery(NodeKind kind) {
   return kind == NodeKind::Test       ? "run_test"
          : kind == NodeKind::Contract ? "verify_contract"
@@ -47,7 +35,6 @@ void rejectChange(NodeID id, std::string reason) {
 }
 } // namespace
 
-std::string_view name(Status status) { return StatusNames.at(static_cast<size_t>(status)); }
 std::string_view name(Policy p) {
   switch (p) {
   case Policy::Default:
@@ -66,10 +53,6 @@ Policy policy(std::string_view s) {
     if (s == name(p))
       return p;
   throw Error("policy", "unknown verification policy: " + std::string(s));
-}
-
-Value diagnostic(const Error &e) {
-  return Object{{"error", e.code}, {"message", e.what()}, {"node", e.node}};
 }
 
 Value Evidence::value() const {

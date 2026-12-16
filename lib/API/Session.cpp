@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 
 namespace graphc {
@@ -54,11 +55,24 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     return compile(engine, options, args);
   if (op == "graph.execute") {
     auto subject = id(args);
-    auto result = options.runner.execute(engine, subject, args.at("args").array());
+    if (bool(args.find("args")) == bool(args.find("inputs")))
+      throw Error("arguments", "supply exactly one of args or inputs", subject.str());
+    Object result{{"id", subject.str()}};
+    if (auto *inputs = args.find("inputs")) {
+      const auto &rows = inputs->array();
+      if (rows.empty() || rows.size() > protocol::MaxCases)
+        throw Error("limit", "expected 1..256 input arrays", subject.str());
+      std::vector<Array> cases;
+      cases.reserve(rows.size());
+      for (auto &row : rows)
+        cases.push_back(row.array());
+      result["results"] = options.runner.executeMany(engine, subject, cases);
+    } else {
+      result["result"] = options.runner.execute(engine, subject, args.at("args").array());
+    }
     engine.event("jit_link");
-    return Object{{"id", subject.str()},
-                  {"result", std::move(result)},
-                  {"stats", statistics(engine, flag(args, "verbose"))}};
+    result["stats"] = statistics(engine, flag(args, "verbose"));
+    return result;
   }
   auto filter = args.find("id") ? std::optional<NodeID>(id(args)) : std::nullopt;
   if (filter && args.find("policy"))

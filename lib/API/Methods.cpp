@@ -14,7 +14,8 @@ Fields view(Fields more = {}, bool page = false) {
 std::string_view fieldType(std::string_view key) {
   if (key == "payload" || key == "metadata")
     return "object";
-  if (key == "args" || key == "dependencies" || key == "changes" || key == "fields")
+  if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
+      key == "fields")
     return "array";
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
       key == "seed" || key == "cases")
@@ -54,6 +55,11 @@ Object property(std::string_view key) {
     result["enum"] = Array{"object", "mlir", "llvm_ir"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer"};
+  if (key == "inputs") {
+    result["minItems"] = 1;
+    result["maxItems"] = 256;
+    result["items"] = Object{{"type", "array"}, {"maxItems", MaxParameters}};
+  }
   if (key == "body")
     result["description"] =
         "Integer, Boolean or prefix operation such as [\"add\",[\"arg\",0],1].";
@@ -139,9 +145,9 @@ const std::vector<Method> &methods() {
        {},
        view({"id", "emit", "verbose"}, true)},
       {"graph.execute",
-       "Execute a graph function in a resource-limited worker.",
-       {"id", "args"},
-       view({"verbose"})},
+       "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker.",
+       {"id"},
+       view({"args", "inputs", "verbose"})},
       {"graph.diff",
        "Compare a draft with its base or a view with a from snapshot. Probe cached evidence "
        "without executing work.",

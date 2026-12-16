@@ -94,3 +94,17 @@ budget. The worker reports ordered i64 results or stops on the first runtime gua
 with the zero-based case index and originating function UUID. A timeout, malformed
 reply or worker mismatch is inconclusive. Objects remain limited to 64 MiB total
 and 65,536 units, headers to 1 MiB and responses to 4 KiB.
+
+## Differential check
+
+`graph.execute` accepts either a single argument array or a batch in `inputs`.
+A batch returns the ordered `results` array. The operation has no authority to
+write verification evidence. When a batch stops on a guard, the diagnostic
+includes the failing case number and no partial successes.
+
+The [differential test](../../tests/Verification/differential.py) generates typed
+eight-argument trees, checks boundary and seeded inputs against a separate Python
+integer implementation and repeats the check at both optimization levels and
+with reuse disabled. It asks Z3 to check concrete input points independently.
+Run another corpus with `python3 tests/Verification/differential.py build/dev/graphc --seed 7`.
+Finite testing does not establish equivalence for all inputs or functions.
