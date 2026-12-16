@@ -15,7 +15,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert response.returncode == status, response
         return json.loads(response.stderr if status == 1 else response.stdout)
 
+    ambiguous = ["--policy", "release", "--policy", "default"]
+    assert command("apply", *ambiguous, payload=example, status=1)["error"] == "usage"
+    server = subprocess.run([mcp, "--db", db, *ambiguous], input="", text=True,
+                            capture_output=True, timeout=30)
+    assert server.returncode == 1 and "only one policy" in server.stderr
+    assert not db.exists()
     assert command("apply", "--jobs", "4", "--policy", "critical", payload=example)["ok"]
+    assert command("demo", status=1)["error"] == "demo"
+    assert command("verify", "--policy", "--branch", "main", "default", status=1)["error"] == "policy"
+    assert command("build", "--jobs", "--snapshot", "2", "4", status=1)["error"] == "options"
     assert command("verify", "--jobs", "4")["stats"]["query_executions"] == 0
     assert command("verify", "--jobs", "0", status=1)["error"] == "options"
     assert command("verify", "--jobs", "17", status=1)["error"] == "options"

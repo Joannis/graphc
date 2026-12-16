@@ -23,9 +23,11 @@ Requests are bounded to 1 MiB and nesting depth 96.
 - `graphc verify DB --policy tested --verbose` verifies an existing main branch.
 
 Common launch options for call, session, apply and graph-mcp are `--policy`
-(default, tested, critical, release), `--no-cache`, `-O2`, `--timeout-ms N` for the worker,
+(default, tested, critical, release), `--no-cache`, `-O2`, `--jobs N` for 1–16
+parallel workers, `--timeout-ms N` for the worker,
 `--solver-ms N` per solver check and `--allow-spec-changes` for a trusted specification
-editor. Timeouts are positive and at most 60,000 ms. Launch configuration is trusted.
+editor. Timeouts are positive and at most 60,000 ms. Select a single policy.
+Duplicate policy arguments fail before the database opens. Launch configuration is trusted.
 Do not grant an untrusted client the ability to replace binaries, edit the database,
 select its permissions or control the launcher.
 

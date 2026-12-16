@@ -36,7 +36,7 @@ Value importSnapshot(int argc, char **argv) {
     else if (flag == "--branch" && i + 1 < argc && !branch)
       branch = argv[++i];
     else
-      common.push_back(argv[i]);
+      collectOption(common, i, argc, argv);
   }
   bool verbose = false;
   auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);

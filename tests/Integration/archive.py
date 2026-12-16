@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory() as work:
     assert run("snapshot", "import", db, snap, "--expect", "0" * 64, status=1)["error"] == "archive_digest"
     assert run("call", db, "graph.search")["total"] == 0
     # No imported cache here. A missing unit example must block publication.
+    assert run("snapshot", "import", db, snap, "--policy", "tested",
+               "--policy", "default", status=1)["error"] == "usage"
     blocked = run("snapshot", "import", db, snap, "--policy", "tested", status=2)
     assert not blocked["ok"] and "committed" not in blocked and blocked["stats"]["test_executions"] == 2
     assert run("call", db, "graph.history")["items"] == [1]

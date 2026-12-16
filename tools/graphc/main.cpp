@@ -31,11 +31,12 @@ Object demo(int argc, char **argv) {
   }
   Store store(argv[2]);
   auto id = NodeID::named("graphc.demo.double-positive");
-  auto snapshot = store.head();
+  // Test emptiness on the same head that the final compare-and-swap guards.
+  auto tx = store.begin();
+  auto snapshot = tx.base();
   if (!snapshot.find(id)) {
     if (!snapshot.nodes().empty())
       throw Error("demo", "use an empty store for the demo");
-    auto tx = store.begin();
     Value x = Array{"arg", 0};
     tx.put(makeFunction(id, Signature{{Type::I64}, Type::I64},
                         Array{"if", Array{"gt", x, 0}, Array{"mul", x, 2}, 0},

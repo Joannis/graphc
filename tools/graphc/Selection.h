@@ -53,9 +53,8 @@ struct ReadOptions {
       else if (build && flag == "--out" && i + 1 < argc && !build->output)
         build->output = argv[++i];
       else {
-        if (flag == "--policy" && std::exchange(requirePolicy, true))
-          throw Error("usage", "select only one policy");
-        common.push_back(argv[i]);
+        requirePolicy |= flag == "--policy";
+        collectOption(common, i, argc, argv);
       }
     }
     return launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);
