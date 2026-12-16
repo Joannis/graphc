@@ -12,7 +12,8 @@ Value publish(int argc, char **argv) {
   if (options.cache == CacheMode::Disabled)
     throw Error("options", "export requires the cache");
   Store store(argv[3]);
-  Engine engine(store, read.view.select(store), CacheMode::LookupOnly);
+  auto source = read.view.select(store);
+  Engine engine(store, read.view.project(source), CacheMode::LookupOnly);
   registerVerification(engine, options.target, options.runner, options.solver);
   if (read.requirePolicy) {
     // Export has no authority to run code or discharge missing obligations.
@@ -20,7 +21,7 @@ Value publish(int argc, char **argv) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
       auto denied = report.value(engine, read.verbose).object();
-      denied["commit"] = engine.view().id();
+      read.view.describe(denied, source);
       return denied;
     }
   }
@@ -59,7 +60,7 @@ Value publish(int argc, char **argv) {
     }
   }
   auto result = CacheExchange::publish(engine, argv[4], argv[6]).object();
-  result["commit"] = engine.view().id();
+  read.view.describe(result, source);
   if (read.requirePolicy) {
     result["ok"] = true;
     result["verified_policy"] = name(options.policy);

@@ -49,6 +49,64 @@ TEST(Archive, DeterministicAcrossStoresPreservesCyclesAndSeparatesMetadata) {
   EXPECT_EQ(digest, writeArchive(receiver.head(), tmp.dir / "reexport"));
 }
 
+TEST(Archive, ComposePreservesLocalMetadataRejectsConflictsAndValidatesClosure) {
+  TemporaryStore tmp;
+  Store source(":memory:"), destination(":memory:");
+  auto file = tmp.dir / "component";
+  auto snapshot = pair(source);
+  auto digest = writeArchive(snapshot, file);
+  auto local = destination.begin();
+  local.put(Node(NodeID::named("unrelated"), NodeKind::Constant, Object{{"value", 1}}));
+  local.commit();
+  auto compose = [&](const Path &path) {
+    return readArchive(destination, path, {}, "main", ImportMode::Compose);
+  };
+  auto incoming = compose(file);
+  EXPECT_EQ(incoming.digest, digest);
+  EXPECT_EQ(incoming.reused, 0u);
+  EXPECT_EQ(incoming.content.digest(), snapshot.digest());
+  EXPECT_EQ(incoming.draft.commit().size(), 3u);
+  auto rename = destination.begin();
+  auto &before = rename.base().at(A);
+  rename.put(
+      Node(A, before.kind, before.payload, before.dependencies, Object{{"name", "local"}}));
+  auto head = rename.commit();
+  auto same = compose(file);
+  EXPECT_EQ(same.reused, 2u);
+  EXPECT_EQ(same.metadataPreserved, 1u);
+  EXPECT_EQ(same.content.at(A).metadata.at("name").string(), "local");
+  EXPECT_EQ(same.draft.preview().digest(), head.digest());
+  EXPECT_TRUE(same.draft.preview().changesFrom(head).empty());
+  auto change = source.begin();
+  change.put(Node(A, NodeKind::Type, Object{{"other", true}}));
+  auto conflict = tmp.dir / "conflict";
+  writeArchive(change.commit(), conflict);
+  EXPECT_THROW(compose(conflict), Error);
+  EXPECT_EQ(destination.headID(), head.id());
+
+  // A file that omits an edge target cannot borrow it from the receiver,
+  // even with valid file and semantic digests for its single record.
+  auto &first = *snapshot.nodes().begin()->second;
+  auto size = 40 + 16 + 8 + first.canonical().size() + encode(first.metadata).size();
+  auto frame = bytes(file).substr(0, size);
+  frame[7] = 1;
+  std::string bindings = frame.substr(40, 16);
+  bindings.append(reinterpret_cast<const char *>(first.revision.bytes.data()), 32);
+  auto root = hash("snapshot", bindings);
+  std::copy(root.bytes.begin(), root.bytes.end(), frame.begin() + 8);
+  auto checksum = hash("snapshot-file", frame);
+  frame.append(reinterpret_cast<const char *>(checksum.bytes.data()), 32);
+  auto partial = tmp.dir / "partial";
+  std::ofstream(partial, std::ios::binary).write(frame.data(), frame.size());
+  try {
+    (void)compose(partial);
+    FAIL() << "accepted incomplete archive";
+  } catch (const Error &error) {
+    EXPECT_EQ(error.code, "dangling");
+  }
+  EXPECT_EQ(destination.headID(), head.id());
+}
+
 TEST(Archive, ConcurrentHeadChangeRejectsPublication) {
   TemporaryStore tmp;
   Store producer(":memory:"), store(tmp.file), concurrent(tmp.file);

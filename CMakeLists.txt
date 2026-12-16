@@ -90,7 +90,7 @@ endif()
 add_dependencies(graphc_runtime graph-runner)
 
 add_library(graphc_verification lib/Verification/Observation.cpp
-  lib/Verification/Policy.cpp lib/Verification/Assertions.cpp
+  lib/Verification/Policy.cpp lib/Verification/Assertions.cpp lib/Verification/Component.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
   lib/Verification/Contracts.cpp lib/Verification/Solver.cpp lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)

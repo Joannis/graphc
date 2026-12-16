@@ -3,37 +3,41 @@
 
 namespace graphc {
 namespace {
-constexpr auto Usage = "graphc snapshot export DB FILE [--branch NAME | --snapshot N] or "
-                       "graphc snapshot import DB FILE [--expect DIGEST] [--branch NAME] "
-                       "[--policy POLICY] [--allow-spec-changes]";
+constexpr auto Usage =
+    "graphc snapshot export DB FILE [--branch NAME | --snapshot N] [--module UUID] or "
+    "graphc snapshot import DB FILE [--expect DIGEST] [--branch NAME] "
+    "[--compose] [--policy POLICY] [--allow-spec-changes]";
 
 Value exportSnapshot(int argc, char **argv) {
   if (!std::filesystem::is_regular_file(argv[3]))
     throw Error("usage", Usage);
-  Selection view;
-  if (argc > 5) {
-    int index = 5;
-    if (!view.consume(index, argc, argv) || index + 1 != argc)
+  ExportSelection view;
+  for (int i = 5; i < argc; ++i)
+    if (!view.consume(i, argc, argv))
       throw Error("usage", Usage);
-  }
   Store store(argv[3]);
-  auto snapshot = view.select(store);
+  auto source = view.select(store);
+  auto snapshot = view.project(source);
   auto digest = writeArchive(snapshot, argv[4]);
-  return Object{{"archive", digest.hex()},
+  Object result{{"archive", digest.hex()},
                 {"snapshot", snapshot.digest().hex()},
-                {"commit", snapshot.id()},
-                {"nodes", snapshot.nodes().size()}};
+                {"nodes", snapshot.size()}};
+  view.describe(result, source);
+  return result;
 }
 
 Value importSnapshot(int argc, char **argv) {
   std::optional<Digest> pin;
   Selection destination;
   Access access = Access::Implementation;
+  ImportMode mode = ImportMode::Empty;
   std::vector<char *> common{argv[0]};
   for (int i = 5; i < argc; ++i) {
     auto flag = std::string_view(argv[i]);
     if (flag == "--expect" && i + 1 < argc && !pin)
       pin = Digest::parse(argv[++i]);
+    else if (flag == "--compose" && mode == ImportMode::Empty)
+      mode = ImportMode::Compose;
     else if (flag == "--allow-spec-changes" && access == Access::Implementation)
       access = Access::Specification;
     else if (destination.consume(i, argc, argv)) {
@@ -47,7 +51,10 @@ Value importSnapshot(int argc, char **argv) {
   if (!std::filesystem::is_regular_file(argv[4]))
     throw Error("archive", "expected a regular snapshot file");
   Store store(argv[3]);
-  auto archive = readArchive(store, argv[4], pin, destination.branch.value_or("main"));
+  auto archive = readArchive(store, argv[4], pin, destination.branch.value_or("main"), mode);
+  std::optional<NodeID> module;
+  if (mode == ImportMode::Compose)
+    module = componentRoot(archive.content);
   auto snapshot = archive.draft.preview();
   authorize(archive.draft.base(), snapshot, access);
   Engine engine(store, snapshot, options.cache);
@@ -55,7 +62,14 @@ Value importSnapshot(int argc, char **argv) {
   auto report = verify(engine, options.policy, options.jobs);
   auto output = report.value(engine, verbose).object();
   output["archive"] = archive.digest.hex();
-  output["nodes"] = snapshot.nodes().size();
+  output["nodes"] = snapshot.size();
+  if (module) {
+    output["module"] = module->str();
+    output["component"] = archive.content.digest().hex();
+    output["added"] = archive.content.size() - archive.reused;
+    output["shared"] = archive.reused;
+    output["metadata_preserved"] = archive.metadataPreserved;
+  }
   if (report.ok())
     output["committed"] = archive.draft.commit().id();
   return output;

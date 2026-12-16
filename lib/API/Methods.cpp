@@ -149,6 +149,11 @@ const std::vector<Method> &methods() {
        "Use verbose for signatures, effects and contract pins.",
        {},
        view({"module", "name", "verbose"}, true)},
+      {"graph.component",
+       "Preview the functions and attached obligations that travel with one export module. "
+       "Optional kind filter. The component digest covers the entire selection.",
+       {"module"},
+       view({"kind"}, true)},
       {"graph.expressions",
        "Page through a function's typed expression paths. Filter by operation or call "
        "target. "
@@ -202,10 +207,11 @@ const std::vector<Method> &methods() {
        {"tx", "changes"},
        {}},
       {"graph.verify",
-       "Resolve a snapshot policy or check only one function or obligation by id. "
+       "Resolve a policy on the whole view or on one module. Use id to check a single "
+       "function or obligation. "
        "Use verbose to include successful results.",
        {},
-       view({"id", "policy", "verbose"}, true)},
+       view({"id", "module", "policy", "verbose"}, true)},
       {"graph.smt",
        "Render one contract or proof request as SMT-LIB. Select part domain or violation "
        "and a byte offset for text. Rendering never verifies the contract or assumptions.",
@@ -286,6 +292,8 @@ void validate(std::string_view op, const Value &args) {
     if (!matches(value, fieldType(key)))
       throw Error("type", "invalid argument '" + key + "'");
   }
+  if (args.find("module") && args.find("id"))
+    throw Error("field", "module and id are exclusive");
   if (args.find("entry") && args.find("id"))
     throw Error("field", "entry and id are exclusive");
   if (args.find("expect_interface") && !args.find("entry"))

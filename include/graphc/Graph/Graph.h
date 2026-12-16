@@ -4,6 +4,7 @@
 #include "graphc/Graph/Value.h"
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace graphc {
 namespace detail {
@@ -81,6 +82,9 @@ public:
   std::vector<NodeID> select(std::initializer_list<NodeKind> kinds = {}) const;
   // Semantic identity of one kind's sorted UUID and revision pairs.
   NodeSet group(NodeKind kind) const;
+  // A detached view of exactly these bindings. Reject missing or dangling
+  // references even when their targets exist in the enclosing snapshot.
+  Snapshot subset(std::span<const NodeID> ids) const;
   // Sorted IDs of differing bindings, including metadata and removals.
   std::vector<NodeID> changesFrom(const Snapshot &before) const;
   const Node &at(NodeID id) const;
@@ -95,6 +99,9 @@ public:
 private:
   friend class Store;
   friend class Transaction;
+  friend class CacheExchange;
+  // Populated only by projecting an immutable committed snapshot.
+  std::optional<std::pair<SnapshotID, Digest>> sourceCommit;
   Snapshot(SnapshotID number, std::shared_ptr<const Bindings> bindings);
   Snapshot(SnapshotID number, std::shared_ptr<detail::Pages> pages);
   SnapshotID number;

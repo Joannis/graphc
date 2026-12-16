@@ -7,6 +7,9 @@
   out of semantic identities.
 - A transaction can only advance the branch head it observed. Failed writes leave the
   previous head readable. Old snapshots retain their original resolution.
+- A portable component resolves dependencies within its own binding set.
+  Never fill gaps from the destination. Composition cannot overwrite a
+  local UUID. A draft cannot gain signing authority by projecting a subset.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
 - A cached test pass is empirical evidence for its inputs. Only the formal verifier may

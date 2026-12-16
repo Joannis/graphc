@@ -28,7 +28,9 @@ TEST(CacheExchange, SigningRequiresACommittedSnapshotInTheProducerStore) {
     EXPECT_EQ(checked.run("type_check", id).output, result.output);
     return CacheExchange::publish(checked, remote, key);
   };
+  std::array ids{id};
   EXPECT_THROW(publish(preview), Error);
+  EXPECT_THROW(publish(preview.subset(ids)), Error);
   EXPECT_FALSE(std::filesystem::exists(remote));
 
   // An unrelated database may use the same local snapshot number.
@@ -41,6 +43,7 @@ TEST(CacheExchange, SigningRequiresACommittedSnapshotInTheProducerStore) {
   ASSERT_EQ(ours.id(), theirs.id());
   ASSERT_NE(ours.digest(), theirs.digest());
   EXPECT_THROW(publish(theirs), Error);
+  EXPECT_THROW(publish(theirs.subset(ids)), Error);
   EXPECT_FALSE(std::filesystem::exists(remote));
 
   auto publishable = source.begin();
@@ -49,6 +52,11 @@ TEST(CacheExchange, SigningRequiresACommittedSnapshotInTheProducerStore) {
   // The graph need not remain the latest head to be exportable.
   source.begin().commit();
   EXPECT_EQ(publish(committed).at("snapshot").string(), preview.digest().hex());
+  auto selected = committed.subset(ids);
+  EXPECT_EQ(publish(selected).at("snapshot").string(), preview.digest().hex());
+  EXPECT_EQ(publish(selected.subset(ids)), publish(committed));
+  auto unchanged = source.begin();
+  EXPECT_THROW(publish(unchanged.preview().subset(ids)), Error);
 }
 
 TEST(CacheExchange, MultiplePagesRequirePinnedSignatureEvenForRehashedFiles) {

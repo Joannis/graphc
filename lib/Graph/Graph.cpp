@@ -181,6 +181,28 @@ NodeSet Snapshot::group(NodeKind kind) const {
   return reverseIndex->groups.emplace(kind, result).first->second;
 }
 
+Snapshot Snapshot::subset(std::span<const NodeID> ids) const {
+  auto selected = std::make_shared<Bindings>();
+  // The aliasing pointers retain lazy pages without copying their payloads.
+  if (pages) {
+    for (auto id : ids)
+      selected->try_emplace(id, pages, &at(id));
+  } else {
+    for (auto id : ids) {
+      auto entry = bindings->find(id);
+      if (entry == bindings->end())
+        throw Error("missing_node", "unknown node", id.str());
+      selected->insert(*entry);
+    }
+  }
+  Snapshot subset(0, std::move(selected));
+  if (number)
+    subset.sourceCommit.emplace(number, content);
+  else
+    subset.sourceCommit = sourceCommit;
+  return subset;
+}
+
 std::vector<NodeID> Snapshot::changesFrom(const Snapshot &before) const {
   if (pages && before.pages)
     return pages->changesFrom(*before.pages);

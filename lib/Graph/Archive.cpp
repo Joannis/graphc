@@ -141,11 +141,11 @@ struct Reader {
 } // namespace
 
 Digest writeArchive(const Snapshot &snapshot, const Path &destination) {
-  if (snapshot.nodes().size() > MaxNodes)
+  if (snapshot.size() > MaxNodes)
     throw Error("limit", "too many nodes in snapshot file");
   Writer writer(destination);
   writer.put(Magic);
-  writer.put(word(snapshot.nodes().size()));
+  writer.put(word(snapshot.size()));
   writer.put(bytes(snapshot.digest()));
   for (const auto &[id, node] : snapshot.nodes()) {
     writer.put(bytes(id));
@@ -156,7 +156,7 @@ Digest writeArchive(const Snapshot &snapshot, const Path &destination) {
 }
 
 ImportedArchive readArchive(Store &store, const Path &source, std::optional<Digest> expected,
-                            std::string_view branch) {
+                            std::string_view branch, ImportMode mode) {
   Reader input(source);
   char magic[Magic.size()];
   input.get(magic, sizeof(magic));
@@ -167,8 +167,10 @@ ImportedArchive readArchive(Store &store, const Path &source, std::optional<Dige
     throw Error("limit", "too many nodes in snapshot file");
   auto root = input.id<Digest>();
   auto tx = store.begin(branch);
-  if (!tx.base().nodes().empty())
+  if (mode == ImportMode::Empty && tx.base().size())
     throw Error("conflict", "snapshot import requires an empty destination branch");
+  std::vector<NodeID> members;
+  size_t reused = 0, preserved = 0;
   std::optional<NodeID> previous;
   for (size_t i = 0; i < count; ++i) {
     auto id = input.id<NodeID>();
@@ -177,11 +179,26 @@ ImportedArchive readArchive(Store &store, const Path &source, std::optional<Dige
     previous = id;
     auto revision = input.frame();
     auto metadata = decode(input.frame());
-    tx.put(Node::fromBytes(id, revision, std::move(metadata)));
+    auto node = Node::fromBytes(id, revision, std::move(metadata));
+    if (mode == ImportMode::Compose) {
+      members.push_back(id);
+      if (auto *local = tx.base().find(id)) {
+        if (local->revision != node.revision)
+          throw Error("conflict", "different revision already bound to this UUID", id.str());
+        ++reused;
+        preserved += local->metadata != node.metadata;
+        continue;
+      }
+    }
+    tx.put(std::move(node));
   }
   auto digest = input.finish(expected);
-  if (tx.preview().digest() != root)
+  auto combined = tx.preview();
+  // Check closure against the file's own UUID set. A dependency supplied
+  // exclusively by the destination must never complete a partial archive.
+  auto content = mode == ImportMode::Compose ? combined.subset(members) : combined;
+  if (content.digest() != root)
     throw Error("archive_digest", "semantic snapshot digest mismatch");
-  return {std::move(tx), digest};
+  return {std::move(tx), digest, std::move(content), reused, preserved};
 }
 } // namespace graphc

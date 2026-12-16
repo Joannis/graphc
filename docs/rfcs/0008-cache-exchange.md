@@ -28,6 +28,8 @@ from a different store. Before opening the signing key or writing any cache
 files, require a positive snapshot number bound to the same semantic digest
 in the producer's store. This permits pinned historical commits. Matching
 local commit numbers alone would allow unrelated views to be signed.
+[RFC 0025](0025-components.md) extends this check to closed subsets of a
+committed source, with the signed manifest scoped to the subset.
 
 `graphc cache export` selects main by default. Choose a branch with `--branch`
 or a pinned local commit number with `--snapshot`. Use the latter when exporting

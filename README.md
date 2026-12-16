@@ -156,6 +156,30 @@ build/dev/graphc build "$work/filter.sqlite" -O2 --policy release --exe "$work/e
 The first filter invocation emits `R3JhcGhD`. The encoder accepts up to
 12 MiB. Read [how the contracts and byte tests fit together](docs/base64.md).
 
+## Reuse a library in a second application
+
+[The component example](docs/rfcs/0025-components.md) exports the encoder's
+group writer, helper and obligations. A second graph imports that library,
+reuses compatible signed results and adds line wrapping. Both programs
+are constructed through MCP. The trusted operator handles file transfer.
+
+```sh
+work=$(mktemp -d)
+python3 examples/components.py --bin build/dev --work "$work/demo"
+db="$work/demo/consumer.sqlite"
+build/dev/graphc call "$db" graph.exports
+build/dev/graphc build "$db" --policy release -O2 --exe "$work/wrapped"
+"$work/wrapped" < examples/readings.csv
+```
+
+The example keeps the two stores, archive and local signed cache under
+`$work/demo`. Its ephemeral signing key is discarded. For your own graphs,
+preview membership with `graph.component`, then use `--module UUID` with
+`snapshot export` and `cache export` at the same pinned commit. Use
+`snapshot import DB FILE --compose --allow-spec-changes --expect DIGEST`
+as a trusted editor to stage and verify an additive import into an existing
+store. UUID conflicts stop the import.
+
 ## Compile a checksum tool
 
 The [Adler-32 graph](examples/adler32.json) takes a read-only snapshot of

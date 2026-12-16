@@ -124,6 +124,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
 | graph.search | Optional case-sensitive name substring or UUID prefix in `text`, optional `kind`. Returns stable IDs and local revisions. |
 | graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects and pinned contract revisions. |
+| graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
 | graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `input`, `expected_output`, `dependencies` or `fingerprints` as needed. |
 | graph.expressions | Page through the typed expressions of function `id`. Filter on `operation` or call `target`, or focus on a `path` with relative `depth`. Set `verbose` for the selected body, scope and full type. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
@@ -138,7 +139,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
 | graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
 | graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
-| graph.verify | Check the snapshot or one `id`. An explicit `policy` applies only to a full snapshot. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
+| graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.smt | Render one contract or proof `id` without verification. Select `part` as `domain` or `violation` for script text and follow the returned `next` byte offset. |
 | graph.evidence | Read matching cached evidence for `id` without executing checks. Optional `verbose` includes details. Use `from` for a previous committed view. |
 | graph.explain | Inspect a query identity, cache status, origin and paginated dependency reads for `id`. Optional `query` and `verbose`. |
@@ -246,6 +247,13 @@ dependencies. A scoped response identifies its `target` and omits the snapshot
 policy. The `verified` flag in scoped counterexample responses also applies only to
 the target. A successful scoped check does not authorize publication. `graph.commit`
 always checks the entire snapshot under the configured launch policy.
+
+Use `graph.component` with a `module` UUID to preview the
+[closed projection](rfcs/0025-components.md). Pass the same `module` to
+`graph.verify` for policy checks within the component. The scoped report's
+`snapshot` matches the preview's `component` digest. `source_snapshot`
+identifies the enclosing graph. File operations and signing are available
+only through trusted operator interfaces.
 
 ### Inspect a contract formula
 

@@ -117,6 +117,10 @@ async def exercise(binary, database):
         draft = (await call("begin"))["tx"]
         change = (await call("describe", topic="module"))["change"]
         await call("batch", tx=draft, changes=[change])
+        component = await call("component", tx=draft, module=change["args"]["id"])
+        assert component["total"] == 5
+        scoped = await call("verify", tx=draft, module=change["args"]["id"])
+        assert scoped["snapshot"] == component["component"] and scoped["ok"]
         listing = await call("exports", tx=draft, name="increment", verbose=True)
         assert listing["items"][0]["id"] == subject
         checked = await call("execute", tx=draft, entry="increment", args=[41],

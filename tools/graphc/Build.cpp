@@ -126,7 +126,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "building requires an existing store");
   Store store(argv[2]);
-  Engine engine(store, read.view.select(store), options.cache);
+  auto source = read.view.select(store);
+  Engine engine(store, read.view.project(source), options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
   auto exports = publicExports(engine);
   if (build.expectedInterface &&
@@ -141,7 +142,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
       auto denied = report.value(engine, read.verbose).object();
-      denied["commit"] = engine.view().id();
+      read.view.describe(denied, source);
       return denied;
     }
     for (const auto &entry : report.artifacts)
@@ -170,8 +171,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                   {"entry", build.root->str()},
                   {"result", std::move(answer)},
                   {"snapshot", engine.view().digest().hex()},
-                  {"commit", engine.view().id()},
                   {"stats", statistics(engine, read.verbose)}};
+    read.view.describe(result, source);
     if (!exports.names.empty())
       result["public_interface"] = exports.digest.hex();
     if (input)
@@ -201,11 +202,11 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                 {"artifact", digest.hex()},
                 {"target", options.target.triple},
                 {"snapshot", engine.view().digest().hex()},
-                {"commit", engine.view().id()},
                 {"materialized", materialize},
                 {"stats", statistics(engine, read.verbose)}};
   if (read.requirePolicy)
     result["verified_policy"] = name(options.policy);
+  read.view.describe(result, source);
   if (!exports.names.empty())
     result["public_interface"] = exports.digest.hex();
   if (build.root)

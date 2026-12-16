@@ -107,11 +107,13 @@ Value CacheExchange::publish(const Engine &engine, const Path &path, const Path 
   // An Engine can evaluate a draft or a view from another store. Snapshot
   // numbers are local, so check both the binding and its semantic digest.
   const auto &view = engine.view();
-  if (view.id() <= 0 ||
-      !Statement(*store.db, "SELECT 1 FROM snapshots WHERE id=? AND digest=?")
-           .integer(1, view.id())
-           .text(2, view.digest().hex())
-           .step())
+  // Subsets can only select existing bindings, and cannot inherit
+  // authority from an unpublished draft. Sign the scoped digest below.
+  auto [number, digest] = view.sourceCommit.value_or(std::pair{view.id(), view.digest()});
+  if (number <= 0 || !Statement(*store.db, "SELECT 1 FROM snapshots WHERE id=? AND digest=?")
+                          .integer(1, number)
+                          .text(2, digest.hex())
+                          .step())
     throw Error("cache_origin",
                 "signing requires a committed snapshot in the producer store");
   // A local result can depend on previously imported artifacts. Do not silently

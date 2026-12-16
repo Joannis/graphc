@@ -37,9 +37,11 @@ to select a particular file. A graph may contain sensitive program data and meta
 Read a bounded regular file without following a final symlink. Check record order,
 canonical encodings, reference resolution, root and file digests, including an optional
 archive pin. A valid checksum alone cannot authorize code, grant a capability or
-establish a property. Import v1 requires an empty destination branch so it cannot
+establish a property. Default import requires an empty destination branch so it cannot
 remove or overwrite existing specifications. Use an empty branch for staging or a
 separate store, and then use semantic merge where appropriate.
+[RFC 0025](0025-components.md) permits additive composition of one closed
+module using the same file format.
 
 The [native reader](../../include/graphc/Graph/Archive.h) returns an unpublished
 transaction. The CLI applies the local launch policy including type, effect, test

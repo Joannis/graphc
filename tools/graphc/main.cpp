@@ -24,22 +24,24 @@ Value help(std::string_view command = {}) {
       {"tools", "graphc tools [graph.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build DB [--root UUID | --entry NAME] [--out NEW_DIR | --exe "
-                "NEW_FILE] [--expect-interface DIGEST] [view] [options]"},
-      {"run", "graphc run DB [--root UUID | --entry NAME] [--expect-interface DIGEST] [view] "
+                "NEW_FILE] [--expect-interface DIGEST] [--module UUID] [view] [options]"},
+      {"run", "graphc run DB [--root UUID | --entry NAME] [--expect-interface DIGEST] "
+              "[--module UUID] [view] "
               "[options] [--stdin] "
               "[--stdout] [-- ARG ...]"},
-      {"verify", "graphc verify DB [view] [options]"},
+      {"verify", "graphc verify DB [--module UUID] [view] [options]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"call", "graphc call DB graph.METHOD [options] < args.json"},
       {"apply", "graphc apply DB [options] < changes.json"},
-      {"snapshot", Array{"graphc snapshot export DB NEW_FILE [view]",
+      {"snapshot", Array{"graphc snapshot export DB NEW_FILE [--module UUID] [view]",
                          "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] "
-                         "[--allow-spec-changes] [options]"}},
-      {"cache", Array{"graphc cache keygen NEW_KEY",
-                      "graphc cache export DB DIR --sign KEY [view] [options]",
-                      "graphc cache import DB DIR MANIFEST --trust WORKER",
-                      "graphc cache clear DB --all"}}};
+                         "[--compose] [--allow-spec-changes] [options]"}},
+      {"cache",
+       Array{"graphc cache keygen NEW_KEY",
+             "graphc cache export DB DIR --sign KEY [--module UUID] [view] [options]",
+             "graphc cache import DB DIR MANIFEST --trust WORKER",
+             "graphc cache clear DB --all"}}};
   if (command.empty())
     return Object{{"commands", std::move(commands)},
                   {"help", "graphc COMMAND --help"},
@@ -118,11 +120,12 @@ Value verifyStore(int argc, char **argv) {
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "verification requires an existing store");
   Store store(argv[2]);
-  Engine engine(store, read.view.select(store), options.cache);
+  auto source = read.view.select(store);
+  Engine engine(store, read.view.project(source), options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
   auto report =
       verify(engine, options.policy, options.jobs).value(engine, read.verbose).object();
-  report["commit"] = engine.view().id();
+  read.view.describe(report, source);
   return report;
 }
 

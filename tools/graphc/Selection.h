@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Options.h"
+#include "graphc/Verification/Component.h"
 
 namespace graphc {
 // A committed view is pinned once per command, before any policy or cache work.
@@ -36,6 +37,29 @@ struct Selection {
   }
 };
 
+struct ExportSelection : Selection {
+  std::optional<NodeID> module;
+
+  bool consume(int &index, int argc, char **argv) {
+    if (std::string_view(argv[index]) != "--module")
+      return Selection::consume(index, argc, argv);
+    if (module || index + 1 == argc || argv[index + 1][0] == '-')
+      throw Error("usage", "expected one --module UUID");
+    module = NodeID::parse(argv[++index]);
+    return true;
+  }
+  Snapshot project(const Snapshot &source) const {
+    return module ? moduleSnapshot(source, *module) : source;
+  }
+  void describe(Object &output, const Snapshot &source) const {
+    output["commit"] = source.id();
+    if (module) {
+      output["source_snapshot"] = source.digest().hex();
+      output["module"] = module->str();
+    }
+  }
+};
+
 struct BuildSelection {
   bool standardInput = false;
   bool standardOutput = false;
@@ -47,7 +71,7 @@ struct BuildSelection {
 };
 
 struct ReadOptions {
-  Selection view;
+  ExportSelection view;
   bool requirePolicy = false;
   bool verbose = false;
 

@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "graphc/Verification/Component.h"
 #include "graphc/Verification/SMT.h"
 #include <algorithm>
 
@@ -199,6 +200,35 @@ Value Session::call(std::string_view op, const Value &args) {
     return std::move(entries).finish(std::move(header));
   }
   auto snapshot = view(args);
+  if (op == "graph.component") {
+    auto root = api::id(args, "module");
+    auto component = moduleSnapshot(snapshot, root);
+    auto requested =
+        args.find("kind") ? std::optional(nodeKind(api::text(args, "kind"))) : std::nullopt;
+    api::Page page(args);
+    Object counts;
+    std::map<NodeKind, size_t> byKind;
+    for (const auto &[id, node] : component.nodes()) {
+      ++byKind[node->kind];
+      if (!requested || *requested == node->kind)
+        page.append([&] { return api::summary(*node); });
+    }
+    for (auto [kind, count] : byKind)
+      counts.emplace(name(kind), count);
+    return std::move(page).finish({{"snapshot", snapshot.digest().hex()},
+                                   {"commit", snapshot.id()},
+                                   {"module", root.str()},
+                                   {"component", component.digest().hex()},
+                                   {"counts", std::move(counts)}});
+  }
+  if (op == "graph.verify" && args.find("module")) {
+    auto root = api::id(args, "module");
+    Engine engine(store, moduleSnapshot(snapshot, root), options.cache);
+    auto report = api::run(engine, options, op, args).object();
+    report["source_snapshot"] = snapshot.digest().hex();
+    report["module"] = root.str();
+    return report;
+  }
   if (op == "graph.branch") {
     auto &branch = args.at("name").string();
     store.branch(branch, snapshot.id());
