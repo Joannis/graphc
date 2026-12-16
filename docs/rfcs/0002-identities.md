@@ -30,8 +30,11 @@ bytes prefixed by byte length, without Unicode normalization. A value starts wit
 | 5 | count, ordered items |
 | 6 | count, strictly increasing string keys (without item tag) each followed by an item |
 
-Inputs are bounded to 16 MiB, depth 128 and one million items. Reject unknown versions,
-truncation, trailing bytes, noncanonical maps and unsupported scalar types.
+Inputs are bounded to 16 MiB, depth 128 and one million values including the root.
+Reserve a collection's entire child count from this shared budget before allocating
+storage or decoding children. Map keys have no separate value tag and do not consume
+the value count. Reject unknown versions, truncation, trailing bytes, noncanonical
+maps and unsupported scalar types.
 
 Digests use BLAKE3-256 over ASCII `GraphC`, byte 1, one byte domain length, the nonempty
 domain and the message. Hex text uses lowercase. UUIDs in values use canonical lowercase

@@ -70,7 +70,9 @@ struct Encoder {
 
 struct Decoder {
   std::string_view in;
-  size_t remaining = MaxElements;
+  // Charge the root now. Containers charge all children, including the
+  // not-yet-decoded siblings of the current element, before any reservation.
+  size_t remaining = MaxElements - 1;
   std::string_view take(size_t n) {
     if (n > in.size())
       malformed("truncated value");
@@ -90,7 +92,7 @@ struct Decoder {
     return std::string(s);
   }
   Value read(size_t depth) {
-    if (depth > MaxDepth || !remaining--)
+    if (depth > MaxDepth)
       malformed("value exceeds decoding limits");
     auto tag = number(1);
     switch (tag) {
@@ -111,8 +113,10 @@ struct Decoder {
       malformed("unknown value tag");
     }
     auto count = number(4);
-    if (count > remaining || count > in.size())
+    // One byte for any value. Map entries also need a key length.
+    if (count > remaining || count > in.size() / (tag == 5 ? 1 : 5))
       malformed("invalid collection size");
+    remaining -= count;
     if (tag == 5) {
       Array a;
       a.reserve(count);

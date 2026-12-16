@@ -1,6 +1,9 @@
 #include "graphc/Graph/Graph.h"
+#include "graphc/API/JSON.h"
+#include <bit>
 #include <gtest/gtest.h>
 #include <limits>
+#include <random>
 
 namespace graphc {
 namespace {
@@ -38,6 +41,76 @@ TEST(Encoding, BoundsAndMalformedValues) {
   bytes[5] = '\xff';
   EXPECT_THROW(decode(bytes), Error);
   EXPECT_THROW(Value(1).string(), Error);
+}
+
+TEST(Encoding, RejectsOverlappingCollectionBudgetsBeforeReadingChildren) {
+  // Three slots in the outer array and 999,997 in the first nested array
+  // would exceed the one-million-value limit once we count the root too.
+  auto nested = [](uint32_t count) {
+    std::string bytes = encode(Array{Array{}});
+    bytes[8] = 3;
+    for (size_t i = 0; i < 4; ++i)
+      bytes[10 + i] = static_cast<char>(count >> ((3 - i) * 8));
+    bytes.append(count, '\xff');
+    return bytes;
+  };
+  try {
+    decode(nested(999997));
+    FAIL();
+  } catch (const Error &e) {
+    EXPECT_EQ(e.code, "encoding");
+    EXPECT_STREQ(e.what(), "invalid collection size");
+  }
+  auto bytes = encode(Object{});
+  bytes[8] = 3;
+  bytes.append(4, '\0');
+  EXPECT_THROW(decode(bytes), Error);
+}
+
+TEST(Encoding, DeterministicRoundTripsAndCanonicalMutations) {
+  std::mt19937_64 rng(0x6716);
+  auto generate = [&](auto &self, int depth) -> Value {
+    switch (rng() % (depth ? 6 : 4)) {
+    case 0:
+      return {};
+    case 1:
+      return (rng() & 1u) != 0;
+    case 2:
+      return std::bit_cast<int64_t>(rng());
+    case 3:
+      return std::string("λ🦉\0\n", 8) + std::to_string(rng());
+    case 4: {
+      Array a;
+      for (int n = rng() % 5; n; --n)
+        a.push_back(self(self, depth - 1));
+      return a;
+    }
+    default: {
+      Object o;
+      for (int n = rng() % 5; n; --n) {
+        auto key = std::string("ϕ\0", 3) + std::to_string(rng());
+        o.emplace(std::move(key), self(self, depth - 1));
+      }
+      return o;
+    }
+    }
+  };
+  for (int sample = 0; sample < 2000; ++sample) {
+    auto value = generate(generate, 5);
+    auto canonical = encode(value);
+    EXPECT_EQ(decode(canonical), value);
+    EXPECT_EQ(parseJSON(json(value)), value);
+    auto mutated = canonical;
+    mutated[rng() % mutated.size()] ^= static_cast<char>(1u << (rng() % 8));
+    Value accepted;
+    try {
+      accepted = decode(mutated);
+    } catch (const Error &e) {
+      EXPECT_EQ(e.code, "encoding");
+      continue;
+    }
+    EXPECT_EQ(encode(accepted), mutated);
+  }
 }
 
 TEST(Identities, UUIDAndDigestRoundTrip) {
