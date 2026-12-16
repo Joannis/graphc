@@ -1,6 +1,7 @@
 #include "../Query/Index.h"
 #include "Body.h"
 #include "Invariant.h"
+#include "Layouts.h"
 #include "graphc/Semantics/Function.h"
 #include "graphc/Semantics/Module.h"
 #include <algorithm>
@@ -370,19 +371,17 @@ Signature readSignature(Context &ctx, NodeID id) {
   return sig;
 }
 
+Type readLayout(const Snapshot &snapshot, NodeID id) {
+  return detail::resolveLayout(
+      id, [&](NodeID ref) { return detail::semanticRead(snapshot.at(ref)); });
+}
+
 Signature readSignature(const Snapshot &snapshot, NodeID id) {
   const auto &node = snapshot.at(id);
   if (node.kind != NodeKind::Function)
     throw Error("type", "expected a function", id.str());
-  return Signature::fromPayload(node.payload, [&](NodeID ref) {
-    const auto &data = snapshot.at(ref);
-    try {
-      return TypeDefinition::read(
-          {data.kind, data.payload, data.dependencies, data.revision});
-    } catch (const Error &e) {
-      throw e.atNode(ref.str());
-    }
-  });
+  return Signature::fromPayload(node.payload,
+                                [&](NodeID ref) { return readLayout(snapshot, ref); });
 }
 
 Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResult,
@@ -420,18 +419,16 @@ Expr detail::checkInvariant(const Value &predicate, const Function &fn) {
 
 void registerSemantics(Engine &engine) {
   engine.define("type_layout", GRAPHC_TYPE_VERSION,
-                Object{{"format", TypeDefinition::Format}},
+                Object{{"formats", Array{TypeDefinition::Format, TypeDefinition::Composite}}},
                 [](Context &ctx, NodeID id, const Value &) {
-                  try {
-                    return encode(TypeDefinition::read(ctx.read(id)).value());
-                  } catch (const Error &e) {
-                    throw e.atNode(id.str());
-                  }
+                  auto result =
+                      detail::resolveLayout(id, [&](NodeID ref) { return ctx.read(ref); });
+                  return encode(result.value());
                 });
   Module::registerCheck(engine);
   engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}},
                 checkFunction);
-  detail::ResultIndex::enable(engine, "types", "3", {"type_layout", "type_check"});
+  detail::ResultIndex::enable(engine, "types", "4", {"type_layout", "type_check"});
 }
 
 } // namespace graphc

@@ -66,6 +66,12 @@ FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
                                 std::span<const NodeID> changed, bool explain) {
   FunctionChanges result;
   std::set<NodeID> interfaces;
+  std::set<Dependency> visited;
+  std::vector<Dependency> dependencies;
+  auto visit = [&](NodeID id, DependencyKind kind) {
+    if (visited.insert({id, kind}).second)
+      dependencies.push_back({id, kind});
+  };
   for (auto id : changed) {
     auto *before = base.find(id), *now = snapshot.find(id);
     if (before && now && before->revision == now->revision)
@@ -82,14 +88,23 @@ FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
       continue;
     if (isFunction(before) && (!isFunction(now) || visibleChange(*before, *now)))
       interfaces.insert(id);
-    bool layout = before->kind == NodeKind::Type;
-    if (!layout && before->kind != NodeKind::Constant)
-      continue;
-    auto kind = layout ? DependencyKind::Layout : DependencyKind::Resource;
+    if (before->kind == NodeKind::Type)
+      visit(id, DependencyKind::Layout);
+    if (before->kind == NodeKind::Constant)
+      visit(id, DependencyKind::Resource);
+  }
+
+  // Follow by-value declarations back to the immediate layout or constant
+  // a function reads. The visited set also bounds malformed cyclic drafts.
+  for (size_t i = 0; i < dependencies.size(); ++i) {
+    auto [id, kind] = dependencies[i];
+    bool layout = kind == DependencyKind::Layout;
     for (auto edge : snapshot.incoming(id)) {
       if (edge.kind != kind)
         continue;
       auto *reader = snapshot.find(edge.target);
+      if (layout && reader && reader->kind == NodeKind::Type)
+        visit(reader->id, DependencyKind::Layout);
       if (!isFunction(reader))
         continue;
       result.work.insert(reader->id);

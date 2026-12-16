@@ -1,5 +1,7 @@
 # RFC 0036 — Shared type definitions
 
+[RFC 0039](0039-composite-layouts.md) extends these rules to nested declarations.
+
 Semantics 8 allows several functions to use a single structural type
 definition. A consumer stores the definition's logical UUID. Each
 snapshot supplies the immutable revision to check, prove and compile.

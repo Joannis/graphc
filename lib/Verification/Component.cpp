@@ -1,4 +1,5 @@
 #include "graphc/Verification/Component.h"
+#include "../Semantics/Layouts.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Verification.h"
@@ -31,15 +32,12 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
     auto id = functions[i];
     for (auto edge : source.at(id).dependencies) {
       if (edge.kind == DependencyKind::Layout) {
-        if (layouts.insert(edge.target).second) {
-          selected.insert(edge.target);
-          const auto &data = source.at(edge.target);
-          try {
-            (void)TypeDefinition::read(
-                {data.kind, data.payload, data.dependencies, data.revision});
-          } catch (const Error &e) {
-            throw e.atNode(edge.target.str());
-          }
+        if (!layouts.contains(edge.target)) {
+          (void)detail::resolveLayout(edge.target, [&](NodeID ref) {
+            selected.insert(ref);
+            layouts.insert(ref);
+            return detail::semanticRead(source.at(ref));
+          });
         }
         continue;
       }

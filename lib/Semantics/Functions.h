@@ -7,6 +7,7 @@ namespace graphc::detail {
 // implementation, the kind, ABI and effects of each direct call target,
 // the complete revision of every referenced constant, and shared layouts
 // in both its own definition and the signatures of direct callees.
+// A layout read includes every shared type used to construct that layout.
 // Tests, contracts, proofs and inlining have different dependency models.
 struct FunctionChanges {
   std::set<NodeID> work;

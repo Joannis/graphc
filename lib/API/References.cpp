@@ -111,6 +111,11 @@ struct Resolver {
 
   void payload(NodeKind kind, Value &data) const {
     switch (kind) {
+    case NodeKind::Type:
+      if (TypeDefinition::reserved(data))
+        if (auto *layout = field(data, "layout"))
+          detail::eachTypeReference(*layout, [&](Value &ref) { bind(ref); });
+      break;
     case NodeKind::Function:
       detail::eachSignatureReference(data, [&](Value &ref) { bind(ref); });
       function(data);

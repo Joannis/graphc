@@ -50,12 +50,14 @@ the `uuid` digest of the name, setting the UUIDv8 version and RFC variant bits.
 - `facet` hashes a value array of node kind, facet name and selected payload fields.
   Implementation uses the full revision. ABI includes interface and layout. Contract
   includes interface, effects and resources. Other facets select their namesake field.
-- For `resolved()`, follow implementation edges transitively. Other edges read a local
-  projection only. Within each implementation SCC, sort members by ID. For each member
+- For `resolved()`, follow implementation edges transitively. Also follow layout edges
+  into types with outgoing layout edges under [RFC 0039](0039-composite-layouts.md).
+  Other edges read a local projection. Within each SCC, sort members by ID. For each member
   concatenate ID, local revision and `scc-inputs` digest of its ordered reads. Internal
-  edges encode byte 0, other reads byte 1 followed by a digest. Hash the resulting fixed
+  edges encode byte 0. External transitive layout reads use byte 2 and a digest. All
+  other reads use byte 1 and a digest. Hash the resulting fixed
   width records under `scc`. Each result is the `member` digest of group digest and ID.
-  A consumer needing a transitive layout or contract must explicitly record those reads.
+  Consumers of a local facet still need to record any further assumptions.
 - `blob` hashes opaque bytes. Reads rehash blobs, revisions and snapshot bindings.
   Hash checking detects corruption. The local database and the process controlling its
   filesystem permissions remain trusted.

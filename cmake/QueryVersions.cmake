@@ -16,7 +16,8 @@ set(graph include/graphc/Graph/Graph.h lib/Graph/Graph.cpp
   include/graphc/Graph/Value.h lib/Graph/Value.cpp
   include/graphc/Graph/Identity.h lib/Graph/Identity.cpp lib/Graph/Hasher.h)
 set(types include/graphc/Semantics/Function.h lib/Semantics/Function.cpp
-  include/graphc/Semantics/Type.h lib/Semantics/Type.cpp lib/Semantics/Body.h lib/Semantics/TypeReferences.h)
+  include/graphc/Semantics/Type.h lib/Semantics/Type.cpp lib/Semantics/Body.h lib/Semantics/TypeReferences.h
+  lib/Semantics/Layouts.h)
 set(sites lib/Semantics/Sites.h)
 set(abi include/graphc/Lowering/Compiler.h lib/Lowering/ABI.cpp)
 set(dialect include/graphc/Dialect/Semantic/Sem.h include/graphc/Dialect/Semantic/Sem.td
@@ -25,7 +26,7 @@ set(evidence include/graphc/Verification/Verification.h include/graphc/Verificat
   lib/Verification/Observation.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
-graphc_query_version(graphc_semantics TYPE 2 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics TYPE 3 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
 graphc_query_version(graphc_semantics MODULE 1 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)

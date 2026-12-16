@@ -51,14 +51,20 @@ Value describe(const SessionOptions &options, const Value &args) {
     auto ref = typeRef(layout);
     return Object{
         {"change", create(makeType(layout, shape), "point")},
+        {"composite",
+         create(typeNode(NodeID::named("graphc.api.example.segment"),
+                         Object{{"format", TypeDefinition::Composite},
+                                {"layout", Object{{"array", ref}, {"length", 2}}}}),
+                "segment")},
         {"reference", ref},
         {"interface", Object{{"params", Array{ref}}, {"result", ref}}},
         {"literal", Array{"literal", ref, Object{{"x", 3}, {"y", 4}}}},
         {"scope",
          "Use a reference anywhere in function signatures and in literal, ok or error "
-         "type slots. Query resolved_interface for the concrete signature."},
-        {"constraints", "Definitions, constants, export declarations and predicates require "
-                        "concrete descriptors. Layout edits require specification access."}};
+         "type slots. Query resolved_interface or resolved_layout for the concrete shape."},
+        {"constraints",
+         "Use graphc.type/2 for composites containing refs. Exports and predicates "
+         "require concrete types. Layout edits require specification access."}};
   }
   if (topic == "constant") {
     auto id = NodeID::named("graphc.api.example.table");

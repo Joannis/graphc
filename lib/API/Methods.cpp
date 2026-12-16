@@ -188,7 +188,7 @@ const std::vector<Method> &methods() {
       {"graph.abort", "Discard a draft.", {"tx"}, {}},
       {"graph.query",
        "Inspect one node. Optional fields include body, interface, resolved_interface, "
-       "layout, effects, payload, "
+       "layout, resolved_layout, effects, payload, "
        "dependencies, obligations, metadata and fingerprints.",
        {"id"},
        view({"fields"})},

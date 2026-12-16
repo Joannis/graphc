@@ -5,7 +5,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 8;
+inline constexpr int SemanticsVersion = 9;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionDepth = 48;
@@ -26,16 +26,21 @@ struct Effects {
   bool operator==(const Effects &) const = default;
 };
 
-// A shared concrete descriptor. References are transparent to type equality.
+// References are transparent to type equality. Format 2 describes a
+// composite containing at least one other shared type.
 struct TypeDefinition {
   static constexpr std::string_view Format = "graphc.type/1";
+  static constexpr std::string_view Composite = "graphc.type/2";
   static bool reserved(const Value &payload);
   static bool accepts(const Node &);
-  static Type parse(const Value &payload);
-  static Type read(SemanticRead);
+  static Type parse(const Value &payload, const Type::Resolver &resolve = {});
+  static Type read(SemanticRead, const Type::Resolver &resolve = {});
 };
 Node makeType(NodeID id, const Type &type, Value metadata = Object{});
+// Derive direct layout edges before resolving forward references in a snapshot.
+Node typeNode(NodeID id, Value payload, Value metadata = Object{});
 Value typeRef(NodeID id);
+Type readLayout(const Snapshot &, NodeID id);
 
 // A named immutable literal resolved in the selected graph snapshot.
 struct Constant {

@@ -104,12 +104,26 @@ TEST(Layouts, InvalidDeclarationsMissingEdgesAndExpansionLimitsFailClosed) {
   EXPECT_FALSE(verify(invalid).ok());
 }
 
-Snapshot seed(Store &store, bool paged) {
+const auto leaf = NodeID::named("layout.leaf"), inner = NodeID::named("layout.inner");
+
+Node composite(NodeID id, Value shape) {
+  return typeNode(
+      id, Object{{"format", TypeDefinition::Composite}, {"layout", std::move(shape)}});
+}
+
+Snapshot seed(Store &store, bool paged, bool nested) {
   auto tx = store.begin();
   if (paged)
     for (size_t i = 0; i < 1024; ++i)
       tx.put(Node(NodeID::named("pad" + std::to_string(i)), NodeKind::Environment, Object{}));
-  tx.put(makeType(L, small));
+  if (nested) {
+    tx.put(makeType(leaf, small));
+    tx.put(composite(inner, Object{{"array", typeRef(leaf)}, {"length", 2}}));
+    tx.put(composite(
+        L, Object{{"record", Object{{"a", typeRef(inner)}, {"b", typeRef(inner)}}}}));
+  } else {
+    tx.put(makeType(L, small));
+  }
   tx.put(shared(F, {}, Object{{"ok", "i64"}, {"error", ref}}, Array{"ok", ref, 42}));
   tx.put(makeFunction(G, scalar, Array{"unwrap", call}));
   tx.put(makeFunction(H, scalar, Array{"call", G.str()}));
@@ -140,13 +154,13 @@ Array evidence(const Report &report) {
   return rows;
 }
 
-void invalidate(bool paged) {
+void invalidate(bool paged, bool nested = false) {
   TemporaryStore tmp;
   Objects before;
   Digest callerIR;
   {
     Store store(tmp.file);
-    Engine cold(store, seed(store, paged));
+    Engine cold(store, seed(store, paged, nested));
     registerVerification(cold, Target::native(), runner);
     before = artifacts(cold);
     callerIR = cold.run("mlir", G).output;
@@ -157,12 +171,19 @@ void invalidate(bool paged) {
   Store store(tmp.file);
   const auto base = store.head();
   auto tx = store.begin();
-  tx.put(makeType(L, large));
+  auto edited = nested ? leaf : L;
+  tx.put(makeType(edited, large));
   auto snapshot = tx.preview();
   EXPECT_THROW(authorize(base, snapshot, Access::Implementation), Error);
   EXPECT_EQ(snapshot.group(NodeKind::Function).digest, base.group(NodeKind::Function).digest);
-  EXPECT_NE(snapshot.at(L).fingerprint(DependencyKind::Layout),
-            base.at(L).fingerprint(DependencyKind::Layout));
+  EXPECT_NE(snapshot.at(edited).fingerprint(DependencyKind::Layout),
+            base.at(edited).fingerprint(DependencyKind::Layout));
+  if (nested) {
+    EXPECT_EQ(snapshot.at(L).revision, base.at(L).revision);
+    EXPECT_EQ(snapshot.at(L).dependencies,
+              (std::vector<Dependency>{{inner, DependencyKind::Layout}}));
+    EXPECT_NE(readLayout(snapshot, L), readLayout(base, L));
+  }
   auto old = base.resolved(), changed = snapshot.resolved();
   for (auto id : {F, G, H, R, S})
     EXPECT_NE(old.at(id), changed.at(id));
@@ -173,7 +194,7 @@ void invalidate(bool paged) {
   ASSERT_TRUE(report.ok()) << json(report.value(engine, true));
   EXPECT_EQ(engine.events("objects_carried"), paged ? 3u : 0u);
   EXPECT_EQ(engine.events("type_checks_carried"), paged ? 3u : 0u);
-  EXPECT_EQ(engine.stats("type_layout").executions, 1u);
+  EXPECT_EQ(engine.stats("type_layout").executions, nested ? 3u : 1u);
   EXPECT_EQ(engine.stats("type_check").executions, 3u);
   EXPECT_EQ(engine.stats("run_test").executions, 1u);
   EXPECT_EQ(engine.stats("verify_contract").executions, 2u);
@@ -196,7 +217,7 @@ void invalidate(bool paged) {
   EXPECT_EQ(statistics(warm).at("query_executions"), 0);
 
   auto undo = store.begin();
-  undo.put(makeType(L, small, Object{{"name", "renamed"}}));
+  undo.put(makeType(edited, small, Object{{"name", "renamed"}}));
   Engine restored(store, undo.commit());
   registerVerification(restored, Target::native(), runner);
   EXPECT_EQ(before, artifacts(restored));
@@ -205,6 +226,109 @@ void invalidate(bool paged) {
 }
 TEST(Layouts, LayoutChangeRechecksDirectCallersAcrossRestarts) { invalidate(false); }
 TEST(Layouts, PagedFunctionAndObjectSummariesTrackResolvedABIs) { invalidate(true); }
+
+TEST(Layouts, NestedLayoutChangeTracksTheResolvedABIAndBodyOnlyUses) {
+  invalidate(false, true);
+  invalidate(true, true);
+}
+
+TEST(Layouts, NestedEdgesAreExactAndInvalidCyclesHaveStableGroupFingerprints) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  const auto one = [](NodeID id) { return Object{{"array", typeRef(id)}, {"length", 1}}; };
+  auto outer = composite(L, one(inner));
+  EXPECT_THROW(composite(L, typeRef(inner)), Error);
+  EXPECT_THROW(composite(L, small.value()), Error);
+  EXPECT_THROW(
+      typeNode(L, Object{{"format", TypeDefinition::Format}, {"layout", one(inner)}}), Error);
+  tx.put(makeType(leaf, small));
+  tx.put(makeType(inner, small));
+  for (auto edges : std::vector<std::vector<Dependency>>{
+           {},
+           {{inner, DependencyKind::Resource}},
+           {{inner, DependencyKind::Layout}, {leaf, DependencyKind::Layout}}}) {
+    tx.put(Node(L, NodeKind::Type, outer.payload, edges));
+    EXPECT_THROW(readLayout(tx.preview(), L), Error);
+  }
+  tx.put(outer);
+  tx.put(
+      composite(inner, Object{{"record", Object{{"tail", ref}, {"value", typeRef(leaf)}}}}));
+  auto recursive = tx.commit();
+  auto before = recursive.resolved();
+  EXPECT_EQ(before, store.head().resolved());
+  EXPECT_THROW(readLayout(recursive, L), Error);
+  Engine invalid(store, recursive);
+  registerVerification(invalid, Target::native(), runner);
+  auto report = verify(invalid);
+  EXPECT_FALSE(report.ok());
+  ASSERT_EQ(report.diagnostics.size(), 2u);
+  EXPECT_EQ(report.diagnostics[0].at("error"), "type");
+  auto change = store.begin();
+  change.put(makeType(leaf, large));
+  auto after = change.preview().resolved();
+  EXPECT_NE(after.at(L), before.at(L));
+  EXPECT_NE(after.at(inner), before.at(inner));
+
+  change.put(composite(inner, one(inner)));
+  EXPECT_THROW(readLayout(change.preview(), inner), Error);
+}
+
+TEST(Layouts, LinkedDepthIsCheckedOnTheExpandedShape) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto id = [](unsigned i) { return NodeID::named("nest." + std::to_string(i)); };
+  tx.put(makeType(id(0), Type::I64));
+  for (unsigned i = 1; i <= 256; ++i)
+    tx.put(composite(id(i), Object{{"array", typeRef(id(i - 1))}, {"length", 1}}));
+  auto graph = tx.preview();
+  EXPECT_EQ(readLayout(graph, id(8)).depth(), MaxTypeDepth);
+  EXPECT_THROW(readLayout(graph, id(9)), Error);
+  EXPECT_THROW(readLayout(graph, id(256)), Error);
+  Engine engine(store, graph, CacheMode::Disabled);
+  registerSemantics(engine);
+  EXPECT_THROW(engine.run("type_layout", id(256)), Error);
+  EXPECT_EQ(decode(engine.run("type_layout", id(8)).bytes), readLayout(graph, id(8)).value());
+  tx.put(makeType(id(0), Type::array(Type::I64, 1)));
+  EXPECT_THROW(readLayout(tx.preview(), id(8)), Error);
+}
+
+TEST(Layouts, EquivalentRedirectStopsAtLayoutOutputAndComponentFollowsNewEdges) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeType(leaf, small));
+  tx.put(makeType(inner, small));
+  auto point = [](NodeID id) {
+    return composite(L, Object{{"record", Object{{"ref", typeRef(id)}}}});
+  };
+  auto shape = Type::record({{"ref", small}});
+  tx.put(point(leaf));
+  tx.put(shared(F, {ref}, ref, arg));
+  tx.put(Module{{{"entry", Export{F, Signature{{shape}, shape}}}}}.node(M));
+  Engine cold(store, tx.commit());
+  registerVerification(cold, Target::native(), runner);
+  ASSERT_TRUE(verify(cold).ok());
+  auto objects = artifacts(cold);
+  auto redirect = store.begin();
+  redirect.put(point(inner));
+  auto next = redirect.commit();
+  Engine current(store, next);
+  registerVerification(current, Target::native(), runner);
+  ASSERT_TRUE(verify(current).ok());
+  EXPECT_EQ(artifacts(current), objects);
+  EXPECT_EQ(current.stats("type_layout").unchangedOutputs, 1u);
+  EXPECT_EQ(current.stats("type_check").executions, 0u);
+  EXPECT_EQ(current.stats("compile").executions, 0u);
+  auto subset = moduleSnapshot(next, M);
+  EXPECT_FALSE(subset.find(leaf));
+  EXPECT_TRUE(subset.find(inner));
+  EXPECT_EQ(subset.size(), 4u);
+  EXPECT_EQ(readLayout(subset, L), shape);
+  Engine package(store, subset);
+  registerVerification(package, Target::native(), runner);
+  EXPECT_TRUE(verify(package).ok());
+  Value value = Object{{"ref", "unknown"}};
+  EXPECT_EQ(runner.execute(package, F, {value}), value);
+}
 
 TEST(Layouts, AChangedLayoutCanInvalidateAnUneditedCaller) {
   Store store(":memory:");

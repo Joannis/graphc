@@ -57,6 +57,8 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
       for (auto facet : Facets)
         fingerprints.emplace(name(facet), node.fingerprint(facet).hex());
       response[key] = std::move(fingerprints);
+    } else if (key == "resolved_layout" && TypeDefinition::accepts(node)) {
+      response[key] = readLayout(snapshot, node.id).value();
     } else if (key == "resolved_interface" && node.kind == NodeKind::Function) {
       response[key] = readSignature(snapshot, node.id).value();
     } else if (key == "suite" && node.kind == NodeKind::Test) {

@@ -264,6 +264,18 @@ const std::vector<Dependency> &Snapshot::incoming(NodeID id) const & {
 // before their users. Sorted members give each SCC a traversal-independent key.
 std::map<NodeID, Digest> Snapshot::resolved() const {
   using enum DependencyKind;
+  // A by-value layout can itself contain other layout references. Its
+  // local projection still identifies its own descriptor. Follow the
+  // group when the descriptor has links to resolve in this snapshot.
+  std::set<NodeID> linked;
+  for (const auto &[id, node] : nodes())
+    if (node->kind == NodeKind::Type &&
+        std::any_of(node->dependencies.begin(), node->dependencies.end(),
+                    [](Dependency edge) { return edge.kind == Layout; }))
+      linked.insert(id);
+  auto transitive = [&](DependencyKind kind, NodeID target) {
+    return kind == Implementation || (kind == Layout && linked.contains(target));
+  };
   std::vector<NodeID> order;
   std::set<NodeID> seen;
   for (const auto &[root, node] : nodes()) {
@@ -273,7 +285,7 @@ std::map<NodeID, Digest> Snapshot::resolved() const {
     while (!stack.empty()) {
       auto &[id, index] = stack.back();
       const auto &users = incoming(id);
-      while (index < users.size() && users[index].kind != Implementation)
+      while (index < users.size() && !transitive(users[index].kind, id))
         ++index;
       if (index == users.size()) {
         order.push_back(id);
@@ -296,7 +308,7 @@ std::map<NodeID, Digest> Snapshot::resolved() const {
     std::vector<NodeID> members{root};
     for (size_t i = 0; i < members.size(); ++i)
       for (auto edge : at(members[i]).dependencies)
-        if (edge.kind == Implementation && seen.insert(edge.target).second)
+        if (transitive(edge.kind, edge.target) && seen.insert(edge.target).second)
           members.push_back(edge.target);
     std::sort(members.begin(), members.end());
     std::string bytes;
@@ -308,11 +320,11 @@ std::map<NodeID, Digest> Snapshot::resolved() const {
       // hash keeps member records fixed-width even across different SCCs.
       std::string inputs;
       for (auto edge : node.dependencies) {
-        if (edge.kind != Implementation) {
+        if (!transitive(edge.kind, edge.target)) {
           inputs.push_back(1);
           append(inputs, at(edge.target).fingerprint(edge.kind));
         } else if (auto it = result.find(edge.target); it != result.end()) {
-          inputs.push_back(1);
+          inputs.push_back(edge.kind == Implementation ? 1 : 2);
           append(inputs, it->second);
         } else {
           inputs.push_back(0);

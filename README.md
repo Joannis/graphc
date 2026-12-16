@@ -315,7 +315,10 @@ records, enums, explicit results and their C and C++ representations.
 
 The [point example](examples/points.json) defines a record once and
 uses its [shared layout](docs/rfcs/0036-shared-layouts.md) in both function
-signatures and a literal. The result is `{"x":42,"y":11}`.
+signatures and a literal. The result is `{"x":42,"y":11}`. Use
+[`graphc.type/2`](docs/rfcs/0039-composite-layouts.md) to embed that same
+point in other records, arrays or results. `graph.query` can return both
+the stored `layout` and its `resolved_layout` in the selected snapshot.
 
 ```sh
 work=$(mktemp -d)

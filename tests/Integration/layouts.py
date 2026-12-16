@@ -149,8 +149,40 @@ def exchange(root, db, ids):
     assert fresh["results"] == cached["results"]
 
 
+def linked(db):
+    with Client(mcp, db, "--structured-only", "--allow-spec-changes") as agent:
+        call = agent.call
+        tx = call("begin")["tx"]
+        layout = call("describe", topic="layout")
+        segment = layout["composite"]
+        segment["args"]["id"] = "$line"
+        segment["args"]["payload"]["layout"]["array"]["ref"] = "$point"
+        start = layout["change"]
+        start["args"]["id"] = "$point"
+        plan = call("preview", tx=tx, changes=[segment, start])
+        call("stage_review", tx=tx, review=plan["review"])
+        line, p = (plan["refs"][name] for name in ("line", "point"))
+
+        def check(shape):
+            fields = ["layout", "resolved_layout", "dependencies"]
+            found = call("query", id=line, fields=fields, tx=tx)
+            assert found["layout"] == {"array": {"ref": p}, "length": 2}
+            assert found["resolved_layout"] == {"array": shape, "length": 2}
+            assert found["dependencies"] == [{"kind": "layout", "target": p}]
+
+        check(point)
+        bad = {"format": "graphc.type/2", "layout": {"array": {"ref": line}, "length": 1}}
+        assert call("mutate", id=p, tx=tx, payload=bad, error=True)["error"] == "type"
+        check(point)
+        call("mutate", id=p, tx=tx, payload={"format": "graphc.type/1", "layout": expanded})
+        check(expanded)
+        assert call("verify", tx=tx)["checked"] == 2
+        call("abort", tx=tx)
+
+
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
+    linked(root / "linked.sqlite")
     db = root / "original.sqlite"
     ids, inputs, expected = exercise(db)
     artifacts(root, db, ids, inputs, expected)

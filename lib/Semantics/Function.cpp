@@ -3,6 +3,7 @@
 #include "TypeReferences.h"
 #include <algorithm>
 #include <array>
+#include <set>
 
 namespace graphc {
 namespace {
@@ -186,17 +187,44 @@ bool TypeDefinition::accepts(const Node &node) {
   return node.kind == NodeKind::Type && reserved(node.payload);
 }
 
-Type TypeDefinition::parse(const Value &payload) {
-  if (payload.object().size() != 2 || !reserved(payload) ||
-      payload.at("format").string() != Format)
-    throw Error("type", "expected graphc.type/1 and layout");
-  return Type::parse(payload.at("layout"));
+namespace {
+std::vector<Dependency> layoutEdges(const Value &descriptor) {
+  std::set<Dependency> edges;
+  detail::eachTypeReference(descriptor, [&](const Value &ref) {
+    edges.insert({NodeID::parse(ref.string()), DependencyKind::Layout});
+  });
+  return {edges.begin(), edges.end()};
+}
+} // namespace
+
+Type TypeDefinition::parse(const Value &payload, const Type::Resolver &resolve) {
+  if (payload.object().size() != 2 || !reserved(payload))
+    throw Error("type", "expected a type format and layout");
+  const auto &layout = payload.at("layout");
+  const auto &format = payload.at("format").string();
+  if (format == Format)
+    return Type::parse(layout);
+  if (format != Composite || layout.find("ref") || layoutEdges(layout).empty())
+    throw Error("type", "expected graphc.type/1 or graphc.type/2 with nested references");
+  return Type::parse(layout, resolve);
 }
 
-Type TypeDefinition::read(SemanticRead node) {
-  if (node.kind != NodeKind::Type || !node.dependencies.empty())
-    throw Error("type", "expected a type definition without dependencies");
-  return parse(node.payload);
+Type TypeDefinition::read(SemanticRead node, const Type::Resolver &resolve) {
+  if (node.kind != NodeKind::Type)
+    throw Error("type", "expected a type definition");
+  if (node.dependencies != layoutEdges(node.payload.at("layout")))
+    throw Error("type", "declared edges do not match type references");
+  return parse(node.payload, resolve);
+}
+
+Node typeNode(NodeID id, Value payload, Value metadata) try {
+  // Check syntax and lower bounds on size before the whole batch is
+  // available. Only resolution against the final snapshot checks the layout.
+  (void)TypeDefinition::parse(payload, [](NodeID) { return Type{Type::I64}; });
+  auto edges = layoutEdges(payload.at("layout"));
+  return Node(id, NodeKind::Type, std::move(payload), std::move(edges), std::move(metadata));
+} catch (const Error &e) {
+  throw e.atNode(id.str());
 }
 
 Node makeType(NodeID id, const Type &type, Value metadata) {

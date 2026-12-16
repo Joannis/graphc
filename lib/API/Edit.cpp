@@ -29,9 +29,9 @@ Node buildNode(NodeID uuid, NodeKind kind, Value payload, Value meta, const Valu
   const auto *edges = args.find("dependencies");
   if (kind == NodeKind::Type && TypeDefinition::reserved(payload)) {
     if (edges)
-      throw Error("field", "shared layouts have no dependencies", uuid.str());
+      throw Error("field", "layout edges are derived from descriptors", uuid.str());
     try {
-      return makeType(uuid, TypeDefinition::parse(payload), std::move(meta));
+      return typeNode(uuid, std::move(payload), std::move(meta));
     } catch (const Error &error) {
       throw error.atNode(uuid.str());
     }
