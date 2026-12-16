@@ -4,6 +4,9 @@ GraphC is an out-of-tree C++20 compiler infrastructure for persistent, typed sem
 Agents edit logical nodes in transactions. LLVM and MLIR handle compilation. A local
 SQLite store holds immutable program revisions and the evidence behind reusable work.
 
+See the [six acceptance demos and validation record](docs/validation.md), the
+[agent API](docs/agents.md) and [measured incremental costs](benchmarks/RESULTS.md).
+
 ## Build from a clean checkout
 
 Use CMake 3.25+, Ninja, Python 3.10+ for tests, SQLite 3.37+, libsodium, Z3

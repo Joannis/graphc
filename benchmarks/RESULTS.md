@@ -140,6 +140,10 @@ The requests contain fresh UUIDs. Response counts include tool discovery. The
 default includes a text copy of the structured result. The compact mode omits
 that copy. Counts describe the wire traffic for this workflow. Billing depends on the client and model.
 
+Seven more pairs on `7cc27b7` include branch discovery and query explanations
+in the tool catalog. The median request and response counts were 1,362 and 12,662
+tokens in default mode, and 1,397 and 7,677 with structured results only.
+
 ## Graph storage and resolution
 
 | Nodes | Shape | Jobs | Write s | Load s | SCC s | Reverse ms | Edges | Leaf write s | Store MiB | Peak MiB |
@@ -156,6 +160,54 @@ edges to the leaf, including its test and contract. The high fan-out fixture
 shares revision bytes between most callers, while each UUID keeps a binding.
 Leaf write times include copying all bindings into a new snapshot. The current
 schema trades costly large commits for simple history and snapshot isolation.
+
+## Paired cache reader trials
+
+The initial runs above showed high validation cost even with zero warm executions.
+The follow-up used a 10,000-node chain at four jobs with five fresh stores per
+revision. The order alternated in each pair. The two builds used the same
+machine and release configuration. These trials ran during the large chain
+experiment, with additional builds and other activity on the machine.
+
+| Revision | Cold C ms | Warm C ms | Cold V ms | Warm V ms | Lookup µs | Peak MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| `4fb0678` shared connection | 3,563.95 | 590.79 | 283.94 | 268.33 | 25.86 | 231.3 |
+| `1b5ad01` independent readers | 3,713.31 | 199.23 | 138.85 | 99.01 | 9.76 | 216.3 |
+
+| Revision | Leaf ms | Equivalent ms | Test ms | Disabled C+V ms | Store MiB |
+| --- | --- | --- | --- | --- | --- |
+| `4fb0678` | 952.78 | 999.81 | 1,009.29 | 1,907.69 | 201.6 |
+| `1b5ad01` | 438.83 | 464.49 | 476.86 | 1,891.57 | 201.6 |
+
+The medians include a higher cold compilation time with independent readers.
+Warm validation and edits took less time. All 50 phase comparisons matched
+cache-disabled execution. Each warm phase reused 49,990 persistent results
+and executed zero queries. Both versions executed seven queries after each
+function edit and one after a test edit. These are elapsed times on this
+workload, with no attempt to remove the effect of contention. See the
+[reader lifecycle](../docs/rfcs/0003-query-engine.md#parallel-reads).
+
+## Larger chain after the cache changes
+
+These are individual four-worker runs of the 100,000-node chain at two
+additional revisions. The first includes bounded query payloads and larger
+SQLite write groups. The second includes independent readers and ran while
+the million-node pipeline experiment was active. Both used the same
+topology, obligations and disabled comparisons as the original matrix.
+
+| Revision | Cold C ms | Warm C ms | Cold V ms | Warm V ms | Lookup µs | Peak MiB | Store MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `67fea09` | 67,098.51 | 8,360.36 | 3,815.65 | 3,821.88 | 36.55 | 910.1 | 2,015.1 |
+| `7cc27b7` | 75,364.85 | 2,373.20 | 1,459.29 | 1,298.52 | 12.55 | 879.4 | 2,016.8 |
+
+| Revision | Leaf ms | Equivalent ms | Test ms | Disabled C+V ms |
+| --- | --- | --- | --- | --- |
+| `67fea09` | 12,922.55 | 13,263.36 | 13,656.89 | 17,862.41 |
+| `7cc27b7` | 4,997.92 | 5,269.37 | 5,303.17 | 18,453.59 |
+
+The warm runs executed zero queries and reused 499,990 persistent results
+across compilation and verification. Both function edits ran seven queries.
+The test edit ran one. All ten phase comparisons matched.
 
 ## Reproduction
 
