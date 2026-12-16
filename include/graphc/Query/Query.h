@@ -6,7 +6,7 @@
 
 namespace graphc {
 
-enum class CacheMode { Persistent, Disabled };
+enum class CacheMode { Persistent, Disabled, LookupOnly };
 
 struct QueryStats {
   uint64_t executions = 0;

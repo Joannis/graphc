@@ -37,6 +37,14 @@ void Transaction::erase(NodeID id) {
     throw Error("missing_node", "cannot erase missing node", id.str());
 }
 
+Transaction Transaction::fork() const {
+  if (closed)
+    throw Error("transaction", "transaction already committed");
+  Transaction copy(store, branch, original);
+  copy.staged = staged;
+  return copy;
+}
+
 Snapshot Transaction::preview() const {
   return Snapshot(0, staged ? std::shared_ptr<const Bindings>(staged) : original.bindings);
 }
@@ -170,6 +178,26 @@ std::vector<SnapshotID> Store::history(std::string_view branch) const {
   while (query.step())
     result.push_back(query.number(0));
   return result;
+}
+
+Snapshot Store::commonAncestor(SnapshotID left, SnapshotID right) const {
+  SnapshotID number;
+  {
+    std::lock_guard lock(mutex);
+    Statement query(*db, R"sql(
+      WITH RECURSIVE a(id) AS (
+        SELECT id FROM snapshots WHERE id=? UNION
+        SELECT parent FROM snapshots JOIN a USING(id) WHERE parent IS NOT NULL
+      ), b(id) AS (
+        SELECT id FROM snapshots WHERE id=? UNION
+        SELECT parent FROM snapshots JOIN b USING(id) WHERE parent IS NOT NULL
+      ) SELECT id FROM a JOIN b USING(id) ORDER BY id DESC LIMIT 1
+    )sql");
+    if (!query.integer(1, left).integer(2, right).step())
+      throw Error("merge", "no common ancestor");
+    number = query.number(0);
+  }
+  return snapshot(number);
 }
 
 std::vector<Dependency> Store::dependents(SnapshotID number, NodeID id) const {

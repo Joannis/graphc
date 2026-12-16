@@ -1,0 +1,83 @@
+# Agent interface v1
+
+The public C++ entry point is [Session::call](../include/graphc/API/Session.h).
+It takes an operation name and a Value object. `Session::tools()` returns the input
+schemas shared by both transports. GraphC uses UTF-8 JSON with signed 64-bit integers.
+Use a client that preserves integer precision. Strings, arrays, objects, null and
+Booleans are distinct. Duplicate keys, floating-point numerals and trailing data fail.
+Requests are bounded to 1 MiB and nesting depth 96.
+
+## CLI
+
+- `graphc tools` prints the operation catalog.
+- `graphc call DB graph.search` reads one JSON argument object from stdin. Empty
+  stdin means `{}`. This is useful for committed reads, execution and verification.
+- `graphc session DB` reads newline-delimited objects of the form
+  `{"op":"graph.search","args":{"kind":"function"}}`. Each line yields one JSON
+  result or a diagnostic with `error`, `message` and `node`. Keep the process alive
+  to retain draft handles.
+- `graphc apply DB < changes.json` opens a transaction, stages the `changes` array
+  and verifies before committing. Supply optional `branch` and `if_base` (local
+  snapshot number). On failure no draft survives the process. See the
+  [complete example](../examples/increment.json).
+- `graphc verify DB --policy tested --verbose` verifies an existing main branch.
+
+Common launch options for call, session, apply and graph-mcp are `--policy`
+(default, tested, critical), `--no-cache`, `-O2`, `--timeout-ms N` for the worker,
+`--solver-ms N` per solver check and `--allow-spec-changes` for a trusted specification
+editor. Timeouts are positive and at most 60,000 ms. Launch configuration is trusted.
+Do not grant an untrusted client the ability to replace binaries, edit the database,
+select its permissions or control the launcher.
+
+## MCP stdio
+
+Start `graph-mcp --db /absolute/path/to/graph.sqlite --policy tested`. The process
+accepts one JSON-RPC message per line. Only protocol messages go to stdout. The
+[2026-07-28 discovery protocol](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
+uses per-request metadata. The server also accepts the
+[legacy initialize handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
+for 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05 clients.
+Use `tools/list` and `tools/call`. Tool results include both structured content and
+the equivalent JSON text. A rejected operation, unmet verification policy or merge
+conflict sets `isError`. Transport and request errors are JSON-RPC errors.
+
+The server processes calls serially, limits calls to 256 per second and caps structured
+tool responses at 1 MiB. It implements no streaming, subscriptions or mid-call
+cancellation. Use separate processes for concurrent agents. Each draft handle is a
+random UUID valid only within one running process. A process may hold 16 drafts.
+EOF drops all uncommitted changes. See [the executable client](../examples/agent.py).
+
+## Read and write operations
+
+Omit a selector to read the main branch. Otherwise choose **one** of `tx` (draft),
+`branch` (current named root) or `snapshot` (local committed integer ID). A returned
+`commit` or `committed` number identifies a local historical snapshot. A returned
+`snapshot` **digest** identifies its semantic content and can match on another machine.
+Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the returned
+`next` as the next offset. Pin a commit to paginate across concurrent writes.
+
+| Operation | Arguments and behavior |
+| --- | --- |
+| graph.search | Optional case-sensitive name substring or UUID prefix in `text`, optional `kind`. Returns stable IDs and local revisions. |
+| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `dependencies` or `fingerprints` as needed. |
+| graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
+| graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
+| graph.begin, graph.abort | Begin on optional `branch`. Abort takes `tx`. |
+| graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable and obligation edges are derived. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
+| graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. |
+| graph.add_test | `tx`, `subject`, `args`, `expected`, optional test `id`, `name`, `metadata`. |
+| graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
+| graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
+| graph.compile | Optional `id` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
+| graph.execute | `id` and `args` matching the signature. Returns a typed scalar. |
+| graph.verify | Check the snapshot. Optional `policy` affects this inspection only. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
+| graph.counterexamples | List failed observations and solver witnesses. Optional `id` filters the returned subject or obligation. |
+| graph.diff | Compare a draft to its base or specify `from` as a committed snapshot number. Includes changed facets and differences in known evidence. |
+| graph.commit | `tx`. Recheck permissions and the launch policy. Publish with compare-and-swap. Failed checks leave the draft editable. After a head conflict, begin a new transaction. |
+| graph.branch, graph.history | Create `name` from a committed view, or list a branch's snapshot numbers newest first. |
+| graph.merge | Stage changes from `source` branch into `tx`. Resolve node conflicts separately before commit. |
+
+Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A contract
+payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
+The last field lists callee contract UUIDs. A proof request has just a `contract` UUID.
+Examples and a reference to every tool are available without retrieving a whole program.

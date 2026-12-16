@@ -1,0 +1,41 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "increment",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": ["i64"], "result": "i64"},
+          "effects": [],
+          "body": ["add", ["arg", 0], 1]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "10000000-0000-4000-8000-000000000002",
+        "subject": "10000000-0000-4000-8000-000000000001",
+        "args": [41],
+        "expected": 42
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "10000000-0000-4000-8000-000000000003",
+        "kind": "contract",
+        "payload": {
+          "subject": "10000000-0000-4000-8000-000000000001",
+          "contract": {
+            "requires": true,
+            "ensures": ["eq", ["result"], ["add", ["arg", 0], 1]],
+            "assumptions": []
+          }
+        }
+      }
+    }
+  ]
+}

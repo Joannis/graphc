@@ -1,4 +1,5 @@
 #include "graphc/API/JSON.h"
+#include "graphc/API/Session.h"
 #include "graphc/Verification/Verification.h"
 #include <llvm/Config/llvm-config.h>
 #include <llvm/Support/FileSystem.h>
@@ -6,6 +7,10 @@
 #include <sqlite3.h>
 #include <string_view>
 
+namespace graphc {
+Value oneShot(int argc, char **argv);
+int serveCLI(int argc, char **argv);
+} // namespace graphc
 namespace {
 using namespace graphc;
 
@@ -102,12 +107,20 @@ Value command(int argc, char **argv) {
     return demo(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "verify")
     return verifyStore(argc, argv);
-  throw Error("usage", "graphc version | graphc demo DB | graphc verify DB");
+  if (argc == 2 && std::string_view(argv[1]) == "tools")
+    return Object{{"tools", Session::tools()}};
+  if (argc >= 3 &&
+      (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply"))
+    return oneShot(argc, argv);
+  throw Error("usage", "graphc version | tools | demo DB | verify DB | session DB | call DB "
+                       "METHOD | apply DB");
 }
 } // namespace
 
 int main(int argc, char **argv) {
   try {
+    if (argc >= 3 && std::string_view(argv[1]) == "session")
+      return graphc::serveCLI(argc, argv);
     auto result = command(argc, argv);
     llvm::outs() << graphc::json(result) << '\n';
     return result.find("ok") && !result.at("ok").boolean() ? 2 : 0;

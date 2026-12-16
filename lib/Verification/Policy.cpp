@@ -100,13 +100,17 @@ Value statistics(const Engine &engine, bool verbose) {
       checks += s.executions;
     if (verbose) {
       Array nodes;
-      for (auto id : s.executedNodes)
+      for (auto id : s.executedNodes) {
+        if (nodes.size() == 100)
+          break;
         nodes.emplace_back(id.str());
+      }
       queries.emplace(name, Object{{"executed", s.executions},
                                    {"reused", s.reused},
                                    {"memory_hits", s.memoryHits},
                                    {"validations", s.validations},
                                    {"nodes", std::move(nodes)},
+                                   {"nodes_truncated", s.executedNodes.size() > 100},
                                    {"unchanged", s.unchangedOutputs},
                                    {"changed", s.changedOutputs},
                                    {"failures", s.failures}});
@@ -139,6 +143,22 @@ Value Report::value(const Engine &engine, bool verbose) const {
                 {"diagnostics", diagnostics},
                 {"stats", statistics(engine, verbose)},
                 {"snapshot", engine.view().digest().hex()}};
+}
+
+std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation) {
+  if (engine.cacheMode() != CacheMode::LookupOnly)
+    throw Error("cache_mode", "evidence inspection requires lookup-only mode");
+  auto *node = engine.view().find(obligation);
+  if (!node || (node->kind != NodeKind::Test && node->kind != NodeKind::Contract &&
+                node->kind != NodeKind::Proof))
+    return std::nullopt;
+  try {
+    return evaluate(engine, *node);
+  } catch (const Error &error) {
+    if (error.code == "cache_miss")
+      return std::nullopt;
+    throw;
+  }
 }
 
 Report verify(Engine &engine, Policy required) {

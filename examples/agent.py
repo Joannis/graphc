@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Demo F. All graph discovery, changes, verification and execution go over MCP."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+class Client:
+    def __init__(self, binary, database, *options):
+        self.process = subprocess.Popen(
+            [binary, "--db", database, *options], text=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.sequence = 0
+        self.request_bytes = self.response_bytes = 0
+        self.initialize()
+
+    def initialize(self):
+        reply = self.rpc("initialize", {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "graphc-example", "version": "1"}})
+        assert reply["protocolVersion"] == "2025-11-25"
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def send(self, message):
+        line = json.dumps(message, separators=(",", ":")) + "\n"
+        self.request_bytes += len(line.encode())
+        self.process.stdin.write(line)
+        self.process.stdin.flush()
+
+    def rpc(self, method, params):
+        self.sequence += 1
+        self.send({"jsonrpc": "2.0", "id": self.sequence, "method": method, "params": params})
+        response = self.process.stdout.readline()
+        self.response_bytes += len(response.encode())
+        reply = json.loads(response)
+        assert reply["jsonrpc"] == "2.0" and reply["id"] == self.sequence, reply
+        assert "error" not in reply, reply
+        return reply["result"]
+
+    def call(self, operation, *, error=False, **arguments):
+        reply = self.rpc("tools/call", {"name": "graph." + operation, "arguments": arguments})
+        data = reply["structuredContent"]
+        assert json.loads(reply["content"][0]["text"]) == data
+        assert reply["isError"] == error, (operation, data)
+        return data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.process.stdin.close()
+        if self.process.wait(timeout=10) != 0:
+            raise RuntimeError("graph-mcp terminated unsuccessfully")
+
+
+ARG = ["arg", 0]
+RESULT = ["result"]
+
+
+def function(body):
+    return {"interface": {"params": ["i64"], "result": "i64"}, "effects": [], "body": body}
+
+
+def contract(subject, post, assumptions=(), pre=True):
+    return {"subject": subject, "contract": {
+        "requires": pre, "ensures": post, "assumptions": list(assumptions)}}
+
+
+def demo(binary, database):
+    with Client(binary, database, "--policy", "critical") as client:
+        call = client.call
+        tx = call("begin")["tx"]
+        fn = call("create", tx=tx, kind="function", name="increment",
+                  payload=function(["add", ARG, 1]))
+        call("create", tx=tx, kind="contract", name="successor",
+             payload=contract(fn["id"], ["eq", RESULT, ["add", ARG, 1]]))
+        initial = call("commit", tx=tx)
+
+    with Client(binary, database, "--policy", "critical") as client:
+        call = client.call
+        tools = client.rpc("tools/list", {})["tools"]
+        assert any(t["name"] == "graph.mutate" for t in tools)
+        found = call("search", kind="function", text="increment")["items"][0]
+        subject = found["id"]
+        info = call("query", id=subject, fields=["interface", "obligations"])
+        spec_id = info["obligations"][0]["id"]
+        spec = call("query", id=spec_id, fields=["contract"])["contract"]
+        assert spec["ensures"] == ["eq", RESULT, ["add", ARG, 1]]
+        impact = call("impact", id=subject)
+        assert [row["id"] for row in impact["items"]] == [spec_id]
+        tx = call("begin")["tx"]
+        call("mutate", tx=tx, id=subject, if_revision=found["revision"], body=["add", ARG, 2])
+        test = call("add_test", tx=tx, subject=subject, args=[41], expected=42)
+        failed = call("verify", tx=tx, error=True)
+        assert {e["status"] for e in failed["results"]} == {"failed", "disproven"}
+        cases = call("counterexamples", tx=tx, id=subject)
+        assert cases["total"] == 2
+        rejected = call("commit", tx=tx, error=True)
+        assert not rejected["ok"] and "committed" not in rejected
+        assert call("remove", tx=tx, id=test["id"], error=True)["error"] == "protected"
+        assert call("query", id=subject)["revision"] == found["revision"]
+        call("mutate", tx=tx, id=subject, body=["sub", ARG, -1])
+        fixed = call("verify", tx=tx, verbose=True)
+        assert fixed["ok"] and fixed["obligations"] == 2
+        compiled = call("compile", tx=tx, id=subject)
+        assert compiled["stats"]["compilation_executions"] == 0
+        executed = call("execute", tx=tx, id=subject, args=[41])
+        assert executed["result"] == 42
+        changes = call("diff", tx=tx)
+        assert any("obligation_added" in change["changes"] for change in changes["items"])
+        assert any("evidence_invalidated" in change["changes"] for change in changes["items"])
+        published = call("commit", tx=tx)
+        assert published["ok"] and published["committed"] > initial["committed"]
+        assert published["stats"]["query_executions"] == 0
+        assert call("query", tx=tx, id=subject, error=True)["error"] == "transaction"
+        wire = {"requests": client.request_bytes, "responses": client.response_bytes}
+
+    with Client(binary, database) as client:
+        actual = client.call("execute", id=subject, args=[41])
+        assert actual["result"] == 42 and actual["stats"]["compilation_executions"] == 0
+        assert client.call("verify")["stats"]["query_executions"] == 0
+    return {"demo": "F", "subject": subject, "counterexamples": cases["total"],
+            "result": actual["result"], "committed": published["committed"],
+            "commit_stats": published["stats"], "mcp_wire_bytes": wire}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, default=Path("build/dev"))
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        print(json.dumps(demo(options.bin / "graph-mcp", Path(tmp) / "agent.sqlite"), indent=2))

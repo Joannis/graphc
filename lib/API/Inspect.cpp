@@ -1,0 +1,224 @@
+#include "Internal.h"
+#include <algorithm>
+#include <deque>
+
+namespace graphc::api {
+namespace {
+constexpr DependencyKind Facets[] = {
+    DependencyKind::Implementation, DependencyKind::Interface,  DependencyKind::Contract,
+    DependencyKind::Effect,         DependencyKind::Layout,     DependencyKind::ABI,
+    DependencyKind::Resource,       DependencyKind::Environment};
+
+Object header(const Snapshot &snapshot) {
+  return {{"snapshot", snapshot.digest().hex()}, {"commit", snapshot.id()}};
+}
+Value edgeValue(Dependency dep) {
+  return Object{{"target", dep.target.str()}, {"kind", name(dep.kind)}};
+}
+Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
+  auto response = summary(node).object();
+  Array defaults{"payload", "obligations"};
+  const auto &fields = args.find("fields") ? args.at("fields").array() : defaults;
+  if (fields.size() > 16)
+    throw Error("limit", "at most 16 selected fields");
+  for (const auto &field : fields) {
+    const auto &key = field.string();
+    if (key == "payload")
+      response[key] = node.payload;
+    else if (key == "metadata")
+      response[key] = node.metadata;
+    else if (key == "dependencies") {
+      Array entries;
+      for (auto edge : node.dependencies) {
+        if (entries.size() == 100)
+          throw Error("limit", "use graph.dependencies for large lists");
+        entries.push_back(edgeValue(edge));
+      }
+      response[key] = std::move(entries);
+    } else if (key == "obligations") {
+      Array attached;
+      for (auto edge : snapshot.dependents(node.id)) {
+        const auto &other = snapshot.at(edge.target);
+        if (!obligation(other.kind))
+          continue;
+        if (attached.size() == 100) {
+          response["more_obligations"] = true;
+          break;
+        }
+        attached.push_back(summary(other));
+      }
+      response[key] = std::move(attached);
+    } else if (key == "fingerprints") {
+      Object fingerprints;
+      for (auto facet : Facets)
+        fingerprints.emplace(name(facet), node.fingerprint(facet).hex());
+      response[key] = std::move(fingerprints);
+    } else if (key == "body" || key == "effects" || key == "interface" || key == "contract" ||
+               key == "subject" || key == "expected" || key == "args") {
+      response[key] = node.payload.at(key);
+    } else if (key != "id" && key != "name" && key != "kind" && key != "revision") {
+      throw Error("field", "unknown selected field '" + key + "'");
+    }
+  }
+  return response;
+}
+Value impact(const Snapshot &snapshot, NodeID subject, const Value &args) {
+  std::map<NodeID, std::vector<Dependency>> reverse;
+  for (auto &[id, node] : snapshot.nodes())
+    for (auto edge : node->dependencies)
+      reverse[edge.target].push_back({id, edge.kind});
+  std::deque<std::pair<NodeID, int>> frontier{{subject, 0}};
+  std::set<NodeID> seen{subject};
+  Array rows;
+  while (!frontier.empty()) {
+    auto [id, depth] = frontier.front();
+    frontier.pop_front();
+    for (auto edge : reverse[id]) {
+      if (!seen.insert(edge.target).second)
+        continue;
+      auto row = summary(snapshot.at(edge.target)).object();
+      row["depth"] = depth + 1;
+      row["via"] = name(edge.kind);
+      rows.emplace_back(std::move(row));
+      frontier.emplace_back(edge.target, depth + 1);
+    }
+  }
+  auto fields = header(snapshot);
+  fields["conservative"] = true;
+  return paginate(std::move(rows), args, std::move(fields));
+}
+
+Value evidenceSummary(const Evidence &e) {
+  return Object{{"key", e.key.hex()}, {"status", name(e.status)}, {"output", e.output.hex()}};
+}
+} // namespace
+
+std::set<NodeID> unionIDs(const Snapshot &a, const Snapshot &b) {
+  std::set<NodeID> ids;
+  for (auto *s : {&a, &b})
+    for (auto &[id, node] : s->nodes())
+      ids.insert(id);
+  return ids;
+}
+
+Value summary(const Node &node) {
+  Object data{
+      {"id", node.id.str()}, {"kind", name(node.kind)}, {"revision", node.revision.hex()}};
+  if (const auto *v = node.metadata.find("name"))
+    data["name"] = *v;
+  return data;
+}
+
+Value paginate(Array rows, const Value &args, Object header) {
+  auto offset = args.find("offset") ? static_cast<size_t>(args.at("offset").integer()) : 0;
+  auto limit = args.find("limit") ? static_cast<size_t>(args.at("limit").integer()) : 25;
+  auto end = std::min(rows.size(), offset + limit);
+  Array items;
+  for (auto i = offset; i < end; ++i)
+    items.push_back(std::move(rows[i]));
+  header["total"] = rows.size();
+  header["items"] = std::move(items);
+  if (end < rows.size())
+    header["next"] = end;
+  return header;
+}
+
+Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) {
+  Array rows;
+  if (op == "graph.search") {
+    auto needle = text(args, "text");
+    std::optional<NodeKind> kind;
+    if (args.find("kind"))
+      kind = nodeKind(args.at("kind").string());
+    for (auto &[uuid, node] : snapshot.nodes()) {
+      if (kind && *kind != node->kind)
+        continue;
+      if (!needle.empty() && text(node->metadata, "name").find(needle) == std::string::npos &&
+          !uuid.str().starts_with(needle))
+        continue;
+      rows.push_back(summary(*node));
+    }
+  } else {
+    auto uuid = id(args);
+    const auto &node = snapshot.at(uuid);
+    if (op == "graph.query")
+      return query(snapshot, node, args);
+    if (op == "graph.impact")
+      return impact(snapshot, uuid, args);
+    auto edges = op == "graph.dependencies" ? node.dependencies : snapshot.dependents(uuid);
+    for (auto edge : edges) {
+      auto row = summary(snapshot.at(edge.target)).object();
+      row["via"] = name(edge.kind);
+      rows.emplace_back(std::move(row));
+    }
+  }
+  return paginate(std::move(rows), args, header(snapshot));
+}
+
+Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
+           const Snapshot &candidate, const Value &args) {
+  Engine before(store, base, CacheMode::LookupOnly),
+      after(store, candidate, CacheMode::LookupOnly);
+  for (auto *engine : {&before, &after})
+    registerVerification(*engine, options.target, options.runner, options.solver);
+  Array rows;
+  for (auto uuid : unionIDs(base, candidate)) {
+    auto *old = base.find(uuid), *now = candidate.find(uuid);
+    bool isObligation = (old && obligation(old->kind)) || (now && obligation(now->kind));
+    if (same(old, now) && !isObligation)
+      continue;
+    auto row = summary(now ? *now : *old).object();
+    Array changes;
+    bool review = false;
+    if (!old || !now) {
+      changes.emplace_back(now ? "added" : "removed");
+      if (isObligation)
+        changes.emplace_back(now ? "obligation_added" : "obligation_removed");
+      review = old != nullptr;
+    } else {
+      if (old->metadata != now->metadata)
+        changes.emplace_back("metadata");
+      if (old->revision != now->revision) {
+        row["previous"] = old->revision.hex();
+        review = isObligation;
+        if (isObligation)
+          changes.emplace_back("obligation_changed");
+        if (old->kind == NodeKind::Function &&
+            old->payload.at("body") != now->payload.at("body"))
+          changes.emplace_back("implementation");
+        for (auto facet : Facets) {
+          if (facet == DependencyKind::Implementation ||
+              old->fingerprint(facet) == now->fingerprint(facet))
+            continue;
+          changes.emplace_back(name(facet));
+          review = true;
+        }
+        if (!isObligation && old->kind != NodeKind::Function)
+          changes.emplace_back("payload");
+        if (old->dependencies != now->dependencies)
+          changes.emplace_back("dependencies");
+      }
+    }
+    if (review)
+      row["possible_weakening"] = true;
+    if (isObligation && options.cache != CacheMode::Disabled) {
+      auto previous = cachedEvidence(before, uuid), current = cachedEvidence(after, uuid);
+      if (previous && (!current || previous->key != current->key)) {
+        changes.emplace_back("evidence_invalidated");
+        row["previous_evidence"] = evidenceSummary(*previous);
+      }
+      if (current && (!previous || previous->key != current->key)) {
+        changes.emplace_back("evidence_established");
+        row["evidence"] = evidenceSummary(*current);
+      }
+    }
+    if (!changes.empty()) {
+      row["changes"] = std::move(changes);
+      rows.emplace_back(std::move(row));
+    }
+  }
+  auto fields = header(candidate);
+  fields["base"] = base.id();
+  return paginate(std::move(rows), args, std::move(fields));
+}
+} // namespace graphc::api

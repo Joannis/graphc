@@ -1,8 +1,8 @@
 include(GoogleTest)
-add_executable(graphc_tests Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/CompilerTest.cpp
+add_executable(graphc_tests Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/CompilerTest.cpp Unit/SessionTest.cpp
   Invalidation/QueryTest.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
   Verification/Contracts.cpp)
-target_link_libraries(graphc_tests PRIVATE graphc_verification graphc_mlir SQLite::SQLite3 GTest::gtest_main)
+target_link_libraries(graphc_tests PRIVATE graphc_api graphc_mlir SQLite::SQLite3 GTest::gtest_main)
 gtest_discover_tests(graphc_tests DISCOVERY_MODE PRE_TEST)
 add_test(NAME cli.version COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/version.py $<TARGET_FILE:graphc>)
@@ -12,3 +12,10 @@ add_test(NAME dialect.guard COMMAND ${Python3_EXECUTABLE}
 target_compile_definitions(graphc_tests PRIVATE GRAPHC_RUNNER="$<TARGET_FILE:graph-runner>")
 add_test(NAME cli.demo COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/demo.py $<TARGET_FILE:graphc>)
+add_test(NAME acceptance.demos COMMAND ${Python3_EXECUTABLE}
+  ${PROJECT_SOURCE_DIR}/examples/demos.py --bin $<TARGET_FILE_DIR:graph-mcp>)
+set_tests_properties(acceptance.demos PROPERTIES TIMEOUT 120)
+add_test(NAME api.protocol COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/protocol.py $<TARGET_FILE:graphc>
+  $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples/increment.json)
+set_tests_properties(api.protocol PROPERTIES TIMEOUT 120)

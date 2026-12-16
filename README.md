@@ -82,3 +82,20 @@ worker is a separate process with no general OS sandbox.
 
 See [architecture](docs/architecture.md), [invariants](docs/invariants.md)
 and [development instructions](AGENTS.md).
+
+## Author a program through the API
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/program.sqlite" --policy critical < examples/increment.json
+echo '{"kind":"function"}' | build/dev/graphc call "$work/program.sqlite" graph.search
+echo '{"id":"10000000-0000-4000-8000-000000000001","args":[41]}' | \
+  build/dev/graphc call "$work/program.sqlite" graph.execute
+python3 examples/demos.py --bin build/dev
+```
+
+[Agent interface](docs/agents.md) covers the native session API, structured CLI,
+MCP stdio and transaction permissions. Start the server with
+`build/dev/graph-mcp --db /path/to/graph.sqlite`. The six demos use temporary
+stores and real subprocesses. [Demo F](examples/agent.py) discovers, breaks, tests,
+fixes and publishes a function using MCP calls alone.

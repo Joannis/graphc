@@ -1,0 +1,207 @@
+#include "Internal.h"
+#include <algorithm>
+
+namespace graphc {
+namespace api {
+namespace {
+using Fields = std::vector<std::string_view>;
+Fields view(Fields more = {}, bool page = false) {
+  more.insert(more.end(), {"tx", "branch", "snapshot"});
+  if (page)
+    more.insert(more.end(), {"limit", "offset"});
+  return more;
+}
+std::string_view fieldType(std::string_view key) {
+  if (key == "payload" || key == "metadata")
+    return "object";
+  if (key == "args" || key == "dependencies" || key == "changes" || key == "fields")
+    return "array";
+  if (key == "limit" || key == "offset" || key == "snapshot" || key == "from")
+    return "integer";
+  if (key == "verbose")
+    return "boolean";
+  if (key == "body" || key == "expected")
+    return "";
+  return "string";
+}
+bool matches(const Value &v, std::string_view type) {
+  return type.empty() || (type == "string" && std::holds_alternative<std::string>(v.data)) ||
+         (type == "integer" && std::holds_alternative<int64_t>(v.data)) ||
+         (type == "array" && std::holds_alternative<Array>(v.data)) ||
+         (type == "object" && std::holds_alternative<Object>(v.data)) ||
+         (type == "boolean" && std::holds_alternative<bool>(v.data));
+}
+Object property(std::string_view key) {
+  Object result;
+  if (!fieldType(key).empty())
+    result["type"] = fieldType(key);
+  if (key == "id" || key == "subject")
+    result["format"] = "uuid";
+  if (key == "limit") {
+    result["minimum"] = 1;
+    result["maximum"] = 100;
+  }
+  if (key == "offset")
+    result["minimum"] = 0;
+  if (key == "policy")
+    result["enum"] = Array{"default", "tested", "critical"};
+  if (key == "emit")
+    result["enum"] = Array{"object", "mlir", "llvm_ir"};
+  if (key == "expected")
+    result["type"] = Array{"boolean", "integer"};
+  if (key == "body")
+    result["description"] =
+        "Integer, Boolean or prefix operation such as [\"add\",[\"arg\",0],1].";
+  if (key == "changes")
+    result["items"] =
+        Object{{"type", "object"},
+               {"required", Array{"op", "args"}},
+               {"properties",
+                Object{{"op", Object{{"enum", Array{"graph.create", "graph.mutate",
+                                                    "graph.add_test", "graph.remove"}}}},
+                       {"args", Object{{"type", "object"}}}}}};
+  return result;
+}
+} // namespace
+
+const std::vector<Method> &methods() {
+  static const std::vector<Method> methods{
+      {"graph.begin",
+       "Open an isolated transaction. Use its tx until commit, abort or server exit.",
+       {},
+       {"branch"}},
+      {"graph.abort", "Discard a draft.", {"tx"}, {}},
+      {"graph.query",
+       "Inspect one node. Optional fields include body, interface, effects, payload, "
+       "dependencies, obligations, metadata and fingerprints.",
+       {"id"},
+       view({"fields"})},
+      {"graph.search",
+       "Find node names or UUIDs, optionally filtered by kind.",
+       {},
+       view({"text", "kind"}, true)},
+      {"graph.dependencies", "List direct typed dependencies.", {"id"}, view({}, true)},
+      {"graph.dependents",
+       "List reverse dependencies and attached obligations.",
+       {"id"},
+       view({}, true)},
+      {"graph.impact",
+       "Preview transitive dependents of a potential change, conservatively.",
+       {"id"},
+       view({}, true)},
+      {"graph.create",
+       "Stage a node. Function payload has interface {params,result}, effects [] and body. "
+       "Use i64 or bool. Omit id to generate one.",
+       {"tx", "kind", "payload"},
+       {"id", "name", "metadata", "dependencies"}},
+      {"graph.mutate",
+       "Stage a replacement body, payload or metadata. if_revision guards against stale "
+       "reads.",
+       {"tx", "id"},
+       {"if_revision", "body", "payload", "metadata", "name", "dependencies"}},
+      {"graph.remove",
+       "Stage removal. Protected specifications require server permission.",
+       {"tx", "id"},
+       {"if_revision"}},
+      {"graph.add_test",
+       "Stage a pure example on a function.",
+       {"tx", "subject", "args", "expected"},
+       {"id", "name", "metadata"}},
+      {"graph.batch",
+       "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
+       "entry.",
+       {"tx", "changes"},
+       {}},
+      {"graph.verify",
+       "Resolve the entire snapshot policy. Verbose mode includes successful results.",
+       {},
+       view({"policy", "verbose"}, true)},
+      {"graph.counterexamples",
+       "List failed observations and solver witnesses, optionally for one subject or "
+       "obligation.",
+       {},
+       view({"id"}, true)},
+      {"graph.compile",
+       "Compile one function and its dependencies or all functions. Return object hashes, or "
+       "select mlir or llvm_ir for one id.",
+       {},
+       view({"id", "emit", "verbose"}, true)},
+      {"graph.execute",
+       "Execute a graph function in a resource-limited worker.",
+       {"id", "args"},
+       view({"verbose"})},
+      {"graph.diff",
+       "Compare a draft with its base or a view with a from snapshot. Probe cached evidence "
+       "without executing work.",
+       {},
+       view({"from"}, true)},
+      {"graph.commit",
+       "Verify and publish the draft if the branch head is unchanged. Failed checks keep the "
+       "draft open.",
+       {"tx"},
+       {}},
+      {"graph.branch",
+       "Create a branch from a committed branch or snapshot.",
+       {"name"},
+       {"branch", "snapshot"}},
+      {"graph.history",
+       "List committed snapshot numbers, newest first.",
+       {},
+       {"branch", "limit", "offset"}},
+      {"graph.merge",
+       "Stage a three-way node merge from a branch. Conflicts leave the draft unchanged.",
+       {"tx", "source"},
+       {}}};
+  return methods;
+}
+
+void validate(std::string_view op, const Value &args) {
+  auto entry = std::ranges::find(methods(), op, &Method::name);
+  if (entry == methods().end())
+    throw Error("operation", "unknown graph operation '" + std::string(op) + "'");
+  for (auto key : entry->required)
+    args.at(key);
+  for (const auto &[key, value] : args.object()) {
+    if (std::ranges::find(entry->required, key) == entry->required.end() &&
+        std::ranges::find(entry->optional, key) == entry->optional.end())
+      throw Error("field", "unexpected argument '" + key + "'");
+    if (!matches(value, fieldType(key)))
+      throw Error("type", "invalid argument '" + key + "'");
+  }
+  if (int(args.find("branch") != nullptr) + int(args.find("snapshot") != nullptr) +
+          int(args.find("tx") != nullptr) >
+      1)
+    throw Error("view", "choose exactly one of tx, branch and snapshot");
+  if (auto *limit = args.find("limit");
+      limit && (limit->integer() < 1 || limit->integer() > 100))
+    throw Error("range", "limit must be 1..100");
+  if (auto *offset = args.find("offset"); offset && offset->integer() < 0)
+    throw Error("range", "negative offset");
+}
+
+Array toolList() {
+  Array tools;
+  for (const auto &method : methods()) {
+    Object fields;
+    Array required;
+    for (auto key : method.required) {
+      fields.emplace(key, property(key));
+      required.emplace_back(key);
+    }
+    for (auto key : method.optional)
+      fields.emplace(key, property(key));
+    tools.emplace_back(Object{{"name", method.name},
+                              {"description", method.description},
+                              {"inputSchema", Object{{"type", "object"},
+                                                     {"properties", std::move(fields)},
+                                                     {"required", std::move(required)},
+                                                     {"additionalProperties", false}}}});
+  }
+  return tools;
+}
+} // namespace api
+Array Session::tools() { return api::toolList(); }
+bool Session::supports(std::string_view op) {
+  return std::ranges::find(api::methods(), op, &api::Method::name) != api::methods().end();
+}
+} // namespace graphc

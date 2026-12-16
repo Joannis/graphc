@@ -1,0 +1,218 @@
+#include "Internal.h"
+
+namespace graphc {
+namespace {
+using namespace api;
+
+Value metadata(const Value &args, const Node *old) {
+  Object data;
+  if (auto *v = args.find("metadata"))
+    data = v->object();
+  else if (old)
+    data = old->metadata.object();
+  if (auto *v = args.find("name"))
+    data["name"] = *v;
+  if (auto it = data.find("name"); it != data.end() && it->second.string().size() > 256)
+    throw Error("limit", "node name exceeds 256 bytes");
+  if (encode(data).size() > 64 * 1024)
+    throw Error("limit", "metadata exceeds 64 KiB");
+  return data;
+}
+
+Node buildNode(NodeID uuid, NodeKind kind, Value payload, Value meta, const Value &args,
+               const Node *old) {
+  const auto *edges = args.find("dependencies");
+  if (edges && (kind == NodeKind::Function || obligation(kind)))
+    throw Error("field", "executable and verification edges are derived from payloads",
+                uuid.str());
+  switch (kind) {
+  case NodeKind::Function:
+    return functionNode(uuid, std::move(payload), std::move(meta));
+  case NodeKind::Test:
+    return testNode(uuid, std::move(payload), std::move(meta));
+  case NodeKind::Contract:
+    return contractNode(uuid, std::move(payload), std::move(meta));
+  case NodeKind::Proof:
+    if (payload.object().size() != 1)
+      throw Error("proof", "expected a contract reference", uuid.str());
+    return makeProof(uuid, id(payload, "contract"), std::move(meta));
+  default:
+    break;
+  }
+  std::vector<Dependency> dependencies;
+  if (edges) {
+    for (const auto &edge : edges->array()) {
+      if (edge.object().size() != 2)
+        throw Error("edge", "expected target and kind", uuid.str());
+      dependencies.push_back({id(edge, "target"), dependencyKind(edge.at("kind").string())});
+    }
+  } else if (old) {
+    dependencies = old->dependencies;
+  }
+  return Node(uuid, kind, std::move(payload), std::move(dependencies), std::move(meta));
+}
+
+NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
+  bool create = op == "graph.create" || op == "graph.add_test";
+  auto uuid = args.find("id") ? id(args) : NodeID::random();
+  const auto *old = tx.find(uuid);
+  if (create && old)
+    throw Error("exists", "node already exists", uuid.str());
+  if (!create && !old)
+    throw Error("missing_node", "unknown node", uuid.str());
+  if (auto *rev = args.find("if_revision");
+      rev && (!old || old->revision != Digest::parse(rev->string())))
+    throw Error("conflict", "node revision changed", uuid.str());
+  if (op == "graph.remove") {
+    tx.erase(uuid);
+    return uuid;
+  }
+  auto meta = metadata(args, old);
+  if (op == "graph.add_test") {
+    tx.put(makeTest(uuid, id(args, "subject"), args.at("args").array(), args.at("expected"),
+                    std::move(meta)));
+    return uuid;
+  }
+  auto kind = create ? nodeKind(args.at("kind").string()) : old->kind;
+  Value payload = args.find("payload") ? args.at("payload") : old->payload;
+  if (auto *body = args.find("body")) {
+    if (args.find("payload") || kind != NodeKind::Function)
+      throw Error("field", "body is exclusive to a function edit without payload",
+                  uuid.str());
+    std::get<Object>(payload.data)["body"] = *body;
+  }
+  tx.put(buildNode(uuid, kind, std::move(payload), std::move(meta), args, old));
+  return uuid;
+}
+
+void validateStaged(Store &store, const SessionOptions &options, const Snapshot &before,
+                    const Snapshot &candidate, const std::set<NodeID> &changed) {
+  authorize(before, candidate, options.access);
+  Engine engine(store, candidate, options.cache);
+  registerSemantics(engine);
+  for (auto uuid : changed) {
+    auto *node = candidate.find(uuid);
+    if (!node)
+      continue;
+    try {
+      if (node->kind == NodeKind::Function)
+        engine.run("type_check", uuid);
+      if (node->kind == NodeKind::Test || node->kind == NodeKind::Contract) {
+        const auto &subject = candidate.at(id(node->payload, "subject"));
+        if (subject.kind != NodeKind::Function)
+          throw Error("type", "obligation requires a function subject");
+        auto sig = Signature::parse(subject.payload.at("interface"));
+        if (node->kind == NodeKind::Test) {
+          sig.validate(node->payload.at("args").array());
+          if (scalarType(node->payload.at("expected")) != sig.result)
+            throw Error("type", "expected result type mismatch");
+        } else {
+          const auto &contract = node->payload.at("contract");
+          checkPredicate(contract.at("requires"), sig, false);
+          checkPredicate(contract.at("ensures"), sig, true);
+        }
+      }
+      if (node->kind == NodeKind::Proof &&
+          candidate.at(id(node->payload, "contract")).kind != NodeKind::Contract)
+        throw Error("proof", "proof requires a contract");
+    } catch (const Error &e) {
+      throw Error(e.code, e.what(), e.node.empty() ? uuid.str() : e.node);
+    }
+  }
+}
+} // namespace
+
+Value Session::edit(std::string_view op, const Value &args) {
+  auto &current = draft(args);
+  auto next = std::make_unique<Transaction>(current->fork());
+  std::set<NodeID> changed;
+  Array results;
+  auto apply = [&](std::string_view action, const Value &values) {
+    auto uuid = applyOne(*next, action, values);
+    changed.insert(uuid);
+    if (auto *node = next->find(uuid))
+      results.push_back(api::summary(*node));
+    else
+      results.emplace_back(Object{{"id", uuid.str()}, {"removed", true}});
+  };
+  if (op == "graph.batch") {
+    const auto &changes = args.at("changes").array();
+    if (changes.empty() || changes.size() > 256)
+      throw Error("limit", "expected 1..256 batch changes");
+    for (const auto &change : changes) {
+      const auto &action = change.at("op").string();
+      if (change.object().size() != 2 ||
+          (action != "graph.create" && action != "graph.mutate" && action != "graph.remove" &&
+           action != "graph.add_test"))
+        throw Error("operation", "invalid batch change");
+      auto fields = change.at("args").object();
+      if (!fields.emplace("tx", args.at("tx")).second)
+        throw Error("field", "nested transaction handle");
+      Value values = std::move(fields);
+      api::validate(action, values);
+      apply(action, values);
+    }
+  } else {
+    apply(op, args);
+  }
+  auto snapshot = next->preview();
+  validateStaged(store, options, current->preview(), snapshot, changed);
+  current = std::move(next);
+  if (op == "graph.batch")
+    return Object{{"changes", std::move(results)}, {"snapshot", snapshot.digest().hex()}};
+  return std::move(results.front());
+}
+
+Value Session::merge(const Value &args) {
+  auto &current = draft(args);
+  auto source = store.head(args.at("source").string());
+  auto base = store.commonAncestor(current->base().id(), source.id());
+  auto target = current->preview();
+  auto next = std::make_unique<Transaction>(current->fork());
+  std::set<NodeID> changed;
+  Array conflicts;
+  for (auto uuid : api::unionIDs(source, base)) {
+    auto *ancestor = base.find(uuid), *theirs = source.find(uuid), *ours = target.find(uuid);
+    if (api::same(ancestor, theirs) || api::same(theirs, ours))
+      continue;
+    if (!api::same(ancestor, ours)) {
+      conflicts.emplace_back(uuid.str());
+      continue;
+    }
+    changed.insert(uuid);
+    if (theirs)
+      next->put(*theirs);
+    else
+      next->erase(uuid);
+  }
+  if (!conflicts.empty()) {
+    auto count = conflicts.size();
+    if (count > 100)
+      conflicts.resize(100);
+    return Object{{"ok", false}, {"conflicts", std::move(conflicts)}, {"count", count}};
+  }
+  auto candidate = next->preview();
+  validateStaged(store, options, target, candidate, changed);
+  current = std::move(next);
+  return Object{
+      {"ok", true}, {"base", base.id()}, {"source", source.id()}, {"staged", changed.size()}};
+}
+
+Value Session::publish(const Value &args) {
+  auto &current = draft(args);
+  auto snapshot = current->preview();
+  authorize(current->base(), snapshot, options.access);
+  Engine engine(store, snapshot, options.cache);
+  registerVerification(engine, options.target, options.runner, options.solver);
+  auto report = verify(engine, options.policy);
+  auto result = report.value(engine).object();
+  if (!report.ok()) {
+    api::boundReport(result, args);
+    return result;
+  }
+  auto committed = current->commit();
+  drafts.erase(args.at("tx").string());
+  result["committed"] = committed.id();
+  return result;
+}
+} // namespace graphc

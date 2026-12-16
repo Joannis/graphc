@@ -55,6 +55,7 @@ struct SolverOptions {
 void registerVerification(Engine &engine, const Target &target, const Runner &runner,
                           SolverOptions solver = {});
 Report verify(Engine &engine, Policy required = Policy::Default);
+std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation);
 Value statistics(const Engine &engine, bool verbose = false);
 Value diagnostic(const Error &error);
 

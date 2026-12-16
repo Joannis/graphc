@@ -118,9 +118,15 @@ bool Engine::validate(const Value &trace) {
       // or environment forces the child to run before we can compare outputs.
       if (!definitions.contains(fields[2].string()))
         return false;
-      auto child = run(fields[2].string(), id, fields[3]);
-      if (!child.reusable || child.output.hex() != fields[4].string())
-        return false;
+      try {
+        auto child = run(fields[2].string(), id, fields[3]);
+        if (!child.reusable || child.output.hex() != fields[4].string())
+          return false;
+      } catch (const Error &error) {
+        if (mode == CacheMode::LookupOnly && error.code == "cache_miss")
+          return false;
+        throw;
+      }
     } else {
       throw Error("corrupt", "unknown query dependency");
     }
@@ -148,7 +154,7 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
   ActiveFrame frame{active, key};
   Cache cache(store);
   std::optional<Digest> previous;
-  if (mode == CacheMode::Persistent) {
+  if (mode != CacheMode::Disabled) {
     // Older versions matter on branch changes and after reverting an edit.
     int64_t before = std::numeric_limits<int64_t>::max();
     while (true) {
@@ -172,6 +178,8 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
         break;
     }
   }
+  if (mode == CacheMode::LookupOnly)
+    throw Error("cache_miss", "no matching query result", id.str());
   ++stats.executions;
   stats.executedNodes.push_back(id);
   auto start = Clock::now();

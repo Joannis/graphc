@@ -1,0 +1,74 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+cli, mcp, fixture = sys.argv[1:]
+example = Path(fixture).read_text()
+fn = json.loads(example)["changes"][0]["args"]["id"]
+with tempfile.TemporaryDirectory() as tmp:
+    db = Path(tmp) / "protocol.sqlite"
+    def command(tool, *extra, payload="", status=0):
+        response = subprocess.run([cli, tool, db, *extra], input=payload, text=True,
+                                  capture_output=True, timeout=30)
+        assert response.returncode == status, response
+        return json.loads(response.stderr if status == 1 else response.stdout)
+
+    assert command("apply", "--policy", "critical", payload=example)["ok"]
+    assert command("apply", payload=example, status=1)["error"] == "exists"
+    def call(name, **args):
+        return command("call", "graph." + name, payload=json.dumps(args))
+
+    assert call("execute", id=fn, args=[0])["result"] == 1
+    assert "arith.addi" in call("compile", id=fn, emit="mlir")["ir"]
+    assert "add i64" in call("compile", id=fn, emit="llvm_ir")["ir"]
+    assert call("dependents", id=fn)["total"] == 2
+    assert call("history")["items"] == [2, 1]
+    stale = json.dumps({"if_base": 1, "changes": []})
+    assert command("apply", payload=stale, status=1)["error"] == "conflict"
+    edits = {"changes": [{"op": "graph.mutate", "args": {"id": fn, "body": 9}}]}
+    report = command("apply", payload=json.dumps(edits), status=2)
+    assert not report["ok"] and "committed" not in report
+    assert call("execute", id=fn, args=[0])["result"] == 1
+    assert command("call", "graph.search", payload='{"limit":1,"limit":2}', status=1)["error"] == "json"
+
+    session = subprocess.run([cli, "session", db], text=True, capture_output=True, check=True,
+                             input='bad\n{"op":"graph.history"}\n{"op":"graph.search","args":{"kind":"test"}}\n')
+    error, history, tests = map(json.loads, session.stdout.splitlines())
+    assert error["error"] == "json" and history["items"] == [2, 1] and tests["total"] == 1
+
+    process = subprocess.Popen([mcp, db], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    def frame(line):
+        process.stdin.write(line + "\n")
+        process.stdin.flush()
+        return json.loads(process.stdout.readline())
+
+    def rpc(method, args={}, version="2026-07-28", caps=True):
+        meta = {"io.modelcontextprotocol/protocolVersion": version}
+        if caps:
+            meta["io.modelcontextprotocol/clientCapabilities"] = {}
+        return frame(json.dumps({"jsonrpc": "2.0", "id": "t", "method": method,
+                                 "params": {"_meta": meta, **args}}))
+
+    assert frame("{")["error"]["code"] == -32700
+    assert frame("[" * 150)["error"]["code"] == -32700
+    assert frame("x" * (1024*1024+1))["error"]["code"] == -32700
+    assert frame("[]")["error"]["code"] == -32600
+    assert rpc("server/discover", caps=False)["error"]["code"] == -32602
+    assert rpc("server/discover", version="1900-01-01")["error"]["code"] == -32022
+    discovery = rpc("server/discover")["result"]
+    assert "2026-07-28" in discovery["supportedVersions"]
+    assert discovery["resultType"] == "complete"
+    assert rpc("ping")["result"]["resultType"] == "complete"
+    assert rpc("unknown")["error"]["code"] == -32601
+    tools = rpc("tools/list")["result"]["tools"]
+    assert tools == json.loads(subprocess.check_output([cli, "tools"]))["tools"]
+    assert all(t["inputSchema"]["additionalProperties"] is False for t in tools)
+    assert rpc("tools/call", {"name": "graph.inject"})["error"]["code"] == -32602
+    bad = rpc("tools/call", {"name": "graph.begin", "arguments": {"allow_spec_changes": True}})
+    assert bad["result"]["isError"]
+    good = rpc("tools/call", {"name": "graph.execute", "arguments": {"id": fn, "args": [41]}})
+    assert good["result"]["structuredContent"]["result"] == 42
+    process.stdin.close()
+    assert process.wait(timeout=10) == 0

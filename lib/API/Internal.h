@@ -1,0 +1,41 @@
+#pragma once
+
+#include "graphc/API/Session.h"
+
+namespace graphc::api {
+struct Method {
+  std::string_view name, description;
+  std::vector<std::string_view> required, optional;
+};
+const std::vector<Method> &methods();
+void validate(std::string_view op, const Value &args);
+
+inline NodeID id(const Value &args, std::string_view field = "id") {
+  return NodeID::parse(args.at(field).string());
+}
+inline std::string text(const Value &args, std::string_view field,
+                        std::string fallback = {}) {
+  if (auto *value = args.find(field))
+    return value->string();
+  return fallback;
+}
+inline bool flag(const Value &args, std::string_view field) {
+  auto *value = args.find(field);
+  return value && value->boolean();
+}
+inline bool obligation(NodeKind k) {
+  return k == NodeKind::Test || k == NodeKind::Proof || k == NodeKind::Contract;
+}
+inline bool same(const Node *a, const Node *b) {
+  return a == b || (a && b && a->revision == b->revision && a->metadata == b->metadata);
+}
+std::set<NodeID> unionIDs(const Snapshot &a, const Snapshot &b);
+Value summary(const Node &node);
+Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args);
+Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
+           const Snapshot &candidate, const Value &args);
+Value paginate(Array rows, const Value &args, Object header = {});
+void boundReport(Object &result, const Value &args);
+Value run(Engine &engine, const SessionOptions &options, std::string_view op,
+          const Value &args);
+} // namespace graphc::api

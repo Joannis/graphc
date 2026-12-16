@@ -59,10 +59,15 @@ target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE graphc_z
 add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
-add_library(graphc_api lib/API/JSON.cpp)
+add_library(graphc_api lib/API/JSON.cpp lib/API/Parse.cpp lib/API/Methods.cpp
+  lib/API/Session.cpp lib/API/Inspect.cpp lib/API/Edit.cpp)
 target_link_libraries(graphc_api PUBLIC graphc_verification PRIVATE graphc_llvm)
 
-add_executable(graphc tools/graphc/main.cpp)
+add_executable(graph-mcp tools/graph-mcp/main.cpp)
+target_link_libraries(graph-mcp PRIVATE graphc_api)
+target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
+
+add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp)
 target_link_libraries(graphc PRIVATE graphc_api graphc_llvm SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 

@@ -19,6 +19,7 @@ public:
   const Node *find(NodeID id) const;
   void put(Node node);
   void erase(NodeID id);
+  Transaction fork() const;
   Snapshot preview() const;
   Snapshot commit();
 
@@ -47,6 +48,7 @@ public:
   Transaction begin(std::string_view branch = "main");
   void branch(std::string_view name, SnapshotID from);
   std::vector<SnapshotID> history(std::string_view branch = "main") const;
+  Snapshot commonAncestor(SnapshotID left, SnapshotID right) const;
   std::vector<Dependency> dependents(SnapshotID snapshot, NodeID id) const;
 
   Digest putBlob(std::string_view bytes);
