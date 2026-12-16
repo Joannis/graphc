@@ -66,11 +66,11 @@ def check_imports(binary, root, pins):
     assert command(*merge, status=1)["error"] == "protected"
     # The component has unit coverage, but its source application's
     # integration tests do not discharge this narrower release policy.
-    gated = command(*merge, app.SPEC, "--policy", "release", status=2)
+    gated = command(*merge, app.SPEC, "--policy", "release", *seed.SOLVER, status=2)
     assert gated["diagnostics"][0]["error"] == "missing_integration"
     assert command("call", destination, "graph.search")["total"] == 0
     assert (
-        command("verify", src, *group, "--policy", "release", status=2)["snapshot"]
+        command("verify", src, *group, "--policy", "release", *seed.SOLVER, status=2)["snapshot"]
         == pins["component"]
     )
     report = command("verify", src, *group, "--policy", "critical", "-O2", *seed.SOLVER)
@@ -109,7 +109,8 @@ def check_imports(binary, root, pins):
         tx = call("begin")["tx"]
         call("mutate", tx=tx, id=seed.GROUP, name="local_group")
         published = call("commit", tx=tx)
-    again = command("snapshot", "import", db, archive, "--compose", app.SPEC, "-O2")
+    again = command("snapshot", "import", db, archive, "--compose", app.SPEC, "-O2", *seed.SOLVER)
+    assert again["stats"]["query_executions"] == 0
     assert again["added"] == 0 and again["metadata_preserved"] == 1 and again["shared"] == 8
     assert again["snapshot"] == published["snapshot"]
     with Client(binary / "graph-mcp", db, *app.OPTIONS) as client:
