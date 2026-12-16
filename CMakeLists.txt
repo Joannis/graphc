@@ -73,7 +73,8 @@ file(READ lib/Runtime/Frame.c GRAPHC_FRAME_C)
 file(READ lib/Runtime/FrameCommand.c GRAPHC_FRAME_COMMAND_C)
 configure_file(cmake/Hosts.h.in generated/Hosts.h @ONLY)
 add_library(graphc_runtime lib/Runtime/Input.cpp lib/Runtime/Output.cpp lib/Runtime/Fixture.cpp
-  lib/Runtime/Runner.cpp lib/Runtime/Reply.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp)
+  lib/Runtime/Runner.cpp lib/Runtime/Reply.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp
+  lib/Runtime/Library.cpp)
 target_include_directories(graphc_runtime PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE GraphC::LLVM)
 add_executable(graph-runner tools/graph-runner/main.cpp tools/graph-runner/Filter.cpp)

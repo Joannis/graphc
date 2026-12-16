@@ -63,6 +63,7 @@ struct ExportSelection : Selection {
 struct BuildSelection {
   bool standardInput = false;
   bool standardOutput = false;
+  bool library = false;
   std::optional<NodeID> root;
   std::optional<Digest> expectedInterface;
   std::optional<std::string_view> entry;
@@ -100,9 +101,11 @@ struct ReadOptions {
         build->entry = argv[++i];
       else if (build && flag == "--exe" && i + 1 < argc && !build->executable)
         build->executable = pathArgument(argv[++i]);
-      else if (build && flag == "--out" && i + 1 < argc && !build->output)
+      else if (build && (flag == "--out" || flag == "--library") && i + 1 < argc &&
+               !build->output) {
+        build->library = flag == "--library";
         build->output = pathArgument(argv[++i]);
-      else {
+      } else {
         requirePolicy |= flag == "--policy" || flag == "--policy-file";
         collectOption(common, i, argc, argv);
       }

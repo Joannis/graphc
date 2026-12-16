@@ -2,6 +2,7 @@
 #include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Runtime/Executable.h"
+#include "graphc/Runtime/Library.h"
 #include "graphc/Runtime/Output.h"
 #include "graphc/Semantics/Module.h"
 #include <iostream>
@@ -34,16 +35,30 @@ Digest objectSet(const Target &target, const std::vector<CompiledUnit> &units) {
   return hash("object-set", contents);
 }
 
-void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit> &units,
-          Engine &engine, const Target &target, Digest digest, const ExportTable &exports) {
+Object emit(const std::filesystem::path &directory, bool library,
+            const std::vector<CompiledUnit> &units, Engine &engine, const Target &target,
+            Digest digest, const ExportTable &exports) {
   const auto &snapshot = engine.view();
   std::error_code ec;
   if (!std::filesystem::create_directory(directory, ec))
     throw Error("file", ec ? ec.message() : "output directory already exists");
-  Object header{
-      {"format", 1},          {"kind", "graphc-object-set"}, {"digest", digest.hex()},
-      {"header", "graphc.h"}, {"guards", "graphc_guards.c"}, {"target", target.identity()},
-      {"units", units.size()}};
+  Object header{{"format", 1},
+                {"kind", library ? "graphc-static-library" : "graphc-object-set"},
+                {"digest", digest.hex()},
+                {"header", "graphc.h"},
+                {"guards", "graphc_guards.c"},
+                {"target", target.identity()},
+                {"units", units.size()}};
+  Object packaged;
+  if (library) {
+    auto archive = staticLibrary(target, units);
+    writeExclusive(directory / "libgraphc.a", archive);
+    packaged["archive_digest"] = hash("static-library", archive).hex();
+    packaged["archive_bytes"] = archive.size();
+    header.insert(packaged.begin(), packaged.end());
+    header["archive"] = "libgraphc.a";
+    packaged["archive_executions"] = 1;
+  }
   std::map<NodeID, Array> aliases;
   if (!exports.names.empty()) {
     header["public_interface"] = exports.digest.hex();
@@ -55,8 +70,9 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
   }
   std::string manifest = json(header) + "\n";
   for (const auto &unit : units) {
-    auto filename = unit.id.str() + ".o";
-    writeExclusive(directory / filename, unit.object);
+    auto filename = objectFilename(unit.id);
+    if (!library)
+      writeExclusive(directory / filename, unit.object);
     auto signature = readSignature(snapshot, unit.id);
     Array parameters;
     if (signature.effects.input)
@@ -66,7 +82,7 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
     for (const auto &param : signature.parameters)
       parameters.emplace_back(cType(param));
     Object item{{"id", unit.id.str()},
-                {"file", filename},
+                {library ? "member" : "file", filename},
                 {"interface", signature.value()},
                 {"effects", signature.effects.value()},
                 {"entry", hostSymbol(unit.id, signature.framed(), signature.effects)},
@@ -84,6 +100,7 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
   writeExclusive(directory / "graphc_guards.c", cFailureHandler());
   // An interrupted export does not have a complete manifest.
   writeExclusive(directory / "manifest.jsonl", manifest);
+  return packaged;
 }
 } // namespace
 
@@ -123,9 +140,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (run && (build.output || build.executable))
     throw Error("usage", "output flags are available with build");
   if ((run || build.executable) && !options.target.isNative())
-    throw Error(
-        "target",
-        "run and --exe require the native target, use build --out for foreign objects");
+    throw Error("target", "run and --exe require the native target, use build --out or "
+                          "--library to cross-compile");
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "building requires an existing store");
   Store store(argv[2]);
@@ -201,8 +217,6 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       if (!checked.contains(unit.id) || checked.at(unit.id) != unit.digest)
         throw Error("nonreproducible", "object differs from release evidence", unit.id.str());
   auto digest = objectSet(options.target, units);
-  if (build.output)
-    emit(*build.output, units, engine, options.target, digest, exports);
   Object result{{"ok", true},
                 {"units", units.size()},
                 {"artifact", digest.hex()},
@@ -217,6 +231,9 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     result["public_interface"] = exports.digest.hex();
   if (build.root)
     result["entry"] = build.root->str();
+  if (build.output)
+    result.merge(
+        emit(*build.output, build.library, units, engine, options.target, digest, exports));
   if (build.executable) {
     auto executable = linkExecutable(engine.view(), *build.root, units, *build.executable);
     result["executable"] = executable.digest.hex();

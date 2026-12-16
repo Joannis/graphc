@@ -52,7 +52,8 @@ or authorize a worker to supply executable code.
 
 ## Deployment
 
-For a host application, produce `--out NEW_DIR` and use the matching
+For a host application, produce `--out NEW_DIR` or a
+[static library](0037-static-libraries.md) and use the matching
 platform C toolchain to compile against `graphc.h` and link the objects
 with `graphc_guards.c` or a compatible failure handler. No target C SDK is
 needed to produce the relocatables. The recipient needs a compatible SDK
@@ -74,6 +75,7 @@ roles for the protected release example. It exchanges a graph archive
 and a signed cache. Transfer the worker, manifest, archive and aggregate
 artifact pins separately through a trusted channel. The consumer checks
 each reused object's origin, compares the full object directory to an
-independent cache-disabled build, links a C caller and invokes the isolated
+independent cache-disabled build, compares both static library packages,
+links a C caller and invokes the isolated
 ORC worker. The [manual workflow](../../.github/workflows/handoff.yml)
 also exercises a separate same-platform handoff.

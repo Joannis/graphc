@@ -95,8 +95,9 @@ with its caller's privileges.
 Use `--root UUID` for stable entry selection across renames. On graphs without
 protected exports, `--entry` matches a display name and implicit selection
 chooses a unique `main` or the sole function.
-For embedding, `build --out NEW_DIR` emits an object set, a manifest, typed
-`graphc.h` calls and an optional C failure handler. See
+For embedding, use `build --library NEW_DIR` for a static library or
+`build --out NEW_DIR` for individual object files. Both include a manifest,
+typed `graphc.h` calls and an optional C failure handler. See
 [native applications and C callers](docs/rfcs/0014-native-applications.md).
 
 ### Let GraphC assign the IDs
@@ -150,6 +151,23 @@ build/dev/graphc build "$work/program.sqlite" --policy-file "$policy" --out "$wo
 Start `graph-mcp --db DB --policy-file FILE` to enforce the same checks
 at commit. The operator controls the file. See the [format, trust boundary
 and coverage rules](docs/rfcs/0027-evidence-policies.md).
+
+### Link the program into a C or C++ application
+
+Using the store with the protected exports and policy above, build a
+[static library](docs/rfcs/0037-static-libraries.md) and link a C11 client.
+
+```sh
+pkg="$work/package"
+build/dev/graphc build "$work/program.sqlite" --policy-file "$policy" --library "$pkg"
+cc -std=c11 -I"$pkg" examples/twice.c "$pkg/graphc_guards.c" "$pkg/libgraphc.a" -o "$work/client"
+"$work/client"
+```
+
+[The client](examples/twice.c) prints `42`. It needs no LLVM, database or
+GraphC installation at runtime. For C++ compile the guard file as C, or
+provide a non-returning `graphc_fail` matching the generated header. Only
+link trusted code into your application.
 
 ## Build a data processing application through MCP
 
@@ -492,7 +510,7 @@ build/dev/graphc build "$work/program.sqlite" --policy release --out "$work/obje
 The example checks two contracts, one unit test, one integration test and independent
 object reproduction for both functions. The warm commands validate cached evidence.
 `build` also accepts `--branch NAME`, `--root UUID`, `-O2`, `--jobs N` and `--no-cache`.
-Omit `--out` to populate the local cache only. Omit both policy options to compile without
+Omit all output modes to populate the local cache only. Omit both policy options to compile without
 resolving test and proof obligations. The output contains relocatable objects and
 `manifest.jsonl`. See [the policy and object format](docs/rfcs/0009-release.md).
 
@@ -510,7 +528,8 @@ done
 ```
 
 Changing the target preserves type checks and semantic MLIR. The LLVM IR and
-objects have separate cache entries. Link with the destination C toolchain.
+objects have separate cache entries. You can also use `--library` for any
+of these targets. Link with the destination C toolchain.
 `--exe` and worker execution require a matching platform. An uncached foreign
 test remains unsupported until a matching worker checks it. See
 [cross-compilation and target evidence](docs/rfcs/0028-cross-targets.md)

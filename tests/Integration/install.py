@@ -33,3 +33,8 @@ with tempfile.TemporaryDirectory() as tmp:
     app = root / "double"
     run(sdk / "bin/graphc", "build", root / "demo.sqlite", "--exe", app)
     assert native(app, 21) == "42"
+    assert (sdk / "include/graphc/Runtime/Library.h").is_file()
+    library = root / "pkg"
+    packaged = run(sdk / "bin/graphc", "build", root / "demo.sqlite", "--library", library)
+    assert packaged["stats"]["query_executions"] == 0
+    assert (library / "libgraphc.a").stat().st_size == packaged["archive_bytes"]

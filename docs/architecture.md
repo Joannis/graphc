@@ -14,7 +14,8 @@ The following boundaries describe the design. The README tracks implemented feat
 5. **Dialect and lowering** materialize a snapshot as MLIR, verify it, lower to the LLVM
    dialect and translate to LLVM IR. Node UUIDs provide stable locations.
 6. **Runtime** emits target-specific objects. A separate bounded worker links and executes
-   an explicit set of objects. Agents cannot supply arbitrary native objects as graph data.
+   an explicit set of objects. The CLI can also export linkable archives or native
+   executables. Agents cannot supply arbitrary native objects as graph data.
 7. **API** provides structured operations shared by a native library, CLI and stdio MCP.
    A transaction can be inspected and checked before it moves a branch head.
 8. **Artifact exchange** requires explicit worker trust and compatible inputs. The local
@@ -58,3 +59,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0034 — Local names in a batch](rfcs/0034-batch-references.md)
 - [0035 — Stage a review in the same session](rfcs/0035-staging-a-review.md)
 - [0036 — Shared type definitions](rfcs/0036-shared-layouts.md)
+- [0037 — Deterministic static libraries](rfcs/0037-static-libraries.md)

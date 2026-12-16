@@ -1,6 +1,7 @@
 """Exchange a signed cross-build, then link and exercise the objects on their target."""
 
 import argparse
+import filecmp
 import json
 import subprocess
 import tempfile
@@ -37,10 +38,10 @@ def produce(db, key):
     source = run("apply", db, "--allow-spec-changes", *policy, payload=json.dumps(program))
     assert source["ok"] and source["stats"]["test_executions"] == 2
     selection = ["--target", args.target, "--snapshot", str(source["committed"]), "-O2"]
-    compiled = run("build", db, *selection)
+    args.directory.mkdir(parents=True)
+    compiled = run("build", db, *selection, "--library", args.directory / "library")
     assert compiled["target"] == args.target and compiled["stats"]["compilation_executions"] == 2
     assert compiled["stats"]["test_executions"] == 0
-    args.directory.mkdir(parents=True)
     graph = run("snapshot", "export", db, archive, "--snapshot", str(source["committed"]))
     worker = run("cache", "keygen", key)["worker"]
     signed = run("cache", "export", db, cache, "--sign", key, *selection)
@@ -92,8 +93,16 @@ def consume(db, root):
         )
         assert observation["worker"] == args.trust and observation["output"] == row["object"]
 
+    # Compare every byte, including the linker's symbol index and manifest.
+    # Only link the package that the consumer created from verified objects.
+    package = root / "consumer-library"
+    library = run("build", db, *policy, "--library", package)
+    assert library["artifact"] == args.artifact and library["stats"]["query_executions"] == 0
+    for path in package.iterdir():
+        assert filecmp.cmp(path, args.directory / "library" / path.name, shallow=False), path.name
+
     # Exercise the generated C header and a call across the two objects.
-    (directory / "main.c").write_text(
+    (package / "main.c").write_text(
         '#include "graphc.h"\n'
         "int main(void) { return graphc_export_inc(41) != 42 || graphc_export_twice(40) != 42; }\n"
     )
@@ -104,11 +113,11 @@ def consume(db, root):
             "-std=c11",
             "main.c",
             "graphc_guards.c",
-            *[row["file"] for row in rows],
+            "libgraphc.a",
             "-o",
             exe,
         ],
-        cwd=directory,
+        cwd=package,
         check=True,
         timeout=60,
     )
@@ -121,6 +130,7 @@ def consume(db, root):
                 "target": args.target,
                 "artifact": built["artifact"],
                 "imported_objects": 2,
+                "static_library": library["archive_digest"],
                 "tests": stats["test_executions"],
                 "reproductions": stats["reproduction_compilations"],
                 "identical_to_fresh": True,
