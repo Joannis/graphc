@@ -156,7 +156,10 @@ Value Report::value(const Engine &engine, bool verbose) const {
                 {"diagnostics", diagnostics},
                 {"stats", statistics(engine, verbose)},
                 {"snapshot", engine.view().digest().hex()}};
-  if (required == Policy::Release)
+  if (target) {
+    result.erase("policy");
+    result["target"] = target->str();
+  } else if (required == Policy::Release)
     result["reproducible_artifacts"] = artifacts.size();
   return result;
 }
@@ -177,17 +180,46 @@ std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation) {
   }
 }
 
-Report verify(Engine &engine, Policy required, unsigned jobs) {
-  Report report{required, 0, {}, {}, {}};
+std::vector<NodeID> obligationsFor(const Snapshot &snapshot, NodeID target) {
+  auto kind = snapshot.at(target).kind;
+  if (kind == NodeKind::Contract || kind == NodeKind::Test || kind == NodeKind::Proof)
+    return {target};
+  if (kind != NodeKind::Function)
+    throw Error("verification", "expected a function or obligation", target.str());
+  std::set<NodeID> selected;
+  for (auto edge : snapshot.incoming(target)) {
+    auto other = snapshot.at(edge.target).kind;
+    if (other != NodeKind::Test && other != NodeKind::Contract)
+      continue;
+    selected.insert(edge.target);
+    if (other == NodeKind::Contract)
+      for (auto dependent : snapshot.incoming(edge.target))
+        if (snapshot.at(dependent.target).kind == NodeKind::Proof)
+          selected.insert(dependent.target);
+  }
+  return {selected.begin(), selected.end()};
+}
+
+namespace {
+Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<NodeID> target) {
+  Report report{required, 0, {}, {}, {}, target};
   bool hasIntegration = false;
   std::set<NodeID> untested, unproven;
   std::vector<QueryRequest> functions, obligations;
-  for (const auto &[id, node] : engine.view().nodes()) {
-    if (node->kind == NodeKind::Function)
-      functions.push_back({"type_check", id});
-    else if (node->kind == NodeKind::Test || node->kind == NodeKind::Contract ||
-             node->kind == NodeKind::Proof)
-      obligations.push_back({obligationQuery(node->kind), id});
+  const auto &snapshot = engine.view();
+  if (target) {
+    if (snapshot.at(*target).kind == NodeKind::Function)
+      functions.push_back({"type_check", *target});
+    for (auto id : obligationsFor(snapshot, *target))
+      obligations.push_back({obligationQuery(snapshot.at(id).kind), id});
+  } else {
+    for (const auto &[id, node] : snapshot.nodes()) {
+      if (node->kind == NodeKind::Function)
+        functions.push_back({"type_check", id});
+      else if (node->kind == NodeKind::Test || node->kind == NodeKind::Contract ||
+               node->kind == NodeKind::Proof)
+        obligations.push_back({obligationQuery(node->kind), id});
+    }
   }
   {
     auto checks = engine.runMany(functions, jobs);
@@ -258,6 +290,15 @@ Report verify(Engine &engine, Policy required, unsigned jobs) {
     }
   }
   return report;
+}
+} // namespace
+
+Report verify(Engine &engine, Policy required, unsigned jobs) {
+  return resolve(engine, required, jobs, {});
+}
+
+Report verifyTarget(Engine &engine, NodeID target, unsigned jobs) {
+  return resolve(engine, Policy::Default, jobs, target);
 }
 
 void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {

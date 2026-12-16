@@ -119,9 +119,15 @@ const std::vector<Method> &methods() {
        {"tx", "changes"},
        {}},
       {"graph.verify",
-       "Resolve the entire snapshot policy. Verbose mode includes successful results.",
+       "Resolve a snapshot policy or check only one function or obligation by id. "
+       "Use verbose to include successful results.",
        {},
-       view({"policy", "verbose"}, true)},
+       view({"id", "policy", "verbose"}, true)},
+      {"graph.evidence",
+       "Inspect cached evidence for a function or obligation without running checks. "
+       "Compare with from or the draft base to see stale evidence.",
+       {"id"},
+       view({"from", "verbose"}, true)},
       {"graph.counterexamples",
        "List failed observations and solver witnesses, optionally for one subject or "
        "obligation.",

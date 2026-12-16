@@ -39,6 +39,7 @@ struct Report {
   std::vector<Evidence> evidence;
   Array diagnostics;
   Array artifacts;
+  std::optional<NodeID> target;
   bool ok() const;
   Value value(const Engine &engine, bool verbose = false) const;
 };
@@ -62,6 +63,9 @@ struct SolverOptions {
 void registerVerification(Engine &engine, const Target &target, const Runner &runner,
                           SolverOptions solver = {});
 Report verify(Engine &engine, Policy required = Policy::Default, unsigned jobs = 1);
+// Scoped checks never discharge a snapshot-wide policy.
+std::vector<NodeID> obligationsFor(const Snapshot &snapshot, NodeID target);
+Report verifyTarget(Engine &engine, NodeID target, unsigned jobs = 1);
 std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation);
 Value statistics(const Engine &engine, bool verbose = false);
 Value diagnostic(const Error &error);

@@ -70,8 +70,9 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
 | graph.execute | `id` and `args` matching the signature. Returns a typed scalar. |
-| graph.verify | Check the snapshot. Optional `policy` affects this inspection only. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
-| graph.counterexamples | List failed observations and solver witnesses. Optional `id` filters the returned subject or obligation. |
+| graph.verify | Check the snapshot or one `id`. An explicit `policy` applies only to a full snapshot. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
+| graph.evidence | Read matching cached evidence for `id` without executing checks. Optional `verbose` includes details. Use `from` for a previous committed view. |
+| graph.counterexamples | Resolve and list failed observations and solver witnesses, optionally scoped to one `id`. |
 | graph.diff | Compare a draft to its base or specify `from` as a committed snapshot number. Includes changed facets and differences in known evidence. |
 | graph.commit | `tx`. Recheck permissions and the launch policy. Publish with compare-and-swap. Failed checks leave the draft editable. After a head conflict, begin a new transaction. |
 | graph.branch, graph.history | Create `name` from a committed view, or list a branch's snapshot numbers newest first. |
@@ -81,6 +82,27 @@ Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A co
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
 The last field lists callee contract UUIDs. A proof request has just a `contract` UUID.
 Examples and a reference to every tool are available without retrieving a whole program.
+
+## Focused verification
+
+Use `graph.evidence` before deciding what to inspect. A function ID selects attached
+tests, contracts and proof requests for those contracts. An obligation ID selects
+just that obligation. The page lists evidence matching the exact view and launch
+environment. A miss returns `not_evaluated`. When a previous snapshot has matching
+evidence and the requested one does not, the entry is `stale` with its earlier key.
+Drafts use their base for comparison by default. This is a cache-only operation.
+It cannot recover non-reusable timeouts or unknown observations.
+
+Use `graph.verify` with the same `id` to resolve that subset, including necessary
+dependencies. A scoped response identifies its `target` and omits the snapshot
+policy. The `verified` flag in scoped counterexample responses also applies only to
+the target. A successful scoped check does not authorize publication. `graph.commit`
+always checks the entire snapshot under the configured launch policy.
+
+Batch edits, merges and CLI `apply` report `staging_stats` for the type queries
+run while staging. On `apply`, `stats` covers the separate publication check.
+Individual edit replies stay compact. Predicate and literal validation done by
+the authoring API is outside the query counters.
 
 ## Parallel evaluation
 
@@ -110,6 +132,5 @@ Generated tests accept a signed i64 seed and 1–256 cases. Use `graph.counterex
 to obtain failing arguments, then `graph.execute` to replay them. See
 [the sampling rules](rfcs/0010-sampled-tests.md) and [the example](../examples/sampled.json).
 
-`graph.verify` with
-`policy: "release"` checks integration and object reproducibility. Use verbose results
+`graph.verify` with `policy: "release"` checks integration and object reproducibility. Use verbose results
 to inspect the evidence keys. See [release semantics](rfcs/0009-release.md).

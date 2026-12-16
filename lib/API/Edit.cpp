@@ -88,8 +88,8 @@ NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
   return uuid;
 }
 
-void validateStaged(Store &store, const SessionOptions &options, const Snapshot &before,
-                    const Snapshot &candidate, const std::set<NodeID> &changed) {
+Value validateStaged(Store &store, const SessionOptions &options, const Snapshot &before,
+                     const Snapshot &candidate, const std::set<NodeID> &changed) {
   authorize(before, candidate, options.access);
   Engine engine(store, candidate, options.cache);
   registerSemantics(engine);
@@ -120,6 +120,7 @@ void validateStaged(Store &store, const SessionOptions &options, const Snapshot 
       throw Error(e.code, e.what(), e.node.empty() ? uuid.str() : e.node);
     }
   }
+  return statistics(engine);
 }
 } // namespace
 
@@ -157,10 +158,12 @@ Value Session::edit(std::string_view op, const Value &args) {
     apply(op, args);
   }
   auto snapshot = next->preview();
-  validateStaged(store, options, current->preview(), snapshot, changed);
+  auto stats = validateStaged(store, options, current->preview(), snapshot, changed);
   current = std::move(next);
   if (op == "graph.batch")
-    return Object{{"changes", std::move(results)}, {"snapshot", snapshot.digest().hex()}};
+    return Object{{"changes", std::move(results)},
+                  {"snapshot", snapshot.digest().hex()},
+                  {"staging_stats", std::move(stats)}};
   return std::move(results.front());
 }
 
@@ -193,10 +196,13 @@ Value Session::merge(const Value &args) {
     return Object{{"ok", false}, {"conflicts", std::move(conflicts)}, {"count", count}};
   }
   auto candidate = next->preview();
-  validateStaged(store, options, target, candidate, changed);
+  auto stats = validateStaged(store, options, target, candidate, changed);
   current = std::move(next);
-  return Object{
-      {"ok", true}, {"base", base.id()}, {"source", source.id()}, {"staged", changed.size()}};
+  return Object{{"ok", true},
+                {"base", base.id()},
+                {"source", source.id()},
+                {"staged", changed.size()},
+                {"staging_stats", std::move(stats)}};
 }
 
 Value Session::publish(const Value &args) {

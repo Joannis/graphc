@@ -40,3 +40,7 @@ add_test(NAME api.sampling COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/sampling.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples/sampled.json)
 set_tests_properties(api.sampling PROPERTIES TIMEOUT 120)
+add_test(NAME api.evidence COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/evidence.py $<TARGET_FILE:graphc>
+  $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
+set_tests_properties(api.evidence PROPERTIES TIMEOUT 120)

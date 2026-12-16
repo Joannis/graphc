@@ -29,3 +29,16 @@ timestamped history of when each result first became available.
 The API limits response pages and verbose statistics show at most 100 executed IDs
 per query. The current storage snapshot and several response paths still materialize
 all nodes locally. The API bounds returned data, not the cost of those traversals.
+
+## Scoped checks
+
+The additive `id` selector on verification and counterexample calls selects a
+function's own obligations or one test, contract or proof. Transitive reads still
+flow through the normal query engine. A function check includes proof requests
+that point to its contracts. A scoped check carries a target and makes no global
+policy claim. Supplying an explicit policy with a target is an error. Publication
+always resolves a complete snapshot independent of prior targeted work.
+
+`graph.evidence` uses lookup-only engines and only inspects the requested page.
+It can compare a committed baseline with a draft without running verification.
+A stale record exposes a previous key, never a current successful status.

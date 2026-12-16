@@ -60,25 +60,26 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
                   {"result", std::move(result)},
                   {"stats", statistics(engine, flag(args, "verbose"))}};
   }
+  auto filter = args.find("id") ? std::optional<NodeID>(id(args)) : std::nullopt;
+  if (filter && args.find("policy"))
+    throw Error("policy", "a snapshot policy cannot be checked on a single target");
   auto required = args.find("policy") ? policy(args.at("policy").string()) : options.policy;
-  auto report = verify(engine, required, options.jobs);
+  auto report = filter ? verifyTarget(engine, *filter, options.jobs)
+                       : verify(engine, required, options.jobs);
   if (op == "graph.verify") {
     auto result = report.value(engine, flag(args, "verbose")).object();
     boundReport(result, args);
     return result;
   }
   Array failures;
-  auto filter = args.find("id") ? std::optional<NodeID>(id(args)) : std::nullopt;
-  if (filter)
-    engine.view().at(*filter);
   for (const auto &entry : report.evidence) {
-    if (filter && *filter != entry.subject && *filter != entry.obligation)
-      continue;
     if (entry.status == Status::Failed || entry.details.find("counterexample"))
       failures.push_back(entry.value());
   }
-  return paginate(std::move(failures), args,
-                  {{"verified", report.ok()}, {"stats", statistics(engine)}});
+  Object fields{{"verified", report.ok()}, {"stats", statistics(engine)}};
+  if (filter)
+    fields["target"] = filter->str();
+  return paginate(std::move(failures), args, std::move(fields));
 }
 } // namespace api
 
@@ -137,6 +138,14 @@ Value Session::call(std::string_view op, const Value &args) {
     store.branch(branch, snapshot.id());
     return Object{
         {"branch", branch}, {"commit", snapshot.id()}, {"snapshot", snapshot.digest().hex()}};
+  }
+  if (op == "graph.evidence") {
+    std::optional<Snapshot> base;
+    if (args.find("from"))
+      base = store.snapshot(args.at("from").integer());
+    else if (args.find("tx"))
+      base = draft(args)->base();
+    return api::evidence(store, options, snapshot, base, args);
   }
   if (op == "graph.diff") {
     if (!args.find("from") && !args.find("tx"))

@@ -47,6 +47,8 @@ private:
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args);
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
            const Snapshot &candidate, const Value &args);
+Value evidence(Store &store, const SessionOptions &options, const Snapshot &snapshot,
+               const std::optional<Snapshot> &base, const Value &args);
 Value paginate(Array rows, const Value &args, Object header = {});
 void boundReport(Object &result, const Value &args);
 Value run(Engine &engine, const SessionOptions &options, std::string_view op,

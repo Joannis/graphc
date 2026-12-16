@@ -42,6 +42,7 @@ Value oneShot(int argc, char **argv) {
       session.call("graph.batch", Object{{"tx", tx}, {"changes", args.at("changes")}});
   auto result = session.call("graph.commit", Object{{"tx", tx}}).object();
   result["changes"] = changed.at("changes");
+  result["staging_stats"] = changed.at("staging_stats");
   return result;
 }
 

@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory() as work:
         worker = run("cache", "keygen", key)["worker"]
         cold = run("apply", db, "--policy", "critical", payload=fixture)
         assert cold["ok"] and cold["stats"]["test_executions"] == 1
+        assert cold["staging_stats"]["verification_executions"] == 1
         bundle = run("cache", "export", db, args.directory, "--sign", key)
         assert bundle["worker"] == worker and bundle["records"] == 6
         print("worker=" + worker)
@@ -38,8 +39,10 @@ with tempfile.TemporaryDirectory() as work:
         assert receipt["inserted"] == 6
         warm = run("apply", db, "--policy", "critical", payload=fixture)
         assert warm["ok"] and warm["snapshot"] == receipt["source_snapshot"]
+        assert warm["staging_stats"]["query_executions"] == 0
         assert warm["stats"]["query_executions"] == 0 and warm["stats"]["query_reused"] == 6, warm
         subject = json.loads(fixture)["changes"][0]["args"]["id"]
         result = run("call", db, "graph.execute", payload=json.dumps({"id": subject, "args": [41]}))
         assert result["result"] == 42 and result["stats"]["compilation_executions"] == 0
-        print(json.dumps({"verification": warm["stats"], "execution": result}))
+        print(json.dumps({"staging": warm["staging_stats"],
+                          "verification": warm["stats"], "execution": result}))

@@ -56,7 +56,8 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
     } else if (key == "suite" && node.kind == NodeKind::Test) {
       response[key] = text(node.payload, "suite", "unit");
     } else if (key == "body" || key == "effects" || key == "interface" || key == "contract" ||
-               key == "subject" || key == "expected" || key == "args") {
+               key == "subject" || key == "expected" || key == "args" || key == "predicate" ||
+               key == "seed" || key == "cases") {
       response[key] = node.payload.at(key);
     } else if (key != "id" && key != "name" && key != "kind" && key != "revision") {
       throw Error("field", "unknown selected field '" + key + "'");
@@ -127,6 +128,47 @@ Value paginate(Array rows, const Value &args, Object header) {
   for (auto &row : rows)
     page.append([&] { return std::move(row); });
   return std::move(page).finish(std::move(header));
+}
+
+Value evidence(Store &store, const SessionOptions &options, const Snapshot &snapshot,
+               const std::optional<Snapshot> &base, const Value &args) {
+  Engine current(store, snapshot, CacheMode::LookupOnly);
+  registerVerification(current, options.target, options.runner, options.solver);
+  std::optional<Engine> previous;
+  if (base) {
+    previous.emplace(store, *base, CacheMode::LookupOnly);
+    registerVerification(*previous, options.target, options.runner, options.solver);
+  }
+  auto target = id(args);
+  Page rows(args);
+  for (auto obligation : obligationsFor(snapshot, target)) {
+    rows.append([&]() -> Value {
+      if (auto match = cachedEvidence(current, obligation)) {
+        auto entry = match->value().object();
+        if (!flag(args, "verbose"))
+          entry.erase("details");
+        return entry;
+      }
+      Object entry{{"obligation", obligation.str()},
+                   {"kind", name(snapshot.at(obligation).kind)},
+                   {"status", name(Status::NotEvaluated)}};
+      if (previous) {
+        if (auto old = cachedEvidence(*previous, obligation)) {
+          entry["status"] = name(Status::Stale);
+          entry["previous_key"] = old->key.hex();
+        }
+      }
+      return entry;
+    });
+  }
+  auto result = header(snapshot);
+  result["target"] = target.str();
+  result["stats"] = statistics(current);
+  if (previous) {
+    result["from"] = base->id();
+    result["previous_stats"] = statistics(*previous);
+  }
+  return std::move(rows).finish(std::move(result));
 }
 
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) {
