@@ -50,7 +50,7 @@ Value oneShot(int argc, char **argv) {
   for (const auto &[key, item] : args.object()) {
     if (key == "branch")
       begin[key] = item;
-    else if (key != "changes" && key != "if_base" && key != "if_review")
+    else if (key != "changes" && key != "if_base" && key != "if_review" && key != "refs")
       throw Error("field", "unexpected apply argument: " + key);
   }
   auto opened = session.call("graph.begin", begin);
@@ -59,11 +59,14 @@ Value oneShot(int argc, char **argv) {
     throw Error("conflict", "branch base changed");
   auto tx = opened.at("tx");
   Object batch{{"tx", tx}, {"changes", args.at("changes")}};
-  if (auto *review = args.find("if_review"))
-    batch["if_review"] = *review;
+  for (auto key : {"if_review", "refs"})
+    if (auto *item = args.find(key))
+      batch[key] = *item;
   auto changed = session.call("graph.batch", std::move(batch));
   auto result = session.call("graph.commit", Object{{"tx", tx}}).object();
   result["changes"] = changed.at("changes");
+  if (auto *refs = changed.find("refs"))
+    result["refs"] = *refs;
   result["staging_stats"] = changed.at("staging_stats");
   return result;
 }

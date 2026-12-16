@@ -12,7 +12,7 @@ Fields view(Fields more = {}, bool page = false) {
   return more;
 }
 std::string_view fieldType(std::string_view key) {
-  if (key == "payload" || key == "metadata")
+  if (key == "payload" || key == "metadata" || key == "refs")
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
       key == "fields" || key == "edits")
@@ -59,7 +59,14 @@ Object property(std::string_view key) {
     result["minimum"] = 1;
   if (key == "if_review")
     result["description"] =
-        "Review digest from graph.preview. Supply explicit IDs for additions.";
+        "Review digest from graph.preview. Reuse its refs and generated IDs.";
+  if (key == "refs") {
+    result["description"] =
+        "Batch names mapped to UUIDs. Use $name in a change. See graph.describe topic batch.";
+    result["maxProperties"] = 256;
+    result["propertyNames"] = Object{{"pattern", "^[A-Za-z][A-Za-z0-9_]{0,62}$"}};
+    result["additionalProperties"] = property("id");
+  }
   if (key == "policy")
     result["enum"] = Array{"default", "tested", "critical", "release"};
   if (key == "topic")
@@ -241,12 +248,12 @@ const std::vector<Method> &methods() {
        "compilation candidates and changes to known evidence. Use the review digest as "
        "if_review with the same changes in graph.batch.",
        {"changes"},
-       {"tx", "branch", "if_base", "if_review", "limit", "offset"}},
+       {"tx", "branch", "if_base", "if_review", "refs", "limit", "offset"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
-       "entry. Optionally require a matching graph.preview review.",
+       "entry. A create or add_test ID $name declares a batch reference.",
        {"tx", "changes"},
-       {"if_review"}},
+       {"if_review", "refs"}},
       {"graph.verify",
        "Resolve a policy on the whole view or on one module. Use id to check a single "
        "function or obligation. "

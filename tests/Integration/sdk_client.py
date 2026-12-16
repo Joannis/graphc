@@ -64,6 +64,16 @@ async def exercise(binary, database):
         rules = await call("requirements", limit=1)
         assert rules["policy"] == "critical" and rules["total"] == 0
         assert "contracts_verified" in rules["require"]
+        named = (await call("describe", topic="batch"))["changes"]
+        proposed = await call("preview", changes=named)
+        assert set(proposed["refs"]) == {"inc", "sample"}
+        tx = (await call("begin"))["tx"]
+        staged = await call("batch", tx=tx, changes=named, refs=proposed["refs"],
+                            if_review=proposed["review"])
+        assert staged["refs"] == proposed["refs"]
+        execution = await call("execute", tx=tx, id=staged["refs"]["inc"], args=[41])
+        assert execution["result"] == 42
+        await call("abort", tx=tx)
         changes = (await call("describe", topic="example"))["changes"]
         review = await call("preview", changes=changes)
         assert not review["staged"] and review["impact"]["compile_candidates"] == 1

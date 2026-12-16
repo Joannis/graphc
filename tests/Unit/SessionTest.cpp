@@ -88,6 +88,77 @@ TEST(Session, AtomicBatchReferencesAndSelectiveReads) {
   EXPECT_TRUE(store.head().nodes().empty());
 }
 
+TEST(Session, NamedBatchPinsForwardCallsAndLeavesOnlyLogicalIDs) {
+  Store store(":memory:");
+  Session api(store, {runner});
+  Array named{create("$left", Array{"call", "$right", x}),
+              create("$right", Array{"call", "$left", x})};
+  Array explicitIDs{create(a, Array{"call", b, x}), create(b, Array{"call", a, x})};
+  Object refs{{"left", a}, {"right", b}};
+  auto direct = api.call("graph.preview", Object{{"changes", explicitIDs}});
+  auto review = api.call("graph.preview", Object{{"changes", named}, {"refs", refs}});
+  EXPECT_FALSE(direct.find("refs"));
+  EXPECT_EQ(review.at("refs"), Value(refs));
+  EXPECT_FALSE(review.find("generated"));
+  EXPECT_EQ(review.at("snapshot"), direct.at("snapshot"));
+  EXPECT_NE(review.at("review"), direct.at("review"));
+  auto tx = api.call("graph.begin").at("tx");
+  auto stage = [&](Object names) {
+    return api.call("graph.batch", Object{{"tx", tx},
+                                          {"changes", named},
+                                          {"if_review", review.at("review")},
+                                          {"refs", names}});
+  };
+  auto extra = refs;
+  extra["other"] = a;
+  EXPECT_THROW(stage(extra), Error);
+  EXPECT_THROW(stage({{"left", a}}), Error);
+  EXPECT_THROW(stage({{"left", b}, {"right", a}}), Error);
+  EXPECT_EQ(api.call("graph.search", Object{{"tx", tx}}).at("total"), 0);
+  auto staged = stage(refs);
+  EXPECT_EQ(staged.at("snapshot"), direct.at("snapshot"));
+  EXPECT_EQ(staged.at("refs"), review.at("refs"));
+  auto node =
+      api.call("graph.query", Object{{"tx", tx}, {"id", a}, {"fields", Array{"body"}}});
+  EXPECT_EQ(node.at("body"), Value(Array{"call", b, x}));
+  EXPECT_TRUE(store.head().nodes().empty());
+}
+
+TEST(Session, InvalidBatchReferencesNeverPartiallyStage) {
+  Store store(":memory:");
+  SessionOptions options{runner};
+  options.access = Access::Specification;
+  Session api(store, options);
+  auto tx = api.call("graph.begin").at("tx");
+  auto stage = [&](Array changes, Object refs = {}) {
+    return api.call("graph.batch", Object{{"tx", tx}, {"changes", changes}, {"refs", refs}});
+  };
+  auto one = create("$item", x);
+  for (auto bad : {"$", "$@", "$123", "$x.y", "$$x", "$a b", "$_private", "$é"})
+    EXPECT_THROW(stage({one, create(bad, x)}), Error) << bad;
+  EXPECT_THROW(stage({one, create("$" + std::string(64, 'x'), x)}), Error);
+  EXPECT_THROW(stage({one}, {{"item", "$another"}}), Error);
+  EXPECT_THROW(stage({one}, {{"$item", a}}), Error);
+  EXPECT_THROW(stage({one, one}), Error);
+  EXPECT_THROW(stage({one, create("$other", x)}, {{"item", a}, {"other", a}}), Error);
+  EXPECT_THROW(stage({create(b, Array{"call", "$missing", x})}), Error);
+  EXPECT_THROW(stage({one, create(b, Array{"const", "$missing"})}), Error);
+  Object many;
+  for (size_t i = 0; i < 256; ++i)
+    many["label" + std::to_string(i)] = b;
+  EXPECT_THROW(stage({one}, many), Error);
+  many["item"] = a;
+  EXPECT_THROW(stage({one}, many), Error);
+  EXPECT_EQ(api.call("graph.search", Object{{"tx", tx}}).at("total"), 0);
+  many.erase("label0");
+  EXPECT_EQ(stage({one}, many).at("refs"), Value(many));
+  auto remove = Object{{"op", "graph.remove"}, {"args", Object{{"id", "$item"}}}};
+  EXPECT_THROW(stage({remove}), Error);
+  EXPECT_EQ(api.call("graph.search", Object{{"tx", tx}}).at("total"), 1);
+  stage({remove}, {{"item", a}});
+  EXPECT_EQ(api.call("graph.search", Object{{"tx", tx}}).at("total"), 0);
+}
+
 TEST(Session, PreviewPinsBranchDraftAndOrderedBatchWithoutStagingAnything) {
   Store store(":memory:");
   Session api(store, {runner});

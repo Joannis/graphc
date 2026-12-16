@@ -1,5 +1,6 @@
 #include "../Semantics/Invariant.h"
 #include "Internal.h"
+#include "References.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
 
@@ -199,6 +200,7 @@ Value Session::edit(std::string_view op, const Value &args) {
   auto next = std::make_unique<Transaction>(current->fork());
   std::set<NodeID> changed;
   Array results, operations, generated;
+  Object refs;
   auto apply = [&](std::string_view action, const Value &values) {
     auto uuid = applyOne(*next, action, values);
     changed.insert(uuid);
@@ -236,6 +238,7 @@ Value Session::edit(std::string_view op, const Value &args) {
     const auto &changes = args.at("changes").array();
     if (changes.empty() || changes.size() > 256)
       throw Error("limit", "expected 1..256 batch changes");
+    refs = api::bindReferences(args);
     for (const auto &change : changes) {
       const auto &action = change.at("op").string();
       if (change.object().size() != 2 ||
@@ -249,6 +252,7 @@ Value Session::edit(std::string_view op, const Value &args) {
         throw Error("field", "nested transaction handle");
       Value values = std::move(fields);
       api::validate(action, values);
+      api::resolveReferences(refs, *next, action, values);
       auto uuid = apply(action, values);
       if (previewBatch || expected) {
         auto &normalized = std::get<Object>(values.data);
@@ -269,6 +273,10 @@ Value Session::edit(std::string_view op, const Value &args) {
   auto stats = validateStaged(store, options, current->preview(), snapshot, changed);
   if (previewBatch || expected) {
     auto review = reviewDigest(*current, snapshot, changed, std::move(operations));
+    // Pin the complete name map, including aliases for existing UUIDs.
+    // Alias-free requests keep their original review identity.
+    if (!refs.empty())
+      review = hash("edit-review", encode(Array{2, review.hex(), refs}));
     if (expected && review != Digest::parse(expected->string()))
       throw Error("conflict", "reviewed batch or source view changed");
     if (previewBatch) {
@@ -280,6 +288,8 @@ Value Session::edit(std::string_view op, const Value &args) {
       report["before"] = source.digest().hex();
       report["review"] = review.hex();
       report["staged"] = false;
+      if (!refs.empty())
+        report["refs"] = std::move(refs);
       if (!generated.empty())
         report["generated"] = std::move(generated);
       report["staging_stats"] = std::move(stats);
@@ -300,10 +310,14 @@ Value Session::edit(std::string_view op, const Value &args) {
     return info;
   }
   current = std::move(next);
-  if (op == "graph.batch")
-    return Object{{"changes", std::move(results)},
+  if (op == "graph.batch") {
+    Object result{{"changes", std::move(results)},
                   {"snapshot", snapshot.digest().hex()},
                   {"staging_stats", std::move(stats)}};
+    if (!refs.empty())
+      result["refs"] = std::move(refs);
+    return result;
+  }
   return std::move(results.front());
 }
 

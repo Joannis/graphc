@@ -6,7 +6,8 @@
   order where it carries semantics. Keep paths, timestamps, allocation order and comments
   out of semantic identities.
 - A batch review pins its source view, branch, operations, resulting semantics
-  and touched metadata. Always recheck permission, policy and the branch head
+  and touched metadata. Resolve batch names only in UUID positions and pin
+  the entire mapping when reviewing a named batch. Always recheck permission, policy and the branch head
   at their normal boundaries. A review digest grants no authority.
 - A transaction can only advance the branch head it observed. Failed writes leave the
   previous head readable. Old snapshots retain their original resolution.

@@ -1,0 +1,77 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$inc",
+        "name": "increment",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": ["i64"], "result": "i64"},
+          "effects": [],
+          "body": ["add", ["arg", 0], 1]
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$twice",
+        "name": "twice",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": ["i64"], "result": "i64"},
+          "effects": [],
+          "body": ["call", "$inc", ["call", "$inc", ["arg", 0]]]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "$unit",
+        "subject": "$inc",
+        "args": [41], "expected": 42
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "$integration",
+        "subject": "$twice",
+        "suite": "integration",
+        "args": [40], "expected": 42
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$increment_rule",
+        "kind": "contract",
+        "payload": {
+          "subject": "$inc",
+          "contract": {
+            "requires": true,
+            "ensures": ["eq", ["result"], ["add", ["arg", 0], 1]],
+            "assumptions": []
+          }
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$twice_rule",
+        "kind": "contract",
+        "payload": {
+          "subject": "$twice",
+          "contract": {
+            "requires": true,
+            "ensures": ["eq", ["result"], ["add", ["arg", 0], 2]],
+            "assumptions": ["$increment_rule"]
+          }
+        }
+      }
+    }
+  ]
+}

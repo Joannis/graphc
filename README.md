@@ -99,6 +99,20 @@ For embedding, `build --out NEW_DIR` emits an object set, a manifest, typed
 `graphc.h` calls and an optional C failure handler. See
 [native applications and C callers](docs/rfcs/0014-native-applications.md).
 
+### Let GraphC assign the IDs
+
+To create the same program in a separate store with fresh logical IDs,
+use [batch-local names](docs/rfcs/0034-batch-references.md). A function
+may declare `"id":"$inc"` and its test can refer to `"subject":"$inc"`.
+The response includes the assigned UUIDs in `refs`.
+
+```sh
+build/dev/graphc apply "$work/named.sqlite" --policy release < examples/references.json
+build/dev/graphc run "$work/named.sqlite" --entry twice -- 40
+```
+
+The next section uses the original `program.sqlite` with its fixed IDs.
+
 ### Protect a public interface
 
 For a release, bind public names to UUIDs, signatures, effects and reviewed

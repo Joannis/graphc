@@ -56,6 +56,8 @@ with tempfile.TemporaryDirectory() as work:
    and `offset`. When an addition omitted its UUID, copy the corresponding
    `generated` entry's `id` to `changes[index].args.id` before requesting
    another page or submitting the edits. The index starts at zero.
+   When using [local names](0034-batch-references.md), also pass back
+   the complete `refs` object on subsequent requests.
 4. Send the original operations with resolved IDs and `if_review` set to
    the digest. A new preview checks the same precondition. To stage the
    batch, use `graph.batch` in the reviewed draft, or begin a transaction
@@ -110,6 +112,9 @@ transaction handle. The last field contains one entry per distinct
 edited UUID, sorted by UUID. Each entry is `[id, previous, proposed]`.
 For either view use null for a missing binding and otherwise the
 lowercase hex `edit-metadata` digest of its GCV1 metadata.
+
+When a batch has local names, [RFC 0034](0034-batch-references.md)
+binds the resolved name map to this digest.
 
 This digest covers even edits that cancel each other within the batch.
 It excludes unrelated draft metadata, pagination, session handles,

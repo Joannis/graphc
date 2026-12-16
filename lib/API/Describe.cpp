@@ -22,7 +22,7 @@ Value create(const Node &node, std::string label) {
 
 Array topics() {
   return {"overview", "function", "types",   "expressions", "contract", "test",
-          "policy",   "module",   "example", "input",       "constant"};
+          "policy",   "module",   "example", "input",       "constant", "batch"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -42,7 +42,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"workflow", Array{"graph.begin", "graph.batch", "graph.verify", "graph.commit"}},
         {"draft", "Pass tx to every draft operation in the same process."},
         {"review", "Send changes to graph.preview before graph.batch. Supply the returned "
-                   "review as if_review and reuse any generated IDs."},
+                   "review as if_review and reuse any refs and generated IDs."},
         {"example", "Use the example topic's changes with graph.batch on an empty store."}};
   }
   if (topic == "constant") {
@@ -259,6 +259,25 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"max_cases", protocol::MaxCases},
         {"scope", "Examples and generated inputs provide empirical evidence. Fuzz checks for "
                   "guard failures."}};
+  }
+  if (topic == "batch") {
+    Object function{{"kind", "function"},
+                    {"id", "$inc"},
+                    {"name", "increment"},
+                    {"payload", makeFunction(fn, sig, body).payload}};
+    Object example{
+        {"id", "$sample"}, {"subject", "$inc"}, {"args", Array{41}}, {"expected", 42}};
+    return Object{
+        {"changes", Array{Object{{"op", "graph.create"}, {"args", std::move(function)}},
+                          Object{{"op", "graph.add_test"}, {"args", std::move(example)}}}},
+        {"declarations", "Use $name as a graph.create or graph.add_test id. Names match "
+                         "[A-Za-z][A-Za-z0-9_]{0,62}. Up to 256 names per batch."},
+        {"references", "Use $name in UUID fields, including call and const targets. Forward "
+                       "references are allowed. Names are local to the batch."},
+        {"refs", "Optional name to UUID map without the $ prefix. Supply existing or "
+                 "predetermined IDs. Missing declarations receive fresh UUIDs."},
+        {"review", "Send the changes to graph.preview. Pass the same changes, returned refs "
+                   "and review as if_review to graph.batch with tx."}};
   }
   if (topic == "example") {
     return Object{{"changes", Array{create(makeFunction(fn, sig, body), "increment"),
