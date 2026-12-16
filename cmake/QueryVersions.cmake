@@ -27,6 +27,10 @@ graphc_query_version(graphc_compiler OBJECT 1 ${abi} lib/Lowering/Codegen.cpp)
 graphc_query_version(graphc_verification CONTRACT 1 ${graph} ${types} ${evidence}
   lib/Semantics/Check.cpp lib/Verification/Solver.h lib/Verification/Solver.cpp
   lib/Verification/Contracts.cpp)
-graphc_query_version(graphc_verification TEST 1 ${graph} ${types} ${abi} ${evidence}
+set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp)
+foreach(target graph-runner graphc_runtime)
+  graphc_query_version(${target} WORKER "${GRAPHC_LLVM_VERSION}-${GRAPHC_SANITIZE}" ${worker})
+endforeach()
+graphc_query_version(graphc_verification TEST 2 ${graph} ${types} ${abi} ${evidence}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
-  lib/Verification/Tests.cpp lib/Runtime/Runner.cpp tools/graph-runner/main.cpp)
+  lib/Verification/Tests.cpp lib/Runtime/Runner.cpp)

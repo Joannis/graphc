@@ -5,6 +5,12 @@
 #include <filesystem>
 
 namespace graphc {
+struct GuardFailure : Error {
+  size_t index;
+  GuardFailure(std::string code, std::string message, std::string node, size_t index)
+      : Error(std::move(code), std::move(message), std::move(node)), index(index) {}
+};
+
 struct Runner {
   std::filesystem::path binary;
   std::chrono::milliseconds timeout{5000};
@@ -15,5 +21,10 @@ struct Runner {
   Value execute(Engine &engine, NodeID subject, const Array &arguments,
                 std::string *entryObject = nullptr) const;
   Value execute(Context &context, NodeID subject, const Array &arguments) const;
+  // One link and one cumulative resource budget. Guard failures identify
+  // the failing case by its zero-based index in the input span.
+  Array executeMany(Engine &engine, NodeID subject, std::span<const Array> cases,
+                    std::string *entryObject = nullptr) const;
+  Array executeMany(Context &context, NodeID subject, std::span<const Array> cases) const;
 };
 } // namespace graphc

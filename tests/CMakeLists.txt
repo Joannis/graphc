@@ -10,6 +10,8 @@ find_program(GRAPHC_FILECHECK NAMES FileCheck HINTS "${LLVM_TOOLS_BINARY_DIR}" R
 add_test(NAME dialect.guard COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Dialect/check.py $<TARGET_FILE:graph-opt> ${GRAPHC_FILECHECK})
 target_compile_definitions(graphc_tests PRIVATE GRAPHC_RUNNER="$<TARGET_FILE:graph-runner>")
+add_test(NAME runner.protocol COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/worker.py $<TARGET_FILE:graph-runner>)
 add_test(NAME cli.demo COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/demo.py $<TARGET_FILE:graphc>)
 add_test(NAME acceptance.demos COMMAND ${Python3_EXECUTABLE}

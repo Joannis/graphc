@@ -17,8 +17,10 @@ namespace {
 using namespace graphc;
 using namespace graphc::protocol;
 
-[[noreturn]] void respond(Value response) {
-  auto bytes = encode(response);
+size_t currentCase = 0;
+[[noreturn]] void respond(Object response) {
+  response.emplace("worker", GRAPHC_WORKER_VERSION);
+  auto bytes = encode(std::move(response));
   if (bytes.size() > MaxResponse)
     std::_Exit(2);
   std::string_view remaining(bytes);
@@ -41,6 +43,7 @@ extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo)
   }
   const char *reason = code == 1 ? "division" : code == 2 ? "assertion" : "depth";
   respond(Object{{"error", reason},
+                 {"case", currentCase},
                  {"message", std::string(reason) + " guard failed"},
                  {"node", id.str()}});
 }
@@ -93,23 +96,30 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   return std::move(*expected);
 }
 
-int64_t execute() {
+Array execute() {
   size_t length = 0;
   for (unsigned char byte : receive(4))
     length = (length << 8) | byte;
   if (length > MaxHeader)
     throw Error("protocol", "oversized header");
   auto request = decode(receive(length));
-  const auto &args = request.at("args").array();
+  if (request.at("version").integer() != Version ||
+      request.at("worker").string() != GRAPHC_WORKER_VERSION)
+    throw Error("protocol", "execution worker implementation mismatch");
+  const auto &cases = request.at("cases").array();
   const auto &sizes = request.at("sizes").array();
   NodeID entry = NodeID::parse(request.at("entry").string());
-  if (request.at("version").integer() != Version || args.size() > MaxParameters ||
-      sizes.empty() || sizes.size() > MaxUnits)
+  if (cases.empty() || cases.size() > MaxCases || sizes.empty() || sizes.size() > MaxUnits)
     throw Error("protocol", "invalid worker header");
-  std::array<int64_t, MaxParameters> values{};
-  for (size_t i = 0; i < args.size(); ++i)
-    values[i] =
-        std::holds_alternative<bool>(args[i].data) ? args[i].boolean() : args[i].integer();
+  std::vector<std::array<int64_t, MaxParameters>> inputs(cases.size());
+  for (size_t c = 0; c < cases.size(); ++c) {
+    const auto &args = cases[c].array();
+    if (args.size() > MaxParameters)
+      throw Error("protocol", "too many arguments");
+    for (size_t i = 0; i < args.size(); ++i)
+      inputs[c][i] =
+          std::holds_alternative<bool>(args[i].data) ? args[i].boolean() : args[i].integer();
+  }
 
   if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter())
     throw Error("jit", "native target initialization failed");
@@ -134,14 +144,19 @@ int64_t execute() {
   auto address = unwrap(jit->lookup(entrySymbol(entry)));
   using Entry =
       int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-  return std::apply(address.toPtr<Entry>(), values);
+  Array results;
+  results.reserve(inputs.size());
+  auto function = address.toPtr<Entry>();
+  for (currentCase = 0; currentCase < inputs.size(); ++currentCase)
+    results.emplace_back(std::apply(function, inputs[currentCase]));
+  return results;
 }
 } // namespace
 
 int main() {
   try {
     restrictWorker();
-    respond(Object{{"value", execute()}});
+    respond(Object{{"values", execute()}});
   } catch (const Error &error) {
     respond(Object{{"error", error.code}, {"message", error.what()}, {"node", error.node}});
   } catch (const std::exception &error) {

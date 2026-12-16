@@ -1,4 +1,5 @@
 #include "graphc/Runtime/Runner.h"
+#include "graphc/Runtime/Protocol.h"
 #include <gtest/gtest.h>
 
 namespace graphc::test {
@@ -69,6 +70,44 @@ TEST(Runner, TimeoutKillsWorkerAndCompilerRemainsUsable) {
   expectFailure("timeout", [&] { limited.execute(e, F, {55}); }, F);
   EXPECT_EQ(runner.execute(e, F, {5}), Value(32));
   EXPECT_EQ(e.stats("compile").executions, 1u);
+}
+
+TEST(Runner, BoundedBatchPreservesOrderChecksEveryInputAndReportsGuardIndex) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(F, unary, Array{"div", 50, x}));
+  tx.put(makeFunction(G, {{I}, B}, Array{"lt", x, 0}));
+  Engine e(store, tx.commit());
+  registerCompiler(e, Target::native(2));
+  std::vector<Array> batch;
+  Array quotients, signs;
+  for (size_t i = 1; i <= protocol::MaxCases; ++i) {
+    auto n = static_cast<int64_t>(i) * (i % 2 ? -1 : 1);
+    batch.push_back({n});
+    quotients.emplace_back(50 / n);
+    signs.emplace_back(n < 0);
+  }
+  EXPECT_EQ(runner.executeMany(e, F, batch), quotients);
+  EXPECT_EQ(runner.executeMany(e, G, batch), signs);
+  batch[127] = {0};
+  batch[129] = {0};
+  try {
+    runner.executeMany(e, F, batch);
+    FAIL() << "division by zero should stop the batch";
+  } catch (const GuardFailure &failure) {
+    EXPECT_EQ(failure.index, 127u);
+    EXPECT_EQ(failure.node, F.str());
+    EXPECT_EQ(failure.code, "division");
+  }
+  batch.back() = {false};
+  auto hits = e.stats("compile").memoryHits;
+  EXPECT_THROW(runner.executeMany(e, F, batch), Error);
+  batch.back() = {2};
+  batch.push_back({2});
+  EXPECT_THROW(runner.executeMany(e, F, batch), Error);
+  EXPECT_THROW(runner.executeMany(e, F, {}), Error);
+  EXPECT_EQ(e.stats("compile").memoryHits, hits);
+  EXPECT_EQ(e.stats("compile").executions, 2u);
 }
 } // namespace
 } // namespace graphc::test

@@ -8,9 +8,11 @@ function. Inputs and the expected value must match the subject's signature.
 The `run_test` query checks the test revision and subject signature, then records the
 actual transitive call graph, implementation reads and object-producing queries while
 assembling the worker request. Its environment contains the target and compilation
-settings, runtime protocol, depth and resource configuration. The installation is
-trusted to pair compatible worker and compiler binaries. Change the protocol and
-query version when an observable runtime change would invalidate old evidence.
+settings, expected worker implementation stamp, runtime protocol, depth and
+resource configuration. Paths do not identify a worker. Prior evidence under the
+same expected implementation remains valid without launching a worker. On a miss
+the compiler and worker check each other's implementation stamp before accepting
+a new observation. Both executables must come from a trusted installation.
 
 Evidence is stored in the same immutable output blobs and query history as other
 results. The `verification` key hashes the concatenated lowercase hex query identity

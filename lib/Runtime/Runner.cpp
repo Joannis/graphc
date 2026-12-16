@@ -117,7 +117,7 @@ void waitFor(int fd, short events, Clock::time_point deadline, [[maybe_unused]] 
   }
 }
 
-Value invoke(const Runner &runner, std::string_view input) {
+Array invoke(const Runner &runner, std::string_view input, size_t count) {
   if (!runner.binary.is_absolute() || runner.timeout.count() < 1 ||
       runner.timeout > minutes(1))
     throw Error("worker", "expected an absolute worker path and a timeout of 1..60000 ms");
@@ -177,16 +177,38 @@ Value invoke(const Runner &runner, std::string_view input) {
   }
   child.reap(deadline);
   auto result = decode(response);
-  if (auto *error = result.find("error"))
-    throw Error(error->string(), result.at("message").string(), result.at("node").string());
-  return result.at("value");
+  auto *worker = result.find("worker");
+  if (!worker || worker->string() != GRAPHC_WORKER_VERSION)
+    throw Error("worker", "execution worker implementation mismatch");
+  if (auto *error = result.find("error")) {
+    const auto &code = error->string();
+    const auto &message = result.at("message").string();
+    const auto &node = result.at("node").string();
+    if (code == "division" || code == "assertion" || code == "depth") {
+      auto index = result.at("case").integer();
+      if (index < 0 || static_cast<size_t>(index) >= count)
+        throw Error("worker", "invalid worker case index");
+      throw GuardFailure(code, message, node, static_cast<size_t>(index));
+    }
+    throw Error(code, message, node);
+  }
+  const auto &values = result.at("values").array();
+  if (values.size() != count)
+    throw Error("worker", "unexpected worker result count");
+  return values;
 }
 
 template <class Read, class Compile>
-Value executeClosure(const Runner &runner, NodeID subject, const Array &args, Read read,
-                     Compile compile) {
+Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array> cases,
+                     Read read, Compile compile) {
+  if (cases.empty() || cases.size() > MaxCases)
+    throw Error("limit", "worker requires 1..256 cases", subject.str());
   auto sig = Signature::parse(read(subject).payload.at("interface"));
-  sig.validate(args);
+  Array inputs;
+  for (const auto &args : cases) {
+    sig.validate(args);
+    inputs.emplace_back(args);
+  }
   std::vector<NodeID> work{subject};
   std::set<NodeID> visited{subject};
   Array sizes;
@@ -203,8 +225,9 @@ Value executeClosure(const Runner &runner, NodeID subject, const Array &args, Re
         work.push_back(edge.target);
   }
   auto header = encode(Object{{"version", Version},
+                              {"worker", GRAPHC_WORKER_VERSION},
                               {"entry", subject.str()},
-                              {"args", args},
+                              {"cases", std::move(inputs)},
                               {"sizes", std::move(sizes)}});
   if (header.size() > MaxHeader)
     throw Error("limit", "worker header too large", subject.str());
@@ -213,13 +236,16 @@ Value executeClosure(const Runner &runner, NodeID subject, const Array &args, Re
     packet.push_back(static_cast<char>((header.size() >> shift) & 255));
   packet += header;
   packet += objects;
-  auto result = invoke(runner, packet).integer();
-  if (sig.result == Type::Bool) {
-    if (result != 0 && result != 1)
-      throw Error("worker", "invalid boolean result", subject.str());
-    return result != 0;
+  auto results = invoke(runner, packet, cases.size());
+  for (auto &value : results) {
+    auto result = value.integer();
+    if (sig.result == Type::Bool) {
+      if (result != 0 && result != 1)
+        throw Error("worker", "invalid boolean result", subject.str());
+      value = result != 0;
+    }
   }
-  return result;
+  return results;
 }
 } // namespace
 
@@ -231,6 +257,8 @@ Runner Runner::sibling(const char *argv0) {
 
 Value Runner::identity() const {
   return Object{{"worker", protocol::Version},
+                {"implementation", GRAPHC_WORKER_VERSION},
+                {"max_cases", protocol::MaxCases},
 #ifdef GRAPHC_SANITIZED
                 {"sanitized", true},
 #else
@@ -243,8 +271,15 @@ Value Runner::identity() const {
 
 Value Runner::execute(Engine &e, NodeID id, const Array &args,
                       std::string *entryObject) const {
+  return executeMany(e, id, std::span(&args, 1), entryObject).front();
+}
+Value Runner::execute(Context &ctx, NodeID id, const Array &args) const {
+  return executeMany(ctx, id, std::span(&args, 1)).front();
+}
+Array Runner::executeMany(Engine &e, NodeID id, std::span<const Array> cases,
+                          std::string *entryObject) const {
   return executeClosure(
-      *this, id, args, [&](NodeID n) -> const Node & { return e.view().at(n); },
+      *this, id, cases, [&](NodeID n) -> const Node & { return e.view().at(n); },
       [&](NodeID n) {
         auto bytes = e.run("compile", n).bytes;
         if (entryObject && id == n)
@@ -252,9 +287,9 @@ Value Runner::execute(Engine &e, NodeID id, const Array &args,
         return bytes;
       });
 }
-Value Runner::execute(Context &ctx, NodeID id, const Array &args) const {
+Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases) const {
   return executeClosure(
-      *this, id, args, [&](NodeID n) { return ctx.read(n); },
+      *this, id, cases, [&](NodeID n) { return ctx.read(n); },
       [&](NodeID n) { return ctx.query("compile", n); });
 }
 } // namespace graphc

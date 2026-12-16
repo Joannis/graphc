@@ -77,3 +77,20 @@ database. No agent operation accepts raw objects, host paths for the worker or
 arbitrary MLIR as executable input. The developer tool `graph-opt` only transforms IR.
 The parent still trusts LLVM, MLIR and the checked lowering pipeline. Sanitizers
 instrument GraphC itself, excluding generated machine code and system toolchains.
+
+## Worker transport v2
+
+The parent sends a big-endian four-byte canonical-header length, a canonical
+`{version,worker,entry,cases,sizes}` value and the listed objects in order.
+The worker checks the protocol and implementation stamp before loading objects.
+Both binaries derive the stamp from the LLVM release, instrumentation setting,
+protocol and the source of the worker and its semantic and ABI dependencies.
+The parent checks the stamp on the response as well. This detects accidental
+version skew. It does not authenticate a worker installed by an adversary.
+
+A batch contains 1–256 argument arrays for one pure entry. Validate all signatures
+before compiling. The entire batch shares one process, one ORC link and one resource
+budget. The worker reports ordered i64 results or stops on the first runtime guard
+with the zero-based case index and originating function UUID. A timeout, malformed
+reply or worker mismatch is inconclusive. Objects remain limited to 64 MiB total
+and 65,536 units, headers to 1 MiB and responses to 4 KiB.
