@@ -513,3 +513,29 @@ Including the text fallback gave 3,582 request bytes (1,373–1,428 tokens)
 and 53,788 response bytes (17,182–17,360 tokens). This excludes initial
 program creation and the independent final restart, as in the earlier
 whole-session measurements.
+
+## Choosing a tool catalog
+
+Nine trials per row ran [Demo F](../examples/agent.py) at `9a22343` with
+the release build on macOS ARM64. Each active session went from the MCP
+initialize handshake and `tools/list` through a preview, denied commit,
+repair, compile, execution and verified commit. Each returned 42 and
+committed without query executions. The driver excluded graph creation and
+the independent restart check. The default catalog exposed 36 methods.
+The launcher selected 16 operations in the other two runs per trial,
+including the required batch edits and verification tools.
+
+| Tools | Result format | Request bytes | Reply bytes | Median request tokens | Median reply tokens | Reply token range |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 36 | Structured and text | 3,582 | 54,227 | 1,399 | 17,286 | 17,166–17,680 |
+| 36 | Structured only | 3,582 | 37,852 | 1,403 | 11,351 | 11,298–11,440 |
+| 16 | Structured and text | 3,582 | 44,125 | 1,403 | 15,027 | 14,949–15,295 |
+| 16 | Structured only | 3,582 | 27,750 | 1,403 | 8,998 | 8,992–9,120 |
+
+The [benchmark](tokens.py) counted raw JSON-RPC lines using
+`tiktoken` 0.14.0 with `o200k_base`. The process arguments choosing the
+catalog are outside the messages. With structured-only replies, selection
+removed 10,102 response bytes per session in this workload. Random IDs
+make the token counts vary. These figures measure transport and schema
+costs for one client, including a complete catalog fetch. A client that
+already has the schemas will see a different cost.
