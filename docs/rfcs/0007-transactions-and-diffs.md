@@ -70,3 +70,9 @@ for one minute. This allows clients to reuse schema discovery in the same access
 context, with a short lifetime across upgrades. The official SDK rejects the
 modern catalog if either cache field is absent. Legacy initialization keeps
 the old wire shape. Tool calls themselves get no transport cache hints.
+
+The CLI and MCP launcher expose one-shot JSON help without opening a store.
+Reject empty and option-like arguments in filesystem positions. A missing
+output path or branch must never absorb a control flag such as `--no-cache`.
+Use an explicit relative path or the `--branch=NAME` form to disambiguate
+leading dashes. This does not restrict the names stored in the graph.

@@ -1,0 +1,71 @@
+"""Discover commands and reject misplaced flags before opening any output."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+cli, mcp, opt = map(Path, sys.argv[1:])
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+
+    def run(binary, *args, error=False, payload=""):
+        response = subprocess.run([binary, *args], input=payload, text=True, cwd=root,
+                                  capture_output=True, timeout=30)
+        if error:
+            assert response.returncode == 1 and not response.stdout, (args, response)
+            if binary == cli:
+                assert json.loads(response.stderr)["error"] == "usage", response
+            return
+        assert response.returncode == 0 and not response.stderr, (args, response)
+        return response.stdout if binary == opt else json.loads(response.stdout)
+
+    catalog = run(cli, "--help")
+    assert catalog == run(cli, "-h") == run(cli, "help")
+    assert set(catalog["commands"]) == {
+        "version", "tools", "demo", "build", "verify", "session", "apply",
+        "call", "snapshot", "cache"}
+    for cmd in catalog["commands"]:
+        assert run(cli, cmd, "--help")["usage"] == catalog["commands"][cmd]
+    assert run(cli, "--version") == run(cli, "version")
+    assert run(mcp, "--version")["version"] == run(cli, "version")["graphc"]
+    assert "--structured-only" in run(mcp, "--help")["options"]
+    assert "--emit-llvm" in run(opt, "--help")
+
+    for args in [["--no-cache"], ["--db", "--policy"], ["--db", ""], ["--unknown"]]:
+        run(mcp, *args, error=True)
+    for args in [
+        ["demo", "--no-cache"], ["demo", "new", "--object", "--no-cache"],
+        ["demo", "new", "--object", "a", "--object", "b"],
+        ["apply", "--verbose"], ["call", "new", "--no-cache"],
+        ["call", "--no-cache", "graph.search"], ["session", "-O2"],
+        ["cache", "keygen", "--all"], ["cache", "keygen", "--help"],
+        ["cache", "export", "new", "--no-cache", "--sign", "key"],
+        ["cache", "export", "new", "cas", "--sign", "--no-cache"],
+        ["snapshot", "import", "--no-cache", "missing.gcs"],
+        ["snapshot", "export", "new", "--no-cache"],
+        ["build", "new", "--out", "--no-cache"], ["verify", "--verbose"],
+    ]:
+        run(cli, *args, error=True)
+    assert not list(root.iterdir()), list(root.iterdir())
+    # A relative path prefix unambiguously addresses a dash-prefixed filename.
+    assert run(cli, "demo", "./-db", "--object", "./-unit.o")["result"] == 42
+    assert (root / "-db").is_file() and (root / "-unit.o").is_file()
+
+    # Missing branch names must not silently consume a cache or policy flag,
+    # even if a branch has been given that exact name.
+    for db in ["./-db", "destination"]:
+        run(cli, "call", db, "graph.branch", payload='{"name":"--no-cache"}')
+    for args in [["verify", "./-db"], ["build", "./-db"],
+                 ["snapshot", "export", "./-db", "wrong.gcs"]]:
+        run(cli, *args, "--branch", "--no-cache", error=True)
+    assert not (root / "wrong.gcs").exists()
+    view = "--branch=--no-cache"
+    first = run(cli, "snapshot", "export", "./-db", "test.gcs", view)
+    run(cli, "snapshot", "import", "destination", "test.gcs", "--branch", "--no-cache", error=True)
+    loaded = run(cli, "snapshot", "import", "destination", "test.gcs", view)
+    fresh = run(cli, "verify", "destination", view, "--no-cache")
+    assert fresh["snapshot"] == loaded["snapshot"] == first["snapshot"]
+    assert fresh["stats"]["test_executions"] == 1
+    run(cli, "verify", "destination", view, "--branch", "main", error=True)
+    run(cli, "verify", "destination", "--branch=", error=True)

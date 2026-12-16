@@ -150,6 +150,20 @@ private:
 
 int main(int argc, char **argv) {
   try {
+    if (argc == 2 && helpFlag(argv[1])) {
+      auto flags = launchFlags(true);
+      flags.emplace_back("--structured-only");
+      std::cout << json(Object{{"usage", "graph-mcp --db DB [options]"},
+                               {"options", std::move(flags)},
+                               {"transport", "stdio"},
+                               {"protocols", supported()}})
+                << '\n';
+      return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+      std::cout << json(Server) << '\n';
+      return 0;
+    }
     int index = argc > 1 && std::string_view(argv[1]) == "--db" ? 2 : 1;
     if (argc <= index)
       throw Error(
@@ -157,7 +171,7 @@ int main(int argc, char **argv) {
           "graph-mcp --db DB [--policy POLICY] [--allow-spec-changes] [--structured-only]");
     bool structuredOnly = false;
     auto options = launchOptions(argc, argv, index + 1, nullptr, &structuredOnly);
-    Store store(argv[index]);
+    Store store(pathArgument(argv[index]));
     ServerLoop server(store, options, structuredOnly);
     std::string line;
     while (true) {

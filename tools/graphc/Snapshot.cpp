@@ -8,15 +8,15 @@ constexpr auto Usage =
     "graphc snapshot import DB FILE [--expect DIGEST] [--branch NAME] [--policy POLICY]";
 
 Value exportSnapshot(int argc, char **argv) {
-  if ((argc != 5 && argc != 7) || !std::filesystem::is_regular_file(argv[3]))
+  if (!std::filesystem::is_regular_file(argv[3]))
     throw Error("usage", Usage);
-  Store store(argv[3]);
   Selection view;
-  if (argc == 7) {
+  if (argc > 5) {
     int index = 5;
-    if (!view.consume(index, argc, argv))
+    if (!view.consume(index, argc, argv) || index + 1 != argc)
       throw Error("usage", Usage);
   }
+  Store store(argv[3]);
   auto snapshot = view.select(store);
   auto digest = writeArchive(snapshot, argv[4]);
   return Object{{"archive", digest.hex()},
@@ -27,15 +27,16 @@ Value exportSnapshot(int argc, char **argv) {
 
 Value importSnapshot(int argc, char **argv) {
   std::optional<Digest> pin;
-  std::optional<std::string> branch;
+  Selection destination;
   std::vector<char *> common{argv[0]};
   for (int i = 5; i < argc; ++i) {
     auto flag = std::string_view(argv[i]);
     if (flag == "--expect" && i + 1 < argc && !pin)
       pin = Digest::parse(argv[++i]);
-    else if (flag == "--branch" && i + 1 < argc && !branch)
-      branch = argv[++i];
-    else
+    else if (destination.consume(i, argc, argv)) {
+      if (destination.number)
+        throw Error("usage", "snapshot import requires a destination branch");
+    } else
       collectOption(common, i, argc, argv);
   }
   bool verbose = false;
@@ -43,7 +44,7 @@ Value importSnapshot(int argc, char **argv) {
   if (!std::filesystem::is_regular_file(argv[4]))
     throw Error("archive", "expected a regular snapshot file");
   Store store(argv[3]);
-  auto archive = readArchive(store, argv[4], pin, branch.value_or("main"));
+  auto archive = readArchive(store, argv[4], pin, destination.branch.value_or("main"));
   auto snapshot = archive.draft.preview();
   authorize(archive.draft.base(), snapshot, Access::Implementation);
   Engine engine(store, snapshot, options.cache);
@@ -59,6 +60,10 @@ Value importSnapshot(int argc, char **argv) {
 } // namespace
 
 Value snapshotCommand(int argc, char **argv) {
+  if (argc >= 5) {
+    pathArgument(argv[3]);
+    pathArgument(argv[4]);
+  }
   if (argc >= 5 && std::string_view(argv[2]) == "export")
     return exportSnapshot(argc, argv);
   if (argc >= 5 && std::string_view(argv[2]) == "import")

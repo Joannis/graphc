@@ -17,6 +17,47 @@ int serveCLI(int argc, char **argv);
 namespace {
 using namespace graphc;
 
+Value help(std::string_view command = {}) {
+  Object commands{
+      {"version", "graphc version"},
+      {"tools", "graphc tools [graph.METHOD]"},
+      {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
+      {"build", "graphc build DB [--root UUID] [--out NEW_DIR] [view] [options]"},
+      {"verify", "graphc verify DB [view] [options]"},
+      {"session", "graphc session DB [options] < requests.jsonl"},
+      {"call", "graphc call DB graph.METHOD [options] < args.json"},
+      {"apply", "graphc apply DB [options] < changes.json"},
+      {"snapshot",
+       Array{"graphc snapshot export DB NEW_FILE [view]",
+             "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] [options]"}},
+      {"cache", Array{"graphc cache keygen NEW_KEY",
+                      "graphc cache export DB DIR --sign KEY [view] [options]",
+                      "graphc cache import DB DIR MANIFEST --trust WORKER",
+                      "graphc cache clear DB --all"}}};
+  if (command.empty())
+    return Object{{"commands", std::move(commands)},
+                  {"help", "graphc COMMAND --help"},
+                  {"exit_codes", Object{{"0", "success"},
+                                        {"1", "command error"},
+                                        {"2", "unmet policy or failed operation"}}}};
+  auto selected = commands.find(command);
+  if (selected == commands.end())
+    throw Error("usage", "unknown command");
+  Object result{{"usage", std::move(selected->second)}};
+  bool authoring = command == "session" || command == "call" || command == "apply";
+  bool pinned = command == "build" || command == "verify" || command == "snapshot" ||
+                command == "cache";
+  if (pinned)
+    result["view"] = "--branch NAME | --branch=NAME | --snapshot N";
+  if (authoring || pinned) {
+    auto flags = launchFlags(authoring);
+    if (command == "cache")
+      std::erase(flags, Value("--no-cache"));
+    result["options"] = std::move(flags);
+  }
+  return result;
+}
+
 Object demo(int argc, char **argv) {
   CacheMode mode = CacheMode::Persistent;
   std::string objectPath;
@@ -24,8 +65,8 @@ Object demo(int argc, char **argv) {
     std::string_view flag(argv[i]);
     if (flag == "--no-cache")
       mode = CacheMode::Disabled;
-    else if (flag == "--object" && i + 1 < argc)
-      objectPath = argv[++i];
+    else if (flag == "--object" && i + 1 < argc && objectPath.empty())
+      objectPath = pathArgument(argv[++i]);
     else
       throw Error("usage", "graphc demo DB [--no-cache] [--object FILE]");
   }
@@ -80,7 +121,8 @@ Value verifyStore(int argc, char **argv) {
 }
 
 Value command(int argc, char **argv) {
-  if (argc == 2 && std::string_view(argv[1]) == "version")
+  if (argc == 2 &&
+      (std::string_view(argv[1]) == "version" || std::string_view(argv[1]) == "--version"))
     return Object{{"graphc", GRAPHC_VERSION},
                   {"llvm", LLVM_VERSION_STRING},
                   {"sqlite", sqlite3_libversion()},
@@ -115,8 +157,20 @@ Value command(int argc, char **argv) {
 
 int main(int argc, char **argv) {
   try {
-    if (argc >= 3 && std::string_view(argv[1]) == "session")
-      return graphc::serveCLI(argc, argv);
+    std::string_view op = argc > 1 ? argv[1] : "";
+    if (argc == 2 && (graphc::helpFlag(op) || op == "help")) {
+      llvm::outs() << graphc::json(help()) << '\n';
+      return 0;
+    }
+    if (argc == 3 && graphc::helpFlag(argv[2])) {
+      llvm::outs() << graphc::json(help(op)) << '\n';
+      return 0;
+    }
+    if (argc >= 3 && op != "tools" && op != "cache" && op != "snapshot") {
+      graphc::pathArgument(argv[2]);
+      if (op == "session")
+        return graphc::serveCLI(argc, argv);
+    }
     auto result = command(argc, argv);
     llvm::outs() << graphc::json(result) << '\n';
     return result.find("ok") && !result.at("ok").boolean() ? 2 : 0;

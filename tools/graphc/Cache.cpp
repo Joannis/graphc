@@ -67,6 +67,12 @@ Value publish(int argc, char **argv) {
 
 Value cacheCommand(int argc, char **argv) {
   std::string_view op = argv[2];
+  if (argc >= 4)
+    pathArgument(argv[3]);
+  if (argc >= 5 && (op == "export" || op == "import"))
+    pathArgument(argv[4]);
+  if (argc >= 7 && op == "export")
+    pathArgument(argv[6]);
   if (op == "keygen" && argc == 4)
     return Object{{"worker", CacheExchange::createWorker(argv[3]).hex()}};
   if (op == "export" && argc >= 7 && std::string_view(argv[5]) == "--sign")

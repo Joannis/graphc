@@ -3,6 +3,24 @@
 #include <charconv>
 
 namespace graphc {
+inline bool helpFlag(std::string_view flag) { return flag == "-h" || flag == "--help"; }
+
+inline const char *pathArgument(const char *arg) {
+  if (!*arg || *arg == '-')
+    throw Error("usage", "expected a path, prefix a name starting with '-' with ./");
+  return arg;
+}
+
+inline Array launchFlags(bool authoring) {
+  return {"--policy default|tested|critical|release",
+          "--jobs 1..16",
+          "--timeout-ms 1..60000",
+          "--solver-ms 1..60000",
+          "-O2",
+          "--no-cache",
+          authoring ? "--allow-spec-changes" : "--verbose"};
+}
+
 inline bool numericOption(std::string_view flag) {
   return flag == "--timeout-ms" || flag == "--solver-ms" || flag == "--jobs";
 }

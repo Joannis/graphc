@@ -24,6 +24,10 @@ add_test(NAME runner.protocol COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/worker.py $<TARGET_FILE:graph-runner>)
 add_test(NAME cli.demo COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/demo.py $<TARGET_FILE:graphc>)
+add_test(NAME cli.arguments COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/arguments.py $<TARGET_FILE:graphc>
+  $<TARGET_FILE:graph-mcp> $<TARGET_FILE:graph-opt>)
+set_tests_properties(cli.arguments PROPERTIES TIMEOUT 90)
 add_test(NAME acceptance.demos COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples/demos.py --bin $<TARGET_FILE_DIR:graph-mcp>)
 set_tests_properties(acceptance.demos PROPERTIES TIMEOUT 120)

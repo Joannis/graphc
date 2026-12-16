@@ -18,7 +18,7 @@ Value readArguments() {
 
 Value oneShot(int argc, char **argv) {
   bool apply = std::string_view(argv[1]) == "apply";
-  if (!apply && argc < 4)
+  if (!apply && (argc < 4 || std::string_view(argv[3]).starts_with('-')))
     throw Error("usage", "graphc call DB graph.operation [options] < args.json");
   auto options = launchOptions(argc, argv, apply ? 3 : 4);
   auto args = readArguments();

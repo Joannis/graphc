@@ -10,12 +10,16 @@ struct Selection {
 
   bool consume(int &index, int argc, char **argv) {
     std::string_view flag(argv[index]);
-    if (flag != "--branch" && flag != "--snapshot")
+    constexpr std::string_view prefix = "--branch=";
+    bool attached = flag.starts_with(prefix);
+    if (!attached && flag != "--branch" && flag != "--snapshot")
       return false;
-    if (number || branch || index + 1 == argc)
+    if (number || branch || (!attached && index + 1 == argc))
       throw Error("usage", "select one committed view with --branch NAME or --snapshot N");
-    std::string_view value(argv[++index]);
-    if (flag == "--branch") {
+    std::string_view value = attached ? flag.substr(prefix.size()) : argv[++index];
+    if (flag != "--snapshot") {
+      if (value.empty() || (!attached && value.starts_with('-')))
+        throw Error("usage", "expected a branch name, use --branch=NAME for a leading '-'");
       branch = value;
     } else {
       SnapshotID id{};
@@ -51,7 +55,7 @@ struct ReadOptions {
       if (build && flag == "--root" && i + 1 < argc && !build->root)
         build->root = NodeID::parse(argv[++i]);
       else if (build && flag == "--out" && i + 1 < argc && !build->output)
-        build->output = argv[++i];
+        build->output = pathArgument(argv[++i]);
       else {
         requirePolicy |= flag == "--policy";
         collectOption(common, i, argc, argv);

@@ -9,6 +9,12 @@ Requests are bounded to 1 MiB and nesting depth 96.
 
 ## CLI
 
+Use `graphc --help` for a JSON command catalog, `graphc COMMAND --help` for
+syntax and flags, and `graph-mcp --help` for server options. These one-shot
+requests open no database. Paths beginning with a dash require a directory
+prefix, for example `./-draft.sqlite`. To select a branch named `-draft`,
+use `--branch=-draft`. Structured graph operations accept that name directly.
+
 - `graphc tools` prints the operation catalog. Append a method such as `graph.mutate` for one input schema.
 - `graphc call DB graph.search` reads one JSON argument object from stdin. Empty
   stdin means `{}`. This is useful for committed reads, execution and verification.

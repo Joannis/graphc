@@ -54,7 +54,13 @@ cmake --preset dev
 cmake --build --preset dev
 ctest --preset dev
 build/dev/graphc version
+build/dev/graphc --help
+build/dev/graphc verify --help
 ```
+
+The CLI returns JSON for both help commands. Use `graphc tools [graph.METHOD]`
+for the input schemas exposed to agents. Use `graph-mcp --help` for the
+stdio server's launch options and supported protocol versions.
 
 The `release` preset enables optimization. The `sanitize` preset uses AddressSanitizer
 and UndefinedBehaviorSanitizer with debug information, frame pointers and
