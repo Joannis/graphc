@@ -441,3 +441,30 @@ handles. These counts describe the wire traffic and exclude any LLM's prompts,
 reasoning or billing. In a separate maximum-size run, the native program and
 the isolated worker both read 16,777,216 bytes of repeated `3,-1234\n` records.
 Both reported 2,097,152 readings with a sum of −2,587,885,568.
+
+## Persistent binary fixtures
+
+The [fixture workload](README.md#binary-fixtures) used release binaries
+targeting `arm64-apple-macosx14.0.0` at `-O2`. Both runs uploaded the same
+four independent 16 MiB fixtures. Each seeded graph had one Adler-32
+function, seven tests, one contract, four fixture descriptors and 256
+chunks. The snapshot digest in both stores was
+`0144feb119301a1a363f59186632a10f3db0adcfe0e945bf252d14d1cd1b3bd5`.
+Three trials per binary used new CLI processes and the same store for
+that binary. Each signed transfer contained 16 records and charged
+67,177,041 bytes. Every warm verification and export reported zero
+query executions.
+
+| Fresh process | `640b628` elapsed ms | `e2e3010` elapsed ms | `640b628` peak MB | `e2e3010` peak MB |
+| --- | ---: | ---: | ---: | ---: |
+| Verify with cached evidence | 315.69–331.48 | 43.84–44.76 | 189.89–190.51 | 44.19–44.27 |
+| Inspect eight observations | 379.07–393.90 | 41.13–42.15 | 257.31–257.79 | 44.07–44.15 |
+| Export into a new directory | 433.69–461.72 | 180.04–255.76 | 257.52–258.18 | 78.25–78.27 |
+
+MB here means 1,000,000 bytes. Peak RSS covers one CLI parent, excluding
+workers. Each binary's final cache-disabled verification ran all seven
+tests and matched its own earlier complete evidence. The two independent
+fresh checks took 1.235 and 1.130 seconds respectively. The stage versions
+changed between builds. Compare the graph identity across versions and
+the evidence within a version. The first run used the fixture benchmark
+before its measurement helper was moved to a shared module in `c8eea51`.
