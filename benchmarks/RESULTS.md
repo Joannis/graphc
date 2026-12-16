@@ -539,3 +539,41 @@ removed 10,102 response bytes per session in this workload. Random IDs
 make the token counts vary. These figures measure transport and schema
 costs for one client, including a complete catalog fetch. A client that
 already has the schemas will see a different cost.
+
+## Previewing an edit after many compiled revisions
+
+The [history workload](history.py) compiled successive versions of a function
+adding a different integer each time. It then proposed a previously unseen
+body. Each build used the same seeded database, with the reference build
+first. We timed complete stdio requests to an open MCP session. The table
+gives medians of five trials in milliseconds. Each validation count is for
+one `graph.explain` call. Both builds used Release on the M4 Max described
+above while other tests were running.
+
+| Versions | Validations before | After | Preview before (ms) | After (ms) | Explain before (ms) | After (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 585 | 25 | 3.747 | 0.765 | 3.353 | 0.548 |
+| 16 | 4,369 | 49 | 20.334 | 1.206 | 20.438 | 0.753 |
+| 32 | 33,825 | 97 | 202.765 | 2.666 | 206.135 | 1.938 |
+| 64 | 266,305 | 193 | 1,531.933 | 4.218 | 1,533.965 | 3.517 |
+| 128 | — | 385 | — | 9.426 | — | 8.865 |
+| 256 | — | 769 | — | 13.959 | — | 13.536 |
+| 512 | — | 1,537 | — | 28.936 | — | 28.649 |
+
+In `01212c9`, each stale parent candidate could recheck the same missing
+child. In `206b323`, the inspector remembers an exhausted lookup for one
+traversal. The counts in this particular chain follow `1 + n + n² + n³`
+and `1 + 3n` respectively. We only ran the new build above 64 versions.
+The review and explanation agreed across builds after excluding counters.
+Inspection ran zero query bodies. Compiling the proposed change on each
+database then produced the same object rows as a cache-disabled build,
+and both returned 42 for 43.
+
+```sh
+python3 benchmarks/history.py --bin build/release --reference /path/to/01212c9 --trials 5
+python3 benchmarks/history.py --bin build/release --versions 128 256 512 --trials 5
+```
+
+For a paired run, both binaries need compatible query versions. To repeat
+the table, use `206b323` for the candidate and the same LLVM configuration
+for both builds.
