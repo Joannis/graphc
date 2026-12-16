@@ -20,35 +20,15 @@ Value compile(Engine &engine, const SessionOptions &options, const Value &args) 
                   {"digest", result.output.hex()},
                   {"stats", statistics(engine, verbose)}};
   }
-  std::set<NodeID> units;
-  if (args.find("id")) {
-    std::vector<NodeID> work{id(args)};
-    for (size_t i = 0; i < work.size(); ++i) {
-      auto unit = work[i];
-      if (!units.insert(unit).second)
-        continue;
-      for (auto edge : engine.view().at(unit).dependencies)
-        if (edge.kind == DependencyKind::Implementation)
-          work.push_back(edge.target);
-    }
-  } else {
-    for (auto &[uuid, node] : engine.view().nodes())
-      if (node->kind == NodeKind::Function)
-        units.insert(uuid);
-  }
-  std::vector<QueryRequest> requests;
-  for (auto unit : units)
-    requests.push_back({"compile", unit});
-  auto objects = engine.runMany(requests, options.jobs);
+  std::optional<NodeID> root;
+  if (args.find("id"))
+    root = id(args);
   Page results(args);
-  for (size_t i = 0; i < requests.size(); ++i) {
-    auto unit = requests[i].id;
-    const auto &object = objects[i].get();
+  for (const auto &unit : compileUnits(engine, root, options.jobs))
     results.append([&] {
       return Object{
-          {"id", unit.str()}, {"object", object.output.hex()}, {"size", object.bytes.size()}};
+          {"id", unit.id.str()}, {"object", unit.digest.hex()}, {"size", unit.object.size()}};
     });
-  }
   return std::move(results).finish(
       {{"target", options.target.triple},
        {"snapshot", engine.view().digest().hex()},

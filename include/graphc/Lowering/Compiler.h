@@ -20,6 +20,16 @@ std::string entrySymbol(NodeID id);
 // relocatable bytes for one function, without importing callee implementations.
 void registerCompiler(Engine &engine, const Target &target);
 
+struct CompiledUnit {
+  NodeID id;
+  Digest digest;
+  std::string object;
+};
+// A selected root includes its implementation closure. Omitting it selects
+// every function. Results always use logical ID order.
+std::vector<CompiledUnit> compileUnits(Engine &engine, std::optional<NodeID> root = {},
+                                       unsigned jobs = 1);
+
 // Exposed for graph-opt and structural compiler tests.
 std::string materialize(const Function &function);
 std::string lowerMLIR(std::string_view module, NodeID id, const Target &target,

@@ -15,8 +15,8 @@ const char *Instructions =
     "through edits, verification and graph.commit. A failed commit leaves the draft open.";
 
 Array supported() {
-  auto versions = Legacy;
-  versions.insert(versions.begin(), Modern);
+  Array versions{Modern};
+  versions.insert(versions.end(), Legacy.begin(), Legacy.end());
   return versions;
 }
 Value error(Value id, int code, std::string message, Value data = {}) {

@@ -44,7 +44,9 @@ Object property(std::string_view key) {
   if (key == "offset")
     result["minimum"] = 0;
   if (key == "policy")
-    result["enum"] = Array{"default", "tested", "critical"};
+    result["enum"] = Array{"default", "tested", "critical", "release"};
+  if (key == "suite")
+    result["enum"] = Array{"unit", "integration"};
   if (key == "emit")
     result["enum"] = Array{"object", "mlir", "llvm_ir"};
   if (key == "expected")
@@ -104,9 +106,9 @@ const std::vector<Method> &methods() {
        {"tx", "id"},
        {"if_revision"}},
       {"graph.add_test",
-       "Stage a pure example on a function.",
+       "Stage a unit test or an integration test on a function that calls another function.",
        {"tx", "subject", "args", "expected"},
-       {"id", "name", "metadata"}},
+       {"id", "name", "metadata", "suite"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
        "entry.",

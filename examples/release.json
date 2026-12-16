@@ -1,0 +1,78 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "20000000-0000-4000-8000-000000000001",
+        "name": "increment",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": ["i64"], "result": "i64"},
+          "effects": [],
+          "body": ["add", ["arg", 0], 1]
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "20000000-0000-4000-8000-000000000002",
+        "name": "twice",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": ["i64"], "result": "i64"},
+          "effects": [],
+          "body": ["call", "20000000-0000-4000-8000-000000000001",
+                   ["call", "20000000-0000-4000-8000-000000000001", ["arg", 0]]]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "20000000-0000-4000-8000-000000000003",
+        "subject": "20000000-0000-4000-8000-000000000001",
+        "args": [41], "expected": 42
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "20000000-0000-4000-8000-000000000004",
+        "subject": "20000000-0000-4000-8000-000000000002",
+        "suite": "integration",
+        "args": [40], "expected": 42
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "20000000-0000-4000-8000-000000000005",
+        "kind": "contract",
+        "payload": {
+          "subject": "20000000-0000-4000-8000-000000000001",
+          "contract": {
+            "requires": true,
+            "ensures": ["eq", ["result"], ["add", ["arg", 0], 1]],
+            "assumptions": []
+          }
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "20000000-0000-4000-8000-000000000006",
+        "kind": "contract",
+        "payload": {
+          "subject": "20000000-0000-4000-8000-000000000002",
+          "contract": {
+            "requires": true,
+            "ensures": ["eq", ["result"], ["add", ["arg", 0], 2]],
+            "assumptions": ["20000000-0000-4000-8000-000000000005"]
+          }
+        }
+      }
+    }
+  ]
+}

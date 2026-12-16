@@ -69,7 +69,11 @@ NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
   }
   auto meta = metadata(args, old);
   if (op == "graph.add_test") {
-    tx.put(makeTest(uuid, id(args, "subject"), args.at("args").array(), args.at("expected"),
+    tx.put(testNode(uuid,
+                    Object{{"subject", id(args, "subject").str()},
+                           {"args", args.at("args")},
+                           {"expected", args.at("expected")},
+                           {"suite", text(args, "suite", "unit")}},
                     std::move(meta)));
     return uuid;
   }

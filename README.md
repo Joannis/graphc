@@ -131,3 +131,19 @@ Use `--jobs 4` with `graphc verify`, `graphc call`, `graphc apply`, `graphc sess
 or `graph-mcp` to allow four parallel workers. One worker is the default.
 See [benchmarks](benchmarks/README.md) for graph shapes, counters, cache-disabled
 comparisons, parallel scaling and optional MCP token measurements.
+
+## Resolve release evidence and export native objects
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/program.sqlite" --policy release --jobs 4 < examples/release.json
+build/dev/graphc verify "$work/program.sqlite" --policy release --verbose
+build/dev/graphc build "$work/program.sqlite" --policy release --out "$work/objects"
+```
+
+The example checks two contracts, one unit test, one integration test and independent
+object reproduction for both functions. The warm commands validate cached evidence.
+`build` also accepts `--branch NAME`, `--root UUID`, `-O2`, `--jobs N` and `--no-cache`.
+Omit `--out` to populate the local cache only. Omit `--policy` to compile without
+resolving test and proof obligations. The output contains relocatable objects and
+`manifest.jsonl`. See [the policy and object format](docs/rfcs/0009-release.md).

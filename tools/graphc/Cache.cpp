@@ -27,6 +27,7 @@ Value publish(int argc, char **argv) {
       include("mlir");
       include("llvm_ir");
       include("compile");
+      include("reproduce");
       break;
     case NodeKind::Test:
       include("run_test");

@@ -56,11 +56,13 @@ std::string_view name(Policy p) {
     return "tested";
   case Policy::Critical:
     return "critical";
+  case Policy::Release:
+    return "release";
   }
   throw Error("policy", "invalid verification policy");
 }
 Policy policy(std::string_view s) {
-  for (auto p : {Policy::Default, Policy::Tested, Policy::Critical})
+  for (auto p : {Policy::Default, Policy::Tested, Policy::Critical, Policy::Release})
     if (s == name(p))
       return p;
   throw Error("policy", "unknown verification policy: " + std::string(s));
@@ -98,7 +100,8 @@ Value statistics(const Engine &engine, bool verbose) {
       tests += s.executions;
     if (name == "compile")
       compilations += s.executions;
-    if (name == "type_check" || name == "verify_contract" || name == "verify_proof")
+    if (name == "type_check" || name == "verify_contract" || name == "verify_proof" ||
+        name == "reproduce")
       checks += s.executions;
     if (verbose) {
       Array nodes;
@@ -118,17 +121,20 @@ Value statistics(const Engine &engine, bool verbose) {
                                    {"failures", s.failures}});
     }
   }
-  Object result{{"solver_checks", engine.events("solver_check")},
-                {"jit_links", engine.events("jit_link")},
-                {"compilation_executions", compilations},
-                {"test_executions", tests},
-                {"verification_executions", checks},
-                {"query_executions", executed},
-                {"query_reused", reused},
-                {"cache_validations", validations},
-                {"memory_hits", hits}};
+  Object result{
+      {"solver_checks", engine.events("solver_check")},
+      {"jit_links", engine.events("jit_link")},
+      {"compilation_executions", compilations + engine.events("reproduction_compile")},
+      {"test_executions", tests},
+      {"verification_executions", checks},
+      {"query_executions", executed},
+      {"query_reused", reused},
+      {"cache_validations", validations},
+      {"memory_hits", hits}};
   if (verbose)
     result["queries"] = std::move(queries);
+  if (engine.events("reproduction_compile"))
+    result["reproduction_compilations"] = engine.events("reproduction_compile");
   return result;
 }
 
@@ -137,14 +143,19 @@ Value Report::value(const Engine &engine, bool verbose) const {
   for (const auto &entry : evidence)
     if (verbose || !satisfied(entry))
       observations.push_back(entry.value());
-  return Object{{"ok", ok()},
+  if (verbose)
+    observations.insert(observations.end(), artifacts.begin(), artifacts.end());
+  Object result{{"ok", ok()},
                 {"policy", name(required)},
                 {"checked", checked},
-                {"obligations", evidence.size()},
+                {"obligations", evidence.size() + artifacts.size()},
                 {"results", std::move(observations)},
                 {"diagnostics", diagnostics},
                 {"stats", statistics(engine, verbose)},
                 {"snapshot", engine.view().digest().hex()}};
+  if (required == Policy::Release)
+    result["reproducible_artifacts"] = artifacts.size();
+  return result;
 }
 
 std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation) {
@@ -164,7 +175,8 @@ std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation) {
 }
 
 Report verify(Engine &engine, Policy required, unsigned jobs) {
-  Report report{required, 0, {}, {}};
+  Report report{required, 0, {}, {}, {}};
+  bool hasIntegration = false;
   std::set<NodeID> untested, unproven;
   std::vector<QueryRequest> functions, obligations;
   for (const auto &[id, node] : engine.view().nodes()) {
@@ -193,9 +205,13 @@ Report verify(Engine &engine, Policy required, unsigned jobs) {
     const auto &node = engine.view().at(id);
     try {
       report.evidence.push_back(evaluate(observations[i].get(), node));
-      if (node.kind == NodeKind::Test)
-        untested.erase(report.evidence.back().subject);
-      else if (node.kind == NodeKind::Contract)
+      if (node.kind == NodeKind::Test) {
+        const auto *suite = node.payload.find("suite");
+        if (suite && suite->string() == "integration")
+          hasIntegration = true;
+        else
+          untested.erase(report.evidence.back().subject);
+      } else if (node.kind == NodeKind::Contract)
         unproven.erase(report.evidence.back().subject);
     } catch (const Error &e) {
       report.diagnostics.push_back(
@@ -210,6 +226,34 @@ Report verify(Engine &engine, Policy required, unsigned jobs) {
     for (auto id : unproven)
       report.diagnostics.push_back(diagnostic(
           Error("missing_contract", "function requires a verified contract", id.str())));
+  if (required == Policy::Release) {
+    if (!hasIntegration)
+      report.diagnostics.push_back(
+          diagnostic(Error("missing_integration", "release requires an integration test")));
+    if (report.ok()) {
+      for (auto &request : functions)
+        request.name = "reproduce";
+      auto checks = engine.runMany(functions, jobs);
+      for (size_t i = 0; i < functions.size(); ++i) {
+        try {
+          const auto &result = checks[i].get();
+          auto observation = decode(result.bytes);
+          if (observation.at("status").string() != "passed")
+            throw Error("nonreproducible", "artifact check failed", functions[i].id.str());
+          auto object = Digest::parse(observation.at("object").string());
+          auto key = hash("verification", result.identity.hex() + result.inputs.hex());
+          report.artifacts.emplace_back(Object{{"kind", "reproducible_artifact"},
+                                               {"subject", functions[i].id.str()},
+                                               {"status", "passed"},
+                                               {"object", object.hex()},
+                                               {"key", key.hex()},
+                                               {"evidence", result.output.hex()}});
+        } catch (const Error &e) {
+          report.diagnostics.push_back(diagnostic(e));
+        }
+      }
+    }
+  }
   return report;
 }
 

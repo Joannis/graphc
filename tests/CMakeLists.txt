@@ -1,7 +1,7 @@
 include(GoogleTest)
 add_executable(graphc_tests Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/CompilerTest.cpp Unit/SessionTest.cpp
   Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
-  Verification/Contracts.cpp)
+  Verification/Contracts.cpp Verification/Release.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange graphc_mlir SQLite::SQLite3 GTest::gtest_main)
 gtest_discover_tests(graphc_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 90)
 add_test(NAME cli.version COMMAND ${Python3_EXECUTABLE}
@@ -23,3 +23,7 @@ add_test(NAME cache.exchange COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/exchange.py $<TARGET_FILE:graphc>
   ${PROJECT_SOURCE_DIR}/examples/increment.json)
 set_tests_properties(cache.exchange PROPERTIES TIMEOUT 120)
+add_test(NAME policy.release COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/release.py $<TARGET_FILE:graphc>
+  ${PROJECT_SOURCE_DIR}/examples/release.json)
+set_tests_properties(policy.release PROPERTIES TIMEOUT 120)

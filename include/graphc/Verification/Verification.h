@@ -14,7 +14,8 @@ enum class Status {
   Unsupported,
   Stale
 };
-enum class Policy { Default, Tested, Critical };
+enum class Policy { Default, Tested, Critical, Release };
+enum class TestSuite { Unit, Integration };
 enum class Access { Implementation, Specification };
 std::string_view name(Status status);
 std::string_view name(Policy policy);
@@ -37,12 +38,13 @@ struct Report {
   size_t checked = 0;
   std::vector<Evidence> evidence;
   Array diagnostics;
+  Array artifacts;
   bool ok() const;
   Value value(const Engine &engine, bool verbose = false) const;
 };
 
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected,
-              Value metadata = Object{});
+              Value metadata = Object{}, TestSuite suite = TestSuite::Unit);
 Node testNode(NodeID id, Value payload, Value metadata = Object{});
 Node makeContract(NodeID id, NodeID subject, Value pre, Value post,
                   std::vector<NodeID> assumptions = {}, Value metadata = Object{});

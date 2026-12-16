@@ -25,3 +25,11 @@ jobs:
       - run: ctest --preset ${{ matrix.preset }}
         env:
           UBSAN_OPTIONS: halt_on_error=1
+      - name: Resolve release evidence for the example
+        if: matrix.preset == 'release'
+        run: |
+          cli=build/release/graphc
+          db="$RUNNER_TEMP/program.sqlite"
+          "$cli" apply "$db" --policy release --jobs 2 < examples/release.json
+          "$cli" build "$db" --policy release --out "$RUNNER_TEMP/objects" |
+            python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and r["units"] == 2 and r["stats"]["query_executions"] == 0'

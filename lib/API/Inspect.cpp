@@ -53,6 +53,8 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
       for (auto facet : Facets)
         fingerprints.emplace(name(facet), node.fingerprint(facet).hex());
       response[key] = std::move(fingerprints);
+    } else if (key == "suite" && node.kind == NodeKind::Test) {
+      response[key] = text(node.payload, "suite", "unit");
     } else if (key == "body" || key == "effects" || key == "interface" || key == "contract" ||
                key == "subject" || key == "expected" || key == "args") {
       response[key] = node.payload.at(key);

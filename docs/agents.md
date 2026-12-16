@@ -23,7 +23,7 @@ Requests are bounded to 1 MiB and nesting depth 96.
 - `graphc verify DB --policy tested --verbose` verifies an existing main branch.
 
 Common launch options for call, session, apply and graph-mcp are `--policy`
-(default, tested, critical), `--no-cache`, `-O2`, `--timeout-ms N` for the worker,
+(default, tested, critical, release), `--no-cache`, `-O2`, `--timeout-ms N` for the worker,
 `--solver-ms N` per solver check and `--allow-spec-changes` for a trusted specification
 editor. Timeouts are positive and at most 60,000 ms. Launch configuration is trusted.
 Do not grant an untrusted client the ability to replace binaries, edit the database,
@@ -94,3 +94,8 @@ Unpaired UTF-16 surrogates in JSON escapes are rejected, including in keys.
 Access to change a protected specification also controls removing, rewriting or moving
 existing inline assertions. A diff flags the retired predicate and control context
 even when an edit adds another assertion.
+
+`graph.add_test` accepts an optional `suite` of `unit` or `integration`. An integration
+test must target a function with a call edge to another function. `graph.verify` with
+`policy: "release"` checks integration and object reproducibility. Use verbose results
+to inspect the evidence keys. See [release semantics](rfcs/0009-release.md).

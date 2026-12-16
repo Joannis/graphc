@@ -1,9 +1,9 @@
 #include "../Options.h"
+#include "Build.h"
 #include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
 #include "graphc/Verification/Verification.h"
 #include <llvm/Config/llvm-config.h>
-#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 #include <sqlite3.h>
 #include <string_view>
@@ -59,16 +59,7 @@ Object demo(int argc, char **argv) {
                 {"cache_validations", stats.validations},
                 {"jit_links", 1}};
   if (!objectPath.empty()) {
-    std::error_code ec;
-    llvm::raw_fd_ostream out(objectPath, ec, llvm::sys::fs::CD_CreateNew);
-    if (ec)
-      throw Error("file", "cannot create object: " + ec.message());
-    out.write(object.data(), object.size());
-    out.close();
-    if (out.has_error()) {
-      out.clear_error();
-      throw Error("file", "cannot write object");
-    }
+    writeExclusive(objectPath, object);
     result["object"] = hash("blob", object).hex();
   }
   return result;
@@ -91,6 +82,8 @@ Value command(int argc, char **argv) {
                   {"llvm", LLVM_VERSION_STRING},
                   {"sqlite", sqlite3_libversion()},
                   {"protocol", 1}};
+  if (argc >= 3 && std::string_view(argv[1]) == "build")
+    return buildCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "cache")
     return cacheCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "demo")
@@ -102,8 +95,10 @@ Value command(int argc, char **argv) {
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply"))
     return oneShot(argc, argv);
-  throw Error("usage", "graphc version | tools | demo DB | verify DB | session DB | call DB "
-                       "METHOD | apply DB | cache");
+  throw Error(
+      "usage",
+      "graphc version | tools | demo DB | build DB | verify DB | session DB | call DB "
+      "METHOD | apply DB | cache");
 }
 } // namespace
 

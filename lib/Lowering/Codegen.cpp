@@ -94,5 +94,18 @@ void registerCompiler(Engine &engine, const Target &target) {
                 [target](Context &ctx, NodeID id, const Value &) {
                   return emitObject(ctx.query("llvm_ir", id), id, target);
                 });
+  engine.define(
+      "reproduce", "1-" GRAPHC_MLIR_VERSION GRAPHC_IR_VERSION GRAPHC_OBJECT_VERSION,
+      target.identity(), [target](Context &ctx, NodeID id, const Value &) {
+        auto original = ctx.query("compile", id);
+        auto function = Function::deserialize(ctx.query("type_check", id));
+        // New compiler contexts, no reuse of IR or machine code for the replica.
+        auto ir = lowerMLIR(materialize(function), id, target);
+        ctx.event("reproduction_compile");
+        auto replica = emitObject(ir, id, target);
+        if (replica != original)
+          throw Error("nonreproducible", "fresh object differs from the original", id.str());
+        return encode(Object{{"status", "passed"}, {"object", hash("blob", original).hex()}});
+      });
 }
 } // namespace graphc

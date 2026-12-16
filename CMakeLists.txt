@@ -43,7 +43,7 @@ target_link_libraries(graphc_dialect PUBLIC graphc_mlir graphc_graph)
 add_library(graphc_abi lib/Lowering/ABI.cpp)
 target_link_libraries(graphc_abi PUBLIC graphc_graph)
 add_library(graphc_compiler lib/Lowering/Materialize.cpp lib/Lowering/Lower.cpp
-  lib/Lowering/Codegen.cpp)
+  lib/Lowering/Codegen.cpp lib/Lowering/Units.cpp)
 target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE graphc_dialect)
 add_dependencies(graphc_compiler GraphCSemIncGen)
 
@@ -72,7 +72,8 @@ add_executable(graph-mcp tools/graph-mcp/main.cpp)
 target_link_libraries(graph-mcp PRIVATE graphc_api)
 target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
-add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp)
+add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
+  tools/graphc/Build.cpp)
 target_link_libraries(graphc PRIVATE graphc_api graphc_exchange graphc_llvm SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
