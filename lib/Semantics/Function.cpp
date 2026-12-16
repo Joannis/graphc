@@ -1,5 +1,6 @@
 #include "graphc/Semantics/Function.h"
 #include "Body.h"
+#include "TypeReferences.h"
 #include <algorithm>
 #include <array>
 
@@ -64,6 +65,10 @@ Op parseOp(std::string_view op) {
   return static_cast<Op>(it - Ops.begin());
 }
 
+void addLayout(const Value &target, std::vector<Dependency> &edges) {
+  edges.push_back({NodeID::parse(target.string()), DependencyKind::Layout});
+}
+
 void collect(const Value &root, const Value &value, std::vector<Dependency> &edges,
              size_t depth) try {
   if (depth > MaxExpressionDepth)
@@ -78,6 +83,7 @@ void collect(const Value &root, const Value &value, std::vector<Dependency> &edg
           {NodeID::parse((*args)[1].string()),
            op == "call" ? DependencyKind::Implementation : DependencyKind::Resource});
   }
+  detail::eachConstructorReference(value, [&](const Value &ref) { addLayout(ref, edges); });
   detail::eachOperand(value, [&](const Value &child, size_t, std::string_view) {
     collect(root, child, edges, depth + 1);
   });
@@ -170,6 +176,37 @@ Value Effects::value() const {
   return names;
 }
 
+bool TypeDefinition::reserved(const Value &payload) {
+  auto *format = payload.find("format");
+  auto *text = format ? std::get_if<std::string>(&format->data) : nullptr;
+  return text && text->starts_with("graphc.type/");
+}
+
+bool TypeDefinition::accepts(const Node &node) {
+  return node.kind == NodeKind::Type && reserved(node.payload);
+}
+
+Type TypeDefinition::parse(const Value &payload) {
+  if (payload.object().size() != 2 || !reserved(payload) ||
+      payload.at("format").string() != Format)
+    throw Error("type", "expected graphc.type/1 and layout");
+  return Type::parse(payload.at("layout"));
+}
+
+Type TypeDefinition::read(SemanticRead node) {
+  if (node.kind != NodeKind::Type || !node.dependencies.empty())
+    throw Error("type", "expected a type definition without dependencies");
+  return parse(node.payload);
+}
+
+Node makeType(NodeID id, const Type &type, Value metadata) {
+  return Node(id, NodeKind::Type,
+              Object{{"format", TypeDefinition::Format}, {"layout", type.value()}}, {},
+              std::move(metadata));
+}
+
+Value typeRef(NodeID id) { return Object{{"ref", id.str()}}; }
+
 bool Constant::reserved(const Value &payload) {
   auto *format = payload.find("format");
   auto *s = format ? std::get_if<std::string>(&format->data) : nullptr;
@@ -208,8 +245,8 @@ Node makeConstant(NodeID id, const Type &type, Value value, Value metadata) try 
 Object Signature::description() const {
   return {{"interface", value()}, {"effects", effects.value()}};
 }
-Signature Signature::fromPayload(const Value &v) {
-  auto sig = parse(v.at("interface"));
+Signature Signature::fromPayload(const Value &v, const Type::Resolver &resolve) {
+  auto sig = parse(v.at("interface"), resolve);
   sig.effects = Effects::parse(v.at("effects"));
   return sig;
 }
@@ -219,12 +256,12 @@ Value Signature::value() const {
     params.emplace_back(param.value());
   return Object{{"params", std::move(params)}, {"result", result.value()}};
 }
-Signature Signature::parse(const Value &v) {
+Signature Signature::parse(const Value &v, const Type::Resolver &resolve) {
   if (v.object().size() != 2 || v.at("params").array().size() > MaxParameters)
     throw Error("signature", "expected params (up to 8) and result");
-  Signature sig{{}, Type::parse(v.at("result"))};
+  Signature sig{{}, Type::parse(v.at("result"), resolve)};
   for (const auto &p : v.at("params").array())
-    sig.parameters.push_back(Type::parse(p));
+    sig.parameters.push_back(Type::parse(p, resolve));
   if (sig.inputWidth() > MaxSlots)
     throw Error("signature", "parameter list exceeds 64 scalar slots");
   return sig;
@@ -309,6 +346,7 @@ Function Function::deserialize(std::string_view bytes) {
 Node functionNode(NodeID id, Value payload, Value metadata) {
   std::vector<Dependency> edges;
   try {
+    detail::eachSignatureReference(payload, [&](const Value &ref) { addLayout(ref, edges); });
     const auto &root = payload.at("body");
     collect(root, root, edges, 0);
   } catch (const Error &e) {

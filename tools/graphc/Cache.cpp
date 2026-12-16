@@ -27,8 +27,9 @@ Value publish(int argc, char **argv) {
     }
   }
   // Select candidate query roots without reading unrelated data constants.
-  for (auto id : engine.view().select({NodeKind::Module, NodeKind::Function, NodeKind::Test,
-                                       NodeKind::Contract, NodeKind::Proof})) {
+  for (auto id :
+       engine.view().select({NodeKind::Module, NodeKind::Function, NodeKind::Type,
+                             NodeKind::Test, NodeKind::Contract, NodeKind::Proof})) {
     const auto &node = engine.view().at(id);
     auto include = [&](std::string_view name) {
       try {
@@ -42,6 +43,10 @@ Value publish(int argc, char **argv) {
     case NodeKind::Module:
       if (Module::accepts(node))
         include("check_module");
+      break;
+    case NodeKind::Type:
+      if (TypeDefinition::accepts(node))
+        include("type_layout");
       break;
     case NodeKind::Function:
       include("type_check");

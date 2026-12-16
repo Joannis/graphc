@@ -1,0 +1,263 @@
+#include "../TestStore.h"
+#include "graphc/API/JSON.h"
+#include "graphc/Semantics/Module.h"
+#include "graphc/Verification/Component.h"
+#include "graphc/Verification/Verification.h"
+#include <gtest/gtest.h>
+
+namespace graphc::test {
+namespace {
+const Runner runner{GRAPHC_RUNNER};
+const auto L = NodeID::named("layout.error"), F = NodeID::named("layout.produce"),
+           G = NodeID::named("layout.read"), H = NodeID::named("layout.call"),
+           R = NodeID::named("layout.local"), S = NodeID::named("layout.other"),
+           T = NodeID::named("layout.test"), M = NodeID::named("layout.exports"),
+           C = NodeID::named("layout.proof"), D = NodeID::named("layout.caller-proof");
+const auto small = Type::enumeration({"missing", "unknown"});
+const auto large = Type::record({{"code", Type::I64}, {"retry", Type::Bool}});
+const auto ref = typeRef(L);
+const Signature scalar{{}, Type::I64};
+const Value call = Array{"call", F.str()}, arg = Array{"arg", 0}, result = Array{"result"};
+
+Node shared(NodeID id, Array params, Value returns, Value body) {
+  return functionNode(id, Object{{"interface", Object{{"params", std::move(params)},
+                                                      {"result", std::move(returns)}}},
+                                 {"effects", Array{}},
+                                 {"body", std::move(body)}});
+}
+
+TEST(Layouts, SharedNestedReferencesAreTransparentInTheInterfaceAndConstructors) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeType(L, small));
+  Value item = Object{{"record", Object{{"ref", ref}, {"value", "i64"}}}};
+  Value pair = Object{{"array", item}, {"length", 2}};
+  Value data = Object{{"ref", "missing"}, {"value", 42}};
+  Array literal{data, data};
+  tx.put(shared(F, {pair}, pair, arg));
+  tx.put(shared(G, {}, pair, Array{"call", F.str(), Array{"literal", pair, literal}}));
+  auto snapshot = tx.commit();
+  auto expected = Type::array(Type::record({{"ref", small}, {"value", Type::I64}}), 2);
+  EXPECT_EQ(readSignature(snapshot, F), (Signature{{expected}, expected}));
+  EXPECT_EQ(readSignature(snapshot, G).result, expected);
+  EXPECT_THROW(Signature::fromPayload(snapshot.at(F).payload), Error);
+  EXPECT_EQ(snapshot.at(F).dependencies,
+            (std::vector<Dependency>{{L, DependencyKind::Layout}}));
+  EXPECT_EQ(snapshot.at(G).dependencies.size(), 2u);
+  EXPECT_EQ(snapshot.incoming(L).size(), 2u);
+  EXPECT_THROW(checkPostcondition(Array{"eq", result, Array{"literal", pair, literal}},
+                                  readSignature(snapshot, F)),
+               Error);
+  for (auto level : {0, 2}) {
+    Engine engine(store, snapshot);
+    registerVerification(engine, Target::native(level), runner);
+    EXPECT_TRUE(verifyTarget(engine, L).ok());
+    EXPECT_EQ(decode(engine.run("type_layout", L).bytes), small.value());
+    EXPECT_EQ(runner.execute(engine, F, {Value(literal)}), Value(literal));
+    EXPECT_EQ(runner.execute(engine, G, {}), Value(literal));
+  }
+}
+
+TEST(Layouts, InvalidDeclarationsMissingEdgesAndExpansionLimitsFailClosed) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto use = shared(F, {ref}, ref, arg);
+  tx.put(use);
+  auto reject = [&] {
+    Engine engine(store, tx.preview());
+    registerVerification(engine, Target::native(), runner);
+    EXPECT_THROW(engine.run("type_check", F), Error);
+    EXPECT_THROW(engine.run("compile", F), Error);
+    EXPECT_FALSE(verify(engine).ok());
+  };
+  tx.put(Node(L, NodeKind::Type, Object{}));
+  reject();
+  tx.put(Node(L, NodeKind::Type, Object{{"format", "graphc.type/2"}, {"layout", "i64"}}));
+  reject();
+  tx.put(Node(L, NodeKind::Type, Object{{"format", "graphc.type/1"}, {"layout", ref}},
+              {{L, DependencyKind::Layout}}));
+  reject();
+  tx.put(Node(L, NodeKind::Type, makeType(L, small).payload, {{L, DependencyKind::Layout}}));
+  reject();
+  tx.put(makeType(L, large));
+  tx.put(Node(F, NodeKind::Function, use.payload)); // missing layout edge
+  reject();
+  tx.put(Node(F, NodeKind::Function, use.payload, {{L, DependencyKind::Implementation}}));
+  reject();
+  tx.put(shared(F, {Object{{"array", ref}, {"length", 33}}}, "i64", 0));
+  reject();
+  Value nested = ref;
+  for (size_t i = 0; i < MaxTypeDepth; ++i)
+    nested = Object{{"array", nested}, {"length", 1}};
+  tx.put(shared(F, {nested}, nested, arg));
+  reject();
+  tx.put(makeType(L, Type::Bool));
+  Engine good(store, tx.preview());
+  registerVerification(good, Target::native(), runner);
+  EXPECT_TRUE(verify(good).ok());
+
+  auto other = store.begin();
+  other.put(makeConstant(L, Type::I64, 42));
+  other.put(use);
+  Engine invalid(store, other.preview());
+  registerVerification(invalid, Target::native(), runner);
+  EXPECT_FALSE(verify(invalid).ok());
+}
+
+Snapshot seed(Store &store, bool paged) {
+  auto tx = store.begin();
+  if (paged)
+    for (size_t i = 0; i < 1024; ++i)
+      tx.put(Node(NodeID::named("pad" + std::to_string(i)), NodeKind::Environment, Object{}));
+  tx.put(makeType(L, small));
+  tx.put(shared(F, {}, Object{{"ok", "i64"}, {"error", ref}}, Array{"ok", ref, 42}));
+  tx.put(makeFunction(G, scalar, Array{"unwrap", call}));
+  tx.put(makeFunction(H, scalar, Array{"call", G.str()}));
+  tx.put(makeFunction(R, scalar, Array{"unwrap", Array{"ok", ref, 7}}));
+  tx.put(makeFunction(S, scalar, Array{"call", R.str()}));
+  tx.put(makeTest(T, H, {}, 42, Object{}, TestSuite::Integration));
+  tx.put(makeTest(NodeID::named("unrelated"), NodeID::named("fixed"), {}, 8));
+  tx.put(makeFunction(NodeID::named("fixed"), scalar, 8));
+  tx.put(makeContract(
+      C, F, true,
+      Array{"and", Array{"is_ok", result}, Array{"eq", Array{"unwrap", result}, 42}}));
+  tx.put(makeContract(D, G, true, Array{"eq", result, 42}, {C}));
+  return tx.commit();
+}
+
+using Objects = std::map<NodeID, Digest>;
+Objects artifacts(Engine &engine) {
+  Objects objects;
+  for (auto &unit : compileUnits(engine, {}, 3))
+    objects[unit.id] = unit.digest;
+  return objects;
+}
+
+Array evidence(const Report &report) {
+  Array rows;
+  for (const auto &observation : report.evidence)
+    rows.push_back(observation.value());
+  return rows;
+}
+
+void invalidate(bool paged) {
+  TemporaryStore tmp;
+  Objects before;
+  Digest callerIR;
+  {
+    Store store(tmp.file);
+    Engine cold(store, seed(store, paged));
+    registerVerification(cold, Target::native(), runner);
+    before = artifacts(cold);
+    callerIR = cold.run("mlir", G).output;
+    auto report = verify(cold, Policy::Default, 3);
+    ASSERT_TRUE(report.ok()) << json(report.value(cold, true));
+    ASSERT_EQ(before.size(), 6u);
+  }
+  Store store(tmp.file);
+  const auto base = store.head();
+  auto tx = store.begin();
+  tx.put(makeType(L, large));
+  auto snapshot = tx.preview();
+  EXPECT_THROW(authorize(base, snapshot, Access::Implementation), Error);
+  EXPECT_EQ(snapshot.group(NodeKind::Function).digest, base.group(NodeKind::Function).digest);
+  EXPECT_NE(snapshot.at(L).fingerprint(DependencyKind::Layout),
+            base.at(L).fingerprint(DependencyKind::Layout));
+  auto old = base.resolved(), changed = snapshot.resolved();
+  for (auto id : {F, G, H, R, S})
+    EXPECT_NE(old.at(id), changed.at(id));
+  Engine engine(store, snapshot);
+  registerVerification(engine, Target::native(), runner);
+  auto updated = artifacts(engine);
+  auto report = verify(engine, Policy::Default, 3);
+  ASSERT_TRUE(report.ok()) << json(report.value(engine, true));
+  EXPECT_EQ(engine.events("objects_carried"), paged ? 3u : 0u);
+  EXPECT_EQ(engine.events("type_checks_carried"), paged ? 3u : 0u);
+  EXPECT_EQ(engine.stats("type_layout").executions, 1u);
+  EXPECT_EQ(engine.stats("type_check").executions, 3u);
+  EXPECT_EQ(engine.stats("run_test").executions, 1u);
+  EXPECT_EQ(engine.stats("verify_contract").executions, 2u);
+  EXPECT_NE(updated.at(F), before.at(F));
+  // The target may ignore unobserved trailing return slots, and emit the
+  // same bytes for G. Its declared callee ABI must still have changed.
+  EXPECT_NE(engine.run("mlir", G).output, callerIR);
+  EXPECT_EQ(updated.at(H), before.at(H));
+  EXPECT_EQ(updated.at(S), before.at(S));
+  EXPECT_EQ(runner.execute(engine, H, {}), 42);
+  EXPECT_EQ(runner.execute(engine, S, {}), 7);
+  Engine fresh(store, snapshot, CacheMode::Disabled);
+  registerVerification(fresh, Target::native(), runner);
+  EXPECT_EQ(updated, artifacts(fresh));
+  EXPECT_EQ(evidence(report), evidence(verify(fresh)));
+  Engine warm(store, tx.commit());
+  registerVerification(warm, Target::native(), runner);
+  EXPECT_EQ(updated, artifacts(warm));
+  EXPECT_EQ(evidence(report), evidence(verify(warm)));
+  EXPECT_EQ(statistics(warm).at("query_executions"), 0);
+
+  auto undo = store.begin();
+  undo.put(makeType(L, small, Object{{"name", "renamed"}}));
+  Engine restored(store, undo.commit());
+  registerVerification(restored, Target::native(), runner);
+  EXPECT_EQ(before, artifacts(restored));
+  EXPECT_TRUE(verify(restored).ok());
+  EXPECT_EQ(statistics(restored).at("query_executions"), 0);
+}
+TEST(Layouts, LayoutChangeRechecksDirectCallersAcrossRestarts) { invalidate(false); }
+TEST(Layouts, PagedFunctionAndObjectSummariesTrackResolvedABIs) { invalidate(true); }
+
+TEST(Layouts, AChangedLayoutCanInvalidateAnUneditedCaller) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  for (size_t i = 0; i < 1024; ++i)
+    tx.put(Node(NodeID::named("pad" + std::to_string(i)), NodeKind::Environment, Object{}));
+  tx.put(makeType(L, small));
+  tx.put(shared(F, {ref}, "i64", 42));
+  tx.put(makeFunction(G, scalar,
+                      Array{"call", F.str(), Array{"literal", small.value(), "missing"}}));
+  Engine cold(store, tx.commit());
+  registerVerification(cold, Target::native(), runner);
+  EXPECT_TRUE(verify(cold).ok());
+  EXPECT_EQ(artifacts(cold).size(), 2u);
+  auto change = store.begin();
+  change.put(makeType(L, Type::enumeration({"unknown", "missing"})));
+  auto next = change.preview();
+  EXPECT_FALSE(next.at(G).dependencies.empty());
+  Engine incremental(store, next), fresh(store, next, CacheMode::Disabled);
+  for (auto *engine : {&incremental, &fresh}) {
+    registerVerification(*engine, Target::native(), runner);
+    EXPECT_THROW(artifacts(*engine), Error);
+  }
+  auto rejected = verify(incremental);
+  ASSERT_FALSE(rejected.ok());
+  ASSERT_EQ(rejected.diagnostics.size(), 1u);
+  EXPECT_EQ(rejected.diagnostics[0].at("node"), G.str());
+  EXPECT_EQ(rejected.diagnostics, verify(fresh).diagnostics);
+}
+
+TEST(Layouts, ComponentIncludesTheDefinitionAndChecksTheResolvedExport) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeType(L, small));
+  tx.put(shared(F, {ref}, ref, arg));
+  tx.put(shared(G, {ref}, ref, arg));
+  tx.put(Module{{{"entry", Export{F, Signature{{small}, small}}}}}.node(M));
+  auto snapshot = tx.commit();
+  auto component = moduleSnapshot(snapshot, M);
+  EXPECT_EQ(component.size(), 3u);
+  EXPECT_TRUE(component.find(L));
+  EXPECT_FALSE(component.find(G));
+  Engine engine(store, component);
+  registerVerification(engine, Target::native(), runner);
+  EXPECT_TRUE(verify(engine).ok());
+  EXPECT_EQ(runner.execute(engine, F, {"unknown"}), "unknown");
+  auto change = store.begin();
+  change.put(makeType(L, large));
+  auto updated = change.preview();
+  EXPECT_THROW(publicExports(updated), Error);
+  Engine stale(store, updated);
+  registerVerification(stale, Target::native(), runner);
+  EXPECT_FALSE(verify(stale).ok());
+}
+} // namespace
+} // namespace graphc::test

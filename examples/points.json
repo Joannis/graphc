@@ -1,0 +1,102 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$point",
+        "name": "Point",
+        "kind": "type",
+        "payload": {
+          "format": "graphc.type/1",
+          "layout": {"record": {"x": "i64", "y": "i64"}}
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$translate",
+        "name": "translate",
+        "kind": "function",
+        "payload": {
+          "interface": {
+            "params": [{"ref": "$point"}, {"ref": "$point"}],
+            "result": {"ref": "$point"}
+          },
+          "effects": [],
+          "body": ["record", {
+            "x": ["add", ["field", ["arg", 0], "x"], ["field", ["arg", 1], "x"]],
+            "y": ["add", ["field", ["arg", 0], "y"], ["field", ["arg", 1], "y"]]
+          }]
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$shift",
+        "name": "shift",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": [{"ref": "$point"}], "result": {"ref": "$point"}},
+          "effects": [],
+          "body": ["call", "$translate", ["arg", 0], ["literal", {"ref": "$point"}, {"x": 2, "y": -1}]]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "$wrap",
+        "subject": "$translate",
+        "args": [{"x": 9223372036854775807, "y": -9223372036854775808}, {"x": 1, "y": -1}],
+        "expected": {"x": -9223372036854775808, "y": 9223372036854775807}
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "$example",
+        "subject": "$shift",
+        "suite": "integration",
+        "args": [{"x": 40, "y": 12}],
+        "expected": {"x": 42, "y": 11}
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$sum",
+        "kind": "contract",
+        "payload": {
+          "subject": "$translate",
+          "contract": {
+            "requires": true,
+            "ensures": ["and",
+              ["eq", ["field", ["result"], "x"], ["add", ["field", ["arg", 0], "x"], ["field", ["arg", 1], "x"]]],
+              ["eq", ["field", ["result"], "y"], ["add", ["field", ["arg", 0], "y"], ["field", ["arg", 1], "y"]]]],
+            "assumptions": []
+          }
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$offset",
+        "kind": "contract",
+        "payload": {
+          "subject": "$shift",
+          "contract": {
+            "requires": true,
+            "ensures": ["eq", ["result"], ["record", {
+              "x": ["add", ["field", ["arg", 0], "x"], 2],
+              "y": ["sub", ["field", ["arg", 0], "y"], 1]
+            }]],
+            "assumptions": ["$sum"]
+          }
+        }
+      }
+    }
+  ]
+}

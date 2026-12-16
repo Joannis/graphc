@@ -6,7 +6,8 @@ queries continue to validate their recorded reads.
 [RFC 0032](0032-typed-constants.md) extends the original function-only
 model with typed constants. A successful check depends on the local revision,
 the kind, ABI and effects of each direct call target, and the complete revision
-of each constant read. It also establishes the target kinds and exact edges
+of each constant read. [RFC 0036](0036-shared-layouts.md) adds shared types
+used by the function and the signatures of direct callees. It also establishes the target kinds and exact edges
 for all calls and reads. Tests, contracts and proof nodes cannot satisfy a call.
 
 ## Identity and reuse
@@ -14,8 +15,8 @@ for all calls and reads. Tests, contracts and proof nodes cannot satisfy a call.
 Use `node-set` for the node kind's canonical name bytes followed by its sorted
 UUID and revision pairs, in the same fixed-width format as RFC 0002. A paged
 snapshot can stream these directly from the manifest. The program identity
-for model 2 includes both the function and constant node sets as specified in
-[RFC 0032](0032-typed-constants.md). A changed test, contract or comment
+for model 3 includes the function, constant and type node sets as specified in
+[RFC 0036](0036-shared-layouts.md). A changed test, contract or comment
 leaves this identity intact.
 
 The `index` digest covers GCV1
@@ -25,7 +26,7 @@ hex recipe and program digests. The `index-checksum` covers the hex key followed
 by the hex `index-value` digest of the result. Refuse conflicting publications.
 These checksums detect corruption within the trusted local store.
 
-The version 2 `types` recipe covers `type_check`. Publish the exact bytes
+The version 3 `types` recipe covers `type_layout` and `type_check`. Publish the exact bytes
 `checked` only after all required function checks have succeeded and are reusable.
 For graphs of at least 1,024 nodes, use a matching summary to account for every
 function. With a matching summary for the immediate parent or the base of a
@@ -35,7 +36,8 @@ draft, perform the following steps.
 2. When a function's ABI, effects or kind change, include its direct callers.
    Reference validation already forbids unchanged callers of a deleted node.
    Further callers depend on declared signatures. No signatures are inferred.
-   Include direct readers of every changed constant.
+   Include direct readers of every changed constant and shared type. For
+   types used in signatures, include the readers' direct callers too.
 3. Run ordinary red-green validation for the selected functions. Carry forward
    exactly the remaining function count. If the parent has no matching summary,
    select all functions for ordinary validation.
@@ -61,7 +63,7 @@ dependencies are covered and its recipe has changed.
 
 ## Object catalog
 
-The version 2 `objects` recipe covers `type_check`, `mlir`, `llvm_ir` and
+The version 3 `objects` recipe covers `type_layout`, `type_check`, `mlir`, `llvm_ir` and
 `compile`, including each definition's version and target environment. Separate
 compilation uses the same direct reads as typing. Inlining and LTO are disabled.
 A whole-program build can retain the object identity and size of each unchanged

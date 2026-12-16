@@ -97,7 +97,7 @@ Object property(std::string_view key) {
   if (key == "query")
     result["enum"] = Array{"type_check", "mlir",         "llvm_ir",         "compile",
                            "reproduce",  "run_test",     "verify_contract", "verify_proof",
-                           "smt",        "check_module", "fixture"};
+                           "smt",        "check_module", "fixture",         "type_layout"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer", "array", "object", "string"};
   if (key == "data" || key == "input" || key == "expected_output") {
@@ -184,7 +184,8 @@ const std::vector<Method> &methods() {
        {"branch"}},
       {"graph.abort", "Discard a draft.", {"tx"}, {}},
       {"graph.query",
-       "Inspect one node. Optional fields include body, interface, effects, payload, "
+       "Inspect one node. Optional fields include body, interface, resolved_interface, "
+       "layout, effects, payload, "
        "dependencies, obligations, metadata and fingerprints.",
        {"id"},
        view({"fields"})},

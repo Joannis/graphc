@@ -57,12 +57,15 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
       for (auto facet : Facets)
         fingerprints.emplace(name(facet), node.fingerprint(facet).hex());
       response[key] = std::move(fingerprints);
+    } else if (key == "resolved_interface" && node.kind == NodeKind::Function) {
+      response[key] = readSignature(snapshot, node.id).value();
     } else if (key == "suite" && node.kind == NodeKind::Test) {
       response[key] = text(node.payload, "suite", "unit");
     } else if (key == "body" || key == "effects" || key == "interface" || key == "contract" ||
                key == "subject" || key == "expected" || key == "args" || key == "predicate" ||
                key == "seed" || key == "cases" || key == "input" ||
-               key == "expected_output" || key == "invariant" || key == "resources") {
+               key == "expected_output" || key == "invariant" || key == "resources" ||
+               key == "layout") {
       response[key] = node.payload.at(key);
     } else if (key != "id" && key != "name" && key != "kind" && key != "revision") {
       throw Error("field", "unknown selected field '" + key + "'");
@@ -230,13 +233,14 @@ Value exports(Engine &engine, const Value &args) {
 Value explain(Engine &engine, const Value &args) {
   auto target = id(args);
   auto kind = engine.view().at(target).kind;
-  auto defaultQuery = Module::accepts(engine.view().at(target)) ? "check_module"
-                      : isFixture(engine.view().at(target))     ? "fixture"
-                      : kind == NodeKind::Function              ? "compile"
-                      : kind == NodeKind::Contract              ? "verify_contract"
-                      : kind == NodeKind::Proof                 ? "verify_proof"
-                      : kind == NodeKind::Test                  ? "run_test"
-                                                                : "";
+  auto defaultQuery = TypeDefinition::accepts(engine.view().at(target)) ? "type_layout"
+                      : Module::accepts(engine.view().at(target))       ? "check_module"
+                      : isFixture(engine.view().at(target))             ? "fixture"
+                      : kind == NodeKind::Function                      ? "compile"
+                      : kind == NodeKind::Contract                      ? "verify_contract"
+                      : kind == NodeKind::Proof                         ? "verify_proof"
+                      : kind == NodeKind::Test                          ? "run_test"
+                                                                        : "";
   auto query = text(args, "query", defaultQuery);
   if (query.empty() ||
       (query != defaultQuery && !(kind == NodeKind::Contract && query == "smt") &&
@@ -473,6 +477,8 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
     if (unit) {
       if (functions.callers.contains(uuid))
         changes.emplace_back("call_interface");
+      if (functions.layouts.contains(uuid))
+        changes.emplace_back("shared_layout");
       if (functions.readers.contains(uuid))
         changes.emplace_back("constant_value");
       Object artifact;

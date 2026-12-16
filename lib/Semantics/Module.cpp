@@ -174,13 +174,7 @@ ExportTable publicExports(const Snapshot &snapshot) {
   return collect(snapshot, [&](const Node &node) {
     check(
         node.id, read(node.id),
-        [&](NodeID target) {
-          auto item = read(target);
-          if (item.kind != NodeKind::Function)
-            throw Error("type", "expected function", target.str());
-          return Signature::fromPayload(item.payload);
-        },
-        read);
+        [&](NodeID target) { return readSignature(snapshot, target); }, read);
   });
 }
 } // namespace graphc

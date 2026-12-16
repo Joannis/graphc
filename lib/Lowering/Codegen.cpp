@@ -147,8 +147,8 @@ void registerCompiler(Engine &engine, const Target &target) {
                 [target](Context &ctx, NodeID id, const Value &) {
                   return emitObject(ctx.query("llvm_ir", id), id, target);
                 });
-  detail::ResultIndex::enable(engine, "objects", "2",
-                              {"type_check", "mlir", "llvm_ir", "compile"});
+  detail::ResultIndex::enable(engine, "objects", "3",
+                              {"type_layout", "type_check", "mlir", "llvm_ir", "compile"});
   engine.define(
       "reproduce", "1-" GRAPHC_MLIR_VERSION GRAPHC_IR_VERSION GRAPHC_OBJECT_VERSION,
       target.identity(), [target](Context &ctx, NodeID id, const Value &) {

@@ -1,4 +1,5 @@
 #include "Functions.h"
+#include "TypeReferences.h"
 
 namespace graphc::detail {
 namespace {
@@ -7,8 +8,9 @@ constexpr size_t MinimumSize = 1024;
 NodeSet inputs(const Snapshot &snapshot) {
   auto functions = snapshot.group(NodeKind::Function);
   auto constants = snapshot.group(NodeKind::Constant);
-  return {hash("function-inputs",
-               encode(Array{1, functions.digest.hex(), constants.digest.hex()})),
+  auto types = snapshot.group(NodeKind::Type);
+  return {hash("function-inputs", encode(Array{2, functions.digest.hex(),
+                                               constants.digest.hex(), types.digest.hex()})),
           functions.count};
 }
 
@@ -63,6 +65,7 @@ bool FunctionPlan::reuseParent(const Snapshot &snapshot) {
 FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
                                 std::span<const NodeID> changed, bool explain) {
   FunctionChanges result;
+  std::set<NodeID> interfaces;
   for (auto id : changed) {
     auto *before = base.find(id), *now = snapshot.find(id);
     if (before && now && before->revision == now->revision)
@@ -72,22 +75,43 @@ FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
     else if (isFunction(before))
       result.removed.push_back(id);
 
-    // Prior successful checks prove every unchanged call and constant read
-    // resolved to the right kind. New references are in changed functions,
-    // and snapshot construction rules out missing targets.
+    // Prior successful checks prove unchanged references resolved to
+    // the right kind. New references are in changed functions. Snapshot
+    // construction rules out missing targets.
     if (!before || !now)
       continue;
-    auto readers = before->kind == NodeKind::Constant;
-    auto callers = isFunction(before) && (!isFunction(now) || visibleChange(*before, *now));
-    if (!readers && !callers)
+    if (isFunction(before) && (!isFunction(now) || visibleChange(*before, *now)))
+      interfaces.insert(id);
+    bool layout = before->kind == NodeKind::Type;
+    if (!layout && before->kind != NodeKind::Constant)
       continue;
-    auto kind = readers ? DependencyKind::Resource : DependencyKind::Implementation;
+    auto kind = layout ? DependencyKind::Layout : DependencyKind::Resource;
     for (auto edge : snapshot.incoming(id)) {
-      if (edge.kind != kind || !isFunction(snapshot.find(edge.target)))
+      if (edge.kind != kind)
+        continue;
+      auto *reader = snapshot.find(edge.target);
+      if (!isFunction(reader))
+        continue;
+      result.work.insert(reader->id);
+      if (explain)
+        (layout ? result.layouts : result.readers).insert(reader->id);
+      // A reference in an interface changes the resolved ABI without
+      // changing the function's local revision. Body-only uses stop here.
+      if (layout)
+        eachSignatureReference(reader->payload, [&](const Value &ref) {
+          if (NodeID::parse(ref.string()) == id)
+            interfaces.insert(reader->id);
+        });
+    }
+  }
+  for (auto target : interfaces) {
+    for (auto edge : snapshot.incoming(target)) {
+      if (edge.kind != DependencyKind::Implementation ||
+          !isFunction(snapshot.find(edge.target)))
         continue;
       result.work.insert(edge.target);
       if (explain)
-        (readers ? result.readers : result.callers).insert(edge.target);
+        result.callers.insert(edge.target);
     }
   }
   return result;

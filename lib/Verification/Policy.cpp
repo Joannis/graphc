@@ -82,8 +82,8 @@ Value statistics(const Engine &engine, bool verbose) {
     hits += s.memoryHits;
     if (name == "compile")
       compilations += s.executions;
-    if (name == "type_check" || name == "check_module" || name == "verify_contract" ||
-        name == "verify_proof" || name == "reproduce")
+    if (name == "type_check" || name == "type_layout" || name == "check_module" ||
+        name == "verify_contract" || name == "verify_proof" || name == "reproduce")
       checks += s.executions;
     if (verbose) {
       Array nodes;
@@ -172,8 +172,11 @@ std::vector<NodeID> obligationsFor(const Snapshot &snapshot, NodeID target) {
   auto kind = snapshot.at(target).kind;
   if (kind == NodeKind::Contract || kind == NodeKind::Test || kind == NodeKind::Proof)
     return {target};
+  if (TypeDefinition::accepts(snapshot.at(target)))
+    return {};
   if (kind != NodeKind::Function)
-    throw Error("verification", "expected a function or obligation", target.str());
+    throw Error("verification", "expected a function, type definition or obligation",
+                target.str());
   std::set<NodeID> selected;
   for (auto edge : snapshot.incoming(target)) {
     auto other = snapshot.at(edge.target).kind;
@@ -229,6 +232,8 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
   std::optional<detail::FunctionPlan> plan;
   const auto &snapshot = engine.view();
   if (target) {
+    if (TypeDefinition::accepts(snapshot.at(*target)))
+      functions.push_back({"type_layout", *target});
     if (snapshot.at(*target).kind == NodeKind::Function)
       functions.push_back({"type_check", *target});
     for (auto id : obligationsFor(snapshot, *target))
@@ -243,6 +248,9 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
     }
     if (required.digest() && !report.diagnostics.empty())
       return report;
+    for (auto id : snapshot.select({NodeKind::Type}))
+      if (TypeDefinition::accepts(snapshot.at(id)))
+        functions.push_back({"type_layout", id});
     plan.emplace(engine, "types");
     if (plan->previous && *plan->previous != "checked")
       throw Error("corrupt", "invalid type check summary");

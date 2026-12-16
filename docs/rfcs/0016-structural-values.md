@@ -1,11 +1,10 @@
 # RFC 0016 — Structural values
 
 Semantics 3 extends [scalar functions](0004-executable-semantics.md) and
-[local bindings](0015-local-values-and-folds.md). A type is a closed value in a
-signature or an expression. No resolution of external type nodes is required.
-The whole-program validation index can still track only the function and
-its direct callees' public signatures and effects. Introducing references to
-type definitions will require new tracked dependencies and an index change.
+[local bindings](0015-local-values-and-folds.md). This RFC defines concrete values in
+a signature or an expression. [RFC 0036](0036-shared-layouts.md) adds
+references to shared type definitions, including dependency tracking
+and the revised validation index.
 
 ## Types and data
 

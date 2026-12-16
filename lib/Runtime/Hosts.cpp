@@ -244,10 +244,7 @@ void graphc_fail(int64_t code, uint64_t high, uint64_t low, uint64_t site);
   for (const auto &[label, binding] : exports.names)
     aliases.emplace(binding.target, cExportName(label));
   for (auto &unit : units) {
-    const auto &node = snapshot.at(unit.id);
-    if (node.kind != NodeKind::Function)
-      throw Error("type", "expected a function", unit.id.str());
-    header.function(unit.id, Signature::fromPayload(node.payload));
+    header.function(unit.id, readSignature(snapshot, unit.id));
     auto [first, end] = aliases.equal_range(unit.id);
     for (auto it = first; it != end; ++it)
       header.out += "#define " + it->second + " " + cFunction(unit.id) + "\n";

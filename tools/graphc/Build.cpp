@@ -57,8 +57,7 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
   for (const auto &unit : units) {
     auto filename = unit.id.str() + ".o";
     writeExclusive(directory / filename, unit.object);
-    const auto &interface = snapshot.at(unit.id).payload.at("interface");
-    auto signature = Signature::fromPayload(snapshot.at(unit.id).payload);
+    auto signature = readSignature(snapshot, unit.id);
     Array parameters;
     if (signature.effects.input)
       parameters = Array{"const uint8_t *", "uint64_t"};
@@ -68,7 +67,7 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
       parameters.emplace_back(cType(param));
     Object item{{"id", unit.id.str()},
                 {"file", filename},
-                {"interface", interface},
+                {"interface", signature.value()},
                 {"effects", signature.effects.value()},
                 {"entry", hostSymbol(unit.id, signature.framed(), signature.effects)},
                 {"c_params", std::move(parameters)},
@@ -157,7 +156,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                       Digest::parse(entry.at("object").string()));
   }
   if (run) {
-    auto sig = Signature::fromPayload(engine.view().at(*build.root).payload);
+    auto sig = readSignature(engine.view(), *build.root);
     if (sig.effects.input != build.standardInput)
       throw Error("effects",
                   sig.effects.input ? "use --stdin to supply the input snapshot"

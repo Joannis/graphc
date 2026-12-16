@@ -1,0 +1,54 @@
+#pragma once
+#include "graphc/Semantics/Type.h"
+
+namespace graphc::detail {
+// Visit only reference slots in descriptors. Record field names, enum labels
+// and the data of a literal must never be treated as node references.
+template <class V, class Visitor>
+void eachTypeReference(V &type, const Visitor &visit, size_t depth = 0) {
+  if (depth > MaxTypeDepth)
+    throw Error("limit", "structural type nesting exceeds 8");
+  auto *fields = std::get_if<Object>(&type.data);
+  if (!fields)
+    return;
+  if (fields->size() == 1 && fields->contains("ref")) {
+    visit(fields->at("ref"));
+  } else if (fields->size() == 1 && fields->contains("record")) {
+    auto *members = std::get_if<Object>(&fields->at("record").data);
+    if (members)
+      for (auto &[key, child] : *members)
+        eachTypeReference(child, visit, depth + 1);
+  } else if (fields->size() == 2 && fields->contains("array")) {
+    eachTypeReference(fields->at("array"), visit, depth + 1);
+  } else if (fields->size() == 2 && fields->contains("ok") && fields->contains("error")) {
+    eachTypeReference(fields->at("ok"), visit, depth + 1);
+    eachTypeReference(fields->at("error"), visit, depth + 1);
+  }
+}
+
+template <class V, class Visitor>
+void eachSignatureReference(V &payload, const Visitor &visit) {
+  auto *fields = std::get_if<Object>(&payload.data);
+  if (!fields || !fields->contains("interface"))
+    return;
+  auto *sig = std::get_if<Object>(&fields->at("interface").data);
+  if (!sig)
+    return;
+  if (sig->contains("params"))
+    if (auto *args = std::get_if<Array>(&sig->at("params").data))
+      for (auto &arg : *args)
+        eachTypeReference(arg, visit);
+  if (sig->contains("result"))
+    eachTypeReference(sig->at("result"), visit);
+}
+
+template <class V, class Visitor>
+void eachConstructorReference(V &expr, const Visitor &visit) {
+  auto *args = std::get_if<Array>(&expr.data);
+  if (!args || args->size() < 2)
+    return;
+  auto &name = args->front().string();
+  if (name == "literal" || name == "ok" || name == "error")
+    eachTypeReference((*args)[1], visit);
+}
+} // namespace graphc::detail

@@ -13,9 +13,9 @@ constexpr int64_t MaxRecords = 1'000'000;
 constexpr size_t MaxPageRecords = 256;
 constexpr size_t PageBudget = 2 * 1024 * 1024;
 constexpr std::string_view Protocol = "graphc/cache/ed25519";
-constexpr std::array<std::string_view, 10> Builtins{
-    "type_check",      "mlir",         "llvm_ir",   "compile",      "run_test",
-    "verify_contract", "verify_proof", "reproduce", "check_module", "fixture"};
+constexpr std::array<std::string_view, 11> Builtins{
+    "type_check",   "mlir",      "llvm_ir",      "compile", "run_test",   "verify_contract",
+    "verify_proof", "reproduce", "check_module", "fixture", "type_layout"};
 
 void expect(bool valid) {
   if (!valid)

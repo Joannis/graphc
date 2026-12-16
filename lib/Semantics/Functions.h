@@ -5,12 +5,13 @@ namespace graphc::detail {
 
 // For built-in separate compilation only. Every function reads its own
 // implementation, the kind, ABI and effects of each direct call target,
-// and the complete revision of every referenced constant.
+// the complete revision of every referenced constant, and shared layouts
+// in both its own definition and the signatures of direct callees.
 // Tests, contracts, proofs and inlining have different dependency models.
 struct FunctionChanges {
   std::set<NodeID> work;
   std::vector<NodeID> removed;
-  std::set<NodeID> callers, readers;
+  std::set<NodeID> callers, readers, layouts;
 };
 
 FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,

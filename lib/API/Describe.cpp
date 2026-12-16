@@ -21,8 +21,8 @@ Value create(const Node &node, std::string label) {
 } // namespace
 
 Array topics() {
-  return {"overview", "function", "types",   "expressions", "contract", "test",
-          "policy",   "module",   "example", "input",       "constant", "batch"};
+  return {"overview", "function", "types", "expressions", "contract", "test",  "policy",
+          "module",   "example",  "input", "constant",    "batch",    "layout"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -44,6 +44,21 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"review", "Inspect graph.preview, then send tx and review to graph.stage_review "
                    "in the same session. Use graph.batch with if_review across sessions."},
         {"example", "Use the example topic's changes with graph.batch on an empty store."}};
+  }
+  if (topic == "layout") {
+    auto layout = NodeID::named("graphc.api.example.point");
+    auto shape = Type::record({{"x", Type::I64}, {"y", Type::I64}});
+    auto ref = typeRef(layout);
+    return Object{
+        {"change", create(makeType(layout, shape), "point")},
+        {"reference", ref},
+        {"interface", Object{{"params", Array{ref}}, {"result", ref}}},
+        {"literal", Array{"literal", ref, Object{{"x", 3}, {"y", 4}}}},
+        {"scope",
+         "Use a reference anywhere in function signatures and in literal, ok or error "
+         "type slots. Query resolved_interface for the concrete signature."},
+        {"constraints", "Definitions, constants, export declarations and predicates require "
+                        "concrete descriptors. Layout edits require specification access."}};
   }
   if (topic == "constant") {
     auto id = NodeID::named("graphc.api.example.table");
@@ -113,7 +128,7 @@ Value describe(const SessionOptions &options, const Value &args) {
   if (topic == "function") {
     return Object{
         {"payload", makeFunction(fn, sig, body).payload},
-        {"types", Array{"i64", "bool", "array", "record", "enum", "result"}},
+        {"types", Array{"i64", "bool", "array", "record", "enum", "result", "ref"}},
         {"max_parameters", MaxParameters},
         {"max_call_depth", MaxCallDepth},
         {"max_expression_depth", MaxExpressionDepth},

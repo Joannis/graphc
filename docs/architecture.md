@@ -7,7 +7,7 @@ The following boundaries describe the design. The README tracks implemented feat
 1. **Graph** owns canonical data, identities, typed edges, SQLite transactions and roots.
 2. **Query** validates recorded reads of graph facets and child query results. It compares
    outputs after recomputation so an unchanged result stops propagation.
-3. **Semantics** resolves typed constants and checks signatures, operations and effects
+3. **Semantics** resolves shared layouts and typed constants and checks signatures, operations and effects
    before lowering or proof.
 4. **Verification** resolves test and contract obligations. Each record says what ran,
    which assumptions it used and which status it established.
@@ -57,3 +57,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0033 — Checking every position in a sequence](rfcs/0033-proof-index.md)
 - [0034 — Local names in a batch](rfcs/0034-batch-references.md)
 - [0035 — Stage a review in the same session](rfcs/0035-staging-a-review.md)
+- [0036 — Shared type definitions](rfcs/0036-shared-layouts.md)

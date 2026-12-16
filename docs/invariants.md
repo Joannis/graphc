@@ -16,6 +16,9 @@
   local UUID. A draft cannot gain signing authority by projecting a subset.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
+- Shared layout edges in a function signature affect its callers even when
+  that function's own revision is unchanged. Check the expanded interface
+  for calls, verification, worker frames and exported object declarations.
 - Every constant read records its resolved revision in the selected snapshot. Carrying
   function checks and objects across a data edit requires accounting for all direct
   readers. Expected results in predicates must remain independent of that data.

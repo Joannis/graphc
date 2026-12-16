@@ -21,24 +21,30 @@ bool Type::validLabel(std::string_view s) {
 }
 
 namespace {
-Type parseType(const Value &v, size_t depth) {
+Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve) {
   if (depth > MaxTypeDepth)
     throw Error("limit", "structural type nesting exceeds 8");
   if (auto *s = std::get_if<std::string>(&v.data))
     return type(*s);
   auto &fields = v.object();
+  if (fields.size() == 1 && fields.contains("ref")) {
+    if (!resolve)
+      throw Error("type", "expected a concrete type descriptor");
+    return resolve(NodeID::parse(v.at("ref").string()));
+  }
   if (fields.size() == 2 && fields.contains("array") && fields.contains("length")) {
     auto count = v.at("length").integer();
     require(count > 0 && count <= static_cast<int64_t>(MaxSlots),
             "array length must be 1..64");
-    return Type::array(parseType(v.at("array"), depth + 1), static_cast<size_t>(count));
+    return Type::array(parseType(v.at("array"), depth + 1, resolve),
+                       static_cast<size_t>(count));
   }
   if (fields.size() == 1 && fields.contains("record")) {
     auto &items = v.at("record").object();
     require(!items.empty() && items.size() <= MaxSlots, "expected 1..64 fields");
     std::map<std::string, Type> members;
     for (auto &[key, item] : items)
-      members.emplace(key, parseType(item, depth + 1));
+      members.emplace(key, parseType(item, depth + 1, resolve));
     return Type::record(std::move(members));
   }
   if (fields.size() == 1 && fields.contains("enum")) {
@@ -50,8 +56,8 @@ Type parseType(const Value &v, size_t depth) {
     return Type::enumeration(std::move(labels));
   }
   if (fields.size() == 2 && fields.contains("ok") && fields.contains("error")) {
-    auto success = parseType(v.at("ok"), depth + 1);
-    auto failure = parseType(v.at("error"), depth + 1);
+    auto success = parseType(v.at("ok"), depth + 1, resolve);
+    auto failure = parseType(v.at("error"), depth + 1, resolve);
     return Type::result(std::move(success), std::move(failure));
   }
   throw Error("type", "expected i64, bool, array, record, enum or result type");
@@ -82,7 +88,7 @@ Type::Type(Kind k, Shape layout) : tag(k) {
   shape = std::make_shared<const Shape>(std::move(layout));
 }
 
-Type Type::parse(const Value &v) { return parseType(v, 0); }
+Type Type::parse(const Value &v, const Resolver &resolve) { return parseType(v, 0, resolve); }
 Type Type::array(Type item, size_t count) {
   require(count && count <= MaxSlots, "array length must be 1..64");
   return {Kind::Array, {item.width() * count, item.depth() + 1, count, {item}, {}}};

@@ -125,13 +125,6 @@ void link(const Workspace &work) {
     throw Error("link", work.diagnostics());
 }
 
-Signature signature(const Snapshot &snapshot, NodeID id) {
-  auto &node = snapshot.at(id);
-  if (node.kind != NodeKind::Function)
-    throw Error("type", "entry must be a function", id.str());
-  return Signature::fromPayload(node.payload);
-}
-
 } // namespace
 
 NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
@@ -139,7 +132,7 @@ NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
   if (root && requested)
     throw Error("usage", "choose one of --root UUID or --entry NAME");
   if (root) {
-    (void)signature(snapshot, *root);
+    (void)readSignature(snapshot, *root);
     return *root;
   }
   auto exports = publicExports(snapshot);
@@ -168,7 +161,7 @@ NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
   if (std::filesystem::symlink_status(output).type() != std::filesystem::file_type::not_found)
     throw Error("file", "output path already exists");
   Workspace work(output.parent_path());
-  work.write("driver.c", host::adapter(entry, signature(snapshot, entry)));
+  work.write("driver.c", host::adapter(entry, readSignature(snapshot, entry)));
   std::string list;
   for (auto &unit : units) {
     if (unit.object.empty() || unit.object.size() != unit.size ||

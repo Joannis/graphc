@@ -1,5 +1,6 @@
 #include "References.h"
 #include "../Semantics/Body.h"
+#include "../Semantics/TypeReferences.h"
 #include "graphc/Semantics/Module.h"
 #include <set>
 
@@ -74,6 +75,7 @@ struct Resolver {
     auto &op = args->front().string();
     if (op == "call" || op == "const")
       bind((*args)[1]);
+    detail::eachConstructorReference(expr, [&](Value &ref) { bind(ref); });
     detail::eachOperand(
         expr, [&](Value &child, size_t, std::string_view) { body(root, child, depth + 1); });
   } catch (const Error &e) {
@@ -110,6 +112,7 @@ struct Resolver {
   void payload(NodeKind kind, Value &data) const {
     switch (kind) {
     case NodeKind::Function:
+      detail::eachSignatureReference(data, [&](Value &ref) { bind(ref); });
       function(data);
       break;
     case NodeKind::Test:

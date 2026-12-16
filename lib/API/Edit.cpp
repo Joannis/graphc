@@ -26,6 +26,15 @@ Value metadata(const Value &args, const Node *old) {
 Node buildNode(NodeID uuid, NodeKind kind, Value payload, Value meta, const Value &args,
                const Node *old) {
   const auto *edges = args.find("dependencies");
+  if (kind == NodeKind::Type && TypeDefinition::reserved(payload)) {
+    if (edges)
+      throw Error("field", "shared layouts have no dependencies", uuid.str());
+    try {
+      return makeType(uuid, TypeDefinition::parse(payload), std::move(meta));
+    } catch (const Error &error) {
+      throw error.atNode(uuid.str());
+    }
+  }
   if (kind == NodeKind::Constant && Constant::reserved(payload)) {
     if (edges)
       throw Error("field", "typed constants have no dependencies", uuid.str());
@@ -148,13 +157,15 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
     if (!node)
       continue;
     try {
+      if (TypeDefinition::accepts(*node))
+        engine.run("type_layout", uuid);
       if (node->kind == NodeKind::Function)
         engine.run("type_check", uuid);
       if (node->kind == NodeKind::Test || node->kind == NodeKind::Contract) {
         const auto &subject = candidate.at(id(node->payload, "subject"));
         if (subject.kind != NodeKind::Function)
           throw Error("type", "obligation requires a function subject");
-        auto sig = Signature::fromPayload(subject.payload);
+        auto sig = readSignature(candidate, subject.id);
         if (node->kind == NodeKind::Test) {
           checkTest(uuid, node->payload, sig);
           for (auto key : {"input", "expected_output"}) {

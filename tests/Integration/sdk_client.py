@@ -159,6 +159,16 @@ async def exercise(binary, database):
         case = await call("add_test", tx=draft, subject=reader["id"], args=[],
                           input=fixture["reference"], expected=65)
         assert (await call("verify", tx=draft, id=case["id"]))["ok"]
+        layout = await call("describe", topic="layout")
+        await call("batch", tx=draft, changes=[layout["change"]], summary_only=True)
+        layout_id = layout["reference"]["ref"]
+        trace = await call("explain", tx=draft, id=layout_id, query="type_layout")
+        assert trace["cache_status"] == "current"
+        ident = await call("create", tx=draft, kind="function", payload={
+            "interface": layout["interface"], "effects": [], "body": ["arg", 0]})
+        typed = await call("query", tx=draft, id=ident["id"], fields=["resolved_interface"])
+        assert typed["resolved_interface"]["result"] == layout["change"]["args"]["payload"]["layout"]
+        assert (await call("execute", tx=draft, id=ident["id"], args=[{"x": -1, "y": 2}]))["result"] == {"x": -1, "y": 2}
         constant = await call("describe", topic="constant")
         await call("batch", tx=draft, changes=[constant["change"]])
         primes = await call("create", tx=draft, kind="function", payload={

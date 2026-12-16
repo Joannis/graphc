@@ -5,7 +5,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 7;
+inline constexpr int SemanticsVersion = 8;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionDepth = 48;
@@ -26,6 +26,17 @@ struct Effects {
   bool operator==(const Effects &) const = default;
 };
 
+// A shared concrete descriptor. References are transparent to type equality.
+struct TypeDefinition {
+  static constexpr std::string_view Format = "graphc.type/1";
+  static bool reserved(const Value &payload);
+  static bool accepts(const Node &);
+  static Type parse(const Value &payload);
+  static Type read(SemanticRead);
+};
+Node makeType(NodeID id, const Type &type, Value metadata = Object{});
+Value typeRef(NodeID id);
+
 // A named immutable literal resolved in the selected graph snapshot.
 struct Constant {
   Type type;
@@ -43,8 +54,8 @@ struct Signature {
   // value() describes the graph's "interface" field. description() includes effects.
   Value value() const;
   Object description() const;
-  static Signature fromPayload(const Value &);
-  static Signature parse(const Value &);
+  static Signature fromPayload(const Value &, const Type::Resolver &resolve = {});
+  static Signature parse(const Value &, const Type::Resolver &resolve = {});
   void validate(const Array &arguments) const;
   bool framed() const;
   size_t inputWidth() const;
@@ -136,6 +147,7 @@ Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResu
 // (including sampled properties) and preconditions have no such binding.
 Expr checkPostcondition(const Value &predicate, const Signature &sig);
 Signature readSignature(Context &ctx, NodeID id);
+Signature readSignature(const Snapshot &snapshot, NodeID id);
 void registerSemantics(Engine &engine);
 
 } // namespace graphc

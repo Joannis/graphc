@@ -115,6 +115,12 @@ Use `refs.inc` from the preview to call the new increment function by UUID. [Bat
 exist only within one request. Supply `refs` again to refer to existing
 nodes or to choose reproducible logical IDs.
 
+For a [shared type](rfcs/0036-shared-layouts.md), request
+`graph.describe` with topic `layout`. Its `change` creates a type
+definition. Use the returned `reference` in function signatures and
+the type slots of `literal`, `ok` or `error`. Read `resolved_interface`
+to see the concrete signature in the current snapshot.
+
 For a [shared typed constant](rfcs/0032-typed-constants.md), request
 `graph.describe` with topic `constant`. Stage its `change` with
 `graph.batch` and use the returned `read` or `lookup` in function
@@ -154,7 +160,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.search | Optional `text` matches a case-sensitive display name substring or canonical UUID prefix. Set `match` to `name` for exact display names or `id` for UUID prefixes only. Filter by `kind`. Returns stable IDs and local revisions. |
 | graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects and pinned contract revisions. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
-| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `invariant`, `input`, `expected_output`, `resources`, `dependencies` or `fingerprints` as needed. |
+| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `resolved_interface`, `layout`, `effects`, `contract`, `invariant`, `input`, `expected_output`, `resources`, `dependencies` or `fingerprints` as needed. |
 | graph.expressions | Page through the typed expressions of function `id`. Filter on `operation` or a call or constant `target`, or focus on a `path` with relative `depth`. Set `verbose` for the selected body, scope and full type. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
 | graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
@@ -334,6 +340,7 @@ echo '{"id":"10000000-0000-4000-8000-000000000001","query":"compile","verbose":t
 
 By default a function selects `compile` and an obligation selects its verification
 query. A function can also select `type_check`, `mlir`, `llvm_ir` or `reproduce`.
+A shared type selects `type_layout`.
 The result has a `cache_status` of `current`, `stale` or `absent` for this exact
 identity. A different target, query version or environment can yield `absent`.
 Use `verbose` to see the implementation version, environment, expected read

@@ -184,12 +184,11 @@ Array invoke(const Runner &runner, std::string_view input, size_t count, size_t 
 }
 
 template <class Read, class Compile>
-Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array> cases,
-                     const Input *input, std::vector<std::string> *outputs, Read read,
-                     Compile compile) {
+Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
+                     std::span<const Array> cases, const Input *input,
+                     std::vector<std::string> *outputs, Read read, Compile compile) {
   if (cases.empty() || cases.size() > MaxCases)
     throw Error("limit", "worker requires 1..256 cases", subject.str());
-  auto sig = Signature::fromPayload(read(subject).payload);
   if (sig.effects.output && !outputs)
     throw Error("effects", "missing output capture", subject.str());
   if (sig.effects.input != (input != nullptr))
@@ -328,7 +327,7 @@ Array Runner::executeMany(Engine &e, NodeID id, std::span<const Array> cases,
                           std::vector<std::string> *outputs,
                           const ObjectPins *verified) const {
   return executeClosure(
-      *this, id, cases, input, outputs,
+      *this, id, readSignature(e.view(), id), cases, input, outputs,
       [&](NodeID n) -> const Node & { return e.view().at(n); },
       [&](NodeID n) {
         auto object = e.run("compile", n);
@@ -346,7 +345,8 @@ Array Runner::executeMany(Engine &e, NodeID id, std::span<const Array> cases,
 Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases,
                           const Input *input, std::vector<std::string> *outputs) const {
   return executeClosure(
-      *this, id, cases, input, outputs, [&](NodeID n) { return ctx.read(n); },
+      *this, id, readSignature(ctx, id), cases, input, outputs,
+      [&](NodeID n) { return ctx.read(n); },
       [&](NodeID n) { return ctx.query("compile", n); });
 }
 } // namespace graphc

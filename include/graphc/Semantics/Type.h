@@ -1,5 +1,7 @@
 #pragma once
+#include "graphc/Graph/Identity.h"
 #include "graphc/Graph/Value.h"
+#include <functional>
 #include <memory>
 #include <span>
 
@@ -18,7 +20,8 @@ public:
 
   Type(Scalar s = I64) : tag(s == I64 ? Kind::Integer : Kind::Boolean) {}
   static bool validLabel(std::string_view);
-  static Type parse(const Value &);
+  using Resolver = std::function<Type(NodeID)>;
+  static Type parse(const Value &, const Resolver &resolve = {});
   static Type array(Type item, size_t count);
   static Type record(std::map<std::string, Type> fields);
   static Type enumeration(std::vector<std::string> labels);

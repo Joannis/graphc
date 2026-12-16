@@ -291,6 +291,16 @@ Use `graphc run "$work/reading.sqlite" -- "$sensors" 0` for an isolated call.
 [Structural values](docs/rfcs/0016-structural-values.md) describes fixed arrays,
 records, enums, explicit results and their C and C++ representations.
 
+The [point example](examples/points.json) defines a record once and
+uses its [shared layout](docs/rfcs/0036-shared-layouts.md) in both function
+signatures and a literal. The result is `{"x":42,"y":11}`.
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/points.sqlite" --policy release < examples/points.json
+build/dev/graphc run "$work/points.sqlite" --entry shift -- '{"x":40,"y":12}'
+```
+
 ## Compile and execute a graph
 
 Use a fresh database. These commands start three separate processes.

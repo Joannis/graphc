@@ -51,7 +51,8 @@ scalar lanes of the resolved value. Reads and local literals use the same
 MLIR materialization and SMT encoding. This representation requires no
 new runtime memory capability or ABI.
 
-[Validation summaries](0013-function-index.md) use version 2 of the
+[RFC 0036](0036-shared-layouts.md) supersedes this recipe with model 3.
+[Validation summaries](0013-function-index.md) originally used version 2 of the
 `types` and `objects` models. Both use a program digest in the
 `function-inputs` domain over this GCV1 value.
 

@@ -17,6 +17,7 @@ struct Checker {
   const Signature &sig;
   Context *ctx;
   Scope scope;
+  Type::Resolver resolve{};
   std::map<NodeID, Signature> calls{};
   std::map<NodeID, Expr> constants{};
   size_t remaining = MaxExpressionOperations;
@@ -109,7 +110,7 @@ struct Checker {
     }
     if (op == "literal") {
       arity(2);
-      return literal(Type::parse(a[1]), a[2]);
+      return literal(Type::parse(a[1], resolve), a[2]);
     }
     if (op == "const") {
       arity(1);
@@ -177,7 +178,7 @@ struct Checker {
     }
     if (op == "ok" || op == "error") {
       arity(2);
-      auto other = Type::parse(a[1]);
+      auto other = Type::parse(a[1], resolve);
       auto value = check(a[2], depth + 1);
       auto type =
           op == "ok" ? Type::result(value.type, other) : Type::result(other, value.type);
@@ -316,21 +317,37 @@ struct Checker {
   }
 };
 
+Type layout(Context &ctx, NodeID id) {
+  return Type::parse(decode(ctx.query("type_layout", id)));
+}
+
 std::string checkFunction(Context &ctx, NodeID id, const Value &) {
   try {
     auto node = ctx.read(id);
     expect(node.kind == NodeKind::Function, "expected a function");
     expect(node.payload.object().size() == 3, "expected interface, body and effects");
-    auto sig = Signature::fromPayload(node.payload);
-    Checker checker{sig, &ctx, Scope::Body};
+    // Only the function's own references are direct layout edges. A
+    // callee's references are observed independently through readSignature.
+    std::map<NodeID, Type> layouts;
+    auto resolve = [&](NodeID ref) {
+      auto [it, inserted] = layouts.try_emplace(ref);
+      if (inserted)
+        it->second = layout(ctx, ref);
+      return it->second;
+    };
+    auto sig = Signature::fromPayload(node.payload, resolve);
+    Checker checker{sig, &ctx, Scope::Body, resolve};
     auto body = checker.root(node.payload.at("body"), sig.result, "body");
     std::vector<Dependency> expected;
     for (const auto &[callee, unused] : checker.calls)
       expected.push_back({callee, DependencyKind::Implementation});
     for (const auto &[constant, unused] : checker.constants)
       expected.push_back({constant, DependencyKind::Resource});
+    for (const auto &[ref, unused] : layouts)
+      expected.push_back({ref, DependencyKind::Layout});
     std::sort(expected.begin(), expected.end());
-    expect(node.dependencies == expected, "declared edges do not match calls and constants");
+    expect(node.dependencies == expected,
+           "declared edges do not match calls, constants and layouts");
     return Function{id, std::move(sig), std::move(body), std::move(checker.calls)}
         .serialize();
   } catch (const Error &e) {
@@ -347,9 +364,25 @@ Signature readSignature(Context &ctx, NodeID id) {
   if (ctx.kind(id) != NodeKind::Function)
     throw Error("type", "expected function", id.str());
   auto effects = Effects::parse(ctx.facet(id, DependencyKind::Effect).at("effects"));
-  auto sig = Signature::parse(ctx.facet(id, DependencyKind::ABI).at("interface"));
+  auto sig = Signature::parse(ctx.facet(id, DependencyKind::ABI).at("interface"),
+                              [&](NodeID ref) { return layout(ctx, ref); });
   sig.effects = effects;
   return sig;
+}
+
+Signature readSignature(const Snapshot &snapshot, NodeID id) {
+  const auto &node = snapshot.at(id);
+  if (node.kind != NodeKind::Function)
+    throw Error("type", "expected a function", id.str());
+  return Signature::fromPayload(node.payload, [&](NodeID ref) {
+    const auto &data = snapshot.at(ref);
+    try {
+      return TypeDefinition::read(
+          {data.kind, data.payload, data.dependencies, data.revision});
+    } catch (const Error &e) {
+      throw e.atNode(ref.str());
+    }
+  });
 }
 
 Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResult,
@@ -386,10 +419,19 @@ Expr detail::checkInvariant(const Value &predicate, const Function &fn) {
 }
 
 void registerSemantics(Engine &engine) {
+  engine.define("type_layout", GRAPHC_TYPE_VERSION,
+                Object{{"format", TypeDefinition::Format}},
+                [](Context &ctx, NodeID id, const Value &) {
+                  try {
+                    return encode(TypeDefinition::read(ctx.read(id)).value());
+                  } catch (const Error &e) {
+                    throw e.atNode(id.str());
+                  }
+                });
   Module::registerCheck(engine);
   engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}},
                 checkFunction);
-  detail::ResultIndex::enable(engine, "types", "2", {"type_check"});
+  detail::ResultIndex::enable(engine, "types", "3", {"type_layout", "type_check"});
 }
 
 } // namespace graphc

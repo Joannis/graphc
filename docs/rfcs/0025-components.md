@@ -8,7 +8,8 @@ package database, network service or new wire format.
 
 1. Start with one module and its exported functions.
 2. Follow function calls to a fixed point, visiting each UUID once.
-   Include [typed constants](0032-typed-constants.md) read by each selected function.
+   Include [typed constants](0032-typed-constants.md) and
+   [type definitions](0036-shared-layouts.md) read by each selected function.
 3. Include all tests and contracts attached to the selected functions.
    Include proof requests for the selected contracts and
    [fixtures](0030-fixtures.md) used by the selected tests.
