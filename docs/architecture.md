@@ -44,3 +44,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0021 — Portable contract checks](rfcs/0021-smt-replay.md)
 - [0022 — Expression locations in failure reports](rfcs/0022-guard-sites.md)
 - [0023 — Bounded byte output](rfcs/0023-output.md)
+- [0024 — Protected public exports](rfcs/0024-public-exports.md)

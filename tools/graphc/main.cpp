@@ -24,17 +24,18 @@ Value help(std::string_view command = {}) {
       {"tools", "graphc tools [graph.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build DB [--root UUID | --entry NAME] [--out NEW_DIR | --exe "
-                "NEW_FILE] [view] [options]"},
-      {"run", "graphc run DB [--root UUID | --entry NAME] [view] [options] [--stdin] "
+                "NEW_FILE] [--expect-interface DIGEST] [view] [options]"},
+      {"run", "graphc run DB [--root UUID | --entry NAME] [--expect-interface DIGEST] [view] "
+              "[options] [--stdin] "
               "[--stdout] [-- ARG ...]"},
       {"verify", "graphc verify DB [view] [options]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"call", "graphc call DB graph.METHOD [options] < args.json"},
       {"apply", "graphc apply DB [options] < changes.json"},
-      {"snapshot",
-       Array{"graphc snapshot export DB NEW_FILE [view]",
-             "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] [options]"}},
+      {"snapshot", Array{"graphc snapshot export DB NEW_FILE [view]",
+                         "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] "
+                         "[--allow-spec-changes] [options]"}},
       {"cache", Array{"graphc cache keygen NEW_KEY",
                       "graphc cache export DB DIR --sign KEY [view] [options]",
                       "graphc cache import DB DIR MANIFEST --trust WORKER",

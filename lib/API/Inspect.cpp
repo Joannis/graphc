@@ -1,4 +1,6 @@
 #include "Internal.h"
+#include "graphc/Runtime/Executable.h"
+#include "graphc/Semantics/Module.h"
 #include <algorithm>
 #include <deque>
 
@@ -90,6 +92,59 @@ Value impact(const Snapshot &snapshot, NodeID subject, const Value &args) {
   return std::move(rows).finish(std::move(fields));
 }
 
+bool exportChanges(const Node *old, const Node *now, Object &row, Array &changes) {
+  auto api = [](const Node *node) -> const Value * {
+    return node && Module::accepts(*node) ? node->payload.find("interface") : nullptr;
+  };
+  auto *prior = api(old), *next = api(now);
+  if (prior == next || (prior && next && *prior == *next))
+    return false;
+  changes.emplace_back("exports");
+  auto beforeEntry = prior ? text(*prior, "entry") : "";
+  auto afterEntry = next ? text(*next, "entry") : "";
+  if (beforeEntry != afterEntry) {
+    changes.emplace_back("entry");
+    if (!beforeEntry.empty())
+      row["previous_entry"] = beforeEntry;
+    if (!afterEntry.empty())
+      row["entry"] = afterEntry;
+  }
+
+  std::set<std::string> names;
+  for (auto *module : {prior, next})
+    if (module)
+      for (auto &[label, descriptor] : module->at("exports").object())
+        names.insert(label);
+  Array items;
+  size_t changed = 0;
+  for (auto &label : names) {
+    auto *before = prior ? prior->at("exports").find(label) : nullptr;
+    auto *after = next ? next->at("exports").find(label) : nullptr;
+    if (before && after && *before == *after)
+      continue;
+    if (++changed > 8)
+      continue;
+    Object delta{{"name", label}};
+    if (before)
+      delta["previous_target"] = before->at("target");
+    if (after)
+      delta["target"] = after->at("target");
+    if (before && after) {
+      auto a = before->find("contracts"), b = after->find("contracts");
+      if (bool(a) != bool(b) || (a && *a != *b))
+        delta["contracts_changed"] = true;
+      for (auto key : {"interface", "effects"})
+        if (before->at(key) != after->at(key))
+          delta[std::string(key) + "_changed"] = true;
+    }
+    items.emplace_back(std::move(delta));
+  }
+  row["bindings_changed"] = changed;
+  if (changed)
+    row["bindings"] = std::move(items);
+  return true;
+}
+
 Value evidenceSummary(const Evidence &e) {
   return Object{{"key", e.key.hex()}, {"status", name(e.status)}, {"output", e.output.hex()}};
 }
@@ -123,14 +178,62 @@ Value paginate(Array rows, const Value &args, Object header) {
   return std::move(page).finish(std::move(header));
 }
 
+NodeID selectedFunction(Engine &engine, const Value &args) {
+  if (auto *entry = args.find("entry")) {
+    auto table = publicExports(engine);
+    if (auto *expected = args.find("expect_interface");
+        expected && Digest::parse(expected->string()) != table.digest)
+      throw Error("interface_mismatch", "public interface does not match the pinned digest");
+    return table.resolve(entry->string());
+  }
+  return id(args);
+}
+
+Value exports(Engine &engine, const Value &args) {
+  const auto &snapshot = engine.view();
+  auto table = publicExports(engine);
+  auto fields = header(snapshot);
+  fields["selection"] = table.names.empty() ? "legacy" : "protected";
+  if (!table.names.empty())
+    fields["public_interface"] = table.digest.hex();
+  std::optional<NodeID> filter;
+  if (args.find("module"))
+    filter = id(args, "module");
+  bool verbose = flag(args, "verbose");
+  Page rows(args);
+  for (const auto &[label, binding] : table.names) {
+    if ((filter && binding.module != *filter) ||
+        (args.find("name") && label != args.at("name").string()))
+      continue;
+    rows.append([&] {
+      Object row{{"name", label},
+                 {"module", binding.module.str()},
+                 {"id", binding.target.str()},
+                 {"default", table.entry == label},
+                 {"c_function", cExportName(label)}};
+      if (verbose) {
+        const auto &item =
+            snapshot.at(binding.module).payload.at("interface").at("exports").at(label);
+        for (auto key : {"interface", "effects", "contracts"})
+          if (auto *field = item.find(key))
+            row[key] = *field;
+      }
+      return row;
+    });
+  }
+  fields["stats"] = statistics(engine, verbose);
+  return std::move(rows).finish(std::move(fields));
+}
+
 Value explain(Engine &engine, const Value &args) {
   auto target = id(args);
   auto kind = engine.view().at(target).kind;
-  auto defaultQuery = kind == NodeKind::Function   ? "compile"
-                      : kind == NodeKind::Contract ? "verify_contract"
-                      : kind == NodeKind::Proof    ? "verify_proof"
-                      : kind == NodeKind::Test     ? "run_test"
-                                                   : "";
+  auto defaultQuery = Module::accepts(engine.view().at(target)) ? "check_module"
+                      : kind == NodeKind::Function              ? "compile"
+                      : kind == NodeKind::Contract              ? "verify_contract"
+                      : kind == NodeKind::Proof                 ? "verify_proof"
+                      : kind == NodeKind::Test                  ? "run_test"
+                                                                : "";
   auto query = text(args, "query", defaultQuery);
   if (query.empty() ||
       (query != defaultQuery && !(kind == NodeKind::Contract && query == "smt") &&
@@ -328,6 +431,7 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
           changes.emplace_back("dependencies");
       }
     }
+    review |= exportChanges(old, now, row, changes);
     if (review)
       row["possible_weakening"] = true;
     if (isObligation && options.cache != CacheMode::Disabled) {

@@ -4,8 +4,8 @@
 
 namespace graphc {
 
-// A name is a local convenience for choosing one UUID in a pinned snapshot.
-// Implicit selection prefers a unique main, then a single function.
+// Prefer protected module exports. With no export module, legacy snapshots
+// still resolve explicit metadata names, a unique main or a single function.
 NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root = {},
                    std::optional<std::string_view> name = {});
 
@@ -21,7 +21,9 @@ NativeExecutable linkExecutable(const Snapshot &, NodeID entry,
 
 // The optional failure handler can be replaced by a host-specific noreturn handler.
 std::string cHeader(const Snapshot &, std::span<const CompiledUnit> units);
+std::string cHeader(Engine &, std::span<const CompiledUnit> units);
 std::string_view cFailureHandler();
 std::string cType(const Type &);
 std::string cFunction(NodeID id);
+std::string cExportName(std::string_view label);
 } // namespace graphc

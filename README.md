@@ -91,11 +91,30 @@ system C compiler at `/usr/bin/cc` and creates a new file. Use `graphc run`
 for isolated evaluation of untrusted graph edits. A standalone executable runs
 with its caller's privileges.
 
-Use `--root UUID` for stable entry selection across renames. Without an explicit
-entry, `run` and `build --exe` choose a unique `main` or the sole function.
+Use `--root UUID` for stable entry selection across renames. On graphs without
+protected exports, `--entry` matches a display name and implicit selection
+chooses a unique `main` or the sole function.
 For embedding, `build --out NEW_DIR` emits an object set, a manifest, typed
 `graphc.h` calls and an optional C failure handler. See
 [native applications and C callers](docs/rfcs/0014-native-applications.md).
+
+### Protect a public interface
+
+For a release, bind public names to UUIDs, signatures, effects and reviewed
+contract revisions. As the trusted specification editor, add the following
+module to the example above. Ordinary agents can then edit implementations
+without redirecting the program through a metadata rename.
+
+```sh
+build/dev/graphc apply "$work/program.sqlite" --allow-spec-changes --policy release < examples/release-api.json
+build/dev/graphc call "$work/program.sqlite" graph.exports
+build/dev/graphc run "$work/program.sqlite" --policy release -- 40
+```
+
+The default is now `twice`. Use `--expect-interface DIGEST` with the reported
+`public_interface` to reject a missing or changed interface. The generated
+header provides `graphc_export_inc` and `graphc_export_twice` aliases.
+See [protected public exports](docs/rfcs/0024-public-exports.md).
 
 ## Build a data processing application through MCP
 

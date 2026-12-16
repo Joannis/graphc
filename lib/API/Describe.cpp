@@ -1,5 +1,6 @@
 #include "Internal.h"
 #include "graphc/Runtime/Protocol.h"
+#include "graphc/Semantics/Module.h"
 
 namespace graphc::api {
 namespace {
@@ -20,8 +21,8 @@ Value create(const Node &node, std::string label) {
 } // namespace
 
 Array topics() {
-  return {"overview", "function", "types",  "expressions",
-          "contract", "test",     "policy", "example"};
+  return {"overview", "function", "types",  "expressions", "contract",
+          "test",     "policy",   "module", "example"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -47,8 +48,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"publication", name(options.policy)},
         {"access",
          options.access == Access::Specification ? "specification" : "implementation"},
-        {"protected",
-         "Existing obligations, signatures, effects, assertions and node removal."},
+        {"protected", "Existing obligations, signatures, effects, assertions, export modules "
+                      "and node removal."},
         {"default", "Check types and effects. Satisfy every attached obligation."},
         {"tested", "Default plus a unit test for each function."},
         {"critical", "Default plus a proven contract for each function."},
@@ -161,6 +162,21 @@ Value describe(const SessionOptions &options, const Value &args) {
          "location gives the field, path and operation of an invalid "
          "expression when available. Resolve a positive site from a standalone error "
          "with graph.expressions at the same revision."}};
+  }
+  if (topic == "module") {
+    auto revision = makeContract(claim, fn, true, post).revision;
+    Module module{{{"increment", Export{fn, sig, {{claim, revision}}}}}, "increment"};
+    return Object{
+        {"change",
+         create(module.node(NodeID::named("graphc.api.example.module")), "example_api")},
+        {"use", "Append change to topic example's changes under specification authority."},
+        {"exports", "1..256 unique names per module. Match target interface and effects. "
+                    "Optional contracts pin contract UUIDs to local revision digests."},
+        {"entry",
+         "Optional default public name, at most one per snapshot. CLI name selection "
+         "then ignores metadata. Use graph.exports and pass entry to graph.execute."},
+        {"policy", "Only specification access can add or change an export module. "
+                   "Checking its interface does not discharge contracts."}};
   }
   if (topic == "contract") {
     return Object{

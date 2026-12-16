@@ -11,7 +11,7 @@ Value compile(Engine &engine, const SessionOptions &options, const Value &args) 
   if (emit != "object") {
     if (emit != "mlir" && emit != "llvm_ir")
       throw Error("emit", "expected object, mlir or llvm_ir");
-    auto subject = id(args);
+    auto subject = selectedFunction(engine, args);
     auto result = engine.run(emit, subject);
     if (result.bytes.size() > 512 * 1024)
       throw Error("limit", "IR exceeds the response limit");
@@ -22,8 +22,8 @@ Value compile(Engine &engine, const SessionOptions &options, const Value &args) 
                   {"stats", statistics(engine, verbose)}};
   }
   std::optional<NodeID> root;
-  if (args.find("id"))
-    root = id(args);
+  if (args.find("id") || args.find("entry"))
+    root = selectedFunction(engine, args);
   Page results(args);
   for (const auto &unit : compileUnits(engine, root, options.jobs, UnitOutput::DigestOnly))
     results.append([&] {
@@ -205,10 +205,11 @@ Value Session::call(std::string_view op, const Value &args) {
     return Object{
         {"branch", branch}, {"commit", snapshot.id()}, {"snapshot", snapshot.digest().hex()}};
   }
-  if (op == "graph.expressions") {
+  if (op == "graph.expressions" || op == "graph.exports") {
     Engine engine(store, snapshot, options.cache);
     registerSemantics(engine);
-    return api::expressions(engine, args);
+    return op == "graph.expressions" ? api::expressions(engine, args)
+                                     : api::exports(engine, args);
   }
   if (op == "graph.explain") {
     Engine engine(store, snapshot, CacheMode::LookupOnly);

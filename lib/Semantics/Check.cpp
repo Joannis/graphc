@@ -1,6 +1,7 @@
 #include "../Query/Index.h"
 #include "Body.h"
 #include "graphc/Semantics/Function.h"
+#include "graphc/Semantics/Module.h"
 #include <algorithm>
 
 namespace graphc {
@@ -330,6 +331,7 @@ Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResu
   return checker.root(predicate, Bool, field);
 }
 void registerSemantics(Engine &engine) {
+  Module::registerCheck(engine);
   engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}},
                 checkFunction);
   detail::ResultIndex::enable(engine, "types", "1", {"type_check"});

@@ -26,6 +26,8 @@ set(evidence include/graphc/Verification/Verification.h lib/Verification/Observa
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
 graphc_query_version(graphc_semantics TYPE 1 ${graph} ${types} lib/Semantics/Check.cpp
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
+graphc_query_version(graphc_semantics MODULE 1 ${graph} ${types} lib/Semantics/Check.cpp
+  include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
 graphc_query_version(graphc_compiler MLIR 2 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
 graphc_query_version(graphc_compiler IR 2 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler OBJECT 1 ${abi} lib/Lowering/Codegen.cpp)

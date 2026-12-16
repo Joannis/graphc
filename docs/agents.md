@@ -123,19 +123,20 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | --- | --- |
 | graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
 | graph.search | Optional case-sensitive name substring or UUID prefix in `text`, optional `kind`. Returns stable IDs and local revisions. |
+| graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects and pinned contract revisions. |
 | graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `input`, `expected_output`, `dependencies` or `fingerprints` as needed. |
 | graph.expressions | Page through the typed expressions of function `id`. Filter on `operation` or call `target`, or focus on a `path` with relative `depth`. Set `verbose` for the selected body, scope and full type. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
 | graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
 | graph.begin, graph.abort | Begin on optional `branch`. Abort takes `tx`. |
-| graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable and obligation edges are derived. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
+| graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable, obligation and export edges are derived. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
 | graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. Local `edits` require `if_revision`. |
 | graph.extract | `tx`, `id`, `if_revision`, `path`, `name` and optional `helper_id`. Inspect `preview` first to see the inferred interface, captures, effects and impact on contract assumptions. |
 | graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
-| graph.compile | Optional `id` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
-| graph.execute | `id` and one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
+| graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
+| graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
 | graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
 | graph.verify | Check the snapshot or one `id`. An explicit `policy` applies only to a full snapshot. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.smt | Render one contract or proof `id` without verification. Select `part` as `domain` or `violation` for script text and follow the returned `next` byte offset. |
@@ -148,6 +149,14 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.branches | List current branch heads in name order. Each item has `branch`, local `commit` and semantic `snapshot`. |
 | graph.history | List commits newest first from a branch or pinned snapshot. Supply `id` to see changes to one binding. |
 | graph.merge | Stage changes from `source` branch into `tx`. Supply `if_source` with the reviewed commit number to reject a moved source. Resolve node conflicts separately before commit. |
+
+For a public entry, copy `public_interface` from `graph.exports` to
+`expect_interface` in `graph.execute` or `graph.compile` to check the binding.
+The `entry` argument only accepts protected names. A function's display name
+can change independently. A trusted editor can use `graph.describe` with
+`"topic":"module"` to get an export declaration for the example batch.
+Adding or changing [protected exports](rfcs/0024-public-exports.md) requires
+specification access. A whole-snapshot policy still checks each contract.
 
 Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A contract
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.

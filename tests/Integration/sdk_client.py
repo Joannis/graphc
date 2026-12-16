@@ -14,11 +14,12 @@ from mcp.client.stdio import stdio_client
 
 
 @asynccontextmanager
-async def connect(binary, database, compact):
+async def connect(binary, database, compact, specification=False):
     params = mcp.StdioServerParameters(
         command=str(binary),
         args=["--db", str(database), "--policy", "critical"]
-        + (["--structured-only"] if compact else []),
+        + (["--structured-only"] if compact else [])
+        + (["--allow-spec-changes"] if specification else []),
     )
     if hasattr(mcp, "Client"):
         async with mcp.Client(params) as client:
@@ -111,6 +112,17 @@ async def exercise(binary, database):
         rest = await call("output", digest=buffer["digest"], offset=buffer["next"])
         assert rest["data"] == "AA" and "next" not in rest
         await call("abort", tx=draft)
+    async with connect(binary, database, True, specification=True) as (client, _):
+        call, _ = await tools(client, True)
+        draft = (await call("begin"))["tx"]
+        change = (await call("describe", topic="module"))["change"]
+        await call("batch", tx=draft, changes=[change])
+        listing = await call("exports", tx=draft, name="increment", verbose=True)
+        assert listing["items"][0]["id"] == subject
+        checked = await call("execute", tx=draft, entry="increment", args=[41],
+                             expect_interface=listing["public_interface"])
+        assert checked["result"] == 42
+        assert (await call("commit", tx=draft))["stats"]["query_executions"] == 0
         print(json.dumps({"sdk": version("mcp"), "protocol": protocol, "tools": count,
                           "results": executed["results"], "warm": warm["stats"]}))
 

@@ -1,5 +1,6 @@
 #include "Selection.h"
 #include "graphc/Cache/Exchange.h"
+#include "graphc/Semantics/Module.h"
 
 namespace graphc {
 namespace {
@@ -33,6 +34,10 @@ Value publish(int argc, char **argv) {
       }
     };
     switch (node->kind) {
+    case NodeKind::Module:
+      if (Module::accepts(*node))
+        include("check_module");
+      break;
     case NodeKind::Function:
       include("type_check");
       include("mlir");

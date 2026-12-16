@@ -1,5 +1,5 @@
 include(GoogleTest)
-add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/CompilerTest.cpp Unit/SessionTest.cpp Unit/ReplyTest.cpp
+add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/CompilerTest.cpp Unit/ModuleTest.cpp Unit/SessionTest.cpp Unit/ReplyTest.cpp
   Invalidation/Catalog.cpp Invalidation/Functions.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
   Verification/Input.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Contracts.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Sampling.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
@@ -76,6 +76,10 @@ add_test(NAME acceptance.telemetry COMMAND ${Python3_EXECUTABLE}
 add_test(NAME acceptance.base64 COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/base64_test.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.telemetry acceptance.base64 PROPERTIES TIMEOUT 240)
+add_test(NAME api.exports COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/exports.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
+  ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
+set_tests_properties(api.exports PROPERTIES TIMEOUT 180)
 add_test(NAME api.input COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/input_bytes.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER})

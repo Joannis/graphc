@@ -1,5 +1,6 @@
 #include "Hosts.h"
 #include "graphc/Runtime/Executable.h"
+#include "graphc/Semantics/Module.h"
 #include <set>
 
 namespace graphc {
@@ -211,6 +212,11 @@ std::string host::adapter(NodeID id, const Signature &signature) {
 }
 
 std::string cFunction(NodeID id) { return "call_" + symbol(id); }
+std::string cExportName(std::string_view label) {
+  if (!Module::validName(label))
+    throw Error("module", "invalid public name");
+  return "graphc_export_" + std::string(label);
+}
 std::string_view cFailureHandler() { return host::Guard; }
 std::string cType(const Type &t) {
   if (t.scalar())
@@ -218,7 +224,9 @@ std::string cType(const Type &t) {
   return "graphc_t_" + descriptor(t);
 }
 
-std::string cHeader(const Snapshot &snapshot, std::span<const CompiledUnit> units) {
+namespace {
+std::string renderHeader(const Snapshot &snapshot, const ExportTable &exports,
+                         std::span<const CompiledUnit> units) {
   Header header;
   header.out = R"header(#pragma once
 #include <stdint.h>
@@ -232,12 +240,26 @@ _Noreturn
 #endif
 void graphc_fail(int64_t code, uint64_t high, uint64_t low, uint64_t site);
 )header";
+  std::multimap<NodeID, std::string> aliases;
+  for (const auto &[label, binding] : exports.names)
+    aliases.emplace(binding.target, cExportName(label));
   for (auto &unit : units) {
     const auto &node = snapshot.at(unit.id);
     if (node.kind != NodeKind::Function)
       throw Error("type", "expected a function", unit.id.str());
     header.function(unit.id, Signature::fromPayload(node.payload));
+    auto [first, end] = aliases.equal_range(unit.id);
+    for (auto it = first; it != end; ++it)
+      header.out += "#define " + it->second + " " + cFunction(unit.id) + "\n";
   }
   return header.out + "\n#ifdef __cplusplus\n}\n#endif\n";
+}
+} // namespace
+
+std::string cHeader(const Snapshot &snapshot, std::span<const CompiledUnit> units) {
+  return renderHeader(snapshot, publicExports(snapshot), units);
+}
+std::string cHeader(Engine &engine, std::span<const CompiledUnit> units) {
+  return renderHeader(engine.view(), publicExports(engine), units);
 }
 } // namespace graphc

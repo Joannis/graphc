@@ -32,6 +32,8 @@ inline bool same(const Node *a, const Node *b) {
   return a == b || (a && b && a->revision == b->revision && a->metadata == b->metadata);
 }
 Value summary(const Node &node);
+NodeID selectedFunction(Engine &engine, const Value &args);
+Value exports(Engine &engine, const Value &args);
 // Count all matches but only materialize the requested window.
 struct Page {
   explicit Page(const Value &args);

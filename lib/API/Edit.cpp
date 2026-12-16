@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "graphc/Semantics/Module.h"
 
 namespace graphc {
 namespace {
@@ -22,6 +23,16 @@ Value metadata(const Value &args, const Node *old) {
 Node buildNode(NodeID uuid, NodeKind kind, Value payload, Value meta, const Value &args,
                const Node *old) {
   const auto *edges = args.find("dependencies");
+  if (kind == NodeKind::Module && Module::reserved(payload)) {
+    if (edges)
+      throw Error("field", "export edges are derived from bindings", uuid.str());
+    try {
+      auto module = Module::parse(payload);
+      return Node(uuid, kind, std::move(payload), module.dependencies(), std::move(meta));
+    } catch (const Error &error) {
+      throw error.atNode(uuid.str());
+    }
+  }
   if (edges && (kind == NodeKind::Function || obligation(kind)))
     throw Error("field", "executable and verification edges are derived from payloads",
                 uuid.str());
@@ -130,6 +141,7 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
       throw e.atNode(uuid.str());
     }
   }
+  (void)publicExports(engine);
   return statistics(engine);
 }
 } // namespace

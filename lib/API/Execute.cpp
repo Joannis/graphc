@@ -4,7 +4,9 @@
 namespace graphc {
 Value Session::execute(const Value &args) {
   outputs.clear();
-  auto subject = api::id(args);
+  Engine engine(store, view(args), options.cache);
+  registerVerification(engine, options.target, options.runner, options.solver);
+  auto subject = api::selectedFunction(engine, args);
   auto *inputs = args.find("inputs");
   if (bool(args.find("args")) == bool(inputs))
     throw Error("arguments", "supply exactly one of args or inputs", subject.str());
@@ -27,8 +29,6 @@ Value Session::execute(const Value &args) {
     cases.push_back(args.at("args").array());
   }
 
-  Engine engine(store, view(args), options.cache);
-  registerVerification(engine, options.target, options.runner, options.solver);
   std::vector<std::string> captured;
   auto values = options.runner.executeMany(engine, subject, cases, nullptr,
                                            input ? &*input : nullptr, &captured);

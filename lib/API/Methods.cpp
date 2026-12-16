@@ -39,7 +39,8 @@ Object property(std::string_view key) {
   Object result;
   if (!fieldType(key).empty())
     result["type"] = fieldType(key);
-  if (key == "id" || key == "subject" || key == "target" || key == "helper_id")
+  if (key == "id" || key == "subject" || key == "target" || key == "helper_id" ||
+      key == "module")
     result["format"] = "uuid";
   if (key == "limit" || key == "cases") {
     result["minimum"] = 1;
@@ -59,12 +60,18 @@ Object property(std::string_view key) {
     result["description"] = "Boolean postcondition over [\"arg\",n] and [\"result\"].";
   if (key == "part")
     result["enum"] = Array{"domain", "violation"};
+  if (key == "entry")
+    result["description"] = "Protected public name from graph.exports, exclusive with id.";
+  if (key == "expect_interface") {
+    result["pattern"] = "^[a-f0-9]{64}$";
+    result["description"] = "Pin public_interface from graph.exports when using entry.";
+  }
   if (key == "emit")
     result["enum"] = Array{"object", "mlir", "llvm_ir"};
   if (key == "query")
-    result["enum"] = Array{"type_check",      "mlir",         "llvm_ir",
-                           "compile",         "reproduce",    "run_test",
-                           "verify_contract", "verify_proof", "smt"};
+    result["enum"] = Array{"type_check", "mlir",        "llvm_ir",         "compile",
+                           "reproduce",  "run_test",    "verify_contract", "verify_proof",
+                           "smt",        "check_module"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer", "array", "object", "string"};
   if (key == "input" || key == "expected_output") {
@@ -137,6 +144,11 @@ const std::vector<Method> &methods() {
        "dependencies, obligations, metadata and fingerprints.",
        {"id"},
        view({"fields"})},
+      {"graph.exports",
+       "List protected public names and function IDs. Filter by module UUID or exact name. "
+       "Use verbose for signatures, effects and contract pins.",
+       {},
+       view({"module", "name", "verbose"}, true)},
       {"graph.expressions",
        "Page through a function's typed expression paths. Filter by operation or call "
        "target. "
@@ -157,8 +169,8 @@ const std::vector<Method> &methods() {
        {"id"},
        view({}, true)},
       {"graph.create",
-       "Stage a node. Function payload has interface {params,result}, effects ([] or "
-       "[\"input\"]) and body. "
+       "Stage a node. Function payload has interface {params,result}, effects (a subset of "
+       "[\"input\",\"output\"]) and body. "
        "See graph.describe topic types. Omit id to generate one.",
        {"tx", "kind", "payload"},
        {"id", "name", "metadata", "dependencies"}},
@@ -216,14 +228,15 @@ const std::vector<Method> &methods() {
        view({"id"}, true)},
       {"graph.compile",
        "Compile one function and its dependencies or all functions. Return object hashes, or "
-       "select mlir or llvm_ir for one id.",
+       "select mlir or llvm_ir for one id or public entry.",
        {},
-       view({"id", "emit", "verbose"}, true)},
+       view({"id", "entry", "expect_interface", "emit", "verbose"}, true)},
       {"graph.execute",
        "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker. "
-       "Writers include output or outputs. Use graph.output for further bytes.",
-       {"id"},
-       view({"args", "inputs", "input", "verbose"})},
+       "Choose id or a public entry. Writers include output or outputs. Use graph.output for "
+       "further bytes.",
+       {},
+       view({"id", "entry", "expect_interface", "args", "inputs", "input", "verbose"})},
       {"graph.output",
        "Retrieve up to 32768 bytes at an offset by digest from the last graph.execute in "
        "this session. Data is UTF-8 or a hex object.",
@@ -273,6 +286,12 @@ void validate(std::string_view op, const Value &args) {
     if (!matches(value, fieldType(key)))
       throw Error("type", "invalid argument '" + key + "'");
   }
+  if (args.find("entry") && args.find("id"))
+    throw Error("field", "entry and id are exclusive");
+  if (args.find("expect_interface") && !args.find("entry"))
+    throw Error("field", "expect_interface requires entry");
+  if (op == "graph.execute" && !args.find("entry") && !args.find("id"))
+    throw Error("field", "choose id or entry");
   if (int(args.find("branch") != nullptr) + int(args.find("snapshot") != nullptr) +
           int(args.find("tx") != nullptr) >
       1)

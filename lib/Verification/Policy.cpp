@@ -1,4 +1,5 @@
 #include "../Semantics/Functions.h"
+#include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
 
@@ -84,8 +85,8 @@ Value statistics(const Engine &engine, bool verbose) {
       tests += s.executions;
     if (name == "compile")
       compilations += s.executions;
-    if (name == "type_check" || name == "verify_contract" || name == "verify_proof" ||
-        name == "reproduce")
+    if (name == "type_check" || name == "check_module" || name == "verify_contract" ||
+        name == "verify_proof" || name == "reproduce")
       checks += s.executions;
     if (verbose) {
       Array nodes;
@@ -203,6 +204,11 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
     for (auto id : obligationsFor(snapshot, *target))
       obligations.push_back({obligationQuery(snapshot.at(id).kind), id});
   } else {
+    try {
+      (void)publicExports(engine);
+    } catch (const Error &e) {
+      report.diagnostics.push_back(diagnostic(e));
+    }
     plan.emplace(engine, "types");
     if (plan->previous && *plan->previous != "checked")
       throw Error("corrupt", "invalid type check summary");
@@ -306,9 +312,12 @@ void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {
     return;
   for (auto id : candidate.changesFrom(base)) {
     auto *old = base.find(id);
-    if (!old)
-      continue;
     auto *node = candidate.find(id);
+    if (!old) {
+      if (node && Module::accepts(*node))
+        rejectChange(id, "export creation");
+      continue;
+    }
     if (node && node->revision == old->revision)
       continue;
     if (!node)

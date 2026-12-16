@@ -40,6 +40,7 @@ struct BuildSelection {
   bool standardInput = false;
   bool standardOutput = false;
   std::optional<NodeID> root;
+  std::optional<Digest> expectedInterface;
   std::optional<std::string_view> entry;
   std::optional<std::filesystem::path> output;
   std::optional<std::filesystem::path> executable;
@@ -60,6 +61,9 @@ struct ReadOptions {
         build->standardInput = true;
       else if (build && flag == "--stdout" && !build->standardOutput)
         build->standardOutput = true;
+      else if (build && flag == "--expect-interface" && i + 1 < argc &&
+               !build->expectedInterface)
+        build->expectedInterface = Digest::parse(argv[++i]);
       else if (build && flag == "--root" && i + 1 < argc && !build->root)
         build->root = NodeID::parse(argv[++i]);
       else if (build && flag == "--entry" && i + 1 < argc && !build->entry && *argv[i + 1] &&

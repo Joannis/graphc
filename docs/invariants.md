@@ -13,6 +13,9 @@
   report a proof, scoped to a property and assumptions. Inconclusive states fail closed.
 - Specification changes require separate authority. Attaching or editing a test must
   never change the compiled semantics of its subject.
+- Display names are metadata. A protected entry resolves through the checked
+  export table of a pinned snapshot. Reject duplicate bindings and stale guarantees.
+  A matching public interface does not certify the implementation.
 - An input-reading call receives only the explicitly supplied, immutable bytes. Test
   fixtures belong to the obligation identity. ABI changes include effect declarations.
 - A writer appends only within its declared output capability. Commit no partial

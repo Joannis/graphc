@@ -3,6 +3,7 @@
 #include "graphc/API/JSON.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Output.h"
+#include "graphc/Semantics/Module.h"
 #include <iostream>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
@@ -34,18 +35,25 @@ Digest objectSet(const Target &target, const std::vector<CompiledUnit> &units) {
 }
 
 void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit> &units,
-          const Snapshot &snapshot, const Target &target, Digest digest) {
+          Engine &engine, const Target &target, Digest digest, const ExportTable &exports) {
+  const auto &snapshot = engine.view();
   std::error_code ec;
   if (!std::filesystem::create_directory(directory, ec))
     throw Error("file", ec ? ec.message() : "output directory already exists");
-  std::string manifest = json(Object{{"format", 1},
-                                     {"kind", "graphc-object-set"},
-                                     {"digest", digest.hex()},
-                                     {"header", "graphc.h"},
-                                     {"guards", "graphc_guards.c"},
-                                     {"target", target.identity()},
-                                     {"units", units.size()}}) +
-                         "\n";
+  Object header{
+      {"format", 1},          {"kind", "graphc-object-set"}, {"digest", digest.hex()},
+      {"header", "graphc.h"}, {"guards", "graphc_guards.c"}, {"target", target.identity()},
+      {"units", units.size()}};
+  std::map<NodeID, Array> aliases;
+  if (!exports.names.empty()) {
+    header["public_interface"] = exports.digest.hex();
+    for (const auto &[label, binding] : exports.names)
+      aliases[binding.target].emplace_back(Object{{"name", label},
+                                                  {"c_function", cExportName(label)},
+                                                  {"module", binding.module.str()},
+                                                  {"default", exports.entry == label}});
+  }
+  std::string manifest = json(header) + "\n";
   for (const auto &unit : units) {
     auto filename = unit.id.str() + ".o";
     writeExclusive(directory / filename, unit.object);
@@ -58,21 +66,22 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
       parameters.insert(parameters.end(), {"uint8_t *", "uint64_t", "uint64_t *"});
     for (const auto &param : signature.parameters)
       parameters.emplace_back(cType(param));
-    manifest +=
-        json(Object{{"id", unit.id.str()},
-                    {"file", filename},
-                    {"interface", interface},
-                    {"effects", signature.effects.value()},
-                    {"entry", hostSymbol(unit.id, signature.framed(), signature.effects)},
-                    {"c_params", std::move(parameters)},
-                    {"c_result", cType(signature.result)},
-                    {"c_function", cFunction(unit.id)},
-                    {"symbol", symbol(unit.id)},
-                    {"object", unit.digest.hex()},
-                    {"size", unit.object.size()}}) +
-        "\n";
+    Object item{{"id", unit.id.str()},
+                {"file", filename},
+                {"interface", interface},
+                {"effects", signature.effects.value()},
+                {"entry", hostSymbol(unit.id, signature.framed(), signature.effects)},
+                {"c_params", std::move(parameters)},
+                {"c_result", cType(signature.result)},
+                {"c_function", cFunction(unit.id)},
+                {"symbol", symbol(unit.id)},
+                {"object", unit.digest.hex()},
+                {"size", unit.object.size()}};
+    if (auto it = aliases.find(unit.id); it != aliases.end())
+      item["exports"] = std::move(it->second);
+    manifest += json(item) + "\n";
   }
-  writeExclusive(directory / "graphc.h", cHeader(snapshot, units));
+  writeExclusive(directory / "graphc.h", cHeader(engine, units));
   writeExclusive(directory / "graphc_guards.c", cFailureHandler());
   // An interrupted export does not have a complete manifest.
   writeExclusive(directory / "manifest.jsonl", manifest);
@@ -119,8 +128,14 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   Store store(argv[2]);
   Engine engine(store, read.view.select(store), options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
+  auto exports = publicExports(engine);
+  if (build.expectedInterface &&
+      (exports.names.empty() || *build.expectedInterface != exports.digest))
+    throw Error("interface_mismatch", "public interface does not match the pinned digest");
   if (run || build.entry || build.executable)
-    build.root = selectEntry(engine.view(), build.root, build.entry);
+    build.root = !build.root && !exports.names.empty()
+                     ? exports.resolve(build.entry)
+                     : selectEntry(engine.view(), build.root, build.entry);
   std::map<NodeID, Digest> checked;
   if (read.requirePolicy) {
     auto report = verify(engine, options.policy, options.jobs);
@@ -157,6 +172,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                   {"snapshot", engine.view().digest().hex()},
                   {"commit", engine.view().id()},
                   {"stats", statistics(engine, read.verbose)}};
+    if (!exports.names.empty())
+      result["public_interface"] = exports.digest.hex();
     if (input)
       result["input"] = input->identity();
     if (raw)
@@ -178,7 +195,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
         throw Error("nonreproducible", "object differs from release evidence", unit.id.str());
   auto digest = objectSet(options.target, units);
   if (build.output)
-    emit(*build.output, units, engine.view(), options.target, digest);
+    emit(*build.output, units, engine, options.target, digest, exports);
   Object result{{"ok", true},
                 {"units", units.size()},
                 {"artifact", digest.hex()},
@@ -189,6 +206,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                 {"stats", statistics(engine, read.verbose)}};
   if (read.requirePolicy)
     result["verified_policy"] = name(options.policy);
+  if (!exports.names.empty())
+    result["public_interface"] = exports.digest.hex();
   if (build.root)
     result["entry"] = build.root->str();
   if (build.executable) {

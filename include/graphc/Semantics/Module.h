@@ -1,0 +1,44 @@
+#pragma once
+
+#include "graphc/Semantics/Function.h"
+
+namespace graphc {
+
+// A public name is a semantic commitment. Pin the declared interface even if
+// callers do not exist yet, and optionally the local revisions of guarantees.
+struct Export {
+  NodeID target;
+  Signature signature;
+  std::map<NodeID, Digest> contracts{};
+  Object description() const;
+};
+
+struct Module {
+  static constexpr std::string_view Format = "graphc.exports/1";
+  std::map<std::string, Export, std::less<>> exports;
+  std::optional<std::string> entry{};
+  static bool validName(std::string_view);
+  static bool reserved(const Value &payload);
+  static bool accepts(const Node &);
+  static void registerCheck(Engine &engine);
+  static Module parse(const Value &payload);
+  Value payload() const;
+  std::vector<Dependency> dependencies() const;
+  Node node(NodeID id, Value metadata = Object{}) const;
+};
+
+struct ExportTable {
+  struct Binding {
+    NodeID module, target;
+  };
+  std::map<std::string, Binding, std::less<>> names;
+  std::optional<std::string> entry;
+  Digest digest;
+  NodeID resolve(std::optional<std::string_view> requested) const;
+};
+
+// Check the shape, all ABI/contract bindings and global uniqueness. This
+// does not prove guarantees. The verification policy checks those separately.
+ExportTable publicExports(Engine &engine);
+ExportTable publicExports(const Snapshot &snapshot);
+} // namespace graphc

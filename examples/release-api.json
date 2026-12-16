@@ -1,0 +1,35 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "20000000-0000-4000-8000-000000000007",
+        "kind": "module",
+        "payload": {
+          "format": "graphc.exports/1",
+          "interface": {
+            "entry": "twice",
+            "exports": {
+              "inc": {
+                "target": "20000000-0000-4000-8000-000000000001",
+                "interface": {"params": ["i64"], "result": "i64"},
+                "effects": [],
+                "contracts": {
+                  "20000000-0000-4000-8000-000000000005": "44f66d3cf9b6c0a2de22c1e1117c21452b5819995c0cb969c3749821953b0c50"
+                }
+              },
+              "twice": {
+                "target": "20000000-0000-4000-8000-000000000002",
+                "interface": {"params": ["i64"], "result": "i64"},
+                "effects": [],
+                "contracts": {
+                  "20000000-0000-4000-8000-000000000006": "1e5d60cec3411883c5d323e8df961add5f0694532b9c92c223c784dfa9b2d722"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

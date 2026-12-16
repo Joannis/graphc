@@ -1,5 +1,6 @@
 #include "graphc/Runtime/Executable.h"
 #include "Hosts.h"
+#include "graphc/Semantics/Module.h"
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -140,6 +141,9 @@ NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
     (void)signature(snapshot, *root);
     return *root;
   }
+  auto exports = publicExports(snapshot);
+  if (!exports.names.empty())
+    return exports.resolve(requested);
   auto functions = snapshot.select({NodeKind::Function});
   if (functions.empty())
     throw Error("empty", "no functions to run");
