@@ -35,6 +35,10 @@ add_test(NAME api.concurrent COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/agents_race.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
 set_tests_properties(api.concurrent PROPERTIES TIMEOUT 180)
+add_test(NAME api.recovery COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/recovery.py $<TARGET_FILE:graphc>
+  $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
+set_tests_properties(api.recovery PROPERTIES TIMEOUT 120)
 add_test(NAME store.upgrade COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/schema.py $<TARGET_FILE:graphc>
   ${PROJECT_SOURCE_DIR}/examples/release.json)
