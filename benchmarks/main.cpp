@@ -1,5 +1,6 @@
 #include "Program.h"
 #include "graphc/API/JSON.h"
+#include "graphc/API/Session.h"
 #include <charconv>
 #include <chrono>
 #include <iostream>
@@ -228,15 +229,70 @@ struct Trial {
     row["peak_rss_bytes"] = peakBytes();
     std::cout << json(std::move(row)) << std::endl;
   }
+
+  void authoring() {
+    {
+      Store store(work.file);
+      auto tx = store.begin();
+      program.create(tx);
+      tx.commit();
+    }
+    Store store(work.file);
+    Session api(store, {runner});
+    Object times;
+    auto measure = [&](std::string label, std::string op, Object args) {
+      Timer timer;
+      auto response = api.call("graph." + op, std::move(args));
+      times[label] = timer.nanos();
+      return response;
+    };
+    auto subject = program.leaf.str();
+    auto search = measure("open_search", "search", {{"kind", "function"}, {"limit", 5}});
+    require(search.at("items").array().size() == 5 &&
+                search.at("total").integer() ==
+                    static_cast<int64_t>(program.functions.size()),
+            "wrong search page");
+    measure("search", "search", {{"kind", "function"}, {"limit", 5}});
+    auto get = Object{{"id", subject}, {"fields", Array{"interface", "obligations"}}};
+    auto item = measure("query", "query", get);
+    require(item.at("obligations").array().size() == 2, "wrong associations");
+    measure("repeat_query", "query", get);
+    measure("reverse", "dependents", {{"id", subject}, {"limit", 5}});
+    auto impact = measure("impact", "impact", {{"id", subject}, {"limit", 5}});
+    auto tx = measure("begin", "begin", {}).at("tx");
+    measure("mutation", "mutate",
+            {{"tx", tx}, {"id", subject}, {"body", Array{"sub", Array{"arg", 0}, -1}}});
+    auto draft = measure("draft_query", "query",
+                         {{"tx", tx}, {"id", subject}, {"fields", Array{"body"}}});
+    auto repeat = measure("repeat_draft", "query",
+                          {{"tx", tx}, {"id", subject}, {"fields", Array{"body"}}});
+    require(draft == repeat && draft.at("revision") != item.at("revision"), "stale draft");
+    auto diff = measure("diff", "diff", {{"tx", tx}});
+    require(diff.at("total").integer() == 1, "unexpected diff");
+    api.call("graph.abort", Object{{"tx", tx}});
+    require(api.call("graph.query", get) == item, "aborted edit became visible");
+    std::cout << json(Object{{"format", 1},
+                             {"workload", "authoring"},
+                             {"shape", program.shape},
+                             {"nodes", program.size()},
+                             {"timings_ns", std::move(times)},
+                             {"impact", impact.at("total")},
+                             {"peak_rss_bytes", peakBytes()}})
+              << std::endl;
+  }
 };
 
 int run(int argc, char **argv) {
   if (argc != 5)
-    throw Error("usage", "graph-bench N SHAPE JOBS graph|pipeline");
+    throw Error("usage", "graph-bench N SHAPE JOBS graph|pipeline|authoring");
   std::string_view mode(argv[4]);
-  require(mode == "graph" || mode == "pipeline", "unknown workload");
+  require(mode == "graph" || mode == "pipeline" || mode == "authoring", "unknown workload");
   Program program(number(argv[1]), argv[2]);
   Trial trial(program, number(argv[3]), argv[0], mode == "graph");
+  if (mode == "authoring") {
+    trial.authoring();
+    return 0;
+  }
   trial.phase("cold");
   trial.phase("warm");
   trial.phase(program.shape == "fanout" ? "high_fanout" : "leaf");

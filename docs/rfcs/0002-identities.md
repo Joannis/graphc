@@ -63,3 +63,12 @@ uncommitted preview has ID zero. Each commit copies all bindings, sharing revisi
 edge rows. Opening a snapshot currently loads and validates the whole graph. Queries
 against an existing snapshot have indexed UUID lookup. SQL reverse lookups use the
 target and binding indexes. There is no garbage collection yet.
+
+A store retains one validated immutable snapshot. The lookup key contains the local
+snapshot number, which distinguishes metadata-only changes, and SQLite's
+[`data_version`](https://sqlite.org/pragma.html#pragma_data_version) from the same
+connection. Re-read the branch root for every head request. A commit from another
+connection conservatively forces revalidation. Same-connection graph writes always
+allocate new snapshot numbers. A transaction caches its validated preview until its
+next edit. Forks and readers retain their original immutable bindings. A lazy, shared
+reverse index over those bindings serves both SCC traversal and agent operations.

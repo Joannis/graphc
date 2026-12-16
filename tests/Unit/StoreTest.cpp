@@ -1,5 +1,7 @@
 #include "../TestStore.h"
 #include <gtest/gtest.h>
+#include <random>
+#include <set>
 #include <sqlite3.h>
 
 namespace graphc::test {
@@ -103,6 +105,47 @@ TEST(Store, CyclesHaveStableTransitiveFingerprints) {
   EXPECT_EQ(store.snapshot(before.id()).resolved(), previous);
 }
 
+TEST(Store, RandomSCCInvalidationAgreesWithReachability) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  std::mt19937 random(0x5cc);
+  std::vector<NodeID> ids;
+  for (int i = 0; i < 40; ++i)
+    ids.push_back(NodeID::named(std::to_string(i)));
+  std::map<NodeID, std::vector<Dependency>> edges;
+  for (auto id : ids) {
+    for (unsigned i = 0, count = random() % 5; i < count; ++i)
+      edges[id].push_back(
+          {ids[random() % ids.size()], random() % 3 ? Implementation : Interface});
+    tx.put(Node(id, NodeKind::Type, Object{{"value", 1}, {"interface", "v1"}}, edges[id]));
+  }
+  auto base = tx.commit().resolved();
+  for (auto leaf : ids) {
+    for (bool changeInterface : {false, true}) {
+      auto edit = store.begin();
+      edit.put(Node(leaf, NodeKind::Type,
+                    Object{{"value", 2}, {"interface", changeInterface ? "v2" : "v1"}},
+                    edges[leaf]));
+      auto updated = edit.preview().resolved();
+      // Independent fixed-point oracle. Only implementation reads transitively
+      // propagate and an interface edge reads exactly its target's projection.
+      std::set<NodeID> changed{leaf};
+      size_t previous = 0;
+      while (previous != changed.size()) {
+        previous = changed.size();
+        for (auto &[id, dependencies] : edges)
+          for (auto edge : dependencies)
+            if ((edge.kind == Implementation && changed.contains(edge.target)) ||
+                (edge.kind == Interface && changeInterface && edge.target == leaf))
+              changed.insert(id);
+      }
+      for (auto id : ids)
+        EXPECT_EQ(base.at(id) != updated.at(id), changed.contains(id))
+            << leaf.str() << " -> " << id.str();
+    }
+  }
+}
+
 TEST(Store, MetadataAndRollbackDoNotAffectSemantics) {
   TemporaryStore tmp;
   Store store(tmp.file);
@@ -157,6 +200,41 @@ TEST(Store, RejectCorruptBlobsRevisionsAndFutureSchemas) {
   }
   execute("PRAGMA user_version=9999");
   EXPECT_THROW((void)Store(tmp.file), Error);
+}
+TEST(Store, ImmutableViewsAndIndexesFollowWritesAndChangeOfConnection) {
+  TemporaryStore tmp;
+  Store reader(tmp.file), writer(tmp.file);
+  auto tx = writer.begin();
+  tx.put(make(A, 1, {{B, Implementation}}));
+  tx.put(make(B, 2));
+  auto first = tx.preview();
+  EXPECT_EQ(first.id(), 0);
+  EXPECT_EQ(&tx.preview().nodes(), &first.nodes());
+  EXPECT_EQ(first.dependents(B).size(), 1u);
+  auto fork = tx.fork();
+  fork.put(make(A, 3));
+  EXPECT_TRUE(fork.preview().dependents(B).empty());
+  EXPECT_EQ(tx.preview().dependents(B), first.dependents(B));
+  tx.commit();
+  auto before = reader.head();
+  EXPECT_EQ(&reader.head().nodes(), &before.nodes());
+  auto rename = writer.begin();
+  rename.put(Node(B, NodeKind::Type, before.at(B).payload, {}, Object{{"name", "new"}}));
+  auto named = rename.commit();
+  auto after = reader.head();
+  EXPECT_EQ(before.digest(), after.digest());
+  EXPECT_EQ(after.id(), named.id());
+  EXPECT_NE(after.id(), before.id());
+  EXPECT_EQ(after.at(B).metadata.at("name").string(), "new");
+  EXPECT_TRUE(before.at(B).metadata.object().empty());
+  sqlite3 *raw = nullptr;
+  ASSERT_EQ(sqlite3_open(tmp.file.c_str(), &raw), SQLITE_OK);
+  ASSERT_EQ(
+      sqlite3_exec(raw, "UPDATE revisions SET payload=X'00'", nullptr, nullptr, nullptr),
+      SQLITE_OK);
+  sqlite3_close(raw);
+  EXPECT_THROW(reader.head(), Error);
+  EXPECT_EQ(before.at(A).payload.at("value").integer(), 1);
 }
 } // namespace
 } // namespace graphc::test

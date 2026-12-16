@@ -12,6 +12,7 @@ Transaction::Transaction(Store &store, std::string branch, Snapshot snapshot)
 Bindings &Transaction::write() {
   if (closed)
     throw Error("transaction", "transaction already committed");
+  validated.reset();
   if (!staged)
     staged = std::make_shared<Bindings>(original.nodes());
   else if (staged.use_count() > 1)
@@ -42,11 +43,16 @@ Transaction Transaction::fork() const {
     throw Error("transaction", "transaction already committed");
   Transaction copy(store, branch, original);
   copy.staged = staged;
+  copy.validated = validated;
   return copy;
 }
 
 Snapshot Transaction::preview() const {
-  return Snapshot(0, staged ? std::shared_ptr<const Bindings>(staged) : original.bindings);
+  if (!validated) {
+    validated = staged ? Snapshot(0, staged) : original;
+    validated->number = 0;
+  }
+  return *validated;
 }
 Snapshot Transaction::commit() {
   if (closed)
@@ -79,6 +85,17 @@ Snapshot Store::head(std::string_view branch) const {
 
 Snapshot Store::snapshot(SnapshotID number) const {
   std::lock_guard lock(mutex);
+  // IDs distinguish metadata-only edits too. An external writer, even a raw
+  // SQLite connection, makes us re-read the graph and check its hashes.
+  int64_t version;
+  {
+    auto query = db->cached("PRAGMA data_version");
+    if (!query->step())
+      throw Error("database", "cannot read SQLite data version");
+    version = query->number(0);
+  }
+  if (recent && recent->id() == number && version == recentVersion)
+    return *recent;
   Statement header(*db, "SELECT digest FROM snapshots WHERE id=?");
   if (!header.integer(1, number).step())
     throw Error("missing_snapshot", "unknown snapshot " + std::to_string(number));
@@ -99,6 +116,8 @@ Snapshot Store::snapshot(SnapshotID number) const {
   Snapshot result(number, std::move(bindings));
   if (result.digest().hex() != header.string(0))
     throw Error("corrupt", "snapshot digest mismatch");
+  recentVersion = version;
+  recent = result;
   return result;
 }
 

@@ -1,6 +1,7 @@
 #include "graphc/Graph/Graph.h"
 #include <algorithm>
 #include <array>
+#include <mutex>
 #include <set>
 
 namespace graphc {
@@ -108,8 +109,14 @@ Digest Node::fingerprint(DependencyKind facet) const {
   return hash("facet", encode(Array{name(kind), name(facet), projection(facet)}));
 }
 
+struct Snapshot::ReverseIndex {
+  std::once_flag initialized;
+  std::map<NodeID, std::vector<Dependency>> edges;
+};
+
 Snapshot::Snapshot(SnapshotID number, std::shared_ptr<const Bindings> bindings)
-    : number(number), bindings(std::move(bindings)) {
+    : number(number), bindings(std::move(bindings)),
+      reverseIndex(std::make_shared<ReverseIndex>()) {
   std::string entries;
   entries.reserve(nodes().size() * 48);
   for (const auto &[id, node] : nodes()) {
@@ -131,25 +138,25 @@ const Node &Snapshot::at(NodeID id) const {
     return *node;
   throw Error("missing_node", "unknown node", id.str());
 }
-std::vector<Dependency> Snapshot::dependents(NodeID id) const {
-  std::vector<Dependency> result;
-  for (const auto &[other, node] : nodes())
-    for (const auto &edge : node->dependencies)
-      if (edge.target == id)
-        result.push_back({other, edge.kind});
-  return result;
+std::vector<Dependency> Snapshot::dependents(NodeID id) const { return incoming(id); }
+const std::vector<Dependency> &Snapshot::incoming(NodeID id) const & {
+  std::call_once(reverseIndex->initialized, [&] {
+    std::map<NodeID, std::vector<Dependency>> edges;
+    for (const auto &[other, node] : nodes())
+      for (const auto &edge : node->dependencies)
+        edges[edge.target].push_back({other, edge.kind});
+    reverseIndex->edges = std::move(edges);
+  });
+  static const std::vector<Dependency> empty;
+  const auto &edges = reverseIndex->edges;
+  auto found = edges.find(id);
+  return found == edges.end() ? empty : found->second;
 }
 
 // Iterative Kosaraju. Visit the transpose first to emit dependency components
 // before their users. Sorted members give each SCC a traversal-independent key.
 std::map<NodeID, Digest> Snapshot::resolved() const {
   using enum DependencyKind;
-  std::map<NodeID, std::vector<NodeID>> reverse;
-  for (const auto &[id, node] : nodes())
-    for (auto edge : node->dependencies)
-      if (edge.kind == Implementation)
-        reverse[edge.target].push_back(id);
-
   std::vector<NodeID> order;
   std::set<NodeID> seen;
   for (const auto &[root, node] : nodes()) {
@@ -158,12 +165,14 @@ std::map<NodeID, Digest> Snapshot::resolved() const {
     std::vector<std::pair<NodeID, size_t>> stack{{root, 0}};
     while (!stack.empty()) {
       auto &[id, index] = stack.back();
-      const auto &users = reverse[id];
+      const auto &users = incoming(id);
+      while (index < users.size() && users[index].kind != Implementation)
+        ++index;
       if (index == users.size()) {
         order.push_back(id);
         stack.pop_back();
       } else {
-        auto next = users[index++];
+        auto next = users[index++].target;
         if (seen.insert(next).second)
           stack.emplace_back(next, 0);
       }

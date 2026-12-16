@@ -31,6 +31,19 @@ inline bool same(const Node *a, const Node *b) {
 }
 std::set<NodeID> unionIDs(const Snapshot &a, const Snapshot &b);
 Value summary(const Node &node);
+// Count all matches but only materialize the requested window.
+struct Page {
+  explicit Page(const Value &args);
+  template <class Build> void append(Build build) {
+    if (total++ >= offset && items.size() < limit)
+      items.emplace_back(build());
+  }
+  Value finish(Object header = {}) &&;
+
+private:
+  size_t offset, limit, total = 0;
+  Array items;
+};
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args);
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
            const Snapshot &candidate, const Value &args);

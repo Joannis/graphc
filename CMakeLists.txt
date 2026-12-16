@@ -91,5 +91,6 @@ if(GRAPHC_BUILD_BENCHMARKS)
       ${PROJECT_SOURCE_DIR}/benchmarks/run.py --bin $<TARGET_FILE_DIR:graph-bench>
       --sizes 10 --jobs 2)
     set_tests_properties(bench.smoke PROPERTIES TIMEOUT 180)
+    add_test(NAME bench.authoring COMMAND graph-bench 1000 fanout 1 authoring)
   endif()
 endif()

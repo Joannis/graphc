@@ -70,6 +70,8 @@ public:
   const Node &at(NodeID id) const;
   const Node *find(NodeID id) const;
   std::vector<Dependency> dependents(NodeID id) const;
+  const std::vector<Dependency> &incoming(NodeID id) const &;
+  const std::vector<Dependency> &incoming(NodeID id) const && = delete;
   // Transitive implementation identity, including terminal reads of other facets.
   // Recursive groups are hashed together. This operation never recurses on the C++ stack.
   std::map<NodeID, Digest> resolved() const;
@@ -80,6 +82,8 @@ private:
   Snapshot(SnapshotID number, std::shared_ptr<const Bindings> bindings);
   SnapshotID number;
   std::shared_ptr<const Bindings> bindings;
+  struct ReverseIndex;
+  std::shared_ptr<ReverseIndex> reverseIndex;
   Digest content;
 };
 

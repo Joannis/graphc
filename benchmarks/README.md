@@ -68,3 +68,15 @@ Setup of the initial graph and the independent final restart check are excluded.
 The tokenizer can download its vocabulary on first use. No program is sent to a model.
 Random UUIDs make the exact token count vary between runs. Actual billing depends
 on how a client formats and routes messages.
+
+## Agent working set
+
+```sh
+python3 benchmarks/run.py --mode authoring --sizes 1000 100000 --shapes fanout --jobs 1
+```
+
+This workload records native session latency for initial and repeated discovery,
+five-item pages, reverse and transitive impact queries, opening a draft, staging
+one implementation edit, reading the draft twice and inspecting its diff. It aborts
+the draft and checks that the original revision remains visible. Transport time,
+fixture creation and process startup are outside the timed requests.

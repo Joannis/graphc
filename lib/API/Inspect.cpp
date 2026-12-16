@@ -37,7 +37,7 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
       response[key] = std::move(entries);
     } else if (key == "obligations") {
       Array attached;
-      for (auto edge : snapshot.dependents(node.id)) {
+      for (auto edge : snapshot.incoming(node.id)) {
         const auto &other = snapshot.at(edge.target);
         if (!obligation(other.kind))
           continue;
@@ -63,29 +63,27 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
   return response;
 }
 Value impact(const Snapshot &snapshot, NodeID subject, const Value &args) {
-  std::map<NodeID, std::vector<Dependency>> reverse;
-  for (auto &[id, node] : snapshot.nodes())
-    for (auto edge : node->dependencies)
-      reverse[edge.target].push_back({id, edge.kind});
   std::deque<std::pair<NodeID, int>> frontier{{subject, 0}};
   std::set<NodeID> seen{subject};
-  Array rows;
+  Page rows(args);
   while (!frontier.empty()) {
     auto [id, depth] = frontier.front();
     frontier.pop_front();
-    for (auto edge : reverse[id]) {
+    for (auto edge : snapshot.incoming(id)) {
       if (!seen.insert(edge.target).second)
         continue;
-      auto row = summary(snapshot.at(edge.target)).object();
-      row["depth"] = depth + 1;
-      row["via"] = name(edge.kind);
-      rows.emplace_back(std::move(row));
+      rows.append([&] {
+        auto row = summary(snapshot.at(edge.target)).object();
+        row["depth"] = depth + 1;
+        row["via"] = name(edge.kind);
+        return row;
+      });
       frontier.emplace_back(edge.target, depth + 1);
     }
   }
   auto fields = header(snapshot);
   fields["conservative"] = true;
-  return paginate(std::move(rows), args, std::move(fields));
+  return std::move(rows).finish(std::move(fields));
 }
 
 Value evidenceSummary(const Evidence &e) {
@@ -109,22 +107,28 @@ Value summary(const Node &node) {
   return data;
 }
 
-Value paginate(Array rows, const Value &args, Object header) {
-  auto offset = args.find("offset") ? static_cast<size_t>(args.at("offset").integer()) : 0;
-  auto limit = args.find("limit") ? static_cast<size_t>(args.at("limit").integer()) : 25;
-  auto end = std::min(rows.size(), offset + limit);
-  Array items;
-  for (auto i = offset; i < end; ++i)
-    items.push_back(std::move(rows[i]));
-  header["total"] = rows.size();
+Page::Page(const Value &args)
+    : offset(args.find("offset") ? static_cast<size_t>(args.at("offset").integer()) : 0),
+      limit(args.find("limit") ? static_cast<size_t>(args.at("limit").integer()) : 25) {}
+
+Value Page::finish(Object header) && {
+  auto end = offset + items.size();
+  header["total"] = total;
   header["items"] = std::move(items);
-  if (end < rows.size())
+  if (end < total)
     header["next"] = end;
   return header;
 }
 
+Value paginate(Array rows, const Value &args, Object header) {
+  Page page(args);
+  for (auto &row : rows)
+    page.append([&] { return std::move(row); });
+  return std::move(page).finish(std::move(header));
+}
+
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) {
-  Array rows;
+  Page rows(args);
   if (op == "graph.search") {
     auto needle = text(args, "text");
     std::optional<NodeKind> kind;
@@ -136,7 +140,7 @@ Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) 
       if (!needle.empty() && text(node->metadata, "name").find(needle) == std::string::npos &&
           !uuid.str().starts_with(needle))
         continue;
-      rows.push_back(summary(*node));
+      rows.append([&] { return summary(*node); });
     }
   } else {
     auto uuid = id(args);
@@ -145,14 +149,17 @@ Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) 
       return query(snapshot, node, args);
     if (op == "graph.impact")
       return impact(snapshot, uuid, args);
-    auto edges = op == "graph.dependencies" ? node.dependencies : snapshot.dependents(uuid);
+    const auto &edges =
+        op == "graph.dependencies" ? node.dependencies : snapshot.incoming(uuid);
     for (auto edge : edges) {
-      auto row = summary(snapshot.at(edge.target)).object();
-      row["via"] = name(edge.kind);
-      rows.emplace_back(std::move(row));
+      rows.append([&] {
+        auto row = summary(snapshot.at(edge.target)).object();
+        row["via"] = name(edge.kind);
+        return row;
+      });
     }
   }
-  return paginate(std::move(rows), args, header(snapshot));
+  return std::move(rows).finish(header(snapshot));
 }
 
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,

@@ -31,6 +31,7 @@ private:
   std::string branch;
   Snapshot original;
   std::shared_ptr<Bindings> staged;
+  mutable std::optional<Snapshot> validated;
   bool closed = false;
 };
 
@@ -60,6 +61,8 @@ private:
   friend class CacheExchange;
   std::unique_ptr<detail::Database> db;
   mutable std::mutex mutex;
+  mutable std::optional<Snapshot> recent;
+  mutable int64_t recentVersion = 0;
   Snapshot commit(const Transaction &tx);
   SnapshotID root(std::string_view branch) const;
 };

@@ -40,18 +40,20 @@ Value compile(Engine &engine, const SessionOptions &options, const Value &args) 
   for (auto unit : units)
     requests.push_back({"compile", unit});
   auto objects = engine.runMany(requests, options.jobs);
-  Array results;
+  Page results(args);
   for (size_t i = 0; i < requests.size(); ++i) {
     auto unit = requests[i].id;
     const auto &object = objects[i].get();
-    results.emplace_back(Object{
-        {"id", unit.str()}, {"object", object.output.hex()}, {"size", object.bytes.size()}});
+    results.append([&] {
+      return Object{
+          {"id", unit.str()}, {"object", object.output.hex()}, {"size", object.bytes.size()}};
+    });
   }
-  return paginate(std::move(results), args,
-                  {{"target", options.target.triple},
-                   {"snapshot", engine.view().digest().hex()},
-                   {"stats", statistics(engine, verbose)},
-                   {"persisted", engine.cacheMode() == CacheMode::Persistent}});
+  return std::move(results).finish(
+      {{"target", options.target.triple},
+       {"snapshot", engine.view().digest().hex()},
+       {"stats", statistics(engine, verbose)},
+       {"persisted", engine.cacheMode() == CacheMode::Persistent}});
 }
 } // namespace
 
@@ -144,10 +146,10 @@ Value Session::call(std::string_view op, const Value &args) {
   if (op == "graph.merge")
     return merge(args);
   if (op == "graph.history") {
-    Array entries;
+    api::Page entries(args);
     for (auto number : store.history(api::text(args, "branch", "main")))
-      entries.emplace_back(number);
-    return api::paginate(std::move(entries), args);
+      entries.append([&] { return number; });
+    return std::move(entries).finish();
   }
   auto snapshot = view(args);
   if (op == "graph.branch") {

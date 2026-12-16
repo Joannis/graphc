@@ -60,6 +60,11 @@ TEST(Session, AtomicBatchReferencesAndSelectiveReads) {
   EXPECT_EQ(page.at("next").integer(), 1);
   auto next = api.call("graph.search", Object{{"tx", token}, {"limit", 1}, {"offset", 1}});
   EXPECT_NE(page.at("items"), next.at("items"));
+  EXPECT_FALSE(next.find("next"));
+  auto beyond = api.call("graph.search", Object{{"tx", token}, {"offset", INT64_MAX}});
+  EXPECT_TRUE(beyond.at("items").array().empty());
+  EXPECT_EQ(beyond.at("total").integer(), 2);
+  EXPECT_FALSE(beyond.find("next"));
   EXPECT_EQ(api.call("graph.impact", Object{{"tx", token}, {"id", a}}).at("total").integer(),
             1);
   EXPECT_EQ(
