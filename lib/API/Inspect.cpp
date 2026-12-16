@@ -60,7 +60,7 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
     } else if (key == "body" || key == "effects" || key == "interface" || key == "contract" ||
                key == "subject" || key == "expected" || key == "args" || key == "predicate" ||
                key == "seed" || key == "cases" || key == "input" ||
-               key == "expected_output") {
+               key == "expected_output" || key == "invariant") {
       response[key] = node.payload.at(key);
     } else if (key != "id" && key != "name" && key != "kind" && key != "revision") {
       throw Error("field", "unknown selected field '" + key + "'");
@@ -418,6 +418,11 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
                                                      : "obligation_added");
         else if (isObligation)
           changes.emplace_back("obligation_changed");
+        if (!differentKind && old->kind == NodeKind::Contract) {
+          auto *a = old->payload.find("invariant"), *b = now->payload.find("invariant");
+          if ((a && !b) || (!a && b) || (a && b && *a != *b))
+            changes.emplace_back("invariant");
+        }
         if (!differentKind && old->kind == NodeKind::Function &&
             old->payload.at("body") != now->payload.at("body")) {
           changes.emplace_back("implementation");

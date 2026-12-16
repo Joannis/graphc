@@ -6,7 +6,9 @@ struct Specification {
   Expr pre;
   Expr post;
   bool output = false;
+  std::optional<Expr> invariant{};
 };
+Digest statementHash(const Value &payload);
 struct SolverResult {
   Status status;
   Object details;

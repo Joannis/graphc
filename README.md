@@ -141,7 +141,9 @@ build/dev/graphc run "$work/telemetry.sqlite" -O2 --branch alerts --stdin -- 10 
 ## Build a binary filter
 
 The [Base64 agent](examples/base64_filter.py) creates three functions, ten
-tests and two contracts. This example uses both byte capabilities. The
+tests and three contracts. A [loop invariant](docs/rfcs/0026-loop-invariants.md)
+establishes output size and safety across up to 4,194,304 iterations.
+This example uses both byte capabilities. The
 worker's `--stdout` mode and the standalone program write the encoded
 bytes without a trailing newline.
 

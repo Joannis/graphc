@@ -1,4 +1,5 @@
 #include "Solver.h"
+#include "../Semantics/Invariant.h"
 #include "../Semantics/Sites.h"
 #include "SMTPrinter.h"
 #include "Slots.h"
@@ -41,6 +42,12 @@ struct Failure {
   Term condition;
   std::string reason;
   const Expr *origin;
+  const char *phase;
+};
+
+struct Checkpoint {
+  Term count, index, state;
+  std::optional<Term> outputLength;
 };
 
 class Translation {
@@ -52,6 +59,13 @@ public:
   Term variable(std::string name, const Type &type) {
     return type == Type::Bool ? z.bool_const(name.c_str())
                               : z.bv_const(name.c_str(), 64 * type.width());
+  }
+
+  void induct(const Function &fn, const Expr &predicate) {
+    loop = &inductionFold(fn.body);
+    invariant = &predicate;
+    writer = fn.sig.effects.output;
+    phase = "initial";
   }
 
   // 'live' is the set of executions that reached this expression without
@@ -165,6 +179,8 @@ public:
       return body;
     }
     case Op::Fold: {
+      if (&expr == loop)
+        return induction(expr, args, live);
       if (expr.number > MaxProofIterations)
         throw Error("unsupported", "SMT loop expansion is limited to 64 iterations");
       auto count = child(0);
@@ -291,7 +307,8 @@ public:
   void require(Term &live, const Term &condition, const char *reason, bool record,
                const Expr &origin) {
     if (record)
-      failures.push_back({live && !condition, reason, application ? application : &origin});
+      failures.push_back(
+          {live && !condition, reason, application ? application : &origin, phase});
     live = live && condition;
   }
   void append(Term &live, const Term &count, const Term &bytes, const Expr &origin) {
@@ -301,6 +318,20 @@ public:
   }
   void describeOutput(Object &witness, const z3::model &model) const {
     emitted.describe(witness, model);
+  }
+  void describeCheckpoint(Object &example, const Failure &failure,
+                          const z3::model &model) const {
+    if (!failure.phase)
+      return;
+    example["phase"] = failure.phase;
+    if (std::string_view(failure.phase) == "initial")
+      return;
+    const auto &point = *checkpoint;
+    example["count"] = slots::concrete(model, point.count, Type::I64);
+    example["index"] = slots::concrete(model, point.index, Type::I64);
+    example["state"] = slots::concrete(model, point.state, loop->type);
+    if (point.outputLength)
+      example["prior_output_length"] = slots::concrete(model, *point.outputLength, Type::I64);
   }
   Term violation() const {
     Term any = z.bool_val(false);
@@ -316,6 +347,56 @@ public:
   }
 
 private:
+  Term induction(const Expr &expr, const Terms &args, Term &live) {
+    auto at = [&](const Expr &body, const Term &index, const Term &state, Term &path,
+                  bool record = true) {
+      locals.push_back(index);
+      locals.push_back(state);
+      auto value = eval(body, args, nullptr, path, record);
+      locals.pop_back();
+      locals.pop_back();
+      return value;
+    };
+
+    // The bound and initial value are executable operations even for zero trips.
+    // Every reachable loop entry must satisfy a well-defined invariant.
+    auto count = eval(expr.inputs.at(0), args, nullptr, live);
+    require(live, z3::ule(count, z.bv_val(expr.number, 64)), "bounds", true, expr);
+    auto initial = eval(expr.inputs.at(1), args, nullptr, live);
+    auto starts = at(*invariant, z.bv_val(0, 64), initial, live);
+    require(live, starts, "invariant_initial", true, *invariant);
+
+    // Check an arbitrary valid checkpoint. Never assert its invariant globally:
+    // an inconsistent annotation would then hide initiation failures. The
+    // checkpoint only controls reachability of preservation and exit checks.
+    auto index = z.bv_const("loop_index", 64);
+    auto state = variable("loop_state", expr.type);
+    auto path = live && z3::ule(index, count) && slots::valid(state, expr.type);
+    checkpoint.emplace(Checkpoint{count, index, state, {}});
+    std::optional<SymbolicOutput> prefix;
+    if (writer) {
+      prefix.emplace(z, "loop");
+      emitted = *prefix;
+      checkpoint->outputLength = emitted.length;
+      path = path && z3::ule(emitted.length, emitted.maximum());
+    }
+    auto holds = at(*invariant, index, state, path, false);
+    path = path && holds;
+
+    phase = "step";
+    auto active = path && z3::ult(index, count);
+    auto next = at(expr.inputs.at(2), index, state, active);
+    auto preserved = at(*invariant, index + z.bv_val(1, 64), next, active);
+    require(active, preserved, "invariant_step", true, *invariant);
+
+    // Exit from the checkpoint at count, without evaluating another step.
+    phase = "exit";
+    if (prefix)
+      emitted = std::move(*prefix);
+    live = path && index == count;
+    return state;
+  }
+
   z3::context &z;
   const std::map<NodeID, Specification> &callees;
   const SymbolicInput *input;
@@ -325,6 +406,11 @@ private:
   Terms locals;
   std::vector<Failure> failures;
   const Expr *application = nullptr;
+  const Expr *loop = nullptr;
+  const Expr *invariant = nullptr;
+  const char *phase = nullptr;
+  bool writer = false;
+  std::optional<Checkpoint> checkpoint;
   size_t calls = 0;
   size_t budget = 65536;
 };
@@ -430,6 +516,8 @@ struct Problem {
       if (!type.scalar())
         domain = domain && slots::valid(args.back(), type);
     }
+    if (spec.invariant)
+      translation.induct(fn, *spec.invariant);
     auto pre = translation.eval(spec.pre, args, nullptr, domain);
     domain = domain && pre;
   }
@@ -451,6 +539,14 @@ void locateWitness(Object &example, const Expr &origin, Context &ctx, NodeID obl
     example["location"] =
         describeLocation(sourceLocation("body", ctx.read(fn.id).payload.at("body"), site));
     return;
+  }
+  if (spec.invariant) {
+    if (auto site = expressionSite(*spec.invariant, origin)) {
+      example["node"] = obligation.str();
+      example["location"] = describeLocation(
+          sourceLocation("invariant", ctx.read(obligation).payload.at("invariant"), site));
+      return;
+    }
   }
   auto site = expressionSite(spec.pre, origin);
   auto field = site ? "requires" : "ensures";
@@ -477,6 +573,7 @@ Value smtIdentity() {
                 {"semantics", SemanticsVersion},
                 {"max_input", MaxInputBytes},
                 {"max_output", MaxOutputBytes},
+                {"induction", 1},
                 {"max_loop", MaxProofIterations}};
 }
 
@@ -508,6 +605,7 @@ Value solverIdentity(SolverOptions options) {
                 {"seed", 0},
                 {"witness_order", "unsigned-lex-v1"},
                 {"semantics", SemanticsVersion},
+                {"induction", 1},
                 {"max_loop", MaxProofIterations},
                 {"max_depth", MaxCallDepth}};
 }
@@ -550,8 +648,8 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
     if (status == z3::unsat)
       return {Status::Proven, {{"solver", "unsat"}}};
     auto model = solver.get_model();
-    bool canonical =
-        callees.empty() && selectWitness(ctx, solver, args, input, model, options);
+    bool abstract = !callees.empty() || spec.invariant.has_value();
+    bool canonical = !abstract && selectWitness(ctx, solver, args, input, model, options);
     // SAT already supplied a valid witness. Exhausting the additional
     // selection budget must not put an arbitrary choice in the shared cache.
     if (!canonical)
@@ -563,7 +661,8 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
     Object example{{"args", std::move(inputs)},
                    {"reason", failure.reason},
                    {"canonical", canonical},
-                   {"abstract", !callees.empty()}};
+                   {"abstract", abstract}};
+    translation.describeCheckpoint(example, failure, model);
     locateWitness(example, *failure.origin, ctx, obligation, fn, spec);
     if (input)
       input->describe(example, model);
@@ -572,9 +671,9 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
       if (fn.sig.effects.output)
         translation.describeOutput(example, model);
     }
-    // Arbitrary results allowed by a weak callee specification need not be
-    // reachable in its implementation. Such a model is not a concrete refutation.
-    return {callees.empty() ? Status::Disproven : Status::Unknown,
+    // Returns and checkpoints allowed by a weak specification need not be
+    // reachable in the implementation.
+    return {abstract ? Status::Unknown : Status::Disproven,
             {{"solver", "sat"}, {"counterexample", std::move(example)}}};
   } catch (const z3::exception &error) {
     return {Status::Unknown, {{"solver", "error"}, {"reason", error.msg()}}};

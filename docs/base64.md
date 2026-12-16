@@ -45,10 +45,16 @@ output guard earlier.
   expected indices directly from adjacent bytes and checks all four output
   positions, including padding. It assumes the digit contract. The first
   proof must be established before the second can be reused.
+- The entry's [loop invariant](rfcs/0026-loop-invariants.md) establishes
+  that after `k` iterations the accumulator and output length are both
+  `4 * k`. Under the group contract, the solver checks every call offset
+  and remaining capacity and proves a result and output length of
+  `4 * ceil(input_length / 3)` for every input up to 12 MiB. The entry
+  contract does not state equality of every byte to a reference encoder.
 - Ten attached tests include [the empty string and short RFC vectors](https://www.rfc-editor.org/rfc/rfc4648.html#section-10),
   high bytes and a nonzero offset. The release policy also reproduces
-  the three individual objects. The entry loop is too large for bounded
-  SMT execution. Its tests provide empirical evidence.
+  the three individual objects. The critical policy checks that every
+  function has a proven contract.
 - The [integration test](../tests/Integration/base64_test.py) compares
   generated programs with Python's standard library. It changes a padding
   byte in a draft. The result length stays four. A concrete output mismatch
@@ -57,9 +63,10 @@ output guard earlier.
 
 Run the extended comparison to include 12 MiB and the two immediately
 preceding lengths. The [replay tool](rfcs/0021-smt-replay.md) checks the
-two exported claims using a separately started solver.
+three exported claims using a separately started solver.
 
 ```sh
 python3 tests/Integration/base64_test.py --bin build/release --extended
+build/release/graphc verify "$db" --policy critical -O2
 python3 examples/replay.py --bin build/release --db "$db" --solver z3
 ```

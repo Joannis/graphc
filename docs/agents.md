@@ -125,7 +125,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.search | Optional `text` matches a case-sensitive display name substring or canonical UUID prefix. Set `match` to `name` for exact display names or `id` for UUID prefixes only. Filter by `kind`. Returns stable IDs and local revisions. |
 | graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects and pinned contract revisions. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
-| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `input`, `expected_output`, `dependencies` or `fingerprints` as needed. |
+| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `invariant`, `input`, `expected_output`, `dependencies` or `fingerprints` as needed. |
 | graph.expressions | Page through the typed expressions of function `id`. Filter on `operation` or call `target`, or focus on a `path` with relative `depth`. Set `verbose` for the selected body, scope and full type. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
 | graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
@@ -168,7 +168,10 @@ specification access. A whole-snapshot policy still checks each contract.
 
 Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A contract
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
-The last field lists callee contract UUIDs. A proof request has just a `contract` UUID.
+The last field lists callee contract UUIDs. For one unconditional outer fold,
+an optional [loop invariant](rfcs/0026-loop-invariants.md) sits alongside `contract`.
+Use `["local",0]` for the accumulator and `["local",1]` for the completed count.
+A proof request has just a `contract` UUID.
 Examples and a reference to every tool are available without retrieving a whole program.
 
 ### Edit one expression
@@ -208,7 +211,9 @@ of a function has site 1.
 
 For a solver witness, inspect `details.counterexample.node` and
 `details.counterexample.location`. Use `graph.query` for a contract's
-`requires` or `ensures`. The path is relative to that field. Use the
+`requires`, `ensures` or `invariant`. The path is relative to that field.
+For an abstract model inspect `phase`, `index` and `state` when present.
+Replaying its arguments may never reach the hypothetical checkpoint. Use the
 original test node for a sampled predicate. See [guard sites](rfcs/0022-guard-sites.md).
 
 ### Extract a helper

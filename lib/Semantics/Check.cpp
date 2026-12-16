@@ -1,5 +1,6 @@
 #include "../Query/Index.h"
 #include "Body.h"
+#include "Invariant.h"
 #include "graphc/Semantics/Function.h"
 #include "graphc/Semantics/Module.h"
 #include <algorithm>
@@ -15,6 +16,7 @@ struct Checker {
   const Signature &sig;
   Context *ctx;
   bool allowResult;
+  bool invariant = false;
   std::map<NodeID, Signature> calls{};
   size_t remaining = MaxExpressionOperations;
   std::vector<Type> locals{};
@@ -85,7 +87,8 @@ struct Checker {
       if (op == "emit")
         expect(ctx != nullptr, "emit is only valid in a function body");
       else
-        expect(!ctx && allowResult, op + " is only valid in an output postcondition");
+        expect(!ctx && (allowResult || invariant),
+               op + " requires an output postcondition or loop invariant");
       if (op == "output_length")
         return {Op::OutputLength, I64};
       auto argument = check(a[1], depth + 1);
@@ -330,6 +333,30 @@ Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResu
   Checker checker{sig, nullptr, allowResult};
   return checker.root(predicate, Bool, field);
 }
+const Expr &detail::inductionFold(const Expr &body) {
+  const Expr *target = nullptr;
+  auto visit = [&](auto &self, const Expr &expr, bool conditional) -> void {
+    if (expr.op == Op::Fold) {
+      if (target || conditional)
+        throw Error("unsupported", "invariant requires one unconditional outer fold");
+      target = &expr;
+      return;
+    }
+    for (size_t i = 0; i < expr.inputs.size(); ++i)
+      self(self, expr.inputs[i], conditional || (expr.op == Op::If && i != 0));
+  };
+  visit(visit, body, false);
+  if (!target)
+    throw Error("unsupported", "invariant requires an outer fold");
+  return *target;
+}
+
+Expr detail::checkInvariant(const Value &predicate, const Function &fn) {
+  Checker checker{fn.sig, nullptr, false, true};
+  checker.locals = {I64, inductionFold(fn.body).type};
+  return checker.root(predicate, Bool, "invariant");
+}
+
 void registerSemantics(Engine &engine) {
   Module::registerCheck(engine);
   engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}},

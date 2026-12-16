@@ -57,7 +57,8 @@ Node makeFuzzTest(NodeID id, NodeID subject, int64_t seed, unsigned cases,
 Node testNode(NodeID id, Value payload, Value metadata = Object{});
 void checkTest(NodeID id, const Value &payload, const Signature &signature);
 Node makeContract(NodeID id, NodeID subject, Value pre, Value post,
-                  std::vector<NodeID> assumptions = {}, Value metadata = Object{});
+                  std::vector<NodeID> assumptions = {}, Value metadata = Object{},
+                  std::optional<Value> invariant = {});
 Node contractNode(NodeID id, Value payload, Value metadata = Object{});
 Node makeProof(NodeID id, NodeID contract, Value metadata = Object{});
 struct SolverOptions {

@@ -1,3 +1,4 @@
+#include "../Semantics/Invariant.h"
 #include "Solver.h"
 #include <algorithm>
 
@@ -8,9 +9,10 @@ static_assert(MaxCallDepth + 2 <= Engine::MaxActiveQueries);
 
 std::vector<NodeID> references(const Value &payload) {
   const auto &contract = payload.at("contract");
-  if (payload.object().size() != 2 || contract.object().size() != 3)
-    throw Error("contract",
-                "expected subject and contract with requires, ensures and assumptions");
+  if (payload.object().size() != (payload.find("invariant") ? 3u : 2u) ||
+      contract.object().size() != 3)
+    throw Error("contract", "expected subject, contract with requires, ensures and "
+                            "assumptions, and optional invariant");
   contract.at("requires");
   contract.at("ensures");
   std::vector<NodeID> assumptions;
@@ -50,6 +52,8 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject)
     throw Error("contract", "contract edges or assumption order mismatch", id.str());
   auto fn = Function::deserialize(ctx.query("type_check", subject));
   auto spec = predicates(node.payload.at("contract"), fn.sig);
+  if (const auto *invariant = node.payload.find("invariant"))
+    spec.invariant = detail::checkInvariant(*invariant, fn);
   Claim claim{std::move(fn), std::move(spec), {}, {}};
   if (claim.fn.callees.size() != assumptions.size())
     throw Error("unsupported", "supply one proved contract for each direct callee", id.str());
@@ -105,7 +109,7 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
     if (result.status == Status::Timeout || result.status == Status::Unknown)
       ctx.nonReusable();
     result.details.emplace("depth_bound", depth);
-    result.details.emplace("statement", hash("statement", encode(node.payload)).hex());
+    result.details.emplace("statement", detail::statementHash(node.payload).hex());
     return outcome(subject, result.status, std::move(result.details));
   } catch (const Error &error) {
     if (error.code != "unsupported" && error.code != "query_cycle")
@@ -126,8 +130,16 @@ std::string verifyProof(Context &ctx, NodeID id, const Value &) {
 }
 } // namespace
 
+// The proof annotation is a local dependency of the verification query.
+// Callers consume the theorem only after validating the child's proof.
+Digest detail::statementHash(const Value &payload) {
+  return hash("statement", encode(Object{{"subject", payload.at("subject")},
+                                         {"contract", payload.at("contract")}}));
+}
+
 Node makeContract(NodeID id, NodeID subject, Value pre, Value post,
-                  std::vector<NodeID> assumptions, Value metadata) {
+                  std::vector<NodeID> assumptions, Value metadata,
+                  std::optional<Value> invariant) {
   std::sort(assumptions.begin(), assumptions.end());
   if (std::adjacent_find(assumptions.begin(), assumptions.end()) != assumptions.end())
     throw Error("contract", "duplicate contract assumption", id.str());
@@ -137,15 +149,20 @@ Node makeContract(NodeID id, NodeID subject, Value pre, Value post,
   Object formula{{"requires", std::move(pre)},
                  {"ensures", std::move(post)},
                  {"assumptions", std::move(ids)}};
-  return Node(id, NodeKind::Contract,
-              Object{{"subject", subject.str()}, {"contract", std::move(formula)}},
-              edges(subject, assumptions), std::move(metadata));
+  Object payload{{"subject", subject.str()}, {"contract", std::move(formula)}};
+  if (invariant)
+    payload.emplace("invariant", std::move(*invariant));
+  return Node(id, NodeKind::Contract, std::move(payload), edges(subject, assumptions),
+              std::move(metadata));
 }
 Node contractNode(NodeID id, Value payload, Value metadata) {
   const auto &contract = payload.at("contract");
+  std::optional<Value> invariant;
+  if (const auto *predicate = payload.find("invariant"))
+    invariant = *predicate;
   return makeContract(id, NodeID::parse(payload.at("subject").string()),
                       contract.at("requires"), contract.at("ensures"), references(payload),
-                      std::move(metadata));
+                      std::move(metadata), std::move(invariant));
 }
 Node makeProof(NodeID id, NodeID contract, Value metadata) {
   return Node(id, NodeKind::Proof, Object{{"contract", contract.str()}},

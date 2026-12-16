@@ -8,8 +8,8 @@ additive. The graph and verification record formats remain unchanged.
 GraphC's verifier and exporter use the same checked implementation, specifications,
 symbolic execution, call-site assumptions and safety predicates. Each contract
 gives rise to two [SMT-LIB 2](https://smt-lib.org/language.shtml) scripts. The
-[logics](https://smt-lib.org/logics.shtml) are QF_BV and, with the read-only
-input effect, QF_AUFBV.
+[logics](https://smt-lib.org/logics.shtml) are QF_BV and, with either byte
+capability, QF_AUFBV.
 
 | Script | Required answer | Meaning |
 | --- | --- | --- |
@@ -19,7 +19,8 @@ input effect, QF_AUFBV.
 Check the domain even if the violation query returns unsat. Otherwise an
 impossible precondition could discharge any claim. A caller formula can remain
 unsat when its callee fails to establish an assumption. Require all answers
-in dependency order. A sat violation containing abstract calls can describe
+in dependency order. A sat violation containing abstract calls or
+[loop checkpoints](0026-loop-invariants.md) can describe
 an unreachable result. It need not be a concrete executable counterexample.
 Timeout, unknown, parse errors and missing checks cannot establish the claim.
 

@@ -1,4 +1,5 @@
 #include "graphc/Verification/SMT.h"
+#include "Solver.h"
 #include <algorithm>
 
 namespace graphc {
@@ -53,7 +54,7 @@ SMTObligation smtObligation(Engine &engine, NodeID id) {
           subject,
           node.revision,
           view.at(subject).revision,
-          hash("statement", encode(node.payload)),
+          detail::statementHash(node.payload),
           std::move(assumptions),
           result.at("logic").string(),
           result.at("domain").string(),

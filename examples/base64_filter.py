@@ -14,7 +14,7 @@ def uid(n):
     return f"57000000-0000-4000-8000-{n:012d}"
 
 
-DIGIT, GROUP, MAIN, DIGIT_RULE, GROUP_RULE = map(uid, range(1, 6))
+DIGIT, GROUP, MAIN, DIGIT_RULE, GROUP_RULE, MAIN_RULE = map(uid, range(1, 7))
 CAPACITY = 16 * 1024 * 1024
 MAX_INPUT = CAPACITY // 4 * 3
 LENGTH = ["input_length"]
@@ -97,6 +97,15 @@ def claims():
     exact = ["and", ["and", first, second], ["and", third, fourth]]
     shape = ["and", ["eq", WRITTEN, 4], ["and", ["eq", RESULT, 4], exact]]
     yield GROUP_RULE, "four_bytes", contract(GROUP, shape, [DIGIT_RULE], pre=valid_offset)
+
+    # Prove the loop's output size and safety for every supported input.
+    # The invariant describes the accumulator and bytes after k groups.
+    expected_size = ["mul", 4, ["div", ["add", LENGTH, 2], 3]]
+    size = ["and", ["eq", RESULT, WRITTEN], ["eq", RESULT, expected_size]]
+    claim = contract(MAIN, size, [GROUP_RULE], pre=["le", LENGTH, MAX_INPUT])
+    count, k = ["local", 0], ["local", 1]
+    claim["invariant"] = ["and", ["eq", count, ["mul", 4, k]], ["eq", count, WRITTEN]]
+    yield MAIN_RULE, "encoded_size", claim
 
 
 def changes():

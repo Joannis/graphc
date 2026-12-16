@@ -13,7 +13,7 @@ from native_program import native
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples"))
 from agent import Client
-from base64_filter import ALPHABET, DIGIT, GROUP, GROUP_RULE, MAIN, MAX_INPUT
+from base64_filter import ALPHABET, DIGIT, GROUP, GROUP_RULE, MAIN, MAIN_RULE, MAX_INPUT
 
 
 def command(*args, data=b"", status=0):
@@ -28,7 +28,9 @@ def check_mcp(mcp, db):
         call = client.call
         report = call("verify", verbose=True)
         assert report["stats"]["query_executions"] == 0 and report["reproducible_artifacts"] == 3
-        assert sum(e["status"] == "proven" for e in report["results"]) == 2
+        assert sum(e["status"] == "proven" for e in report["results"]) == 3
+        assert call("verify", policy="critical")["stats"]["query_executions"] == 0
+        assert call("query", id=MAIN_RULE, fields=["invariant"])["invariant"][0] == "and"
         digits = call("execute", id=DIGIT, inputs=[[i] for i in range(64)])
         assert bytes(digits["results"]) == ALPHABET.encode()
         assert "".join(page["data"] for page in digits["outputs"]) == ALPHABET
@@ -58,7 +60,9 @@ def check_mcp(mcp, db):
         rule = next(e for e in errors if e["obligation"] == GROUP_RULE)
         assert rule["status"] == "unknown"
         assert rule["details"]["counterexample"]["abstract"]
-        empirical = next(e for e in errors if e["subject"] == MAIN)
+        blocked = call("verify", tx=tx, id=MAIN_RULE, error=True)["results"][0]
+        assert blocked["status"] == "unsupported"
+        empirical = next(e for e in errors if e["subject"] == MAIN and e["kind"] == "test")
         problem = empirical["details"]["output_mismatch"]
         assert problem["actual"] == 63 and problem["expected"] == 61
         call(
@@ -86,7 +90,7 @@ def run(binary, extended):
         script = Path(__file__).resolve().parents[2] / "examples" / "base64_filter.py"
         report = json.loads(command(sys.executable, script, "--bin", binary, "--db", db))
         assert report["sample"] == "R3JhcGhD" and report["tests"] == 10
-        assert report["release_checks"] == 15 and report["warm_queries"] == 0
+        assert report["release_checks"] == 16 and report["warm_queries"] == 0
         check_mcp(binary / "graph-mcp", db)
         for optimization in (0, 2):
             options = ["-O2"] if optimization else []

@@ -26,7 +26,8 @@ Each safety check records its violation only on the active path. Subsequent eval
 excludes failing paths. Only selected branches contribute obligations.
 
 Z3 checks the existence of a violation. UNSAT proves the obligation relative to these
-assumptions. SAT with no abstract calls yields a concrete counterexample, including
+assumptions. SAT without abstract calls or [inductive checkpoints](0026-loop-invariants.md)
+yields a concrete counterexample, including
 signed inputs, reason and the return value when available. SAT with abstract callee
 results is conservatively unknown. The contract may allow values the implementation
 never returns. Solver errors, resource exhaustion and timeout remain inconclusive.

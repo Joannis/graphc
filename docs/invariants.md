@@ -14,6 +14,9 @@
   When the set of inputs is uncertain, recompute or reject the operation.
 - A cached test pass is empirical evidence for its inputs. Only the formal verifier may
   report a proof, scoped to a property and assumptions. Inconclusive states fail closed.
+- A loop invariant must hold at initialization and after every valid step. Constrain
+  hypothetical states only on the paths that use them. A false invariant cannot
+  hide an earlier guard failure or its own failed initialization.
 - Specification changes require separate authority. Attaching or editing a test must
   never change the compiled semantics of its subject.
 - Display names are metadata. A protected entry resolves through the checked

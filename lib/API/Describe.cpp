@@ -187,9 +187,14 @@ Value describe(const SessionOptions &options, const Value &args) {
          "requires sat and violation requires unsat. Rendering never records a proof."},
         {"predicate", "Boolean function expressions without calls or assertions. Only "
                       "ensures can use [\"result\"]."},
-        {"output", "Writers may use [\"output_length\"] and [\"output_byte\",index] "
-                   "in ensures. Each contract observes only that call's bytes. Omit emit "
-                   "from predicates."},
+        {"output",
+         "Writers may use [\"output_length\"] and [\"output_byte\",index] "
+         "in ensures or invariant. Each claim observes only that call's bytes. Omit emit "
+         "from predicates."},
+        {"invariant", "Optional Boolean beside contract for one unconditional outer fold. "
+                      "[\"local\",0] is the accumulator and [\"local\",1] the completed "
+                      "iteration count. Prove initiation, preservation and the exit claim. "
+                      "SAT may describe an unreachable state and yields unknown."},
         {"assumptions", "One proven contract UUID per distinct direct callee. Recursion is "
                         "unsupported for proofs."},
         {"scope",

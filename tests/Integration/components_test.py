@@ -47,7 +47,7 @@ def check_imports(binary, root, pins):
     )
     assert selected["archive"] == pins["archive"]
     assert selected["source_snapshot"] == source["snapshot"] != pins["component"]
-    assert selected["nodes"] == 8 and source["nodes"] == 17
+    assert selected["nodes"] == 8 and source["nodes"] == 18
     assert (root / "same.gcs").read_bytes() == archive.read_bytes()
     # The unwrapped main and all its own integration cases stay in the producer.
     raw = archive.read_bytes()

@@ -24,18 +24,18 @@ set(dialect include/graphc/Dialect/Semantic/Sem.h include/graphc/Dialect/Semanti
 set(evidence include/graphc/Verification/Verification.h lib/Verification/Observation.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
-graphc_query_version(graphc_semantics TYPE 1 ${graph} ${types} lib/Semantics/Check.cpp
+graphc_query_version(graphc_semantics TYPE 1 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
-graphc_query_version(graphc_semantics MODULE 1 ${graph} ${types} lib/Semantics/Check.cpp
+graphc_query_version(graphc_semantics MODULE 1 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
 graphc_query_version(graphc_compiler MLIR 2 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
 graphc_query_version(graphc_compiler IR 2 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler OBJECT 1 ${abi} lib/Lowering/Codegen.cpp)
-graphc_query_version(graphc_verification CONTRACT 2 ${sites} ${graph} ${types} ${evidence}
-  lib/Semantics/Check.cpp lib/Verification/Slots.h lib/Verification/SymbolicOutput.h lib/Verification/Solver.h lib/Verification/Solver.cpp
+graphc_query_version(graphc_verification CONTRACT 3 ${sites} ${graph} ${types} ${evidence}
+  lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Slots.h lib/Verification/SymbolicOutput.h lib/Verification/Solver.h lib/Verification/Solver.cpp
   lib/Verification/Contracts.cpp)
-graphc_query_version(graphc_verification SMT 1 ${sites} ${graph} ${types} ${evidence}
-  lib/Semantics/Check.cpp lib/Verification/Slots.h lib/Verification/SymbolicOutput.h lib/Verification/Solver.h lib/Verification/Solver.cpp
+graphc_query_version(graphc_verification SMT 2 ${sites} ${graph} ${types} ${evidence}
+  lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Slots.h lib/Verification/SymbolicOutput.h lib/Verification/Solver.h lib/Verification/Solver.cpp
   lib/Verification/Contracts.cpp lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
   tools/graph-runner/Filter.h tools/graph-runner/Filter.cpp)
@@ -44,6 +44,6 @@ foreach(target graph-runner graphc_runtime)
 endforeach()
 graphc_query_version(graphc_verification TEST 4 ${sites} ${graph} ${types} ${abi} ${evidence}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
-  lib/Semantics/Check.cpp lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
+  lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
   lib/Runtime/Reply.h lib/Runtime/Reply.cpp
   lib/Verification/Sampling.h lib/Verification/Sampling.cpp)

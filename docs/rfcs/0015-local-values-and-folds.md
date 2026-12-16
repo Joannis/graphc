@@ -44,7 +44,8 @@ sign bit. The generated IR masks shift counts before shifting.
 
 ## Verification
 
-The SMT translation unrolls at most 64 iterations per loop. Every unrolled step
+The SMT translation unrolls at most 64 iterations per loop. An explicit
+[invariant](0026-loop-invariants.md) allows induction over one outer loop. Every unrolled step
 has a path condition requiring its index to be less than the actual count.
 A skipped assertion, call or division has no obligation on that path. An invalid
 bound in the executed program remains a safety violation. The existing 65,536

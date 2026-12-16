@@ -1,3 +1,4 @@
+#include "../Semantics/Invariant.h"
 #include "Internal.h"
 #include "graphc/Semantics/Module.h"
 
@@ -132,6 +133,10 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
           const auto &contract = node->payload.at("contract");
           checkPredicate(contract.at("requires"), sig, false, "contract.requires");
           checkPredicate(contract.at("ensures"), sig, true, "contract.ensures");
+          if (auto *invariant = node->payload.find("invariant")) {
+            auto checked = engine.run("type_check", subject.id);
+            detail::checkInvariant(*invariant, Function::deserialize(checked.bytes));
+          }
         }
       }
       if (node->kind == NodeKind::Proof &&
