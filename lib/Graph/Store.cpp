@@ -73,14 +73,14 @@ SnapshotID Store::root(std::string_view branch) const {
   return query.number(0);
 }
 
+SnapshotID Store::headID(std::string_view branch) const {
+  std::lock_guard lock(mutex);
+  return root(branch);
+}
+
 Snapshot Store::head(std::string_view branch) const {
-  SnapshotID number;
-  {
-    std::lock_guard lock(mutex);
-    number = root(branch);
-  }
   // Old snapshots are immutable, so the two reads can safely be separate.
-  return snapshot(number);
+  return snapshot(headID(branch));
 }
 
 Snapshot Store::snapshot(SnapshotID number) const {
@@ -186,16 +186,53 @@ void Store::branch(std::string_view name, SnapshotID from) {
 }
 
 std::vector<SnapshotID> Store::history(std::string_view branch) const {
+  return history(headID(branch));
+}
+
+std::vector<SnapshotID> Store::history(SnapshotID head) const {
   std::lock_guard lock(mutex);
   Statement query(*db, R"sql(
     WITH RECURSIVE chain(id) AS (
-      SELECT ? UNION SELECT parent FROM snapshots JOIN chain USING(id) WHERE parent IS NOT NULL
+      SELECT id FROM snapshots WHERE id=?
+      UNION SELECT parent FROM snapshots JOIN chain USING(id) WHERE parent IS NOT NULL
     ) SELECT id FROM chain ORDER BY id DESC
   )sql");
-  query.integer(1, root(branch));
+  query.integer(1, head);
   std::vector<SnapshotID> result;
   while (query.step())
     result.push_back(query.number(0));
+  if (result.empty())
+    throw Error("missing_snapshot", "unknown snapshot " + std::to_string(head));
+  return result;
+}
+
+std::vector<RevisionChange> Store::nodeHistory(SnapshotID head, NodeID id) const {
+  std::lock_guard lock(mutex);
+  if (!Statement(*db, "SELECT 1 FROM snapshots WHERE id=?").integer(1, head).step())
+    throw Error("missing_snapshot", "unknown snapshot " + std::to_string(head));
+  // Compare just two indexed bindings per commit, including absent ones.
+  // Other branches' interleaved commit numbers never enter this walk.
+  Statement query(*db, R"sql(
+    WITH RECURSIVE chain(id,parent) AS (
+      SELECT id,parent FROM snapshots WHERE id=?1
+      UNION SELECT s.id,s.parent FROM snapshots s JOIN chain c ON s.id=c.parent
+    )
+    SELECT c.id, p.revision, n.revision, p.metadata IS NOT n.metadata
+    FROM chain c
+    LEFT JOIN bindings p ON p.snapshot=c.parent AND p.node=?2
+    LEFT JOIN bindings n ON n.snapshot=c.id AND n.node=?2
+    WHERE p.revision IS NOT n.revision OR p.metadata IS NOT n.metadata
+    ORDER BY c.id DESC
+  )sql");
+  query.integer(1, head).text(2, id.str());
+  std::vector<RevisionChange> result;
+  while (query.step()) {
+    auto from = query.string(1), to = query.string(2);
+    result.push_back({query.number(0),
+                      from.empty() ? std::nullopt : std::optional(Digest::parse(from)),
+                      to.empty() ? std::nullopt : std::optional(Digest::parse(to)),
+                      !from.empty() && !to.empty() && query.number(3) != 0});
+  }
   return result;
 }
 

@@ -51,6 +51,57 @@ TEST(Store, RestartReverseEdgesAndBranches) {
   EXPECT_THROW(store.snapshot(9000), Error);
 }
 
+TEST(Store, BindingHistoryFollowsOnlyTheSelectedBranchAndTracksDeletions) {
+  TemporaryStore tmp;
+  Store store(tmp.file);
+  auto main = store.begin();
+  main.put(make(A, 1));
+  auto first = main.commit();
+  store.branch("side", first.id());
+  auto unrelated = store.begin();
+  unrelated.put(make(B, 1));
+  unrelated.commit();
+  auto side = store.begin("side");
+  side.put(make(A, 99));
+  auto other = side.commit();
+  auto rename = store.begin();
+  rename.put(Node(A, NodeKind::Type, Object{{"value", 1}}, {}, Object{{"name", "renamed"}}));
+  auto meta = rename.commit();
+  auto change = store.begin();
+  change.put(make(A, 2));
+  auto update = change.commit();
+  auto remove = store.begin();
+  remove.erase(A);
+  auto deleted = remove.commit();
+  auto restore = store.begin();
+  restore.put(make(A, 1));
+  auto end = restore.commit();
+  Store restarted(tmp.file);
+  auto revisions = restarted.nodeHistory(restarted.headID(), A);
+  ASSERT_EQ(revisions.size(), 5u);
+  EXPECT_EQ(revisions[0].snapshot, end.id());
+  EXPECT_EQ(revisions[0].revision, first.at(A).revision);
+  EXPECT_FALSE(revisions[0].previous);
+  EXPECT_EQ(revisions[1].snapshot, deleted.id());
+  EXPECT_EQ(revisions[1].previous, update.at(A).revision);
+  EXPECT_FALSE(revisions[1].revision);
+  EXPECT_EQ(revisions[2].snapshot, update.id());
+  EXPECT_NE(revisions[2].revision, revisions[2].previous);
+  EXPECT_TRUE(revisions[2].metadataChanged);
+  EXPECT_EQ(revisions[3].snapshot, meta.id());
+  EXPECT_EQ(revisions[3].revision, revisions[3].previous);
+  EXPECT_TRUE(revisions[3].metadataChanged);
+  EXPECT_EQ(revisions[4].snapshot, first.id());
+  EXPECT_FALSE(revisions[4].metadataChanged);
+  auto branch = restarted.nodeHistory(restarted.headID("side"), A);
+  ASSERT_EQ(branch.size(), 2u);
+  EXPECT_EQ(branch.front().snapshot, other.id());
+  EXPECT_EQ(branch.back().snapshot, first.id());
+  EXPECT_TRUE(restarted.nodeHistory(other.id(), B).empty());
+  EXPECT_THROW(restarted.nodeHistory(9000, A), Error);
+  EXPECT_THROW(restarted.history(9000), Error);
+}
+
 TEST(Store, SnapshotIsolationAtomicValidationAndConflict) {
   TemporaryStore tmp;
   Store first(tmp.file), second(tmp.file);

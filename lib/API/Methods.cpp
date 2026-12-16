@@ -169,9 +169,10 @@ const std::vector<Method> &methods() {
        {"name"},
        {"branch", "snapshot"}},
       {"graph.history",
-       "List committed snapshot numbers, newest first.",
+       "List commits newest first. Supply id for its changed bindings only. Pin a snapshot "
+       "for paging.",
        {},
-       {"branch", "limit", "offset"}},
+       {"id", "branch", "snapshot", "limit", "offset"}},
       {"graph.merge",
        "Stage a three-way node merge from a branch. Conflicts leave the draft unchanged.",
        {"tx", "source"},

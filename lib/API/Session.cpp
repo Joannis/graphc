@@ -144,9 +144,37 @@ Value Session::call(std::string_view op, const Value &args) {
     return merge(args);
   if (op == "graph.history") {
     api::Page entries(args);
-    for (auto number : store.history(api::text(args, "branch", "main")))
-      entries.append([&] { return number; });
-    return std::move(entries).finish();
+    auto head = args.find("snapshot") ? args.at("snapshot").integer()
+                                      : store.headID(api::text(args, "branch", "main"));
+    Object header{{"head", head}};
+    if (args.find("id")) {
+      auto id = api::id(args);
+      header["id"] = id.str();
+      for (const auto &event : store.nodeHistory(head, id)) {
+        entries.append([&] {
+          Object item{{"commit", event.snapshot}};
+          if (event.previous)
+            item["previous"] = event.previous->hex();
+          if (event.revision)
+            item["revision"] = event.revision->hex();
+          Array changes;
+          if (!event.previous)
+            changes.emplace_back("added");
+          else if (!event.revision)
+            changes.emplace_back("removed");
+          else if (event.previous != event.revision)
+            changes.emplace_back("revision");
+          if (event.metadataChanged)
+            changes.emplace_back("metadata");
+          item["changes"] = std::move(changes);
+          return item;
+        });
+      }
+    } else {
+      for (auto number : store.history(head))
+        entries.append([&] { return number; });
+    }
+    return std::move(entries).finish(std::move(header));
   }
   auto snapshot = view(args);
   if (op == "graph.branch") {

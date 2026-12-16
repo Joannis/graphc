@@ -72,3 +72,20 @@ connection conservatively forces revalidation. Same-connection graph writes alwa
 allocate new snapshot numbers. A transaction caches its validated preview until its
 next edit. Forks and readers retain their original immutable bindings. A lazy, shared
 reverse index over those bindings serves both SCC traversal and agent operations.
+
+## Binding history
+
+Resolve a branch to its local commit number before walking parent links.
+`Store::nodeHistory` compares the two indexed bindings for a single UUID at each
+commit and its parent. Return additions, removals, changed revisions and metadata
+changes in descending commit order. Absence at both commits is unchanged. This
+walk uses the existing SQLite schema and does not materialize graph snapshots.
+Like the parent links, it represents first-parent history. Reusing the returned
+head for subsequent pages keeps the walk stable across concurrent commits.
+
+The store forbids changing the kind of an existing binding in place. Two branches
+can independently introduce the same UUID, or a later commit can restore a removed
+UUID. A mismatched kind in a comparison is a potential specification change.
+Report both kinds, skip incompatible payload fields and require conflict resolution
+when merging independent introductions. History and diff use immutable local
+commit IDs. A semantic digest alone would lose metadata-only edits.

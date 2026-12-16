@@ -10,6 +10,13 @@ class Database;
 class Store;
 class Cache;
 
+struct RevisionChange {
+  SnapshotID snapshot;
+  std::optional<Digest> previous;
+  std::optional<Digest> revision;
+  bool metadataChanged;
+};
+
 class Transaction {
 public:
   Transaction(const Transaction &) = delete;
@@ -44,11 +51,14 @@ public:
   Store(const Store &) = delete;
   Store &operator=(const Store &) = delete;
 
+  SnapshotID headID(std::string_view branch = "main") const;
   Snapshot head(std::string_view branch = "main") const;
   Snapshot snapshot(SnapshotID number) const;
   Transaction begin(std::string_view branch = "main");
   void branch(std::string_view name, SnapshotID from);
   std::vector<SnapshotID> history(std::string_view branch = "main") const;
+  std::vector<SnapshotID> history(SnapshotID head) const;
+  std::vector<RevisionChange> nodeHistory(SnapshotID head, NodeID id) const;
   Snapshot commonAncestor(SnapshotID left, SnapshotID right) const;
   std::vector<Dependency> dependents(SnapshotID snapshot, NodeID id) const;
 

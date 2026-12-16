@@ -231,10 +231,20 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
         changes.emplace_back("metadata");
       if (old->revision != now->revision) {
         row["previous"] = old->revision.hex();
-        review = isObligation;
-        if (isObligation)
+        // A UUID can be independently introduced on two branches, or
+        // reintroduced after deletion. Compare schemas before reading fields.
+        bool differentKind = old->kind != now->kind;
+        review = isObligation || differentKind;
+        if (differentKind) {
+          row["previous_kind"] = name(old->kind);
+          changes.emplace_back("kind");
+        }
+        if (obligation(old->kind) != obligation(now->kind))
+          changes.emplace_back(obligation(old->kind) ? "obligation_removed"
+                                                     : "obligation_added");
+        else if (isObligation)
           changes.emplace_back("obligation_changed");
-        if (old->kind == NodeKind::Function &&
+        if (!differentKind && old->kind == NodeKind::Function &&
             old->payload.at("body") != now->payload.at("body")) {
           changes.emplace_back("implementation");
           auto delta = assertionChanges(old->payload.at("body"), now->payload.at("body"));

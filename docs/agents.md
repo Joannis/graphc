@@ -85,13 +85,29 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.counterexamples | Resolve and list failed observations and solver witnesses, optionally scoped to one `id`. |
 | graph.diff | Compare a draft to its base or specify `from` as a committed snapshot number. Includes changed facets and differences in known evidence. |
 | graph.commit | `tx`. Recheck permissions and the launch policy. Publish with compare-and-swap. Failed checks leave the draft editable. After a head conflict, begin a new transaction. |
-| graph.branch, graph.history | Create `name` from a committed view, or list a branch's snapshot numbers newest first. |
+| graph.branch | Create `name` from a committed branch or snapshot. |
+| graph.history | List commits newest first from a branch or pinned snapshot. Supply `id` to see changes to one binding. |
 | graph.merge | Stage changes from `source` branch into `tx`. Resolve node conflicts separately before commit. |
 
 Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A contract
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
 The last field lists callee contract UUIDs. A proof request has just a `contract` UUID.
 Examples and a reference to every tool are available without retrieving a whole program.
+
+### Find the previous revision
+
+```sh
+echo '{"id":"10000000-0000-4000-8000-000000000001","limit":5}' | \
+  build/dev/graphc call "$work/program.sqlite" graph.history
+```
+
+With an `id`, each item contains a `commit` number and `changes` drawn from
+`added`, `removed`, `revision` and `metadata`. The item includes `previous` and
+`revision` digests when the old and new bindings respectively exist. A name edit
+can leave both digests identical. A removal remains discoverable even if the
+current view no longer contains that UUID. Read an old binding with `graph.query`
+using its historical `commit` number as the `snapshot` argument. For another page
+use the first reply's `head` as `snapshot` and `next` as `offset`.
 
 ## Focused verification
 

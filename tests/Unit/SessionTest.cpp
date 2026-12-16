@@ -88,6 +88,50 @@ TEST(Session, AtomicBatchReferencesAndSelectiveReads) {
   EXPECT_TRUE(store.head().nodes().empty());
 }
 
+TEST(Session, NodeHistoryPagesStayPinnedAndDiffHandlesIndependentKinds) {
+  Store store(":memory:");
+  Session api(store, {runner});
+  api.call("graph.branch", Object{{"name", "other"}});
+  auto insert = [&](std::string branch, Value change) {
+    auto tx = api.call("graph.begin", Object{{"branch", branch}}).at("tx");
+    api.call("graph.batch", Object{{"tx", tx}, {"changes", Array{change}}});
+    return api.call("graph.commit", Object{{"tx", tx}}).at("committed").integer();
+  };
+  auto start = insert("main", create(a, x));
+  auto side = insert("other", Object{{"op", "graph.create"},
+                                     {"args", Object{{"id", a},
+                                                     {"kind", "constant"},
+                                                     {"payload", Object{{"value", 10}}}}}});
+  auto edit = [&](int n) {
+    return insert("main",
+                  Object{{"op", "graph.mutate"}, {"args", Object{{"id", a}, {"body", n}}}});
+  };
+  auto changed = edit(1);
+  auto first = api.call("graph.history", Object{{"id", a}, {"limit", 1}});
+  EXPECT_EQ(first.at("head").integer(), changed);
+  ASSERT_EQ(first.at("items").array().size(), 1u);
+  EXPECT_EQ(first.at("items").array().front().at("changes"), Value(Array{"revision"}));
+  edit(2);
+  auto second = api.call("graph.history", Object{{"id", a},
+                                                 {"snapshot", first.at("head")},
+                                                 {"offset", first.at("next")},
+                                                 {"limit", 1}});
+  EXPECT_EQ(second.at("total").integer(), 2);
+  ASSERT_EQ(second.at("items").array().size(), 1u);
+  auto &added = second.at("items").array().front();
+  EXPECT_EQ(added.at("commit").integer(), start);
+  EXPECT_EQ(added.at("changes"), Value(Array{"added"}));
+  EXPECT_EQ(added.at("revision"), first.at("items").array().front().at("previous"));
+  auto diff = api.call("graph.diff", Object{{"from", start}, {"snapshot", side}});
+  ASSERT_EQ(diff.at("items").array().size(), 1u);
+  const auto &item = diff.at("items").array().front();
+  EXPECT_TRUE(item.at("possible_weakening").boolean());
+  EXPECT_EQ(item.at("previous_kind").string(), "function");
+  EXPECT_EQ(item.at("kind").string(), "constant");
+  EXPECT_THROW(api.call("graph.history", Object{{"branch", "main"}, {"snapshot", side}}),
+               Error);
+}
+
 TEST(Session, ConcurrencyAndThreeWayMerge) {
   TemporaryStore tmp;
   Store s1(tmp.file), s2(tmp.file);
