@@ -1,5 +1,6 @@
 #include "graphc/Query/Query.h"
 #include "Cache.h"
+#include "Parallel.h"
 #include <chrono>
 #include <limits>
 
@@ -86,6 +87,8 @@ const QueryStats &Engine::stats(std::string_view name) const {
 
 Digest Engine::resolved(NodeID id) {
   snapshot.at(id);
+  if (batch)
+    return batch->resolved(id);
   if (!groups)
     groups = snapshot.resolved();
   return groups->at(id);
@@ -123,9 +126,12 @@ bool Engine::validate(const Value &trace) {
         if (!child.reusable || child.output.hex() != fields[4].string())
           return false;
       } catch (const Error &error) {
-        if (mode == CacheMode::LookupOnly && error.code == "cache_miss")
-          return false;
-        throw;
+        // A body may recover from a child failure. Re-evaluate the parent to
+        // observe its current control flow. Never hide a store integrity error.
+        if (error.code == "corrupt" || error.code == "database" ||
+            error.code == "nondeterminism" || error.code == "missing_blob")
+          throw;
+        return false;
       }
     } else {
       throw Error("corrupt", "unknown query dependency");
@@ -144,7 +150,14 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
   auto identity = encode(
       Array{1, name, definition.version, id.str(), parameters, definition.environment});
   auto key = hash("query", identity);
-  if (auto hit = memo.find(key); hit != memo.end()) {
+  std::optional<Batch::Lease> lease;
+  if (batch && mode != CacheMode::Disabled) {
+    lease.emplace(*batch, *this, key, id);
+    if (lease->cached) {
+      ++stats.memoryHits;
+      return std::move(*lease->cached);
+    }
+  } else if (auto hit = memo.find(key); hit != memo.end()) {
     ++stats.memoryHits;
     return hit->second;
   }
@@ -169,7 +182,7 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
           auto bytes = store.blob(candidate.output);
           ++stats.reused;
           QueryResult result{key, candidate.inputs, candidate.output, std::move(bytes), true};
-          memo.emplace(key, result);
+          remember(result);
           return result;
         }
       }
@@ -200,7 +213,7 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
     }
     if (mode == CacheMode::Persistent && context.reusable) {
       cache.record(result, identity, trace, nanos);
-      memo.emplace(key, result);
+      remember(result);
     }
     return result;
   } catch (...) {

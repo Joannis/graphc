@@ -24,8 +24,9 @@ add_library(graphc_graph
   lib/Graph/Value.cpp)
 target_link_libraries(graphc_graph PUBLIC graphc_options PRIVATE graphc_llvm SQLite::SQLite3)
 
-add_library(graphc_query lib/Query/Query.cpp lib/Query/Cache.cpp)
-target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3)
+find_package(Threads REQUIRED)
+add_library(graphc_query lib/Query/Query.cpp lib/Query/Cache.cpp lib/Query/Parallel.cpp)
+target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3 Threads::Threads)
 
 add_library(graphc_exchange lib/Cache/Exchange.cpp lib/Cache/Directory.cpp lib/Cache/Signing.cpp)
 target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 graphc_sodium)

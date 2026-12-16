@@ -15,7 +15,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert response.returncode == status, response
         return json.loads(response.stderr if status == 1 else response.stdout)
 
-    assert command("apply", "--policy", "critical", payload=example)["ok"]
+    assert command("apply", "--jobs", "4", "--policy", "critical", payload=example)["ok"]
+    assert command("verify", "--jobs", "4")["stats"]["query_executions"] == 0
+    assert command("verify", "--jobs", "0", status=1)["error"] == "options"
+    assert command("verify", "--jobs", "17", status=1)["error"] == "options"
+    assert command("call", "graph.compile", "--jobs", "2")["stats"]["compilation_executions"] == 0
     assert command("apply", payload=example, status=1)["error"] == "exists"
     def call(name, **args):
         return command("call", "graph." + name, payload=json.dumps(args))

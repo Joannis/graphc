@@ -11,6 +11,7 @@ struct SessionOptions {
   Policy policy = Policy::Default;
   Access access = Access::Implementation;
   SolverOptions solver{};
+  unsigned jobs = 1;
 };
 
 // Handles are private to a Session. Closing it discards all open transactions.

@@ -1,3 +1,4 @@
+#include "../Options.h"
 #include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
 #include "graphc/Verification/Verification.h"
@@ -74,28 +75,14 @@ Object demo(int argc, char **argv) {
 }
 
 Value verifyStore(int argc, char **argv) {
-  CacheMode mode = CacheMode::Persistent;
   bool verbose = false;
-  Policy required = Policy::Default;
-  for (int i = 3; i < argc; ++i) {
-    std::string_view flag(argv[i]);
-    if (flag == "--no-cache")
-      mode = CacheMode::Disabled;
-    else if (flag == "--verbose")
-      verbose = true;
-    else if (flag == "--policy" && i + 1 < argc)
-      required = policy(argv[++i]);
-    else
-      throw Error(
-          "usage",
-          "graphc verify DB [--policy default|tested|critical] [--verbose] [--no-cache]");
-  }
+  auto options = launchOptions(argc, argv, 3, &verbose);
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "verification requires an existing store");
   Store store(argv[2]);
-  Engine engine(store, store.head(), mode);
-  registerVerification(engine, Target::native(), Runner::sibling(argv[0]));
-  return verify(engine, required).value(engine, verbose);
+  Engine engine(store, store.head(), options.cache);
+  registerVerification(engine, options.target, options.runner, options.solver);
+  return verify(engine, options.policy, options.jobs).value(engine, verbose);
 }
 
 Value command(int argc, char **argv) {

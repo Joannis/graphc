@@ -36,9 +36,14 @@ Value compile(Engine &engine, const SessionOptions &options, const Value &args) 
       if (node->kind == NodeKind::Function)
         units.insert(uuid);
   }
+  std::vector<QueryRequest> requests;
+  for (auto unit : units)
+    requests.push_back({"compile", unit});
+  auto objects = engine.runMany(requests, options.jobs);
   Array results;
-  for (auto unit : units) {
-    auto object = engine.run("compile", unit);
+  for (size_t i = 0; i < requests.size(); ++i) {
+    auto unit = requests[i].id;
+    const auto &object = objects[i].get();
     results.emplace_back(Object{
         {"id", unit.str()}, {"object", object.output.hex()}, {"size", object.bytes.size()}});
   }
@@ -74,7 +79,7 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
                   {"stats", statistics(engine, flag(args, "verbose"))}};
   }
   auto required = args.find("policy") ? policy(args.at("policy").string()) : options.policy;
-  auto report = verify(engine, required);
+  auto report = verify(engine, required, options.jobs);
   if (op == "graph.verify") {
     auto result = report.value(engine, flag(args, "verbose")).object();
     boundReport(result, args);

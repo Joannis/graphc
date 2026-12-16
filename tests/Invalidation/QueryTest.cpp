@@ -177,6 +177,20 @@ TEST(Query, RecoveringFromAMissingReadOrFailedChildCannotHideDependencies) {
   configure(after);
   EXPECT_EQ(after.run("recover", B, false).bytes, "1");
   EXPECT_EQ(after.run("recover", B, true).bytes, "1");
+
+  // A formerly successful child now throws. Validation must give the
+  // parent a chance to take its exception-handling path.
+  auto remove = store.begin();
+  remove.erase(A);
+  remove.erase(B);
+  auto snapshot = remove.commit();
+  Engine changed(store, snapshot), fresh(store, snapshot, CacheMode::Disabled);
+  configure(changed);
+  configure(fresh);
+  auto fallback = changed.run("recover", B, true);
+  EXPECT_EQ(fallback.bytes, "missing");
+  EXPECT_EQ(fallback.output, fresh.run("recover", B, true).output);
+  EXPECT_FALSE(fallback.reusable);
 }
 
 TEST(Query, NeverPersistCyclesFailuresOrUncontrolledEffects) {

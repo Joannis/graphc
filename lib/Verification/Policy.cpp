@@ -15,11 +15,13 @@ Status parseStatus(std::string_view s) {
   return static_cast<Status>(pos - StatusNames.begin());
 }
 
-Evidence evaluate(Engine &engine, const Node &node) {
-  const char *query = node.kind == NodeKind::Test       ? "run_test"
-                      : node.kind == NodeKind::Contract ? "verify_contract"
-                                                        : "verify_proof";
-  auto result = engine.run(query, node.id);
+const char *obligationQuery(NodeKind kind) {
+  return kind == NodeKind::Test       ? "run_test"
+         : kind == NodeKind::Contract ? "verify_contract"
+                                      : "verify_proof";
+}
+
+Evidence evaluate(const QueryResult &result, const Node &node) {
   auto observation = decode(result.bytes);
   auto status = parseStatus(observation.at("status").string());
   if (node.kind == NodeKind::Test &&
@@ -153,7 +155,7 @@ std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation) {
                 node->kind != NodeKind::Proof))
     return std::nullopt;
   try {
-    return evaluate(engine, *node);
+    return evaluate(engine.run(obligationQuery(node->kind), node->id), *node);
   } catch (const Error &error) {
     if (error.code == "cache_miss")
       return std::nullopt;
@@ -161,30 +163,39 @@ std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation) {
   }
 }
 
-Report verify(Engine &engine, Policy required) {
+Report verify(Engine &engine, Policy required, unsigned jobs) {
   Report report{required, 0, {}, {}};
   std::set<NodeID> untested, unproven;
+  std::vector<QueryRequest> functions, obligations;
   for (const auto &[id, node] : engine.view().nodes()) {
-    if (node->kind != NodeKind::Function)
-      continue;
-    try {
-      engine.run("type_check", id);
-      ++report.checked;
-      untested.insert(id);
-      unproven.insert(id);
-    } catch (const Error &e) {
-      report.diagnostics.push_back(diagnostic(e));
+    if (node->kind == NodeKind::Function)
+      functions.push_back({"type_check", id});
+    else if (node->kind == NodeKind::Test || node->kind == NodeKind::Contract ||
+             node->kind == NodeKind::Proof)
+      obligations.push_back({obligationQuery(node->kind), id});
+  }
+  {
+    auto checks = engine.runMany(functions, jobs);
+    for (size_t i = 0; i < functions.size(); ++i) {
+      try {
+        checks[i].get();
+        ++report.checked;
+        untested.insert(functions[i].id);
+        unproven.insert(functions[i].id);
+      } catch (const Error &e) {
+        report.diagnostics.push_back(diagnostic(e));
+      }
     }
   }
-  for (const auto &[id, node] : engine.view().nodes()) {
-    if (node->kind != NodeKind::Test && node->kind != NodeKind::Contract &&
-        node->kind != NodeKind::Proof)
-      continue;
+  auto observations = engine.runMany(obligations, jobs);
+  for (size_t i = 0; i < obligations.size(); ++i) {
+    auto id = obligations[i].id;
+    const auto &node = engine.view().at(id);
     try {
-      report.evidence.push_back(evaluate(engine, *node));
-      if (node->kind == NodeKind::Test)
+      report.evidence.push_back(evaluate(observations[i].get(), node));
+      if (node.kind == NodeKind::Test)
         untested.erase(report.evidence.back().subject);
-      else if (node->kind == NodeKind::Contract)
+      else if (node.kind == NodeKind::Contract)
         unproven.erase(report.evidence.back().subject);
     } catch (const Error &e) {
       report.diagnostics.push_back(

@@ -1,8 +1,10 @@
 #pragma once
 
 #include "graphc/Graph/Store.h"
+#include <exception>
 #include <functional>
 #include <set>
+#include <span>
 
 namespace graphc {
 
@@ -25,7 +27,23 @@ struct QueryResult {
   Digest inputs;
   Digest output;
   std::string bytes;
-  bool reusable;
+  bool reusable = false;
+};
+
+struct QueryRequest {
+  std::string name;
+  NodeID id;
+  Value parameters{};
+};
+
+struct QueryOutcome {
+  QueryResult result;
+  std::exception_ptr failure;
+  const QueryResult &get() const {
+    if (failure)
+      std::rethrow_exception(failure);
+    return result;
+  }
 };
 
 struct SemanticRead {
@@ -71,6 +89,10 @@ public:
   Engine(const Engine &) = delete;
   void define(std::string name, std::string version, Value environment, QueryBody body);
   QueryResult run(std::string_view name, NodeID id, const Value &parameters = {});
+  // Synchronous batch. Inputs and outputs have the same order. Concurrent
+  // bodies must use immutable captures or synchronize their own state.
+  static constexpr unsigned MaxJobs = 16;
+  std::vector<QueryOutcome> runMany(std::span<const QueryRequest> requests, unsigned jobs);
   const QueryStats &stats(std::string_view name) const;
   const auto &statistics() const { return counters; }
   uint64_t events(std::string_view event) const;
@@ -96,6 +118,9 @@ private:
   std::map<Digest, QueryResult> memo;
   std::set<Digest> active;
   std::optional<std::map<NodeID, Digest>> groups;
+  struct Batch;
+  Batch *batch = nullptr;
+  void remember(const QueryResult &);
   Digest resolved(NodeID id);
   bool validate(const Value &trace);
 };

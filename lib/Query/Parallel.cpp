@@ -1,0 +1,129 @@
+#include "Parallel.h"
+#include <algorithm>
+#include <atomic>
+#include <thread>
+
+namespace graphc {
+namespace {
+void merge(QueryStats &into, const QueryStats &from) {
+  into.executions += from.executions;
+  into.reused += from.reused;
+  into.memoryHits += from.memoryHits;
+  into.validations += from.validations;
+  into.unchangedOutputs += from.unchangedOutputs;
+  into.changedOutputs += from.changedOutputs;
+  into.failures += from.failures;
+  into.durationNanos += from.durationNanos;
+  into.executedNodes.insert(into.executedNodes.end(), from.executedNodes.begin(),
+                            from.executedNodes.end());
+}
+} // namespace
+
+Digest Engine::Batch::resolved(NodeID id) {
+  std::call_once(resolve, [&] {
+    if (!parent.groups)
+      parent.groups = parent.snapshot.resolved();
+  });
+  return parent.groups->at(id);
+}
+
+Engine::Batch::Lease::Lease(Batch &state, Engine &worker, Digest identity, NodeID id)
+    : batch(state), key(identity) {
+  std::unique_lock lock(batch.mutex);
+  while (true) {
+    auto &memo = batch.parent.memo;
+    if (auto result = memo.find(key); result != memo.end()) {
+      cached = result->second;
+      return;
+    }
+    auto [owner, acquired] = batch.owners.emplace(key, &worker);
+    if (acquired)
+      return;
+    // Each worker can wait for at most one query. Follow the actual owners
+    // under the lock, so a change of ownership cannot leave a stale edge.
+    for (auto cursor = owner; cursor != batch.owners.end();) {
+      if (cursor->second == &worker)
+        throw Error("query_cycle", "cyclic dependency between queries", id.str());
+      auto waiting = batch.waiting.find(cursor->second);
+      if (waiting == batch.waiting.end())
+        break;
+      cursor = batch.owners.find(waiting->second);
+    }
+    batch.waiting.emplace(&worker, key);
+    batch.changed.wait(lock);
+    batch.waiting.erase(&worker);
+  }
+}
+
+Engine::Batch::Lease::~Lease() {
+  if (!cached) {
+    {
+      std::lock_guard lock(batch.mutex);
+      batch.owners.erase(key);
+    }
+    batch.changed.notify_all();
+  }
+}
+
+void Engine::remember(const QueryResult &result) {
+  if (batch) {
+    std::lock_guard lock(batch->mutex);
+    batch->parent.memo.emplace(result.identity, result);
+  } else {
+    memo.emplace(result.identity, result);
+  }
+}
+
+std::vector<QueryOutcome> Engine::runMany(std::span<const QueryRequest> requests,
+                                          unsigned jobs) {
+  if (!jobs || jobs > MaxJobs)
+    throw Error("options", "jobs must be 1.." + std::to_string(MaxJobs));
+  if (batch || !active.empty())
+    throw Error("query_definition", "nested batches are not supported");
+  started = true;
+  std::vector<QueryOutcome> output(requests.size());
+  std::atomic<size_t> next{0};
+  auto evaluate = [&](Engine &worker) {
+    for (;;) {
+      auto index = next.fetch_add(1, std::memory_order_relaxed);
+      if (index >= requests.size())
+        break;
+      const auto &request = requests[index];
+      try {
+        output[index].result = worker.run(request.name, request.id, request.parameters);
+      } catch (...) {
+        output[index].failure = std::current_exception();
+      }
+    }
+  };
+  if (jobs == 1 || requests.size() < 2) {
+    evaluate(*this);
+    return output;
+  }
+
+  Batch state(*this);
+  auto count = std::min<size_t>(jobs, requests.size());
+  std::vector<std::unique_ptr<Engine>> workers;
+  for (size_t i = 0; i < count; ++i) {
+    auto &worker = workers.emplace_back(std::make_unique<Engine>(store, snapshot, mode));
+    worker->definitions = definitions;
+    for (const auto &[name, _] : definitions)
+      worker->counters.try_emplace(name);
+    worker->batch = &state;
+  }
+  {
+    std::vector<std::jthread> threads;
+    for (auto &worker : workers)
+      threads.emplace_back(evaluate, std::ref(*worker));
+  }
+  for (const auto &worker : workers) {
+    for (const auto &[name, stats] : worker->counters)
+      merge(counters.at(name), stats);
+    for (const auto &[event, n] : worker->eventsByName)
+      eventsByName[event] += n;
+  }
+  for (auto &[_, stats] : counters)
+    std::sort(stats.executedNodes.begin(), stats.executedNodes.end());
+  return output;
+}
+} // namespace graphc

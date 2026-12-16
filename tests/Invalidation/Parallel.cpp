@@ -1,0 +1,138 @@
+#include "graphc/Verification/Verification.h"
+#include <atomic>
+#include <barrier>
+#include <gtest/gtest.h>
+
+namespace graphc::test {
+namespace {
+const auto left = NodeID::named("left"), right = NodeID::named("right"),
+           shared = NodeID::named("shared");
+
+TEST(Parallel, SharesNestedQueriesAndPreservesResultsInRequestOrder) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(Node(shared, NodeKind::Constant, Object{{"value", 42}}));
+  auto snapshot = tx.commit();
+  Engine engine(store, snapshot);
+  std::barrier both(2);
+  std::atomic<int> executions{0};
+  engine.define("shared", "1", {}, [&](Context &ctx, NodeID id, const Value &) {
+    ++executions;
+    ctx.event("observed");
+    return ctx.resolved(id).hex();
+  });
+  engine.define("root", "1", {}, [&](Context &ctx, NodeID id, const Value &) {
+    both.arrive_and_wait();
+    return id.str() + ctx.query("shared", shared);
+  });
+  std::vector<QueryRequest> tasks{
+      {"root", right}, {"root", left}, {"absent", left}, {"root", right}, {"shared", shared}};
+  auto results = engine.runMany(tasks, 2);
+  auto digest = snapshot.resolved().at(shared).hex();
+  ASSERT_EQ(results.size(), tasks.size());
+  EXPECT_EQ(results[0].get().bytes, right.str() + digest);
+  EXPECT_EQ(results[1].get().bytes, left.str() + digest);
+  EXPECT_THROW(results[2].get(), Error);
+  EXPECT_EQ(results[3].get().bytes, results[0].get().bytes);
+  EXPECT_EQ(results[4].get().bytes, digest);
+  EXPECT_EQ(executions, 1);
+  EXPECT_EQ(engine.events("observed"), 1u);
+  EXPECT_EQ(engine.stats("root").executions, 2u);
+  EXPECT_EQ(engine.stats("shared").memoryHits, 2u);
+  EXPECT_EQ(engine.run("root", left).bytes, left.str() + digest);
+  EXPECT_EQ(engine.stats("root").memoryHits, 2u);
+  EXPECT_THROW(engine.runMany(tasks, 0), Error);
+  EXPECT_THROW(engine.runMany(tasks, Engine::MaxJobs + 1), Error);
+}
+
+TEST(Parallel, CrossWorkerCycleFailsInsteadOfDeadlocking) {
+  Store store(":memory:");
+  Engine engine(store, store.head());
+  std::barrier both(2);
+  std::atomic<int> entries{0};
+  engine.define("cycle", "1", {}, [&](Context &ctx, NodeID id, const Value &) {
+    if (entries.fetch_add(1) < 2)
+      both.arrive_and_wait();
+    return ctx.query("cycle", id == left ? right : left);
+  });
+  std::vector<QueryRequest> tasks{{"cycle", left}, {"cycle", right}};
+  auto results = engine.runMany(tasks, 2);
+  for (const auto &result : results) {
+    try {
+      result.get();
+      FAIL();
+    } catch (const Error &e) {
+      EXPECT_EQ(e.code, "query_cycle");
+    }
+  }
+  EXPECT_GE(engine.stats("cycle").failures, 2u);
+}
+
+TEST(Parallel, NonReusableAndDisabledRequestsAlwaysExecute) {
+  Store store(":memory:");
+  for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+    Engine engine(store, store.head(), mode);
+    std::atomic<int> executions{0};
+    engine.define("counter", "1", {}, [&](Context &ctx, NodeID, const Value &) {
+      if (mode == CacheMode::Persistent)
+        ctx.nonReusable();
+      ++executions;
+      return std::string("value");
+    });
+    std::vector<QueryRequest> tasks(32, {"counter", shared});
+    for (auto &result : engine.runMany(tasks, 8))
+      EXPECT_EQ(result.get().bytes, "value");
+    EXPECT_EQ(executions, 32);
+    EXPECT_EQ(engine.stats("counter").executions, 32u);
+  }
+}
+
+TEST(Parallel, CompilerTestsAndProofsShareWorkAndAgreeWithFreshExecution) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  const Signature sig{{Type::I64}, Type::I64};
+  Value x = Array{"arg", 0};
+  auto sharedContract = NodeID::named("sharedContract");
+  tx.put(makeFunction(shared, sig, Array{"add", x, 1}));
+  tx.put(makeContract(sharedContract, shared, true,
+                      Array{"eq", Array{"result"}, Array{"add", x, 1}}));
+  for (int i = 0; i < 8; ++i) {
+    auto key = std::to_string(i);
+    auto fn = NodeID::named("callee" + key);
+    tx.put(makeFunction(fn, sig, Array{"mul", Array{"call", shared.str(), x}, i}));
+    tx.put(makeTest(NodeID::named("test" + key), fn, {7}, 8 * i));
+    tx.put(makeContract(NodeID::named("contract" + key), fn, true,
+                        Array{"eq", Array{"result"}, Array{"mul", Array{"add", x, 1}, i}},
+                        {sharedContract}));
+  }
+  auto graph = tx.commit();
+  auto run = [](Engine &engine, unsigned jobs) {
+    registerVerification(engine, Target::native(), Runner{GRAPHC_RUNNER});
+    return verify(engine, Policy::Critical, jobs);
+  };
+  Engine cold(store, graph);
+  auto parallel = run(cold, 4);
+  ASSERT_TRUE(parallel.ok());
+  EXPECT_EQ(cold.stats("type_check").executions, 9u);
+  EXPECT_EQ(cold.stats("compile").executions, 9u);
+  EXPECT_EQ(cold.stats("verify_contract").executions, 9u);
+  EXPECT_EQ(cold.events("solver_check"), 9u);
+  EXPECT_EQ(cold.events("jit_link"), 8u);
+  Engine warm(store, graph);
+  auto reused = run(warm, 8);
+  EXPECT_TRUE(reused.ok());
+  for (auto &[name, stats] : warm.statistics())
+    EXPECT_EQ(stats.executions, 0u) << name;
+  Engine fresh(store, graph, CacheMode::Disabled);
+  auto independent = run(fresh, 1);
+  ASSERT_TRUE(independent.ok());
+  ASSERT_EQ(independent.evidence.size(), parallel.evidence.size());
+  ASSERT_EQ(reused.evidence.size(), parallel.evidence.size());
+  for (size_t i = 0; i < parallel.evidence.size(); ++i) {
+    auto expected = independent.evidence[i].value();
+    EXPECT_EQ(parallel.evidence[i].value(), expected);
+    EXPECT_EQ(reused.evidence[i].value(), expected);
+  }
+}
+} // namespace
+} // namespace graphc::test

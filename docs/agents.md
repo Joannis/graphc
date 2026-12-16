@@ -81,3 +81,11 @@ Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A co
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
 The last field lists callee contract UUIDs. A proof request has just a `contract` UUID.
 Examples and a reference to every tool are available without retrieving a whole program.
+
+## Parallel evaluation
+
+The CLI and MCP launch option `--jobs N` permits 1–16 workers, defaulting to one.
+It applies to multi-unit compilation and to verification, including the publication
+gate. For example, run `graphc verify DB --jobs 4 --verbose`. This setting has no
+effect on program semantics. Control it in the parent process to bound concurrency.
+The server continues to read requests serially.

@@ -36,3 +36,22 @@ query results, including within a single call tree. Statistics distinguish execu
 persistent reuse, in-memory hits, trace validations and unchanged recomputations.
 Query records have no eviction policy yet. Long histories may require multiple trace
 validations. There is no global cross-engine single-flight guarantee.
+
+## Bounded parallel evaluation
+
+`Engine::runMany` accepts ordered requests and 1–16 workers. A synchronous batch returns
+one outcome per input in that order. Accessing a failed outcome rethrows its own exception.
+Use one driver per caller. Each worker uses a private stack, statistics and a copy of the
+frozen definitions. Query authors must synchronize mutable captures. GraphC's built-in
+queries use isolated compiler and solver contexts and separate execution processes.
+
+The batch shares its driver's memo table. One worker owns a missing query identity until
+it finishes. Followers use its reusable result or retry after a failure or non-reusable
+observation. Each blocked worker records the key it awaits. Following the current owners
+under the same lock detects cross-thread cycles before waiting. A disabled cache skips
+coalescing, including for duplicate requests. A batch cannot nest inside a query.
+Statistics merge after joining the worker threads. Execution order is not a semantic input.
+
+A child error during validation can change its parent's control flow. Re-evaluate the
+parent to let it handle the failure, marking a recovered result non-reusable. Always
+surface store corruption and conflicting outputs.

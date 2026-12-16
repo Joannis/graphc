@@ -204,7 +204,7 @@ Value Session::publish(const Value &args) {
   authorize(current->base(), snapshot, options.access);
   Engine engine(store, snapshot, options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
-  auto report = verify(engine, options.policy);
+  auto report = verify(engine, options.policy, options.jobs);
   auto result = report.value(engine).object();
   if (!report.ok()) {
     api::boundReport(result, args);
