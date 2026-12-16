@@ -142,3 +142,37 @@ This checks compatibility and reuse on separate virtual machines sharing a
 physical host. Transfer uses files or a mounted directory. A trusted worker
 can supply executable code and proof results. See [the trust
 model](rfcs/0008-cache-exchange.md) before importing results.
+
+## Across compiler revisions
+
+The [compatibility driver](../tests/Integration/compatibility.py) takes paths
+to two trusted GraphC executables. Each needs its own matching `graph-runner`
+beside it. The driver signs the release fixture using a temporary key, imports
+it in a new process and checks the origin of each of the 14 query records with
+`graph.explain`. It also compares the resulting object set with a cache-disabled
+build and executes `twice(40)`.
+
+To reproduce the macOS ARM64 revision comparison, run the following in a Git
+checkout that contains both revisions.
+
+```sh
+work=$(mktemp -d)
+for rev in 4fb0678 7cc27b7; do
+  mkdir "$work/$rev"
+  git archive "$rev" | tar -xf - -C "$work/$rev"
+  cmake -S "$work/$rev" -B "$work/$rev/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+  cmake --build "$work/$rev/build" --target graphc --parallel 4
+done
+python3 tests/Integration/compatibility.py \
+  "$work/4fb0678/build/graphc" "$work/7cc27b7/build/graphc" \
+  --expect-reused llvm_ir compile
+```
+
+In both directions, the changed type checker, MLIR materializer, contract
+verifier, tests and reproducibility checks ran for both functions. The new
+MLIR matched the old output, so the two LLVM IR results and the two native
+objects remained usable. A second release build reused all 14 records. Using
+`7cc27b7` on both sides also gave 14 hits on the first import. All three
+checks returned 42 and matched the fresh object-set digest. For other pairs,
+omit `--expect-reused` to report the observed stage counts.
