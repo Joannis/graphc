@@ -353,6 +353,78 @@ TEST(Query, ConcurrentFingerprintUpgradePreservesEmptyAndBinaryOutputs) {
   EXPECT_EQ(second.stats("child").executions, 0u);
 }
 
+TEST(Query, LargeBatchesRetainPendingBytesThenReloadDurablePayloadsWithoutExecuting) {
+  Store store(":memory:");
+  auto snapshot = setup(store);
+  auto setupQueries = [](Engine &engine) {
+    engine.define("large", "1", {}, [](Context &, NodeID, const Value &) {
+      return std::string(1024 * 1024, 'x');
+    });
+    engine.define("read", "1", {}, [](Context &ctx, NodeID id, const Value &parameter) {
+      auto first = ctx.query("large", id, parameter);
+      auto second = ctx.query("large", id, parameter);
+      if (first != second || first.size() != 1024 * 1024)
+        throw Error("test", "incomplete child bytes");
+      return std::to_string(first.size());
+    });
+  };
+  std::vector<QueryRequest> requests;
+  for (int i = 0; i < 38; ++i)
+    requests.push_back({"read", B, i});
+  {
+    Engine engine(store, snapshot);
+    setupQueries(engine);
+    for (const auto &outcome : engine.runMany(requests, 4))
+      EXPECT_EQ(outcome.get().bytes, "1048576");
+    for (const auto &request : requests)
+      EXPECT_EQ(engine.run("large", B, request.parameters).bytes.size(), 1024u * 1024u);
+    EXPECT_EQ(engine.stats("large").executions, requests.size());
+    EXPECT_GT(engine.stats("large").blobReads, 0u);
+  }
+  // The lookup-only exchange requires every checked payload, even when
+  // the total exceeds the ordinary query memo's byte budget.
+  Engine exporter(store, snapshot, CacheMode::LookupOnly);
+  setupQueries(exporter);
+  for (const auto &outcome : exporter.runMany(requests, 2))
+    EXPECT_EQ(outcome.get().bytes, "1048576");
+  auto reads = exporter.stats("large").blobReads;
+  EXPECT_EQ(reads, requests.size());
+  for (const auto &request : requests)
+    EXPECT_EQ(exporter.run("large", B, request.parameters).bytes.size(), 1024u * 1024u);
+  EXPECT_EQ(exporter.stats("large").blobReads, reads);
+  EXPECT_EQ(exporter.stats("large").executions, 0u);
+}
+
+TEST(Query, EarlierFullGroupSurvivesALaterFlushFailure) {
+  TemporaryStore tmp;
+  Store store(tmp.file);
+  Engine engine(store, setup(store));
+  engine.define("item", "1", {}, [](Context &, NodeID, const Value &v) {
+    return std::to_string(v.integer());
+  });
+  sqlite3 *raw = nullptr;
+  ASSERT_EQ(sqlite3_open(tmp.file.c_str(), &raw), SQLITE_OK);
+  std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
+  ASSERT_EQ(
+      sqlite3_exec(raw,
+                   "CREATE TRIGGER injection AFTER INSERT ON query_results WHEN NEW.seq=4099 "
+                   "BEGIN SELECT RAISE(ABORT,'second flush'); END",
+                   nullptr, nullptr, nullptr),
+      SQLITE_OK);
+  std::vector<QueryRequest> requests;
+  for (int i = 0; i < 4100; ++i)
+    requests.push_back({"item", A, i});
+  EXPECT_THROW(engine.runMany(requests, 4), Error);
+  ASSERT_EQ(sqlite3_exec(raw, "DROP TRIGGER injection", nullptr, nullptr, nullptr),
+            SQLITE_OK);
+  auto retry = engine.runMany(requests, 4);
+  for (size_t i = 0; i < retry.size(); ++i)
+    EXPECT_EQ(retry[i].get().bytes, std::to_string(i));
+  EXPECT_EQ(engine.stats("item").executions, 4104u);
+  EXPECT_EQ(engine.stats("item").reused, 4096u);
+  EXPECT_EQ(engine.stats("item").memoryHits, 0u);
+}
+
 TEST(Query, CorruptionFailsClosed) {
   TemporaryStore temp;
   Store store(temp.file);

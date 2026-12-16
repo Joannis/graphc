@@ -136,11 +136,16 @@ private:
     bool loaded;
   };
   std::map<Digest, MemoEntry> memo;
+  // Persisted outputs can be fetched on demand. Retain all fingerprints
+  // but bound the duplicate bytes held by a long compilation batch.
+  static constexpr size_t MemoPayloadLimit = 32 * 1024 * 1024;
+  size_t memoPayloadBytes = 0;
   std::set<Digest> active;
   std::optional<std::map<NodeID, Digest>> groups;
   struct Batch;
   Batch *batch = nullptr;
   void remember(const QueryResult &, bool loaded = true);
+  void saveMemo(const QueryResult &, bool loaded, bool pending);
   QueryResult evaluate(std::string_view name, NodeID id, const Value &parameters,
                        bool needBytes);
   Digest resolved(NodeID id);

@@ -263,9 +263,10 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
     if (mode == CacheMode::Persistent && context.reusable) {
       if (batch)
         batch->record({result, std::move(identity), std::move(trace), nanos});
-      else
+      else {
         cache.record(result, identity, trace, nanos);
-      remember(result);
+        remember(result);
+      }
     }
     return result;
   } catch (...) {

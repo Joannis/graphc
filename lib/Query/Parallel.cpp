@@ -69,7 +69,13 @@ void Engine::Batch::record(PendingResult entry) {
     std::rethrow_exception(writeError);
   pendingBytes += entry.result.bytes.size() + entry.identity.size() + entry.trace.size();
   pending.push_back(std::move(entry));
-  if (pending.size() >= 128 || pendingBytes >= 4 * 1024 * 1024)
+  {
+    // Keep uncommitted results available to other workers until the
+    // corresponding group is durable. Record and eviction use the same order.
+    std::lock_guard memoLock(mutex);
+    parent.saveMemo(pending.back().result, true, true);
+  }
+  if (pending.size() >= 4096 || pendingBytes >= 4 * 1024 * 1024)
     flush();
 }
 
@@ -78,6 +84,16 @@ void Engine::Batch::flush() {
     return;
   try {
     Cache(parent.store).record(pending);
+    {
+      std::lock_guard lock(mutex);
+      for (auto it = pending.rbegin();
+           it != pending.rend() && parent.memoPayloadBytes > MemoPayloadLimit; ++it) {
+        auto &entry = parent.memo.at(it->result.identity);
+        parent.memoPayloadBytes -= entry.result.bytes.size();
+        std::string{}.swap(entry.result.bytes);
+        entry.loaded = false;
+      }
+    }
     pending.clear();
     pendingBytes = 0;
   } catch (...) {
@@ -95,6 +111,7 @@ void Engine::Batch::finish() {
     flush();
   } catch (...) {
     parent.memo.clear();
+    parent.memoPayloadBytes = 0;
     throw;
   }
 }
@@ -137,17 +154,26 @@ Engine::Batch::Lease::~Lease() {
   }
 }
 
+void Engine::saveMemo(const QueryResult &result, bool loaded, bool pending) {
+  // Lookup-only export needs the checked bytes of every signed observation.
+  bool retain = loaded && (pending || mode == CacheMode::LookupOnly ||
+                           memoPayloadBytes + result.bytes.size() <= MemoPayloadLimit);
+  auto [it, added] = memo.try_emplace(
+      result.identity,
+      QueryResult{result.identity, result.inputs, result.output, {}, result.reusable}, false);
+  if (retain && !it->second.loaded) {
+    it->second.result.bytes = result.bytes;
+    it->second.loaded = true;
+    memoPayloadBytes += result.bytes.size();
+  }
+}
+
 void Engine::remember(const QueryResult &result, bool loaded) {
-  auto save = [&](Engine &engine) {
-    auto [it, added] = engine.memo.try_emplace(result.identity, result, loaded);
-    if (!added && loaded && !it->second.loaded)
-      it->second = {result, true};
-  };
   if (batch) {
     std::lock_guard lock(batch->mutex);
-    save(batch->parent);
+    batch->parent.saveMemo(result, loaded, false);
   } else {
-    save(*this);
+    saveMemo(result, loaded, false);
   }
 }
 
@@ -200,6 +226,7 @@ std::vector<QueryOutcome> Engine::runMany(std::span<const QueryRequest> requests
   } catch (...) {
     // Thread creation failed. The remaining buffer has not been persisted.
     memo.clear();
+    memoPayloadBytes = 0;
     throw;
   }
   for (const auto &worker : workers) {

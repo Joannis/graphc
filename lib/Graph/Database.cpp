@@ -97,7 +97,10 @@ Database::Database(const std::string &path) {
   }
   if (scalar(*this, "PRAGMA user_version") != Schema)
     throw Error("schema", "not a supported GraphC store");
-  execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL");
+  // Keep hot index pages across batched cache writes. These are connection
+  // settings. They do not relax durable commits or change the store format.
+  execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;"
+          "PRAGMA cache_size=-32768; PRAGMA wal_autocheckpoint=8192");
 }
 void Database::execute(const char *sql) const {
   if (sqlite3_exec(get(), sql, nullptr, nullptr, nullptr) != SQLITE_OK)

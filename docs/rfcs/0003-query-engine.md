@@ -65,7 +65,7 @@ marks the parent non-reusable. Further requests to the same child re-evaluate it
 Always surface store corruption and conflicting outputs.
 
 For a synchronous batch, buffer completed reusable observations in dependency order.
-Flush after 128 records or when accumulated encoded data reaches 4 MiB. A single record
+Flush after 4,096 records or when accumulated encoded data reaches 4 MiB. A single record
 can exceed that threshold. Each group uses a short SQLite transaction with full WAL
 synchronization. No database write lock spans compilation, solver calls or test execution.
 The caller sees a successful batch only after its last group commits. A failed write
@@ -73,6 +73,13 @@ discards tentative in-memory entries and fails the batch. Earlier durable groups
 valid independently. A crash can lose buffered work. Single `run` calls continue to
 persist each new reusable observation immediately. Hot SQL statements are reset and
 reused under the store mutex.
+
+Each connection requests a [32 MiB page cache](https://sqlite.org/pragma.html#pragma_cache_size)
+and [automatic WAL checkpoints](https://sqlite.org/pragma.html#pragma_wal_autocheckpoint)
+at 8,192 pages. The latter threshold depends on page size and does not cap WAL growth.
+These settings reduce repeated synchronization of small batches on large builds.
+Full synchronization on every transaction is unchanged. The trade-offs are more
+memory for the connection and longer individual writes.
 
 ## Deferred intermediate blobs
 
@@ -89,3 +96,12 @@ test, result or export. Lookup-only traversal checks the full dependency closure
 including blob integrity. Verbose statistics count persistent fingerprint-only
 hits and actual blob reads per query. Multiple reads can occur during concurrent
 upgrades. Changes to memo representation do not alter persistent identities.
+
+Ordinary persistent evaluation retains at most 32 MiB of duplicate payload bytes
+per engine after each group commits. A pending group can temporarily exceed that
+budget. Keep all pending bytes available to dependent queries until SQLite commits.
+Under the shared memo lock, discard excess payloads from the newly durable group
+and keep the exact checked fingerprints. A subsequent byte request fetches and
+rehashes its blob. The bound excludes the snapshot, keys, result objects returned
+to callers and SQLite buffers. Lookup-only traversal for signed exports still
+retains all verified payloads. There is no total process memory guarantee.
