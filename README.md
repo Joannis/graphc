@@ -39,6 +39,10 @@ build/dev/graphc version
 
 The `release` and `sanitize` presets enable optimized and ASan/UBSan builds respectively.
 Use `-DCMAKE_PREFIX_PATH=/prefix` at configure time for a custom installation.
+Tests require LLVM [FileCheck](https://llvm.org/docs/CommandGuide/FileCheck.html)
+and Python's SQLite module with SQLite 3.37+. When the toolchain supplies
+[lit](https://llvm.org/docs/CommandGuide/lit.html), CTest uses it to run the dialect
+fixtures. Otherwise a Python driver runs the same inputs and FileCheck assertions.
 
 ## Compile and execute a graph
 

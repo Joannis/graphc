@@ -7,8 +7,18 @@ gtest_discover_tests(graphc_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 90)
 add_test(NAME cli.version COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/version.py $<TARGET_FILE:graphc>)
 find_program(GRAPHC_FILECHECK NAMES FileCheck HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
-add_test(NAME dialect.guard COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_CURRENT_SOURCE_DIR}/Dialect/check.py $<TARGET_FILE:graph-opt> ${GRAPHC_FILECHECK})
+find_program(GRAPHC_LIT NAMES llvm-lit lit HINTS "${LLVM_TOOLS_BINARY_DIR}")
+if(GRAPHC_LIT)
+  add_test(NAME dialect.lit COMMAND ${GRAPHC_LIT} -sv -j 2
+    "-Dgraph_opt=$<TARGET_FILE:graph-opt>" "-Dfilecheck=${GRAPHC_FILECHECK}"
+    "-Dexec_root=${CMAKE_CURRENT_BINARY_DIR}/Dialect"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Dialect")
+  set_tests_properties(dialect.lit PROPERTIES TIMEOUT 90)
+else()
+  add_test(NAME dialect.filecheck COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/Dialect/check.py $<TARGET_FILE:graph-opt> ${GRAPHC_FILECHECK})
+  set_tests_properties(dialect.filecheck PROPERTIES TIMEOUT 90)
+endif()
 target_compile_definitions(graphc_tests PRIVATE GRAPHC_RUNNER="$<TARGET_FILE:graph-runner>")
 add_test(NAME runner.protocol COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/worker.py $<TARGET_FILE:graph-runner>)
