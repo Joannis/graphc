@@ -1,5 +1,32 @@
 # GraphC validation record
 
+## Structured programs and shared snapshot pages
+
+The [mixed-edit test](../tests/Invalidation/structured.py) exercised the
+compiler at `0dcd1a3` on macOS ARM64. It made 292 drafts, including 48
+deliberate test failures. In every draft a four-worker MCP server agreed with
+a separate cache-disabled server on the object set, a page of the violation
+formula, and the complete release report. Both agreed with a separate
+Python implementation on all 8,176 cases. The edits covered enum order,
+record layout, array width, input effects and fixtures, wrapped arithmetic,
+property seeds, and reverts. The unrelated function and its test stayed
+cached. Restoring the initial program needed zero new queries.
+
+```sh
+driver=tests/Invalidation/structured.py
+server=build/release/graph-mcp
+python3 "$driver" "$server" --rounds 64 --seed 12440
+python3 "$driver" "$server" --rounds 64 --seed 12441 --optimized
+python3 "$driver" "$server" --rounds 64 --seed 12442 --paged
+python3 "$driver" "$server" --rounds 64 --seed 12443 --paged --optimized
+```
+
+The first attempt was interrupted by host sleep. Workers timed out and no
+timed-out verification was accepted. All four runs above were repeated in full
+with unchanged limits. CTest runs the smaller paged, optimized case.
+
+## Initial compiler baseline
+
 These runs were made on 16 December 2026. The compiler and solver sources
 in `2e20268` are unchanged in `e6d14d6`. The latter also includes the
 MCP catalog, cache-signing and command-line fixes described below.
