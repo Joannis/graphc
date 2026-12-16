@@ -114,6 +114,8 @@ Snapshot Session::view(const Value &args) {
 
 Value Session::call(std::string_view op, const Value &args) {
   api::validate(op, args);
+  if (op == "graph.describe")
+    return api::describe(options, args);
   if (op == "graph.begin") {
     if (drafts.size() >= 16)
       throw Error("limit", "at most 16 open transactions");

@@ -3,13 +3,15 @@
 #include <charconv>
 
 namespace graphc {
-inline SessionOptions launchOptions(int argc, char **argv, int first,
-                                    bool *verbose = nullptr) {
+inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verbose = nullptr,
+                                    bool *structuredOnly = nullptr) {
   SessionOptions options{Runner::sibling(argv[0])};
   for (int i = first; i < argc; ++i) {
     std::string_view flag(argv[i]);
     if (flag == "--verbose" && verbose)
       *verbose = true;
+    else if (flag == "--structured-only" && structuredOnly)
+      *structuredOnly = true;
     else if (flag == "--allow-spec-changes" && !verbose)
       options.access = Access::Specification;
     else if (flag == "--no-cache")

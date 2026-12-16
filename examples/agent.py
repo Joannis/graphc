@@ -14,6 +14,7 @@ class Client:
             [binary, "--db", database, *options], text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.sequence = 0
+        self.structured_only = "--structured-only" in options
         self.request_bytes = self.response_bytes = 0
         self.tokenizer = tokenizer
         self.request_tokens = self.response_tokens = 0
@@ -49,7 +50,10 @@ class Client:
     def call(self, operation, *, error=False, **arguments):
         reply = self.rpc("tools/call", {"name": "graph." + operation, "arguments": arguments})
         data = reply["structuredContent"]
-        assert json.loads(reply["content"][0]["text"]) == data
+        if self.structured_only:
+            assert reply["content"] == []
+        else:
+            assert json.loads(reply["content"][0]["text"]) == data
         assert reply["isError"] == error, (operation, data)
         return data
 
@@ -75,7 +79,7 @@ def contract(subject, post, assumptions=(), pre=True):
         "requires": pre, "ensures": post, "assumptions": list(assumptions)}}
 
 
-def demo(binary, database, tokenizer=None):
+def demo(binary, database, tokenizer=None, structured_only=False):
     with Client(binary, database, "--policy", "critical") as client:
         call = client.call
         tx = call("begin")["tx"]
@@ -85,7 +89,8 @@ def demo(binary, database, tokenizer=None):
              payload=contract(fn["id"], ["eq", RESULT, ["add", ARG, 1]]))
         initial = call("commit", tx=tx)
 
-    with Client(binary, database, "--policy", "critical", tokenizer=tokenizer) as client:
+    extra = ["--structured-only"] if structured_only else []
+    with Client(binary, database, "--policy", "critical", *extra, tokenizer=tokenizer) as client:
         call = client.call
         tools = client.rpc("tools/list", {})["tools"]
         assert any(t["name"] == "graph.mutate" for t in tools)
@@ -134,6 +139,7 @@ def demo(binary, database, tokenizer=None):
         assert actual["result"] == 42 and actual["stats"]["compilation_executions"] == 0
         assert client.call("verify")["stats"]["query_executions"] == 0
     return {"demo": "F", "subject": subject, "counterexamples": cases["total"],
+            "structured_only": structured_only,
             "result": actual["result"], "committed": published["committed"],
             "commit_stats": published["stats"], "mcp_wire_bytes": wire, **tokens}
 
@@ -142,11 +148,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=Path("build/dev"))
     parser.add_argument("--tokens", action="store_true", help="measure wire tokens using tiktoken")
+    parser.add_argument("--structured-only", action="store_true", help="omit the duplicate text result")
     options = parser.parse_args()
     encoding = None
     if options.tokens:
         import tiktoken
         encoding = tiktoken.get_encoding("o200k_base")
     with tempfile.TemporaryDirectory() as tmp:
-        print(json.dumps(demo(options.bin / "graph-mcp", Path(tmp) / "agent.sqlite", encoding),
+        print(json.dumps(demo(options.bin / "graph-mcp", Path(tmp) / "agent.sqlite",
+                              encoding, options.structured_only),
                          indent=2))

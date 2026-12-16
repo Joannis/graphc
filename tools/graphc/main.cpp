@@ -92,6 +92,12 @@ Value command(int argc, char **argv) {
     return verifyStore(argc, argv);
   if (argc == 2 && std::string_view(argv[1]) == "tools")
     return Object{{"tools", Session::tools()}};
+  if (argc == 3 && std::string_view(argv[1]) == "tools") {
+    for (auto &tool : Session::tools())
+      if (tool.at("name").string() == argv[2])
+        return std::move(tool);
+    throw Error("operation", "unknown graph operation");
+  }
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply"))
     return oneShot(argc, argv);

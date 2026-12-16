@@ -1,0 +1,117 @@
+#include "Internal.h"
+#include "graphc/Runtime/Protocol.h"
+
+namespace graphc::api {
+namespace {
+Array operations(std::initializer_list<Op> ops) {
+  Array result;
+  for (auto op : ops)
+    result.emplace_back(name(op));
+  return result;
+}
+
+Value create(const Node &node, std::string label) {
+  return Object{{"op", "graph.create"},
+                {"args", Object{{"id", node.id.str()},
+                                {"kind", name(node.kind)},
+                                {"name", std::move(label)},
+                                {"payload", node.payload}}}};
+}
+} // namespace
+
+Array topics() { return {"overview", "function", "contract", "test", "policy", "example"}; }
+
+Value describe(const SessionOptions &options, const Value &args) {
+  auto topic = text(args, "topic", "overview");
+  if (topic == "overview") {
+    Array kinds, edges;
+    for (int i = 0; i <= static_cast<int>(NodeKind::Environment); ++i)
+      kinds.emplace_back(name(static_cast<NodeKind>(i)));
+    for (int i = 0; i <= static_cast<int>(DependencyKind::Environment); ++i)
+      edges.emplace_back(name(static_cast<DependencyKind>(i)));
+    return Object{
+        {"topics", topics()},
+        {"wire", 1},
+        {"semantics", 1},
+        {"node_kinds", std::move(kinds)},
+        {"edge_kinds", std::move(edges)},
+        {"workflow", Array{"graph.begin", "graph.batch", "graph.verify", "graph.commit"}},
+        {"draft", "Pass tx to every draft operation in the same process."},
+        {"example", "Use the example topic's changes with graph.batch on an empty store."}};
+  }
+  if (topic == "policy") {
+    return Object{
+        {"publication", name(options.policy)},
+        {"access",
+         options.access == Access::Specification ? "specification" : "implementation"},
+        {"protected",
+         "Existing obligations, signatures, effects, assertions and node removal."},
+        {"default", "Check types and effects. Satisfy every attached obligation."},
+        {"tested", "Default plus a unit test for each function."},
+        {"critical", "Default plus a proven contract for each function."},
+        {"release", "Default plus an integration test and reproducible native objects."},
+        {"worker_timeout_ms", options.runner.timeout.count()},
+        {"solver_timeout_ms", options.solver.timeoutMs},
+        {"jobs", options.jobs},
+        {"target", options.target.triple},
+        {"optimization", options.target.optimization},
+        {"cache", options.cache == CacheMode::Persistent}};
+  }
+  const auto fn = NodeID::named("graphc.api.example.increment");
+  const auto claim = NodeID::named("graphc.api.example.contract");
+  const auto test = NodeID::named("graphc.api.example.test");
+  const auto proof = NodeID::named("graphc.api.example.proof");
+  const Signature sig{{Type::I64}, Type::I64};
+  Value body = Array{"add", Array{"arg", 0}, 1};
+  Value post = Array{"eq", Array{"result"}, body};
+  if (topic == "function") {
+    return Object{
+        {"payload", makeFunction(fn, sig, body).payload},
+        {"types", Array{"i64", "bool"}},
+        {"max_parameters", MaxParameters},
+        {"max_call_depth", MaxCallDepth},
+        {"effects", "Only the empty effect set is executable."},
+        {"expression",
+         "Signed i64 or Boolean literal, or a prefix array. Index arguments from zero."},
+        {"forms", Array{Array{"arg", 0}, Array{"if", "condition", "yes", "no"},
+                        Array{"assert", "condition", "value"},
+                        Array{"call", "function UUID", "arguments..."}}},
+        {"wrapping_i64", operations({Op::Add, Op::Sub, Op::Mul})},
+        {"signed", operations({Op::Div, Op::Rem, Op::Lt, Op::Le, Op::Gt, Op::Ge})},
+        {"equality", operations({Op::Eq, Op::Ne})},
+        {"boolean", operations({Op::And, Op::Or, Op::Not})},
+        {"evaluation",
+         "Strict left to right with lazy if and assert. Division truncates toward zero. Zero "
+         "divisors and INT64_MIN with -1 fail for div and rem."}};
+  }
+  if (topic == "contract") {
+    return Object{
+        {"payload", makeContract(claim, fn, true, post).payload},
+        {"proof_payload", makeProof(proof, claim).payload},
+        {"predicate", "Boolean function expressions without calls or assertions. Only "
+                      "ensures can use [\"result\"]."},
+        {"assumptions", "One proven contract UUID per distinct direct callee. Recursion is "
+                        "unsupported for proofs."},
+        {"scope",
+         "Requires restricts the theorem. Runtime calls do not automatically check it."}};
+  }
+  if (topic == "test") {
+    return Object{
+        {"unit", makeTest(test, fn, {41}, 42).payload},
+        {"integration",
+         "Unit fields plus suite integration on a function calling another function."},
+        {"property", makePropertyTest(test, fn, 42, 64, post).payload},
+        {"fuzz", makeFuzzTest(test, fn, 42, 64).payload},
+        {"max_cases", protocol::MaxCases},
+        {"scope", "Examples and generated inputs provide empirical evidence. Fuzz checks for "
+                  "guard failures."}};
+  }
+  if (topic == "example") {
+    return Object{{"changes", Array{create(makeFunction(fn, sig, body), "increment"),
+                                    create(makeTest(test, fn, {41}, 42), "example"),
+                                    create(makeContract(claim, fn, true, post), "successor"),
+                                    create(makeProof(proof, claim), "prove_successor")}}};
+  }
+  throw Error("topic", "unknown graph.describe topic");
+}
+} // namespace graphc::api

@@ -76,3 +76,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert good["result"]["structuredContent"]["result"] == 42
     process.stdin.close()
     assert process.wait(timeout=10) == 0
+
+    # Compact delivery is opt-in. Historic clients without structured output
+    # keep receiving their text block even when the server uses that option.
+    process = subprocess.Popen([mcp, db, "--structured-only"], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, text=True)
+    query = {"name": "graph.search", "arguments": {"kind": "function"}}
+    modern = rpc("tools/call", query)["result"]
+    assert modern["content"] == [] and modern["structuredContent"]["total"] == 1
+    assert frame(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                             "params": {"protocolVersion": "2024-11-05"}}))["result"]
+    legacy = frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                               "params": query}))["result"]
+    assert json.loads(legacy["content"][0]["text"]) == modern["structuredContent"]
+    process.stdin.close()
+    assert process.wait(timeout=10) == 0

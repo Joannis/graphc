@@ -85,6 +85,18 @@ and [development instructions](AGENTS.md).
 
 ## Author a program through the API
 
+To try the built-in example without a fixture file, discover the schema and pipe
+the example batch to the commit gate on an empty store.
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc tools graph.describe
+echo '{"topic":"example"}' | build/dev/graphc call :memory: graph.describe | \
+  build/dev/graphc apply "$work/example.sqlite" --policy critical
+```
+
+The following commands use an editable JSON fixture and a separate store.
+
 ```sh
 work=$(mktemp -d)
 build/dev/graphc apply "$work/program.sqlite" --policy critical < examples/increment.json

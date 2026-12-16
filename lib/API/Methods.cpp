@@ -47,6 +47,8 @@ Object property(std::string_view key) {
     result["minimum"] = 0;
   if (key == "policy")
     result["enum"] = Array{"default", "tested", "critical", "release"};
+  if (key == "topic")
+    result["enum"] = topics();
   if (key == "suite")
     result["enum"] = Array{"unit", "integration", "property", "fuzz"};
   if (key == "predicate")
@@ -77,6 +79,10 @@ Object property(std::string_view key) {
 
 const std::vector<Method> &methods() {
   static const std::vector<Method> methods{
+      {"graph.describe",
+       "Discover node payloads, expression grammar, policy or a ready-to-stage example.",
+       {},
+       {"topic"}},
       {"graph.begin",
        "Open an isolated transaction. Use its tx until commit, abort or server exit.",
        {},

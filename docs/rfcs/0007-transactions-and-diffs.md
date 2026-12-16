@@ -42,3 +42,16 @@ always resolves a complete snapshot independent of prior targeted work.
 `graph.evidence` uses lookup-only engines and only inspects the requested page.
 It can compare a committed baseline with a draft without running verification.
 A stale record exposes a previous key, never a current successful status.
+
+## Wire discovery and delivery
+
+The read-only `graph.describe` method is available without a snapshot. It uses
+the native node builders for valid example payloads. The example topic yields a
+batch for an empty store. The policy topic exposes active settings without
+worker paths, credentials or other server state. CLI tool discovery can select
+one schema. MCP retains standard tool discovery.
+
+The [MCP tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+recommends providing text alongside structured results for compatibility. Keep
+that default. Operators with clients known to consume structured results may opt
+out of the duplicate payload. The wire response still includes the content array.

@@ -47,3 +47,10 @@ set_tests_properties(api.evidence PROPERTIES TIMEOUT 120)
 add_test(NAME verification.differential COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Verification/differential.py $<TARGET_FILE:graphc>)
 set_tests_properties(verification.differential PROPERTIES TIMEOUT 240)
+add_test(NAME api.structured COMMAND ${Python3_EXECUTABLE}
+  ${PROJECT_SOURCE_DIR}/examples/agent.py --bin $<TARGET_FILE_DIR:graph-mcp> --structured-only)
+set_tests_properties(api.structured PROPERTIES TIMEOUT 120)
+add_test(NAME api.discovery COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/discovery.py $<TARGET_FILE:graphc>
+  $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
+set_tests_properties(api.discovery PROPERTIES TIMEOUT 120)

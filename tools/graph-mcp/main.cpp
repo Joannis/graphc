@@ -26,7 +26,7 @@ Value error(Value id, int code, std::string message, Value data = {}) {
   return Object{{"jsonrpc", "2.0"}, {"id", std::move(id)}, {"error", std::move(body)}};
 }
 
-Object toolResult(Value result, bool failed) {
+Object toolResult(Value result, bool failed, bool structuredOnly) {
   auto text = json(result);
   if (text.size() > 1024 * 1024) {
     result = diagnostic(
@@ -34,14 +34,18 @@ Object toolResult(Value result, bool failed) {
     text = json(result);
     failed = true;
   }
-  return Object{{"content", Array{Object{{"type", "text"}, {"text", std::move(text)}}}},
+  Array content;
+  if (!structuredOnly)
+    content.emplace_back(Object{{"type", "text"}, {"text", std::move(text)}});
+  return Object{{"content", std::move(content)},
                 {"structuredContent", std::move(result)},
                 {"isError", failed}};
 }
 
 class ServerLoop {
 public:
-  ServerLoop(Store &store, SessionOptions options) : session(store, std::move(options)) {}
+  ServerLoop(Store &store, SessionOptions options, bool structuredOnly)
+      : session(store, std::move(options)), structuredOnly(structuredOnly) {}
   std::optional<Value> handle(const Value &request) {
     if (!std::holds_alternative<Object>(request.data) || !request.find("jsonrpc") ||
         request.at("jsonrpc") != Value("2.0") || !request.find("method") ||
@@ -68,6 +72,7 @@ public:
         if (std::find(Legacy.begin(), Legacy.end(), Value(version)) == Legacy.end())
           version = Legacy.front().string();
         legacy = true;
+        legacyHasStructuredResults = version == "2025-11-25" || version == "2025-06-18";
         return success({{"protocolVersion", version},
                         {"capabilities", Capabilities},
                         {"serverInfo", Server},
@@ -104,6 +109,7 @@ public:
         return error(id, -32602, "Unknown tool: " + name);
       const Value &args = params.find("arguments") ? params.at("arguments") : empty;
       args.object();
+      bool compact = structuredOnly && (modern || legacyHasStructuredResults);
       try {
         auto now = std::chrono::steady_clock::now();
         if (now - window >= std::chrono::seconds(1)) {
@@ -114,9 +120,9 @@ public:
           throw Error("rate_limit", "retry after one second");
         auto result = session.call(name, args);
         bool failed = result.find("ok") && !result.at("ok").boolean();
-        return success(toolResult(std::move(result), failed), modern);
+        return success(toolResult(std::move(result), failed, compact), modern);
       } catch (const Error &e) {
-        return success(toolResult(diagnostic(e), true), modern);
+        return success(toolResult(diagnostic(e), true, compact), modern);
       }
     } catch (const Error &e) {
       return error(id, -32602, e.what());
@@ -127,7 +133,9 @@ public:
 
 private:
   Session session;
+  bool structuredOnly;
   bool legacy = false;
+  bool legacyHasStructuredResults = false;
   unsigned calls = 0;
   std::chrono::steady_clock::time_point window{};
 };
@@ -137,10 +145,13 @@ int main(int argc, char **argv) {
   try {
     int index = argc > 1 && std::string_view(argv[1]) == "--db" ? 2 : 1;
     if (argc <= index)
-      throw Error("usage", "graph-mcp --db DB [--policy POLICY] [--allow-spec-changes]");
-    auto options = launchOptions(argc, argv, index + 1);
+      throw Error(
+          "usage",
+          "graph-mcp --db DB [--policy POLICY] [--allow-spec-changes] [--structured-only]");
+    bool structuredOnly = false;
+    auto options = launchOptions(argc, argv, index + 1, nullptr, &structuredOnly);
     Store store(argv[index]);
-    ServerLoop server(store, options);
+    ServerLoop server(store, options, structuredOnly);
     std::string line;
     while (true) {
       try {

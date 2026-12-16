@@ -8,6 +8,8 @@ struct Method {
   std::vector<std::string_view> required, optional;
 };
 const std::vector<Method> &methods();
+Array topics();
+Value describe(const SessionOptions &options, const Value &args);
 void validate(std::string_view op, const Value &args);
 
 inline NodeID id(const Value &args, std::string_view field = "id") {

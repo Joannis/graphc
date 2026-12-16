@@ -59,11 +59,14 @@ The optional tokenizer is outside the compiler and CI dependency set. Run it loc
 python3 -m venv build/bench-venv
 build/bench-venv/bin/python -m pip install tiktoken==0.14.0
 build/bench-venv/bin/python examples/agent.py --bin build/release --tokens
+build/bench-venv/bin/python benchmarks/tokens.py --runs 7 > build/mcp.jsonl
 ```
 
 This counts `o200k_base` tokens per raw newline-delimited message for Demo F's active
 MCP session. It includes initialization, tool discovery and both the structured and
-text result representations. Requests go to GraphC and responses come from GraphC.
+text result representations by default. The paired driver repeats the same workflow
+with the `--structured-only` option, omitting duplicate text for supporting clients.
+Requests go to GraphC and responses come from GraphC.
 Setup of the initial graph and the independent final restart check are excluded.
 The tokenizer can download its vocabulary on first use. No program is sent to a model.
 Random UUIDs make the exact token count vary between runs. Actual billing depends

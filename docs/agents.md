@@ -9,7 +9,7 @@ Requests are bounded to 1 MiB and nesting depth 96.
 
 ## CLI
 
-- `graphc tools` prints the operation catalog.
+- `graphc tools` prints the operation catalog. Append a method such as `graph.mutate` for one input schema.
 - `graphc call DB graph.search` reads one JSON argument object from stdin. Empty
   stdin means `{}`. This is useful for committed reads, execution and verification.
 - `graphc session DB` reads newline-delimited objects of the form
@@ -47,6 +47,15 @@ cancellation. Use separate processes for concurrent agents. Each draft handle is
 random UUID valid only within one running process. A process may hold 16 drafts.
 EOF drops all uncommitted changes. See [the executable client](../examples/agent.py).
 
+### Compact results
+
+For a client that consumes `structuredContent`, launch `graph-mcp --db DB --structured-only`.
+This optional mode sends the structured object with an empty `content` list. The default
+keeps the [recommended text fallback](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+Connections using versions earlier than 2025-06-18 retain that fallback in either mode.
+This choice only changes the transport. Errors and successful results use the same schema.
+Use `python3 examples/agent.py --bin build/dev --structured-only` for a complete client.
+
 ## Read and write operations
 
 Omit a selector to read the main branch. Otherwise choose **one** of `tx` (draft),
@@ -58,6 +67,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 
 | Operation | Arguments and behavior |
 | --- | --- |
+| graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
 | graph.search | Optional case-sensitive name substring or UUID prefix in `text`, optional `kind`. Returns stable IDs and local revisions. |
 | graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `dependencies` or `fingerprints` as needed. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
