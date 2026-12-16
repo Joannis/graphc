@@ -14,7 +14,7 @@ endfunction()
 
 set(graph include/graphc/Graph/Graph.h lib/Graph/Graph.cpp
   include/graphc/Graph/Value.h lib/Graph/Value.cpp
-  include/graphc/Graph/Identity.h lib/Graph/Identity.cpp)
+  include/graphc/Graph/Identity.h lib/Graph/Identity.cpp lib/Graph/Hasher.h)
 set(types include/graphc/Semantics/Function.h lib/Semantics/Function.cpp)
 set(abi include/graphc/Lowering/Compiler.h lib/Lowering/ABI.cpp)
 set(dialect include/graphc/Dialect/Semantic/Sem.h include/graphc/Dialect/Semantic/Sem.td

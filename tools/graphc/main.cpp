@@ -10,6 +10,7 @@
 
 namespace graphc {
 Value cacheCommand(int argc, char **argv);
+Value snapshotCommand(int argc, char **argv);
 Value oneShot(int argc, char **argv);
 int serveCLI(int argc, char **argv);
 } // namespace graphc
@@ -84,6 +85,8 @@ Value command(int argc, char **argv) {
                   {"protocol", 1}};
   if (argc >= 3 && std::string_view(argv[1]) == "build")
     return buildCommand(argc, argv);
+  if (argc >= 2 && std::string_view(argv[1]) == "snapshot")
+    return snapshotCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "cache")
     return cacheCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "demo")
@@ -104,7 +107,7 @@ Value command(int argc, char **argv) {
   throw Error(
       "usage",
       "graphc version | tools | demo DB | build DB | verify DB | session DB | call DB "
-      "METHOD | apply DB | cache");
+      "METHOD | apply DB | snapshot | cache");
 }
 } // namespace
 

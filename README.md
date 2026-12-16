@@ -112,30 +112,39 @@ MCP stdio and transaction permissions. Start the server with
 stores and real subprocesses. [Demo F](examples/agent.py) discovers, breaks, tests,
 fixes and publishes a function using MCP calls alone.
 
-## Reuse work across trusted machines
+## Transfer a program and reuse trusted work
 
-Use an access-controlled directory on a shared filesystem or transfer a finished
-batch. Keep the key private. On a dedicated producer, run the following using the
-program from the authoring example.
+On a dedicated producer, put the program and signed cache in a new transfer directory.
+The private signing key stays outside that directory. The producer and consumer can
+have independent SQLite stores and source checkouts.
 
 ```sh
+work=$(mktemp -d)
+mkdir "$work/transfer"
+build/dev/graphc apply "$work/program.sqlite" --policy release < examples/release.json
+build/dev/graphc snapshot export "$work/program.sqlite" "$work/transfer/program.gcs"
 build/dev/graphc cache keygen "$work/producer.gckey"
-build/dev/graphc cache export "$work/program.sqlite" "$work/cas" --sign "$work/producer.gckey"
+build/dev/graphc cache export "$work/program.sqlite" "$work/transfer/cas" --sign "$work/producer.gckey"
 ```
 
-On a compatible consumer, set `WORKER` from the trusted key generation output,
-`MANIFEST` from the export and `CAS` to the transferred directory.
+Transfer only the `transfer` directory or mount it read-only on the consumer. Set
+`TRANSFER` to that directory. Supply the public `WORKER` pin, `MANIFEST` and `ARCHIVE`
+digests from the trusted producer outputs through an independent trusted channel.
 
 ```sh
 dest=$(mktemp -d)
-build/dev/graphc cache import "$dest/new.sqlite" "$CAS" "$MANIFEST" --trust "$WORKER"
-build/dev/graphc apply "$dest/new.sqlite" --policy critical < examples/increment.json
+build/dev/graphc cache import "$dest/new.sqlite" "$TRANSFER/cas" "$MANIFEST" --trust "$WORKER"
+build/dev/graphc snapshot import "$dest/new.sqlite" "$TRANSFER/program.gcs" --expect "$ARCHIVE" --policy release
+build/dev/graphc build "$dest/new.sqlite" --policy release --out "$dest/objects"
 ```
 
-Only trust producers authorized to supply native code and evidence. See
-[RFC 0008](docs/rfcs/0008-cache-exchange.md) for the trust model and revocation.
-The [manual CI handoff](.github/workflows/handoff.yml) builds on two separate runners
-and transfers only synthetic cache data.
+Omit the cache import for independent local verification in a fresh store.
+A snapshot contains semantic data and metadata. It grants no trust to a producer.
+See [snapshot files](docs/rfcs/0011-portable-snapshot.md) and
+[trusted workers and revocation](docs/rfcs/0008-cache-exchange.md). Only trust
+workers authorized to supply native code and evidence. The
+[manual CI handoff](.github/workflows/handoff.yml) builds on two separate runners
+and transfers only the synthetic release example and its signed cache.
 
 ## Measure incremental work
 

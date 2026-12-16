@@ -1,7 +1,7 @@
 #include "graphc/Graph/Identity.h"
+#include "Hasher.h"
 #include "graphc/Graph/Value.h"
 #include <algorithm>
-#include <llvm/Support/BLAKE3.h>
 #include <random>
 
 namespace graphc {
@@ -71,14 +71,8 @@ NodeID NodeID::named(std::string_view name) {
 }
 
 Digest hash(std::string_view domain, std::string_view bytes) {
-  if (domain.empty() || domain.size() > 255)
-    throw Error("identity", "invalid digest domain");
-  llvm::BLAKE3 hasher;
-  hasher.update(llvm::StringRef("GraphC\x01"));
-  uint8_t length = static_cast<uint8_t>(domain.size());
-  hasher.update(llvm::ArrayRef<uint8_t>(&length, 1));
-  hasher.update(llvm::StringRef(domain));
-  hasher.update(llvm::StringRef(bytes));
-  return {hasher.final()};
+  detail::Hasher hasher(domain);
+  hasher.update(bytes);
+  return hasher.finish();
 }
 } // namespace graphc

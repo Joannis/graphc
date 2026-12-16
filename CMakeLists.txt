@@ -22,6 +22,7 @@ if(GRAPHC_SANITIZE)
 endif()
 
 add_library(graphc_graph
+  lib/Graph/Archive.cpp
   lib/Graph/Database.cpp
   lib/Graph/Graph.cpp
   lib/Graph/Store.cpp
@@ -80,7 +81,7 @@ target_link_libraries(graph-mcp PRIVATE graphc_api)
 target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
 add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
-  tools/graphc/Build.cpp)
+  tools/graphc/Build.cpp tools/graphc/Snapshot.cpp)
 target_link_libraries(graphc PRIVATE graphc_api graphc_exchange GraphC::LLVM SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 

@@ -3,7 +3,7 @@ on: workflow_dispatch
 permissions:
   contents: read
 
-# This manual integration test transfers only the example's signed cache.
+# This manual integration test transfers the example's graph and signed cache.
 # The one-use private key and SQLite stores never leave their temporary directories.
 jobs:
   produce:
@@ -11,6 +11,7 @@ jobs:
     outputs:
       worker: ${{ steps.producer.outputs.worker }}
       manifest: ${{ steps.producer.outputs.manifest }}
+      archive: ${{ steps.producer.outputs.archive }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -44,6 +45,7 @@ jobs:
       - env:
           WORKER: ${{ needs.produce.outputs.worker }}
           MANIFEST: ${{ needs.produce.outputs.manifest }}
+          ARCHIVE: ${{ needs.produce.outputs.archive }}
         run: |
           python3 tests/Integration/handoff.py consume build/release/graphc "$RUNNER_TEMP/cas" \
-            --trust "$WORKER" --manifest "$MANIFEST"
+            --trust "$WORKER" --manifest "$MANIFEST" --archive "$ARCHIVE"
