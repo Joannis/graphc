@@ -27,7 +27,7 @@ add_test(NAME cache.exchange COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(cache.exchange PROPERTIES TIMEOUT 120)
 add_test(NAME policy.release COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/release.py $<TARGET_FILE:graphc>
-  ${PROJECT_SOURCE_DIR}/examples/release.json)
+  ${PROJECT_SOURCE_DIR}/examples/release.json ${CMAKE_C_COMPILER})
 set_tests_properties(policy.release PROPERTIES TIMEOUT 120)
 if(NOT GRAPHC_SANITIZE)
   add_test(NAME sdk.install COMMAND ${Python3_EXECUTABLE}

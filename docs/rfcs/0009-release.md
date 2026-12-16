@@ -50,3 +50,8 @@ implementation symbols, byte count and content digest. Validate the full manifes
 objects before use. An interrupted write can leave a partial directory. Objects need
 the [v1 failure handler and ABI](0004-executable-semantics.md). There is no automatic
 publication, linking into an application or execution during ordinary artifact export.
+The [release test](../../tests/Integration/release.py) also uses the host C compiler
+to link a [minimal adapter](../../tests/Integration/link.c) and both objects from the
+release example. The adapter references the caller through its manifest entry point
+and supplies the failure handler. This checks symbol resolution on the host. ORC
+execution and runtime guards are tested separately in the isolated worker.

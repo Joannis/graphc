@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 
-cli, graph = sys.argv[1:]
+cli, graph, compiler = sys.argv[1:]
 example = Path(graph).read_text()
 first, second, unit, integration, *_ = [change["args"]["id"]
                                         for change in json.loads(example)["changes"]]
@@ -55,6 +55,15 @@ with tempfile.TemporaryDirectory() as work:
         obj = baseline[entry["file"]]
         assert len(obj) == entry["size"] and entry["object"] == checks[entry["id"]]
         assert entry["symbol"].encode() in obj and entry["entry"].encode() in obj
+    # Have the system linker resolve the exported API and the call from
+    # twice to increment. No generated instructions run in this process.
+    entry = rows[1]["entry"]
+    assert entry == "entry_graphc_fn_" + second.replace("-", "")
+    objects = [root / "a" / unit["file"] for unit in rows]
+    subprocess.run([compiler, "-std=c11", f"-DGRAPH_ENTRY={entry}",
+                    Path(__file__).with_name("link.c"), *objects, "-o", root / "linked"],
+                   check=True, timeout=30)
+    assert (root / "linked").stat().st_size > 0
     assert run("build", producer, "--out", root / "a", status=1)["error"] == "file"
     assert files(root / "a") == baseline
     assert run("build", producer, "--root", first)["units"] == 1
