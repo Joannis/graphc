@@ -162,7 +162,7 @@ Array invoke(const Runner &runner, std::string_view input, size_t count) {
   std::string response;
   while (true) {
     waitFor(fd, POLLIN, deadline, pid);
-    char buffer[MaxResponse];
+    char buffer[4096];
     ssize_t n = recv(fd, buffer, sizeof(buffer), 0);
     if (n == 0)
       break;
@@ -184,7 +184,8 @@ Array invoke(const Runner &runner, std::string_view input, size_t count) {
     const auto &code = error->string();
     const auto &message = result.at("message").string();
     const auto &node = result.at("node").string();
-    if (code == "division" || code == "assertion" || code == "depth" || code == "bounds") {
+    if (code == "division" || code == "assertion" || code == "depth" || code == "bounds" ||
+        code == "variant") {
       auto index = result.at("case").integer();
       if (index < 0 || static_cast<size_t>(index) >= count)
         throw Error("worker", "invalid worker case index");
@@ -207,7 +208,8 @@ Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array
   Array inputs;
   for (const auto &args : cases) {
     sig.validate(args);
-    inputs.emplace_back(args);
+    auto flat = sig.flatten(args);
+    inputs.emplace_back(Array(flat.begin(), flat.end()));
   }
   std::vector<NodeID> work{subject};
   std::set<NodeID> visited{subject};
@@ -227,6 +229,9 @@ Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array
   auto header = encode(Object{{"version", Version},
                               {"worker", GRAPHC_WORKER_VERSION},
                               {"entry", subject.str()},
+                              {"framed", sig.framed()},
+                              {"inputs", sig.inputWidth()},
+                              {"outputs", sig.result.width()},
                               {"cases", std::move(inputs)},
                               {"sizes", std::move(sizes)}});
   if (header.size() > MaxHeader)
@@ -238,11 +243,13 @@ Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array
   packet += objects;
   auto results = invoke(runner, packet, cases.size());
   for (auto &value : results) {
-    auto result = value.integer();
-    if (sig.result == Type::Bool) {
-      if (result != 0 && result != 1)
-        throw Error("worker", "invalid boolean result", subject.str());
-      value = result != 0;
+    std::vector<int64_t> slots;
+    for (const auto &word : value.array())
+      slots.push_back(word.integer());
+    try {
+      value = sig.result.expand(slots);
+    } catch (const Error &e) {
+      throw Error("worker", e.what(), subject.str());
     }
   }
   return results;

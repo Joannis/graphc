@@ -1,5 +1,5 @@
 #include "Solver.h"
-#include <bit>
+#include "Slots.h"
 #include <chrono>
 #include <limits>
 #include <z3++.h>
@@ -18,16 +18,21 @@ class Translation {
 public:
   Translation(z3::context &context, const std::map<NodeID, Specification> &callees)
       : z(context), callees(callees), assumptions(z.bool_val(true)) {}
-  Term variable(std::string name, Type type) {
-    return type == Type::I64 ? z.bv_const(name.c_str(), 64) : z.bool_const(name.c_str());
+  Term variable(std::string name, const Type &type) {
+    return type == Type::Bool ? z.bool_const(name.c_str())
+                              : z.bv_const(name.c_str(), 64 * type.width());
   }
 
   // 'live' is the set of executions that reached this expression without
   // an earlier violation. Evaluate strict operands left to right.
   Term eval(const Expr &expr, const Terms &args, const Term *result, Term &live,
             bool record = true) {
-    if (!budget--)
-      throw Error("unsupported", "expanded formula exceeds 65536 operations");
+    size_t cost = expr.type.width();
+    if (expr.op == Op::At || expr.op == Op::Put)
+      cost += expr.inputs[0].type.width();
+    if (budget < cost)
+      throw Error("unsupported", "expanded formula exceeds 65536 slots");
+    budget -= cost;
     auto child = [&](size_t index) {
       return eval(expr.inputs.at(index), args, result, live, record);
     };
@@ -40,6 +45,64 @@ public:
       return args.at(expr.number);
     case Op::Local:
       return locals.at(locals.size() - 1 - expr.number);
+    case Op::Literal:
+    case Op::Record:
+    case Op::Array: {
+      if (expr.type.scalar())
+        return child(0);
+      Term words = slots::pack(child(0));
+      for (size_t i = 1; i < expr.inputs.size(); ++i)
+        words = z3::concat(words, slots::pack(child(i)));
+      return words;
+    }
+    case Op::At:
+    case Op::Put: {
+      const auto &type = expr.inputs[0].type;
+      auto values = child(0);
+      auto index = child(1);
+      bool put = expr.op == Op::Put;
+      auto item = put ? child(2) : slots::part(values, type, 0);
+      require(live, z3::ult(index, z.bv_val(static_cast<unsigned>(type.length()), 64)),
+              "bounds", record);
+      if (!put) {
+        for (size_t i = 1; i < type.length(); ++i) {
+          auto matches = index == z.bv_val(static_cast<unsigned>(i), 64);
+          item = z3::ite(matches, slots::part(values, type, i), item);
+        }
+        return item;
+      }
+      auto select = [&](unsigned i) {
+        return slots::pack(
+            z3::ite(index == z.bv_val(i, 64), item, slots::part(values, type, i)));
+      };
+      auto words = select(0);
+      for (size_t i = 1; i < type.length(); ++i)
+        words = z3::concat(words, select(i));
+      return words;
+    }
+    case Op::Length:
+      (void)child(0);
+      return z.bv_val(expr.number, 64);
+    case Op::With: {
+      auto original = child(0);
+      auto replacement = child(1);
+      return slots::change(original, expr.type, expr.number, replacement);
+    }
+    case Op::Ok:
+    case Op::Error:
+      return slots::result(expr.type, expr.op == Op::Ok, child(0));
+    case Op::IsOk:
+      return slots::isOk(child(0));
+    case Op::Field:
+    case Op::Unwrap:
+    case Op::UnwrapError: {
+      auto value = child(0);
+      if (expr.op != Op::Field) {
+        auto ok = slots::isOk(value);
+        require(live, expr.number ? !ok : ok, "variant", record);
+      }
+      return slots::part(value, expr.inputs[0].type, expr.number);
+    }
     case Op::Let: {
       auto value = child(0);
       locals.push_back(value);
@@ -97,7 +160,7 @@ public:
       auto fresh = variable("return_" + std::to_string(calls++), expr.type);
       // The callee has already established safety and its postcondition on
       // every input satisfying its precondition. Do not constrain other paths.
-      auto defined = z.bool_val(true);
+      auto defined = slots::valid(fresh, expr.type);
       auto post = eval(spec.post, actuals, &fresh, defined, false);
       assumptions = assumptions && z3::implies(live, defined && post);
       return fresh;
@@ -183,13 +246,6 @@ private:
   size_t budget = 65536;
 };
 
-Value concrete(const z3::model &model, const Term &symbol) {
-  auto value = model.eval(symbol, true);
-  if (value.is_bool())
-    return value.is_true();
-  return std::bit_cast<int64_t>(value.get_numeral_uint64());
-}
-
 // Two builds of the same solver can select different satisfying assignments.
 // Only publish a concrete refutation after selecting the lexicographically
 // first argument tuple, with false before true and i64 ordered by unsigned bits.
@@ -274,9 +330,12 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
     z3::context z;
     Translation translation(z, callees);
     Terms args;
-    for (auto type : fn.sig.parameters)
-      args.push_back(translation.variable("arg_" + std::to_string(args.size()), type));
     Term live = z.bool_val(true);
+    for (const auto &type : fn.sig.parameters) {
+      args.push_back(translation.variable("arg_" + std::to_string(args.size()), type));
+      if (!type.scalar())
+        live = live && slots::valid(args.back(), type);
+    }
     auto pre = translation.eval(spec.pre, args, nullptr, live);
     live = live && pre;
     auto configure = [&](z3::solver &solver) {
@@ -317,14 +376,14 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
     if (!canonical)
       ctx.nonReusable();
     Array inputs;
-    for (const auto &arg : args)
-      inputs.push_back(concrete(model, arg));
+    for (size_t i = 0; i < args.size(); ++i)
+      inputs.push_back(slots::concrete(model, args[i], fn.sig.parameters[i]));
     Object example{{"args", std::move(inputs)},
                    {"reason", translation.cause(model)},
                    {"canonical", canonical},
                    {"abstract", !callees.empty()}};
     if (model.eval(returned, true).is_true())
-      example["actual"] = concrete(model, body);
+      example["actual"] = slots::concrete(model, body, fn.sig.result);
     // Arbitrary results allowed by a weak callee specification need not be
     // reachable in its implementation. Such a model is not a concrete refutation.
     return {callees.empty() ? Status::Disproven : Status::Unknown,

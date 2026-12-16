@@ -8,6 +8,7 @@
 #include <mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h>
 #include <mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h>
 #include <mlir/Conversion/SCFToControlFlow/SCFToControlFlow.h>
+#include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/Parser/Parser.h>
 #include <mlir/Pass/Pass.h>
 #include <mlir/Pass/PassManager.h>
@@ -43,7 +44,8 @@ void lowerGuards(mlir::ModuleOp module) {
     int64_t code = op.getReason() == "division"    ? 1
                    : op.getReason() == "assertion" ? 2
                    : op.getReason() == "depth"     ? 3
-                                                   : 4;
+                   : op.getReason() == "bounds"    ? 4
+                                                   : 5;
     b.setInsertionPoint(op);
     auto one = mlir::arith::ConstantIntOp::create(b, loc, 1, 1);
     auto failed = mlir::arith::XOrIOp::create(b, loc, op.getCondition(), one);
@@ -61,6 +63,7 @@ void lowerGuards(mlir::ModuleOp module) {
 std::string lowerMLIR(std::string_view text, NodeID id, const Target &target,
                       bool printLLVMDialect) {
   detail::Session session;
+  session.context.loadDialect<mlir::LLVM::LLVMDialect>();
   mlir::registerBuiltinDialectTranslation(session.context);
   mlir::registerLLVMDialectTranslation(session.context);
   auto module =

@@ -47,13 +47,14 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
     const auto &args = payload.at("args").array();
     if (args.size() > MaxParameters)
       throw Error("test", "too many test arguments", id.str());
-    for (const auto &arg : args)
-      scalarType(arg);
-    auto type = scalarType(payload.at("expected"));
+    auto &expected = payload.at("expected");
     if (sig) {
       sig->validate(args);
-      if (type != sig->result)
-        throw Error("type", "expected value has wrong result type", id.str());
+      try {
+        sig->result.validate(expected);
+      } catch (const Error &error) {
+        throw Error("type", "expected result " + std::string(error.what()), id.str());
+      }
     }
   }
   return test;
@@ -74,7 +75,8 @@ bool checkResults(const Test &test, const std::vector<Array> &inputs, const Arra
       if (detail::evaluateProperty(*test.predicate, inputs[i], results[i]))
         continue;
     } catch (const Error &error) {
-      if (error.code != "predicate_division" && error.code != "predicate_bounds")
+      if (error.code != "predicate_division" && error.code != "predicate_bounds" &&
+          error.code != "predicate_variant")
         throw;
       reason = error.code;
     }
@@ -190,7 +192,9 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   detail::registerContracts(engine, solver);
   engine.define(
       "run_test", GRAPHC_TEST_VERSION,
-      Object{{"target", target.identity()}, {"runtime", runner.identity()}, {"semantics", SemanticsVersion}},
+      Object{{"target", target.identity()},
+             {"runtime", runner.identity()},
+             {"semantics", SemanticsVersion}},
       [runner](Context &ctx, NodeID id, const Value &) { return runTest(ctx, id, runner); });
 }
 } // namespace graphc

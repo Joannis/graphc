@@ -18,6 +18,43 @@ uint64_t sampleBits(int64_t seed, size_t index, size_t argument) {
   return word;
 }
 
+// Each leaf is addressed by its static offset. Changing the active variant
+// never shifts the sequence used for later fields or parameters.
+Value sample(const Type &type, int64_t seed, size_t i, size_t j) {
+  using Kind = Type::Kind;
+  auto bits = [&] { return sampleBits(seed, i, j); };
+  auto boundary = i < Boundaries.size();
+  auto flag = [&] { return boundary ? (i + j) % 2 != 0 : (bits() & 1) != 0; };
+  auto nested = [&](size_t n) { return sample(type.part(n), seed, i, j + type.offset(n)); };
+  switch (type.kind()) {
+  case Kind::Integer:
+    if (!boundary)
+      return std::bit_cast<int64_t>(bits());
+    return Boundaries[(i + Boundaries.size() - (j % Boundaries.size())) % Boundaries.size()];
+  case Kind::Boolean:
+    return flag();
+  case Kind::Enum:
+    return type.labels()[(boundary ? i + j : bits()) % type.length()];
+  case Kind::Array: {
+    Array result;
+    for (size_t n = 0; n < type.length(); ++n)
+      result.push_back(nested(n));
+    return result;
+  }
+  case Kind::Record: {
+    Object result;
+    for (size_t n = 0; n < type.length(); ++n)
+      result.emplace(type.labels()[n], nested(n));
+    return result;
+  }
+  case Kind::Result: {
+    size_t n = flag() ? 0 : 1;
+    return Object{{type.labels()[n], nested(n)}};
+  }
+  }
+  throw Error("type", "unknown sampled type");
+}
+
 struct Evaluation {
   const Array &args;
   const Value &result;
@@ -25,8 +62,9 @@ struct Evaluation {
   size_t remaining = 65536;
 
   Value evaluate(const Expr &expr) {
-    if (!remaining--)
-      throw Error("predicate_limit", "property predicate exceeded 65536 operations");
+    if (remaining < expr.type.width())
+      throw Error("predicate_limit", "property predicate exceeded 65536 scalar slots");
+    remaining -= expr.type.width();
     auto child = [&](size_t index) { return evaluate(expr.inputs.at(index)); };
     switch (expr.op) {
     case Op::Boolean:
@@ -39,6 +77,59 @@ struct Evaluation {
       return args.at(expr.number);
     case Op::Local:
       return locals.at(locals.size() - 1 - expr.number);
+    case Op::Literal: {
+      std::vector<int64_t> slots;
+      for (const auto &literal : expr.inputs)
+        slots.push_back(literal.number);
+      return expr.type.expand(slots);
+    }
+    case Op::Array: {
+      Array values;
+      for (auto &item : expr.inputs)
+        values.push_back(evaluate(item));
+      return values;
+    }
+    case Op::Record: {
+      Object fields;
+      for (size_t i = 0; i < expr.inputs.size(); ++i)
+        fields.emplace(expr.type.labels()[i], child(i));
+      return fields;
+    }
+    case Op::Length:
+      return child(0).array().size();
+    case Op::At:
+    case Op::Put: {
+      auto values = child(0).array();
+      auto index = static_cast<uint64_t>(child(1).integer());
+      auto item = expr.op == Op::Put ? child(2) : Value{};
+      if (index >= values.size())
+        throw Error("predicate_bounds", "invalid array index in property predicate");
+      if (expr.op == Op::At)
+        return values[index];
+      values[index] = std::move(item);
+      return values;
+    }
+    case Op::Field:
+    case Op::With: {
+      auto fields = child(0).object();
+      auto &target = fields.at(expr.inputs[0].type.labels().at(expr.number));
+      if (expr.op == Op::Field)
+        return target;
+      target = child(1);
+      return fields;
+    }
+    case Op::Ok:
+    case Op::Error:
+      return Object{{expr.op == Op::Ok ? "ok" : "error", child(0)}};
+    case Op::IsOk:
+      return child(0).find("ok") != nullptr;
+    case Op::Unwrap:
+    case Op::UnwrapError: {
+      auto value = child(0);
+      if (auto *payload = value.find(expr.op == Op::Unwrap ? "ok" : "error"))
+        return *payload;
+      throw Error("predicate_variant", "incorrect result variant in property predicate");
+    }
     case Op::Let: {
       auto bound = child(0);
       locals.push_back(std::move(bound));
@@ -132,21 +223,10 @@ std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count) {
   std::vector<Array> inputs(count);
   for (size_t i = 0; i < count; ++i) {
     inputs[i].reserve(sig.parameters.size());
-    for (size_t j = 0; j < sig.parameters.size(); ++j) {
-      auto boolean = sig.parameters[j] == Type::Bool;
-      if (i < Boundaries.size()) {
-        auto slot = (i + Boundaries.size() - (j % Boundaries.size())) % Boundaries.size();
-        if (boolean)
-          inputs[i].emplace_back((i + j) % 2 != 0);
-        else
-          inputs[i].emplace_back(Boundaries[slot]);
-      } else {
-        auto bits = sampleBits(seed, i, j);
-        if (boolean)
-          inputs[i].emplace_back((bits & 1) != 0);
-        else
-          inputs[i].emplace_back(std::bit_cast<int64_t>(bits));
-      }
+    size_t offset = 0;
+    for (const auto &type : sig.parameters) {
+      inputs[i].push_back(sample(type, seed, i, offset));
+      offset += type.width();
     }
   }
   return inputs;

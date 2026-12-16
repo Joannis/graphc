@@ -34,10 +34,18 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
   for (const auto &unit : units) {
     auto filename = unit.id.str() + ".o";
     writeExclusive(directory / filename, unit.object);
+    const auto &interface = snapshot.at(unit.id).payload.at("interface");
+    auto signature = Signature::parse(interface);
+    Array parameters;
+    for (const auto &param : signature.parameters)
+      parameters.emplace_back(cType(param));
     manifest += json(Object{{"id", unit.id.str()},
                             {"file", filename},
-                            {"interface", snapshot.at(unit.id).payload.at("interface")},
-                            {"entry", entrySymbol(unit.id)},
+                            {"interface", interface},
+                            {"entry", signature.framed() ? frameSymbol(unit.id)
+                                                         : entrySymbol(unit.id)},
+                            {"c_params", std::move(parameters)},
+                            {"c_result", cType(signature.result)},
                             {"c_function", cFunction(unit.id)},
                             {"symbol", symbol(unit.id)},
                             {"object", unit.digest.hex()},

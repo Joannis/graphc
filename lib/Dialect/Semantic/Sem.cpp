@@ -18,7 +18,7 @@ void SemDialect::initialize() {
 
 mlir::LogicalResult GuardOp::verify() {
   if (getReason() != "division" && getReason() != "assertion" && getReason() != "depth" &&
-      getReason() != "bounds")
+      getReason() != "bounds" && getReason() != "variant")
     return emitOpError("unknown guard reason");
   try {
     NodeID::parse(getNode());

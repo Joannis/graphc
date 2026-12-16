@@ -36,3 +36,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0013 — Whole-program validation summaries](rfcs/0013-function-index.md)
 - [0014 — Native applications and C callers](rfcs/0014-native-applications.md)
 - [0015 — Local values, bounded iteration and bit operations](rfcs/0015-local-values-and-folds.md)
+- [0016 — Structural values](rfcs/0016-structural-values.md)

@@ -1,6 +1,7 @@
 #include "MLIR.h"
 #include <algorithm>
 #include <limits>
+#include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 
 namespace graphc {
 namespace {
@@ -37,14 +38,22 @@ private:
   mlir::OwningOpRef<mlir::ModuleOp> module;
   func::FuncOp impl;
   V depth;
-  std::vector<V> locals;
+  using Values = llvm::SmallVector<V, 4>;
+  using Types = llvm::SmallVector<mlir::Type, 4>;
+  std::vector<Values> locals;
 
-  mlir::Type scalar(Type t) { return t == Type::I64 ? b.getI64Type() : b.getI1Type(); }
+  Types types(const Type &type) {
+    Types result;
+    for (auto slot : type.slots())
+      result.push_back(slot == Type::I64 ? b.getI64Type() : b.getI1Type());
+    return result;
+  }
+
   mlir::FunctionType signature(const Signature &sig) {
-    llvm::SmallVector<mlir::Type> inputs{b.getI64Type()};
-    for (auto type : sig.parameters)
-      inputs.push_back(scalar(type));
-    return b.getFunctionType(inputs, scalar(sig.result));
+    Types inputs{b.getI64Type()};
+    for (const auto &type : sig.parameters)
+      inputs.append(types(type));
+    return b.getFunctionType(inputs, types(sig.result));
   }
   V integer(int64_t n, unsigned width = 64) {
     return arith::ConstantIntOp::create(b, loc, n, width);
@@ -54,97 +63,215 @@ private:
     sem::GuardOp::create(b, loc, ok, kind, function.id.str());
   }
 
-  void wrapper() {
-    // All public ORC entry points have one C-compatible signature. Calls between
-    // generated functions keep i1 values and an explicit remaining stack budget.
-    b.setInsertionPointToEnd(module->getBody());
-    llvm::SmallVector<mlir::Type> types(MaxParameters, b.getI64Type());
-    auto entry = func::FuncOp::create(b, loc, entrySymbol(function.id),
-                                      b.getFunctionType(types, b.getI64Type()));
-    b.setInsertionPointToStart(entry.addEntryBlock());
-    llvm::SmallVector<V> args{integer(MaxCallDepth)};
-    for (size_t i = 0; i < function.sig.parameters.size(); ++i) {
-      V arg = entry.getArgument(i);
-      if (function.sig.parameters[i] == Type::Bool)
-        arg = arith::TruncIOp::create(b, loc, b.getI1Type(), arg);
-      args.push_back(arg);
-    }
-    V result = func::CallOp::create(b, loc, impl, args).getResult(0);
-    if (function.sig.result == Type::Bool)
-      result = arith::ExtUIOp::create(b, loc, b.getI64Type(), result);
-    func::ReturnOp::create(b, loc, result);
+  V fromHost(V input, Type::Scalar slot) {
+    if (slot == Type::Bool)
+      return arith::TruncIOp::create(b, loc, b.getI1Type(), input);
+    return input;
+  }
+  V toHost(V value) {
+    if (value.getType().isInteger(1))
+      return arith::ExtUIOp::create(b, loc, b.getI64Type(), value);
+    return value;
   }
 
-  V expression(const Expr &expr) {
+  // The host allocates validated, fixed-size i64 frames. Only this bridge can
+  // form pointers. All offsets are constants derived from checked types.
+  void frameWrapper() {
+    namespace L = mlir::LLVM;
+    b.getContext()->loadDialect<L::LLVMDialect>();
+    auto ptr = L::LLVMPointerType::get(b.getContext());
+    auto entry = func::FuncOp::create(b, loc, frameSymbol(function.id),
+                                      b.getFunctionType({ptr, ptr}, {}));
+    b.setInsertionPointToStart(entry.addEntryBlock());
+    auto address = [&](unsigned arg, int32_t index) -> V {
+      return L::GEPOp::create(b, loc, ptr, b.getI64Type(), entry.getArgument(arg),
+                              llvm::ArrayRef<L::GEPArg>{index});
+    };
+    Values args{integer(MaxCallDepth)};
+    int32_t index = 0;
+    for (const auto &param : function.sig.parameters)
+      for (auto slot : param.slots()) {
+        auto word = L::LoadOp::create(b, loc, b.getI64Type(), address(0, index++));
+        args.push_back(fromHost(word, slot));
+      }
+    auto call = func::CallOp::create(b, loc, impl, args);
+    index = 0;
+    for (V value : call.getResults()) {
+      auto word = toHost(value);
+      L::StoreOp::create(b, loc, word, address(1, index++));
+    }
+    func::ReturnOp::create(b, loc);
+  }
+
+  void wrapper() {
+    b.setInsertionPointToEnd(module->getBody());
+    if (function.sig.framed())
+      return frameWrapper();
+    llvm::SmallVector<mlir::Type> signature(MaxParameters, b.getI64Type());
+    auto entry = func::FuncOp::create(b, loc, entrySymbol(function.id),
+                                      b.getFunctionType(signature, b.getI64Type()));
+    b.setInsertionPointToStart(entry.addEntryBlock());
+    Values args{integer(MaxCallDepth)};
+    for (size_t i = 0; i < function.sig.parameters.size(); ++i)
+      args.push_back(fromHost(entry.getArgument(i), function.sig.parameters[i].slots()[0]));
+    V result = func::CallOp::create(b, loc, impl, args).getResult(0);
+    func::ReturnOp::create(b, loc, toHost(result));
+  }
+
+  // Dynamic indexing never turns graph data into a memory address. Select a
+  // whole element, including inactive lanes, in one bounded comparison chain.
+  Values indexed(const Expr &expr) {
+    const auto &array = expr.inputs.at(0).type;
+    auto values = expression(expr.inputs[0]);
+    V index = expression(expr.inputs[1]).front();
+    bool write = expr.op == Op::Put;
+    auto result = write ? expression(expr.inputs[2])
+                        : Values(values.begin(), values.begin() + array.part(0).width());
+    guard(compare(Predicate::ult, index, integer(array.length())), "bounds");
+    for (size_t i = write ? 0 : 1; i < array.length(); ++i) {
+      auto match = compare(Predicate::eq, index, integer(i));
+      for (size_t j = 0; j < result.size(); ++j) {
+        auto &slot = values[i * result.size() + j];
+        auto &candidate = write ? slot : result[j];
+        candidate =
+            arith::SelectOp::create(b, loc, match, write ? result[j] : slot, candidate);
+      }
+    }
+    return write ? values : result;
+  }
+
+  Values expression(const Expr &expr) {
     auto operand = [&](size_t i) { return expression(expr.inputs.at(i)); };
+    auto scalar = [&](size_t i) -> V { return operand(i).front(); };
     switch (expr.op) {
     case Op::Integer:
-      return integer(expr.number);
+      return {integer(expr.number)};
     case Op::Boolean:
-      return integer(expr.number, 1);
-    case Op::Argument:
-      return impl.getArgument(1 + expr.number);
+      return {integer(expr.number, 1)};
+    case Op::Argument: {
+      size_t start = 1;
+      for (int64_t i = 0; i < expr.number; ++i)
+        start += function.sig.parameters[i].width();
+      auto range = impl.getArguments().slice(start, expr.type.width());
+      return Values(range.begin(), range.end());
+    }
+    case Op::Literal:
+    case Op::Array:
+    case Op::Record: {
+      Values slots;
+      for (const auto &child : expr.inputs)
+        slots.append(expression(child));
+      return slots;
+    }
+    case Op::At:
+    case Op::Put:
+      return indexed(expr);
+    case Op::Length:
+      (void)operand(0);
+      return {integer(expr.number)};
+    case Op::IsOk:
+      return {scalar(0)};
+    case Op::Ok:
+    case Op::Error: {
+      auto payload = operand(0);
+      auto ok = expr.op == Op::Ok;
+      Values result{integer(ok, 1)};
+      for (size_t i = 0; i < 2; ++i) {
+        if (ok == (i == 0))
+          result.append(payload);
+        else
+          for (auto slot : expr.type.part(i).slots())
+            result.push_back(integer(0, slot == Type::Bool ? 1 : 64));
+      }
+      return result;
+    }
+    case Op::Unwrap:
+    case Op::UnwrapError:
+    case Op::Field:
+    case Op::With: {
+      auto value = operand(0);
+      auto first = value.begin() + expr.inputs.at(0).type.offset(expr.number);
+      if (expr.op == Op::With) {
+        auto replacement = operand(1);
+        std::copy(replacement.begin(), replacement.end(), first);
+        return value;
+      }
+      if (expr.op == Op::Unwrap || expr.op == Op::UnwrapError)
+        guard(compare(Predicate::eq, value.front(), integer(expr.number == 0, 1)), "variant");
+      return Values(first, first + expr.type.width());
+    }
     case Op::Local:
       return locals.at(locals.size() - 1 - expr.number);
     case Op::Let: {
-      auto value = operand(0);
-      locals.push_back(value);
+      locals.push_back(operand(0));
       auto body = operand(1);
       locals.pop_back();
       return body;
     }
     case Op::Fold: {
-      auto count = operand(0);
+      auto count = scalar(0);
       auto zero = integer(0);
       auto ok = compare(Predicate::ule, count, integer(expr.number));
       guard(ok, "bounds");
       auto upper = arith::SelectOp::create(b, loc, ok, count, zero);
       auto initial = operand(1);
-      auto loop =
-          scf::ForOp::create(b, loc, zero, upper, integer(1), mlir::ValueRange{initial});
+      auto loop = scf::ForOp::create(b, loc, zero, upper, integer(1), initial);
       mlir::OpBuilder::InsertionGuard restore(b);
       b.setInsertionPointToStart(loop.getBody());
-      locals.push_back(loop.getInductionVar());
-      locals.push_back(loop.getRegionIterArgs().front());
+      locals.push_back({loop.getInductionVar()});
+      auto iters = loop.getRegionIterArgs();
+      locals.emplace_back(iters.begin(), iters.end());
       auto step = operand(2);
       locals.pop_back();
       locals.pop_back();
       scf::YieldOp::create(b, loc, step);
-      return loop.getResult(0);
+      return Values(loop.getResults());
     }
     case Op::Call: {
-      llvm::SmallVector<V> args;
-      args.push_back(arith::SubIOp::create(b, loc, depth, integer(1)));
+      Values args{arith::SubIOp::create(b, loc, depth, integer(1))};
       for (const auto &arg : expr.inputs)
-        args.push_back(expression(arg));
-      return func::CallOp::create(b, loc, symbol(expr.target),
-                                  mlir::TypeRange{scalar(expr.type)}, args)
-          .getResult(0);
+        args.append(expression(arg));
+      auto call = func::CallOp::create(b, loc, symbol(expr.target), types(expr.type), args);
+      return Values(call.getResults());
     }
     case Op::Assert:
-      guard(operand(0), "assertion");
+      guard(scalar(0), "assertion");
       return operand(1);
     case Op::Not: {
-      auto arg = operand(0);
-      return arith::XOrIOp::create(b, loc, arg, integer(1, 1));
+      auto arg = scalar(0);
+      return {arith::XOrIOp::create(b, loc, arg, integer(1, 1))};
     }
     case Op::If: {
-      auto condition = operand(0);
-      auto op =
-          scf::IfOp::create(b, loc, mlir::TypeRange{scalar(expr.type)}, condition, true);
+      auto condition = scalar(0);
+      auto op = scf::IfOp::create(b, loc, types(expr.type), condition, true);
       mlir::OpBuilder::InsertionGuard restore(b);
       b.setInsertionPointToStart(op.thenBlock());
       scf::YieldOp::create(b, loc, operand(1));
       b.setInsertionPointToStart(op.elseBlock());
       scf::YieldOp::create(b, loc, operand(2));
-      return op.getResult(0);
+      return Values(op.getResults());
+    }
+    case Op::Eq:
+    case Op::Ne: {
+      auto lhs = operand(0);
+      auto rhs = operand(1);
+      V equal = compare(Predicate::eq, lhs.front(), rhs.front());
+      for (size_t i = 1; i < lhs.size(); ++i) {
+        V match = compare(Predicate::eq, lhs[i], rhs[i]);
+        equal = arith::AndIOp::create(b, loc, equal, match);
+      }
+      if (expr.op == Op::Ne)
+        equal = arith::XOrIOp::create(b, loc, equal, integer(1, 1));
+      return {equal};
     }
     default:
-      break;
+      auto lhs = scalar(0);
+      auto rhs = scalar(1);
+      return {binary(expr, lhs, rhs)};
     }
+  }
 
-    auto lhs = operand(0);
-    auto rhs = operand(1);
+  V binary(const Expr &expr, V lhs, V rhs) {
     switch (expr.op) {
     case Op::Add:
       return arith::AddIOp::create(b, loc, lhs, rhs);
@@ -182,10 +309,6 @@ private:
         return arith::DivSIOp::create(b, loc, lhs, rhs);
       return arith::RemSIOp::create(b, loc, lhs, rhs);
     }
-    case Op::Eq:
-      return compare(Predicate::eq, lhs, rhs);
-    case Op::Ne:
-      return compare(Predicate::ne, lhs, rhs);
     case Op::Lt:
       return compare(Predicate::slt, lhs, rhs);
     case Op::Le:

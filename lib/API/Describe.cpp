@@ -19,7 +19,9 @@ Value create(const Node &node, std::string label) {
 }
 } // namespace
 
-Array topics() { return {"overview", "function", "contract", "test", "policy", "example"}; }
+Array topics() {
+  return {"overview", "function", "types", "contract", "test", "policy", "example"};
+}
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
@@ -67,11 +69,13 @@ Value describe(const SessionOptions &options, const Value &args) {
   if (topic == "function") {
     return Object{
         {"payload", makeFunction(fn, sig, body).payload},
-        {"types", Array{"i64", "bool"}},
+        {"types", Array{"i64", "bool", "array", "record", "enum", "result"}},
         {"max_parameters", MaxParameters},
         {"max_call_depth", MaxCallDepth},
         {"max_expression_depth", MaxExpressionDepth},
         {"max_expression_operations", MaxExpressionOperations},
+        {"max_expression_slots", MaxExpressionSlots},
+        {"max_descriptor_cost", MaxDescriptorCost},
         {"max_iterations", MaxIterations},
         {"max_proof_iterations", MaxProofIterations},
         {"effects", "Only the empty effect set is executable."},
@@ -96,6 +100,33 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"evaluation",
          "Strict left to right with lazy if and assert. Division truncates toward zero. Zero "
          "divisors and INT64_MIN with -1 fail for div and rem."}};
+  }
+  if (topic == "types") {
+    return Object{
+        {"descriptors", Array{"i64", "bool", Object{{"array", "i64"}, {"length", 3}},
+                              Object{{"record", Object{{"valid", "bool"}, {"value", "i64"}}}},
+                              Object{{"enum", Array{"missing", "disabled"}}},
+                              Object{{"ok", "i64"}, {"error", "bool"}}}},
+        {"max_slots", MaxSlots},
+        {"max_type_depth", MaxTypeDepth},
+        {"limits",
+         "Up to 64 scalar slots per input list or result, 1..64 members. A result "
+         "occupies its tag and both variants. Labels match [A-Za-z][A-Za-z0-9_]{0,62}."},
+        {"values",
+         "Use JSON arrays, exact record fields, quoted enum labels and objects with "
+         "a single ok or error field. Indices start at zero."},
+        {"forms",
+         Array{Array{"literal", "type", "value"}, Array{"array", "element..."},
+               Array{"record", Object{{"field", "expression"}}}, Array{"length", "array"},
+               Array{"at", "array", "index"}, Array{"put", "array", "index", "replacement"},
+               Array{"field", "record", "name"},
+               Array{"with", "record", "name", "replacement"},
+               Array{"ok", "error type", "value"}, Array{"error", "success type", "value"},
+               Array{"is_ok", "result"}, Array{"unwrap", "result"},
+               Array{"unwrap_error", "result"}}},
+        {"semantics",
+         "Updates produce new values. Record operands evaluate in field name order. "
+         "Out-of-bounds indices and incorrect unwraps fail. Equality is structural."}};
   }
   if (topic == "contract") {
     return Object{

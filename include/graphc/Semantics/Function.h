@@ -1,21 +1,19 @@
 #pragma once
 
 #include "graphc/Query/Query.h"
+#include "graphc/Semantics/Type.h"
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 2;
+inline constexpr int SemanticsVersion = 3;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionDepth = 48;
 inline constexpr size_t MaxExpressionOperations = 4096;
+inline constexpr size_t MaxExpressionSlots = 32768;
+inline constexpr size_t MaxDescriptorCost = 4 * 1024 * 1024;
 inline constexpr int64_t MaxIterations = 16 * 1024 * 1024;
 inline constexpr int64_t MaxProofIterations = 64;
-
-enum class Type { I64, Bool };
-std::string_view name(Type);
-Type type(std::string_view);
-Type scalarType(const Value &);
 
 struct Signature {
   std::vector<Type> parameters;
@@ -23,6 +21,9 @@ struct Signature {
   Value value() const;
   static Signature parse(const Value &);
   void validate(const Array &arguments) const;
+  bool framed() const;
+  size_t inputWidth() const;
+  std::vector<int64_t> flatten(const Array &arguments) const;
   bool operator==(const Signature &) const = default;
 };
 
@@ -56,7 +57,20 @@ enum class Op {
   BitXor,
   Shl,
   LShr,
-  AShr
+  AShr,
+  Literal,
+  Array,
+  Record,
+  At,
+  Put,
+  Length,
+  Field,
+  With,
+  Ok,
+  Error,
+  IsOk,
+  Unwrap,
+  UnwrapError
 };
 std::string_view name(Op);
 

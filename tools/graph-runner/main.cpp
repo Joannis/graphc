@@ -45,6 +45,7 @@ extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo)
                        : code == 2 ? "assertion"
                        : code == 3 ? "depth"
                        : code == 4 ? "bounds"
+                       : code == 5 ? "variant"
                                    : "guard";
   respond(Object{{"error", reason},
                  {"case", currentCase},
@@ -115,14 +116,17 @@ Array execute() {
   NodeID entry = NodeID::parse(request.at("entry").string());
   if (cases.empty() || cases.size() > MaxCases || sizes.empty() || sizes.size() > MaxUnits)
     throw Error("protocol", "invalid worker header");
-  std::vector<std::array<int64_t, MaxParameters>> inputs(cases.size());
-  for (size_t c = 0; c < cases.size(); ++c) {
-    const auto &args = cases[c].array();
-    if (args.size() > MaxParameters)
-      throw Error("protocol", "too many arguments");
-    for (size_t i = 0; i < args.size(); ++i)
-      inputs[c][i] =
-          std::holds_alternative<bool>(args[i].data) ? args[i].boolean() : args[i].integer();
+  const bool framed = request.at("framed").boolean();
+  auto in = static_cast<uint64_t>(request.at("inputs").integer());
+  auto out = static_cast<uint64_t>(request.at("outputs").integer());
+  if (request.object().size() != 8 || in > (framed ? MaxSlots : MaxParameters) || !out ||
+      out > (framed ? MaxSlots : 1))
+    throw Error("protocol", "invalid worker frame");
+  for (const auto &row : cases) {
+    if (row.array().size() != in)
+      throw Error("protocol", "incorrect input width");
+    for (const auto &word : row.array())
+      (void)word.integer();
   }
 
   if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter())
@@ -145,14 +149,28 @@ Array execute() {
     auto bytes = receive(size.integer());
     check(jit->addObjectFile(llvm::MemoryBuffer::getMemBufferCopy(bytes, "graphc-unit")));
   }
-  auto address = unwrap(jit->lookup(entrySymbol(entry)));
+  auto address = unwrap(jit->lookup(framed ? frameSymbol(entry) : entrySymbol(entry)));
   using Entry =
       int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+  using Framed = void (*)(const int64_t *, int64_t *);
   Array results;
-  results.reserve(inputs.size());
-  auto function = address.toPtr<Entry>();
-  for (currentCase = 0; currentCase < inputs.size(); ++currentCase)
-    results.emplace_back(std::apply(function, inputs[currentCase]));
+  results.reserve(cases.size());
+  for (currentCase = 0; currentCase < cases.size(); ++currentCase) {
+    // Allocate full frames so even a mismatched width in a request cannot
+    // grant a generated wrapper access beyond the allocation.
+    std::array<int64_t, MaxSlots> input{}, output{};
+    auto &args = cases[currentCase].array();
+    for (size_t i = 0; i < in; ++i)
+      input[i] = args[i].integer();
+    if (framed)
+      address.toPtr<Framed>()(input.data(), output.data());
+    else {
+      std::array<int64_t, MaxParameters> scalars{};
+      std::copy_n(input.begin(), MaxParameters, scalars.begin());
+      output[0] = std::apply(address.toPtr<Entry>(), scalars);
+    }
+    results.emplace_back(Array(output.begin(), output.begin() + out));
+  }
   return results;
 }
 } // namespace

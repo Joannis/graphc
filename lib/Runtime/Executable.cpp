@@ -130,16 +130,6 @@ Signature signature(const Snapshot &snapshot, NodeID id) {
   return Signature::parse(node.payload.at("interface"));
 }
 
-std::string adapter(NodeID id, const Signature &signature) {
-  static_assert(MaxParameters == 8);
-  std::string parameters;
-  for (auto type : signature.parameters)
-    parameters += type == Type::I64 ? 'i' : 'b';
-  auto prefix = "#define GRAPHC_ENTRY " + entrySymbol(id) + "\n#define GRAPHC_PARAMS \"" +
-                parameters + "\"\n#define GRAPHC_RETURNS_BOOL " +
-                (signature.result == Type::Bool ? "1\n" : "0\n");
-  return prefix.append(host::Guard).append(host::Command);
-}
 } // namespace
 
 NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
@@ -179,7 +169,7 @@ NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
   if (std::filesystem::symlink_status(output).type() != std::filesystem::file_type::not_found)
     throw Error("file", "output path already exists");
   Workspace work(output.parent_path());
-  work.write("driver.c", adapter(entry, signature(snapshot, entry)));
+  work.write("driver.c", host::adapter(entry, signature(snapshot, entry)));
   std::string list;
   for (auto &unit : units) {
     if (unit.object.empty() || unit.object.size() != unit.size ||
@@ -203,40 +193,4 @@ NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
   return {digest, (*file)->getBufferSize()};
 }
 
-std::string cFunction(NodeID id) { return "call_" + symbol(id); }
-std::string_view cFailureHandler() { return host::Guard; }
-
-std::string cHeader(const Snapshot &snapshot, std::span<const CompiledUnit> units) {
-  std::string out = R"header(#pragma once
-#include <stdint.h>
-#include <stdbool.h>
-
-#ifdef __cplusplus
-extern "C" {
-[[noreturn]]
-#else
-_Noreturn
-#endif
-void graphc_fail(int64_t code, uint64_t high, uint64_t low);
-)header";
-  auto cType = [](Type t) -> std::string { return t == Type::I64 ? "int64_t" : "bool"; };
-  for (const auto &unit : units) {
-    auto sig = signature(snapshot, unit.id);
-    out += "\nint64_t " + entrySymbol(unit.id) +
-           "(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t);\n";
-    out += "static inline " + cType(sig.result) + " " + cFunction(unit.id) + "(";
-    if (sig.parameters.empty())
-      out += "void";
-    for (size_t i = 0; i < sig.parameters.size(); ++i)
-      out += (i ? ", " : "") + cType(sig.parameters[i]) + " a" + std::to_string(i);
-    out += ") {\n  return " + entrySymbol(unit.id) + "(";
-    for (size_t i = 0; i < MaxParameters; ++i) {
-      if (i)
-        out += ", ";
-      out += i < sig.parameters.size() ? "a" + std::to_string(i) : "0";
-    }
-    out += sig.result == Type::Bool ? ") != 0;\n}\n" : ");\n}\n";
-  }
-  return out + "\n#ifdef __cplusplus\n}\n#endif\n";
-}
 } // namespace graphc

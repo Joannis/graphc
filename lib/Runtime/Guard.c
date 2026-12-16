@@ -8,6 +8,7 @@ _Noreturn void graphc_fail(int64_t code, uint64_t high, uint64_t low) {
                        : code == 2 ? "assertion"
                        : code == 3 ? "depth"
                        : code == 4 ? "bounds"
+                       : code == 5 ? "variant"
                                    : "guard";
   fprintf(stderr,
           "{\"error\":\"%s\",\"node\":\"%08" PRIx64 "-%04" PRIx64 "-%04" PRIx64 "-%04" PRIx64

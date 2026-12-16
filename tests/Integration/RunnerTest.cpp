@@ -7,7 +7,7 @@ namespace {
 const Runner runner{GRAPHC_RUNNER};
 const auto F = NodeID::named("f"), G = NodeID::named("g");
 const Value x = Array{"arg", 0}, y = Array{"arg", 1};
-constexpr Type I = Type::I64, B = Type::Bool;
+constexpr auto I = Type::I64, B = Type::Bool;
 const Signature unary{{I}, I};
 
 template <class Call> void expectFailure(std::string code, Call call, NodeID node) {

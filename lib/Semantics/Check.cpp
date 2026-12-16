@@ -4,7 +4,7 @@
 
 namespace graphc {
 namespace {
-using enum Type;
+using enum Type::Scalar;
 void expect(bool condition, std::string message) {
   if (!condition)
     throw Error("type", std::move(message));
@@ -21,8 +21,24 @@ struct Checker {
   std::map<NodeID, Signature> calls{};
   size_t remaining = MaxExpressionOperations;
   std::vector<Type> locals{};
+  size_t descriptors = MaxDescriptorCost, slots = MaxExpressionSlots;
+
+  void charge(const Type &type) {
+    if (type.descriptorCost() > descriptors)
+      throw Error("limit", "expanded type descriptors exceed 4 MiB");
+    descriptors -= type.descriptorCost();
+  }
 
   Expr check(const Value &v, size_t depth = 0) {
+    auto expr = infer(v, depth);
+    if (expr.type.width() > slots)
+      throw Error("limit", "expression exceeds 32768 scalar slots");
+    slots -= expr.type.width();
+    charge(expr.type);
+    return expr;
+  }
+
+  Expr infer(const Value &v, size_t depth) {
     if (depth > MaxExpressionDepth || !remaining)
       throw Error("limit", "expression exceeds depth 48 or 4096 operations");
     --remaining;
@@ -37,6 +53,94 @@ struct Checker {
     auto arity = [&](size_t n) {
       expect(a.size() == n + 1, "invalid operand count for " + op);
     };
+    using Kind = Type::Kind;
+    if (op == "literal") {
+      arity(2);
+      auto type = Type::parse(a[1]);
+      auto values = type.flatten(a[2]);
+      auto slots = type.slots();
+      Expr literal{Op::Literal, type};
+      for (size_t i = 0; i < slots.size(); ++i)
+        literal.inputs.emplace_back(slots[i] == I64 ? Op::Integer : Op::Boolean, slots[i],
+                                    values[i]);
+      return literal;
+    }
+    if (op == "array") {
+      expect(a.size() >= 2 && a.size() <= MaxSlots + 1, "expected 1..64 array elements");
+      std::vector<Expr> elements;
+      for (size_t i = 1; i < a.size(); ++i) {
+        elements.push_back(check(a[i], depth + 1));
+        expect(elements.back().type == elements.front().type,
+               "array elements must have one type");
+      }
+      return {Op::Array,
+              Type::array(elements.front().type, elements.size()),
+              0,
+              {},
+              std::move(elements)};
+    }
+    if (op == "record") {
+      arity(1);
+      expect(a[1].object().size() <= MaxSlots, "too many record fields");
+      std::map<std::string, Type> fields;
+      std::vector<Expr> values;
+      for (const auto &[field, expr] : a[1].object()) {
+        values.push_back(check(expr, depth + 1));
+        fields.emplace(field, values.back().type);
+      }
+      return {Op::Record, Type::record(std::move(fields)), 0, {}, std::move(values)};
+    }
+    if (op == "length" || op == "at" || op == "put") {
+      arity(op == "length" ? 1 : op == "at" ? 2 : 3);
+      auto array = check(a[1], depth + 1);
+      expect(array.type.kind() == Kind::Array, "expected an array");
+      if (op == "length")
+        return {Op::Length,
+                I64,
+                static_cast<int64_t>(array.type.length()),
+                {},
+                {std::move(array)}};
+      auto index = check(a[2], depth + 1);
+      expect(index.type == I64, "array index must be i64");
+      if (op == "at")
+        return {Op::At, array.type.part(0), 0, {}, {std::move(array), std::move(index)}};
+      auto value = check(a[3], depth + 1);
+      expect(value.type == array.type.part(0), "array replacement type mismatch");
+      return {
+          Op::Put, array.type, 0, {}, {std::move(array), std::move(index), std::move(value)}};
+    }
+    if (op == "field" || op == "with") {
+      arity(op == "field" ? 2 : 3);
+      auto record = check(a[1], depth + 1);
+      expect(record.type.kind() == Kind::Record, "expected a record");
+      auto index = static_cast<int64_t>(record.type.index(a[2].string()));
+      if (op == "field")
+        return {Op::Field, record.type.part(index), index, {}, {std::move(record)}};
+      auto value = check(a[3], depth + 1);
+      expect(value.type == record.type.part(index), "record replacement type mismatch");
+      return {Op::With, record.type, index, {}, {std::move(record), std::move(value)}};
+    }
+    if (op == "ok" || op == "error") {
+      arity(2);
+      auto other = Type::parse(a[1]);
+      auto value = check(a[2], depth + 1);
+      auto type =
+          op == "ok" ? Type::result(value.type, other) : Type::result(other, value.type);
+      return {op == "ok" ? Op::Ok : Op::Error, type, 0, {}, {std::move(value)}};
+    }
+    if (op == "is_ok" || op == "unwrap" || op == "unwrap_error") {
+      arity(1);
+      auto result = check(a[1], depth + 1);
+      expect(result.type.kind() == Kind::Result, "expected a result value");
+      if (op == "is_ok")
+        return {Op::IsOk, Bool, 0, {}, {std::move(result)}};
+      auto side = op == "unwrap" ? 0 : 1;
+      return {side ? Op::UnwrapError : Op::Unwrap,
+              result.type.part(side),
+              side,
+              {},
+              {std::move(result)}};
+    }
     if (op == "arg") {
       arity(1);
       auto index = a[1].integer();
@@ -86,8 +190,13 @@ struct Checker {
     if (op == "call") {
       expect(ctx && a.size() >= 2, "invalid call or call in predicate");
       auto target = NodeID::parse(a[1].string());
-      if (!calls.contains(target))
-        calls.emplace(target, readSignature(*ctx, target));
+      if (!calls.contains(target)) {
+        auto signature = readSignature(*ctx, target);
+        for (const auto &type : signature.parameters)
+          charge(type);
+        charge(signature.result);
+        calls.emplace(target, std::move(signature));
+      }
       const auto &callee = calls.at(target);
       arity(1 + callee.parameters.size());
       Expr call{Op::Call, callee.result, 0, target};
@@ -179,7 +288,8 @@ Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResu
   return expr;
 }
 void registerSemantics(Engine &engine) {
-  engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}}, checkFunction);
+  engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}},
+                checkFunction);
   detail::ResultIndex::enable(engine, "types", "1", {"type_check"});
 }
 

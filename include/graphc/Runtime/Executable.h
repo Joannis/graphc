@@ -22,5 +22,6 @@ NativeExecutable linkExecutable(const Snapshot &, NodeID entry,
 // The optional failure handler can be replaced by a host-specific noreturn handler.
 std::string cHeader(const Snapshot &, std::span<const CompiledUnit> units);
 std::string_view cFailureHandler();
+std::string cType(const Type &);
 std::string cFunction(NodeID id);
 } // namespace graphc

@@ -1,5 +1,8 @@
 # RFC 0014 — Native applications and C callers
 
+This RFC describes the scalar ABI. [Structural values](0016-structural-values.md)
+extend the entry convention, C header and command reader for composite signatures.
+
 A GraphC function has a stable UUID-based entry symbol. The native object
 already contains a wrapper with eight argument slots and a result. An
 application can call it without a database or JIT. The host driver supplies

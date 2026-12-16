@@ -4,12 +4,14 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 30> Ops{
-    "integer", "boolean", "arg",     "result", "add",    "sub", "mul",   "div",
-    "rem",     "eq",      "ne",      "lt",     "le",     "gt",  "ge",    "and",
-    "or",      "not",     "if",      "call",   "assert", "let", "local", "fold",
-    "bit_and", "bit_or",  "bit_xor", "shl",    "lshr",   "ashr"};
-static_assert(Ops.size() == static_cast<size_t>(Op::AShr) + 1);
+constexpr std::array<std::string_view, 43> Ops{
+    "integer", "boolean", "arg",         "result", "add",    "sub",  "mul",     "div",
+    "rem",     "eq",      "ne",          "lt",     "le",     "gt",   "ge",      "and",
+    "or",      "not",     "if",          "call",   "assert", "let",  "local",   "fold",
+    "bit_and", "bit_or",  "bit_xor",     "shl",    "lshr",   "ashr", "literal", "array",
+    "record",  "at",      "put",         "length", "field",  "with", "ok",      "error",
+    "is_ok",   "unwrap",  "unwrap_error"};
+static_assert(Ops.size() == static_cast<size_t>(Op::UnwrapError) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);
@@ -29,9 +31,17 @@ void collect(const Value &value, std::set<NodeID> &calls, size_t depth) {
   size_t first = 1;
   if (args->size() >= 2) {
     const auto &op = args->front().string();
+    if (op == "literal")
+      return;
+    if (op == "record") {
+      for (const auto &[field, expr] : (*args)[1].object())
+        collect(expr, calls, depth + 1);
+      return;
+    }
     if (op == "call")
       calls.insert(NodeID::parse((*args)[1].string()));
-    if (op == "arg" || op == "call" || op == "local" || op == "fold")
+    if (op == "arg" || op == "call" || op == "local" || op == "fold" || op == "ok" ||
+        op == "error")
       first = 2;
   }
   for (size_t i = first; i < args->size(); ++i)
@@ -45,52 +55,57 @@ std::string_view name(Op op) {
     throw Error("operation", "invalid op");
   return Ops[index];
 }
-std::string_view name(Type type) {
-  if (type == Type::I64)
-    return "i64";
-  if (type == Type::Bool)
-    return "bool";
-  throw Error("type", "invalid type");
-}
-Type type(std::string_view s) {
-  if (s == "i64")
-    return Type::I64;
-  if (s == "bool")
-    return Type::Bool;
-  throw Error("type", "unsupported type '" + std::string(s) + "'");
-}
-Type scalarType(const Value &value) {
-  if (std::holds_alternative<bool>(value.data))
-    return Type::Bool;
-  if (std::holds_alternative<int64_t>(value.data))
-    return Type::I64;
-  throw Error("type", "expected i64 or bool");
-}
 Value Signature::value() const {
   Array params;
-  for (auto param : parameters)
-    params.emplace_back(name(param));
-  return Object{{"params", std::move(params)}, {"result", name(result)}};
+  for (const auto &param : parameters)
+    params.emplace_back(param.value());
+  return Object{{"params", std::move(params)}, {"result", result.value()}};
 }
 Signature Signature::parse(const Value &v) {
   if (v.object().size() != 2 || v.at("params").array().size() > MaxParameters)
     throw Error("signature", "expected params (up to 8) and result");
-  Signature sig{{}, type(v.at("result").string())};
+  Signature sig{{}, Type::parse(v.at("result"))};
   for (const auto &p : v.at("params").array())
-    sig.parameters.push_back(type(p.string()));
+    sig.parameters.push_back(Type::parse(p));
+  if (sig.inputWidth() > MaxSlots)
+    throw Error("signature", "parameter list exceeds 64 scalar slots");
   return sig;
 }
 void Signature::validate(const Array &arguments) const {
   if (arguments.size() != parameters.size())
     throw Error("arity", "wrong number of arguments");
-  for (size_t i = 0; i < arguments.size(); ++i)
-    if (scalarType(arguments[i]) != parameters[i])
-      throw Error("type", "argument " + std::to_string(i) + " should be " +
-                              std::string(name(parameters[i])));
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    try {
+      parameters[i].validate(arguments[i]);
+    } catch (const Error &e) {
+      throw Error("type", "argument " + std::to_string(i) + ": " + e.what());
+    }
+  }
+}
+bool Signature::framed() const {
+  return !result.scalar() || std::any_of(parameters.begin(), parameters.end(),
+                                         [](const Type &t) { return !t.scalar(); });
+}
+size_t Signature::inputWidth() const {
+  size_t width = 0;
+  for (const auto &type : parameters)
+    width += type.width();
+  return width;
+}
+std::vector<int64_t> Signature::flatten(const Array &arguments) const {
+  if (arguments.size() != parameters.size())
+    throw Error("arity", "wrong number of arguments");
+  std::vector<int64_t> flat;
+  flat.reserve(inputWidth());
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    auto part = parameters[i].flatten(arguments[i]);
+    flat.insert(flat.end(), part.begin(), part.end());
+  }
+  return flat;
 }
 
 Value Expr::pack() const {
-  Array out{name(op), name(type)};
+  Array out{name(op), type.value()};
   if (op == Op::Call)
     out.emplace_back(target.str());
   else
@@ -103,7 +118,7 @@ Expr Expr::unpack(const Value &value) {
   const auto &v = value.array();
   if (v.size() < 3)
     throw Error("encoding", "invalid typed expression");
-  Expr expr{parseOp(v[0].string()), graphc::type(v[1].string())};
+  Expr expr{parseOp(v[0].string()), Type::parse(v[1])};
   if (expr.op == Op::Call)
     expr.target = NodeID::parse(v[2].string());
   else

@@ -93,8 +93,9 @@ Use `python3 examples/agent.py --bin build/dev --structured-only` for a complete
 ## Read and write operations
 
 The [scalar operation table](rfcs/0004-executable-semantics.md) and
-[local values and iteration](rfcs/0015-local-values-and-folds.md) specify
-the executable prefix grammar. Query `graph.describe` with `topic: "function"`
+[local values and iteration](rfcs/0015-local-values-and-folds.md) together with
+[structural values](rfcs/0016-structural-values.md) specify
+the executable prefix grammar. Query `graph.describe` with `topic: "function"` or `topic: "types"`
 to discover it from an agent.
 
 Omit a selector to read the main branch. Otherwise choose **one** of `tx` (draft),
@@ -118,7 +119,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
-| graph.execute | `id` and one `args` array for a scalar `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. |
+| graph.execute | `id` and one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. |
 | graph.verify | Check the snapshot or one `id`. An explicit `policy` applies only to a full snapshot. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.evidence | Read matching cached evidence for `id` without executing checks. Optional `verbose` includes details. Use `from` for a previous committed view. |
 | graph.explain | Inspect a query identity, cache status, origin and paginated dependency reads for `id`. Optional `query` and `verbose`. |

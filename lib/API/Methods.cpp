@@ -61,7 +61,7 @@ Object property(std::string_view key) {
     result["enum"] = Array{"type_check", "mlir",     "llvm_ir",         "compile",
                            "reproduce",  "run_test", "verify_contract", "verify_proof"};
   if (key == "expected")
-    result["type"] = Array{"boolean", "integer"};
+    result["type"] = Array{"boolean", "integer", "array", "object", "string"};
   if (key == "inputs") {
     result["minItems"] = 1;
     result["maxItems"] = 256;
@@ -113,7 +113,7 @@ const std::vector<Method> &methods() {
        view({}, true)},
       {"graph.create",
        "Stage a node. Function payload has interface {params,result}, effects [] and body. "
-       "Use i64 or bool. Omit id to generate one.",
+       "See graph.describe topic types. Omit id to generate one.",
        {"tx", "kind", "payload"},
        {"id", "name", "metadata", "dependencies"}},
       {"graph.mutate",

@@ -38,7 +38,8 @@ target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3 T
 add_library(graphc_exchange lib/Cache/Exchange.cpp lib/Cache/Directory.cpp lib/Cache/Signing.cpp)
 target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 GraphC::Sodium)
 
-add_library(graphc_semantics lib/Semantics/Function.cpp lib/Semantics/Check.cpp lib/Semantics/Functions.cpp)
+add_library(graphc_semantics lib/Semantics/Type.cpp lib/Semantics/Function.cpp
+  lib/Semantics/Check.cpp lib/Semantics/Functions.cpp)
 target_link_libraries(graphc_semantics PUBLIC graphc_query)
 
 add_subdirectory(include/graphc/Dialect/Semantic)
@@ -55,11 +56,13 @@ target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE
 add_dependencies(graphc_compiler GraphCSemIncGen)
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  lib/Runtime/Guard.c lib/Runtime/Command.c)
+  lib/Runtime/Guard.c lib/Runtime/Command.c lib/Runtime/Frame.c lib/Runtime/FrameCommand.c)
 file(READ lib/Runtime/Guard.c GRAPHC_GUARD_C)
 file(READ lib/Runtime/Command.c GRAPHC_COMMAND_C)
+file(READ lib/Runtime/Frame.c GRAPHC_FRAME_C)
+file(READ lib/Runtime/FrameCommand.c GRAPHC_FRAME_COMMAND_C)
 configure_file(cmake/Hosts.h.in generated/Hosts.h @ONLY)
-add_library(graphc_runtime lib/Runtime/Runner.cpp lib/Runtime/Executable.cpp)
+add_library(graphc_runtime lib/Runtime/Runner.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp)
 target_include_directories(graphc_runtime PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE GraphC::LLVM)
 add_executable(graph-runner tools/graph-runner/main.cpp)

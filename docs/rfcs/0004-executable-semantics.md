@@ -84,6 +84,8 @@ instrument GraphC itself, excluding generated machine code and system toolchains
 
 ## Worker transport v2
 
+[Structural values](0016-structural-values.md) supersede this transport with version 3.
+
 The parent sends a big-endian four-byte canonical-header length, a canonical
 `{version,worker,entry,cases,sizes}` value and the listed objects in order.
 The worker checks the protocol and implementation stamp before loading objects.

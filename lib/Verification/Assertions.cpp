@@ -11,6 +11,16 @@ void collect(const Value &expr, Array &path, std::set<Digest> &guards) {
   if (path.size() > MaxExpressionDepth)
     throw Error("limit", "expression nesting exceeds 48");
   const auto &op = args->front().string();
+  if (op == "literal")
+    return;
+  if (op == "record" && args->size() == 2) {
+    for (const auto &[field, element] : args->at(1).object()) {
+      path.emplace_back(Array{"record", field});
+      collect(element, path, guards);
+      path.pop_back();
+    }
+    return;
+  }
   if (op == "assert" && args->size() == 3)
     guards.insert(hash("assertion", encode(Array{path, (*args)[1]})));
   for (size_t i = 1; i < args->size(); ++i) {

@@ -97,6 +97,26 @@ For embedding, `build --out NEW_DIR` emits an object set, a manifest, typed
 `graphc.h` calls and an optional C failure handler. See
 [native applications and C callers](docs/rfcs/0014-native-applications.md).
 
+## Work with structured input
+
+The [reading example](examples/reading.json) returns a measurement or an explicit
+error. Its contract checks every index and every combination of three records.
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/reading.sqlite" --policy critical < examples/reading.json
+build/dev/graphc build "$work/reading.sqlite" --exe "$work/read"
+sensors='[{"enabled":true,"value":42},{"enabled":false,"value":4},{"enabled":true,"value":9}]'
+"$work/read" "$sensors" 0
+"$work/read" "$sensors" 1
+"$work/read" "$sensors" -1
+```
+
+The commands print `{"ok":42}`, `{"error":"disabled"}` and `{"error":"missing"}`.
+Use `graphc run "$work/reading.sqlite" -- "$sensors" 0` for an isolated call.
+[Structural values](docs/rfcs/0016-structural-values.md) describes fixed arrays,
+records, enums, explicit results and their C and C++ representations.
+
 ## Compile and execute a graph
 
 Use a fresh database. These commands start three separate processes.

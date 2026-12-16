@@ -15,7 +15,8 @@ endfunction()
 set(graph include/graphc/Graph/Graph.h lib/Graph/Graph.cpp
   include/graphc/Graph/Value.h lib/Graph/Value.cpp
   include/graphc/Graph/Identity.h lib/Graph/Identity.cpp lib/Graph/Hasher.h)
-set(types include/graphc/Semantics/Function.h lib/Semantics/Function.cpp)
+set(types include/graphc/Semantics/Function.h lib/Semantics/Function.cpp
+  include/graphc/Semantics/Type.h lib/Semantics/Type.cpp)
 set(abi include/graphc/Lowering/Compiler.h lib/Lowering/ABI.cpp)
 set(dialect include/graphc/Dialect/Semantic/Sem.h include/graphc/Dialect/Semantic/Sem.td
   lib/Dialect/Semantic/Sem.cpp lib/Lowering/MLIR.h)
@@ -26,7 +27,7 @@ graphc_query_version(graphc_compiler MLIR 1 ${types} ${abi} ${dialect} lib/Lower
 graphc_query_version(graphc_compiler IR 1 ${abi} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler OBJECT 1 ${abi} lib/Lowering/Codegen.cpp)
 graphc_query_version(graphc_verification CONTRACT 1 ${graph} ${types} ${evidence}
-  lib/Semantics/Check.cpp lib/Verification/Solver.h lib/Verification/Solver.cpp
+  lib/Semantics/Check.cpp lib/Verification/Slots.h lib/Verification/Solver.h lib/Verification/Solver.cpp
   lib/Verification/Contracts.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp)
 foreach(target graph-runner graphc_runtime)
