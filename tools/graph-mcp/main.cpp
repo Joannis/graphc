@@ -10,7 +10,7 @@ constexpr std::string_view Modern = "2026-07-28";
 const Array Legacy{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
 const Object Server{{"name", "graph-mcp"}, {"version", GRAPHC_VERSION}};
 const Object Capabilities{{"tools", Object{}}};
-const char *Instructions =
+const char *FullInstructions =
     "Use graph.search and graph.query for discovery. Carry the tx from graph.begin "
     "through edits, verification and graph.commit. A failed commit leaves the draft open.";
 
@@ -46,6 +46,11 @@ class ServerLoop {
 public:
   ServerLoop(Store &store, SessionOptions options, bool structuredOnly)
       : session(store, std::move(options)), structuredOnly(structuredOnly) {}
+  const char *instructions() const {
+    return session.selection().all() ? FullInstructions
+                                     : "Use only the graph tools listed for this session. "
+                                       "Keep any transaction handle private.";
+  }
   std::optional<Value> handle(const Value &request) {
     if (!std::holds_alternative<Object>(request.data) || !request.find("jsonrpc") ||
         request.at("jsonrpc") != Value("2.0") || !request.find("method") ||
@@ -76,7 +81,7 @@ public:
         return success({{"protocolVersion", version},
                         {"capabilities", Capabilities},
                         {"serverInfo", Server},
-                        {"instructions", Instructions}},
+                        {"instructions", instructions()}},
                        false);
       }
       auto *meta = params.find("_meta");
@@ -93,26 +98,26 @@ public:
         return success({{"supportedVersions", supported()},
                         {"capabilities", Capabilities},
                         {"_meta", Object{{"io.modelcontextprotocol/serverInfo", Server}}},
-                        {"instructions", Instructions}},
+                        {"instructions", instructions()}},
                        true);
       if (method == "ping")
         return success({}, modern);
       if (method == "tools/list") {
         if (params.find("cursor"))
           return error(id, -32602, "Unknown cursor");
-        Object catalog{{"tools", Session::tools()}};
+        Object catalog{{"tools", session.selection().catalog()}};
         if (modern) {
-          // Only the static tool catalog is cacheable. Tool responses may
-          // observe the latest head or an in-progress transaction.
+          // A launcher-selected catalog can vary by session. Include the
+          // required hints but mark those catalogs immediately stale.
           catalog["cacheScope"] = "private";
-          catalog["ttlMs"] = 60000;
+          catalog["ttlMs"] = session.selection().all() ? 60000 : 0;
         }
         return success(std::move(catalog), modern);
       }
       if (method != "tools/call")
         return error(id, -32601, "Method not found");
       const auto &name = params.at("name").string();
-      if (!Session::supports(name))
+      if (!session.selection().includes(name))
         return error(id, -32602, "Unknown tool: " + name);
       const Value &args = params.find("arguments") ? params.at("arguments") : empty;
       args.object();
@@ -153,6 +158,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && helpFlag(argv[1])) {
       auto flags = launchFlags(true);
       flags.emplace_back("--structured-only");
+      flags.emplace_back("--tools graph.NAME[,graph.NAME...]");
       std::cout << json(Object{{"usage", "graph-mcp --db DB [options]"},
                                {"options", std::move(flags)},
                                {"transport", "stdio"},
@@ -167,11 +173,11 @@ int main(int argc, char **argv) {
     int index = argc > 1 && std::string_view(argv[1]) == "--db" ? 2 : 1;
     if (argc <= index)
       throw Error("usage", "graph-mcp --db DB [--policy POLICY | --policy-file FILE] "
-                           "[--allow-spec-changes] [--structured-only]");
-    bool structuredOnly = false;
-    auto options = launchOptions(argc, argv, index + 1, nullptr, &structuredOnly);
+                           "[--allow-spec-changes] [--structured-only] [--tools LIST]");
+    MCPOptions mcp;
+    auto options = launchOptions(argc, argv, index + 1, nullptr, &mcp);
     Store store(pathArgument(argv[index]));
-    ServerLoop server(store, options, structuredOnly);
+    ServerLoop server(store, std::move(options), mcp.structuredOnly);
     std::string line;
     while (true) {
       try {

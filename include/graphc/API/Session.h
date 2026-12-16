@@ -2,8 +2,23 @@
 
 #include "graphc/Runtime/Output.h"
 #include "graphc/Verification/Verification.h"
+#include <set>
 
 namespace graphc {
+
+// A named subset of graph operations. This controls dispatch and discovery
+// in one session. Each enabled operation retains its full semantics.
+class ToolSelection {
+public:
+  ToolSelection() = default;
+  explicit ToolSelection(std::string_view commaSeparated);
+  bool all() const { return names.empty(); }
+  bool includes(std::string_view operation) const;
+  Array catalog() const;
+
+private:
+  std::set<std::string, std::less<>> names;
+};
 
 struct SessionOptions {
   Runner runner;
@@ -13,6 +28,7 @@ struct SessionOptions {
   Access access = Access::Implementation;
   SolverOptions solver{};
   unsigned jobs = 1;
+  ToolSelection tools{};
 };
 
 // Handles are private to a Session. Closing it discards all open transactions.
@@ -21,6 +37,7 @@ class Session {
 public:
   Session(Store &store, SessionOptions options) : store(store), options(std::move(options)) {}
   Value call(std::string_view operation, const Value &arguments = Object{});
+  const ToolSelection &selection() const { return options.tools; }
   static Array tools();
   static bool supports(std::string_view operation);
 

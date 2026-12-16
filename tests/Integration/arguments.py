@@ -1,18 +1,18 @@
 """Discover commands and reject misplaced flags before opening any output."""
 import json
 import os
-from pathlib import Path
 import pty
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 cli, mcp, opt = map(Path, sys.argv[1:])
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
 
     def run(binary, *args, error=False, payload=""):
-        response = subprocess.run([binary, *args], input=payload, text=True, cwd=root,
+        response = subprocess.run([binary, *args], input=payload, text=True, check=False, cwd=root,
                                   capture_output=True, timeout=30)
         if error:
             assert response.returncode == 1 and not response.stdout, (args, response)
@@ -37,8 +37,13 @@ with tempfile.TemporaryDirectory() as work:
     assert version["store_schema"] == 5 and version["worker_protocol"] == 7
     assert version["z3"] and version["libsodium"] and version["sqlite"]
     assert "--structured-only" in run(mcp, "--help")["options"]
+    assert any(flag.startswith("--tools ") for flag in run(mcp, "--help")["options"])
     assert "--emit-llvm" in run(opt, "--help")
 
+    for extra in [[], [""], ["search"], ["graph.query,graph.query"], ["graph.search,"],
+                  ["graph.fake"], ["graph.query", "--tools", "graph.create"], ["graph.batch"]]:
+        run(mcp, "--db", "unopened", "--tools", *extra, error=True)
+    assert not (root / "unopened").exists()
     for args in [["--no-cache"], ["--db", "--policy"], ["--db", ""], ["--unknown"]]:
         run(mcp, *args, error=True)
     for args in [
@@ -78,13 +83,13 @@ with tempfile.TemporaryDirectory() as work:
     tuned = run(*describe, "--solver-rlimit", "100000000", payload=arguments)
     assert tuned["solver_resource_limit"] == 100000000
     for value in ["0", "-1", "100000001", "42x"]:
-        bad = subprocess.run([*describe, "--solver-rlimit", value], input=arguments, text=True,
+        bad = subprocess.run([*describe, "--solver-rlimit", value], input=arguments, text=True, check=False,
                              capture_output=True, timeout=30)
         assert bad.returncode == 1 and json.loads(bad.stderr)["error"] == "options"
     assert run(*describe, "--args", arguments, "--solver-ms", "4321", payload="bad") == piped
     assert run(*describe, "--solver-ms", "4321", "--args", arguments) == piped
     invalid = subprocess.run([cli, "call", "new", "graph.history", "--args", '{"x":1,"x":1}'],
-                             cwd=root, capture_output=True, timeout=10)
+                             cwd=root, capture_output=True, check=False, timeout=10)
     assert invalid.returncode == 1 and json.loads(invalid.stderr)["error"] == "json"
     assert not list(root.iterdir()), list(root.iterdir())
     # A relative path prefix unambiguously addresses a dash-prefixed filename.

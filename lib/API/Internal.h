@@ -1,8 +1,11 @@
 #pragma once
 
 #include "graphc/API/Session.h"
+#include <array>
 
 namespace graphc::api {
+inline constexpr std::array<std::string_view, 4> BatchActions{
+    "graph.create", "graph.mutate", "graph.add_test", "graph.remove"};
 inline constexpr size_t MaxChunkBytes = 256 * 1024;
 struct Method {
   std::string_view name, description;

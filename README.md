@@ -412,7 +412,8 @@ MCP stdio and transaction permissions. Start the server with
 `build/dev/graph-mcp --db /path/to/graph.sqlite`. The six demos use temporary
 stores and real subprocesses. [Demo F](examples/agent.py) discovers a function, previews an edit and
 a test together, repairs a failed verification and publishes the change
-through MCP.
+through MCP. Run `python3 examples/agent.py --bin build/dev --structured-only --selected-tools`
+to try the same edits with a [smaller catalog](docs/rfcs/0038-selected-tools.md).
 
 ## Turn a solver counterexample into a test
 

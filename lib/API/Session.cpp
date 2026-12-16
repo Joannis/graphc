@@ -135,6 +135,8 @@ Snapshot Session::view(const Value &args) {
 }
 
 Value Session::call(std::string_view op, const Value &args) {
+  if (!options.tools.all() && !options.tools.includes(op))
+    throw Error("operation", "graph operation unavailable in this session");
   api::validate(op, args);
   if (op == "graph.input")
     return receive(args);

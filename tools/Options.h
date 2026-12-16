@@ -56,16 +56,22 @@ inline void collectOption(std::vector<char *> &common, int &index, int argc, cha
     common.push_back(argv[++index]);
 }
 
+struct MCPOptions {
+  bool structuredOnly = false;
+};
+
 inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verbose = nullptr,
-                                    bool *structuredOnly = nullptr) {
+                                    MCPOptions *mcp = nullptr) {
   SessionOptions options{Runner::sibling(argv[0])};
   bool selectedPolicy = false;
   for (int i = first; i < argc; ++i) {
     std::string_view flag(argv[i]);
     if (flag == "--verbose" && verbose)
       *verbose = true;
-    else if (flag == "--structured-only" && structuredOnly)
-      *structuredOnly = true;
+    else if (flag == "--structured-only" && mcp)
+      mcp->structuredOnly = true;
+    else if (flag == "--tools" && mcp && options.tools.all() && i + 1 < argc)
+      options.tools = ToolSelection(argv[++i]);
     else if (flag == "--allow-spec-changes" && !verbose)
       options.access = Access::Specification;
     else if (flag == "--no-cache")

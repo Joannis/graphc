@@ -47,7 +47,10 @@ add_test(NAME cli.library COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(cli.targets cli.library PROPERTIES TIMEOUT 180)
 add_test(NAME acceptance.demos COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples/demos.py --bin $<TARGET_FILE_DIR:graph-mcp>)
-set_tests_properties(acceptance.demos PROPERTIES TIMEOUT 120)
+add_test(NAME api.selected COMMAND ${Python3_EXECUTABLE}
+  ${PROJECT_SOURCE_DIR}/examples/agent.py --bin $<TARGET_FILE_DIR:graph-mcp>
+  --selected-tools --structured-only)
+set_tests_properties(acceptance.demos api.selected PROPERTIES TIMEOUT 120)
 add_test(NAME api.protocol COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/protocol.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples/increment.json)

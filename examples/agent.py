@@ -3,9 +3,9 @@
 
 import argparse
 import json
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 
 class Client:
@@ -96,7 +96,16 @@ def contract(subject, post, assumptions=(), pre=True):
         "requires": pre, "ensures": post, "assumptions": list(assumptions)}}
 
 
-def demo(binary, database, tokenizer=None, structured_only=False):
+# The measured editing session needs these operations. The initial authoring
+# and independent restart checks use separate clients and are excluded.
+EDIT_TOOLS = (
+    "graph.query,graph.search,graph.impact,graph.begin,graph.batch,graph.preview,"
+    "graph.stage_review,graph.mutate,graph.add_test,graph.remove,graph.commit,"
+    "graph.verify,graph.counterexamples,graph.compile,graph.execute,graph.diff"
+)
+
+
+def demo(binary, database, tokenizer=None, structured_only=False, selected_tools=False):
     with Client(binary, database, "--policy", "critical") as client:
         call = client.call
         tx = call("begin")["tx"]
@@ -107,10 +116,14 @@ def demo(binary, database, tokenizer=None, structured_only=False):
         initial = call("commit", tx=tx)
 
     extra = ["--structured-only"] if structured_only else []
+    if selected_tools:
+        extra.extend(["--tools", EDIT_TOOLS])
     with Client(binary, database, "--policy", "critical", *extra, tokenizer=tokenizer) as client:
         call = client.call
         tools = client.rpc("tools/list", {})["tools"]
         assert any(t["name"] == "graph.mutate" for t in tools)
+        if selected_tools:
+            assert {t["name"] for t in tools} == set(EDIT_TOOLS.split(","))
         found = call("search", kind="function", text="increment")["items"][0]
         subject = found["id"]
         info = call("query", id=subject, fields=["interface", "obligations"])
@@ -167,6 +180,7 @@ def demo(binary, database, tokenizer=None, structured_only=False):
         assert client.call("verify")["stats"]["query_executions"] == 0
     return {"demo": "F", "subject": subject, "counterexamples": cases["total"],
             "structured_only": structured_only, "reviewed_changes": len(edits),
+            "catalog_tools": len(tools), "selected_tools": selected_tools,
             "result": actual["result"], "committed": published["committed"],
             "commit_stats": published["stats"], "mcp_wire_bytes": wire, **tokens}
 
@@ -176,6 +190,7 @@ if __name__ == "__main__":
     parser.add_argument("--bin", type=Path, default=Path("build/dev"))
     parser.add_argument("--tokens", action="store_true", help="measure wire tokens using tiktoken")
     parser.add_argument("--structured-only", action="store_true", help="omit the duplicate text result")
+    parser.add_argument("--selected-tools", action="store_true", help="select the tools used for editing")
     options = parser.parse_args()
     encoding = None
     if options.tokens:
@@ -183,5 +198,5 @@ if __name__ == "__main__":
         encoding = tiktoken.get_encoding("o200k_base")
     with tempfile.TemporaryDirectory() as tmp:
         print(json.dumps(demo(options.bin / "graph-mcp", Path(tmp) / "agent.sqlite",
-                              encoding, options.structured_only),
+                              encoding, options.structured_only, options.selected_tools),
                          indent=2))

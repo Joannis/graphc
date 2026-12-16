@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check GraphC benchmark JSON Lines and render comparable groups as Markdown."""
 import argparse
-from collections import defaultdict
 import json
+from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
@@ -78,7 +78,7 @@ def mid(runs, measure, divisor=1e6, digits=2):
 
 
 def sizes(runs):
-    return [mid(runs, lambda t: t[-1][field], 2**20, 1)
+    return [mid(runs, lambda t, field=field: t[-1][field], 2**20, 1)
             for field in ("store_bytes", "peak_rss_bytes")]
 
 
@@ -109,7 +109,7 @@ def phases(groups):
 def pipeline(groups, scaling):
     builds, changes, counters = [], [], {}
     for key, runs in groups.items():
-        phases = [mid(runs, lambda t: t[i]["incremental"][stage + "_ns"])
+        phases = [mid(runs, lambda t, i=i, stage=stage: t[i]["incremental"][stage + "_ns"])
                   for stage in ("compile", "verify") for i in (0, 1)]
         lookup = mid(runs, lambda t: t[1]["lookup_ns"] / t[1]["lookup_count"], 1e3)
         if scaling:
@@ -119,7 +119,7 @@ def pipeline(groups, scaling):
             continue
         builds.append([*key, *phases, mid(runs, lambda t: elapsed(t[0], "disabled")),
                        lookup, *sizes(runs)])
-        edits = [mid(runs, lambda t: t[i]["write_ns"] + t[i]["load_ns"] + elapsed(t[i]))
+        edits = [mid(runs, lambda t, i=i: t[i]["write_ns"] + t[i]["load_ns"] + elapsed(t[i]))
                  for i in (2, 3, 4)]
         changes.append([*key, *edits, mid(runs, lambda t: t[2]["write_ns"]),
                         mid(runs, lambda t: t[2]["load_ns"])])
@@ -158,7 +158,7 @@ def evidence(groups):
                         count(row, "test_executions") == tests, "wrong verification work")
         label = [units, shape, jobs]
         latency.append([*label, len(runs),
-                        *(mid(runs, lambda t: t[i]["incremental"]["verify_ns"]) for i in range(5)),
+                        *(mid(runs, lambda t, i=i: t[i]["incremental"]["verify_ns"]) for i in range(5)),
                         mid(runs, lambda t: t[0]["disabled"]["verify_ns"]), *sizes(runs)])
         counts = [[(count(r, "query_executions"), count(r, "query_reused")) for r in t]
                   for t in runs]
@@ -175,7 +175,7 @@ def evidence(groups):
 def structural(groups):
     rows = []
     for key, runs in groups.items():
-        timings = [mid(runs, lambda t: t[0][field], 1e9)
+        timings = [mid(runs, lambda t, field=field: t[0][field], 1e9)
                    for field in ("write_ns", "load_ns", "resolve_ns")]
         rows.append([*key, *timings, mid(runs, lambda t: t[0]["reverse_ns"]),
                      runs[0][0]["direct_dependents"], mid(runs, lambda t: t[2]["write_ns"], 1e9),
@@ -191,7 +191,7 @@ def authoring(rows):
     fields = ["open_search", "search", "repeat_query", "reverse", "impact", "mutation",
               "repeat_draft", "diff"]
     table("Authoring latency in milliseconds", ["Nodes", "Shape", "Runs", *fields],
-          [[*key, len(records), *(mid(records, lambda r: r[f], digits=4) for f in fields)]
+          [[*key, len(records), *(mid(records, lambda r, f=f: r[f], digits=4) for f in fields)]
            for key, records in sorted(groups.items())])
 
 
@@ -199,14 +199,23 @@ def tokens(rows):
     require(all(r["tokens"]["encoding"] == "o200k_base" for r in rows), "unexpected encoding")
     groups = defaultdict(list)
     for row in rows:
-        groups[row["structured_only"]].append(row)
-    require(len(groups) == 2 and
-            sorted(r["run"] for r in groups[False]) == sorted(r["run"] for r in groups[True]),
-            "expected paired runs")
-    table("Demo F wire tokens", ["Mode", "Runs", "Request tokens", "Response tokens"],
-          [["Structured only" if compact else "Default", len(group),
-            *(median(r["tokens"][field] for r in group) for field in ("requests", "responses"))]
-           for compact, group in sorted(groups.items())])
+        groups[(row.get("selected_tools", False), row["structured_only"])].append(row)
+    require((False, False) in groups, "missing default mode")
+    runs = sorted(row["run"] for row in groups[False, False])
+    require(len(set(runs)) == len(runs), "repeated trial")
+    summary = []
+    for (selected, compact), group in sorted(groups.items()):
+        require((selected, not compact) in groups and sorted(r["run"] for r in group) == runs,
+                "expected paired runs")
+        counts = {r.get("catalog_tools") for r in group}
+        require(len(counts) == 1, "mixed tool counts")
+        count = counts.pop()
+        summary.append(["Selected" if selected else "Full", count or "unknown",
+                        "Structured only" if compact else "Default", len(group),
+                        *(median(r["tokens"][field] for r in group)
+                          for field in ("requests", "responses"))])
+    table("Demo F wire tokens", ["Catalog", "Tools", "Mode", "Runs", "Request tokens",
+                                "Response tokens"], summary)
 
 
 if __name__ == "__main__":

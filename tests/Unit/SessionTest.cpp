@@ -45,6 +45,63 @@ TEST(Wire, StrictIntegerJSONAndBoundedFrames) {
   EXPECT_FALSE(readFrame(input, line));
 }
 
+TEST(Session, ToolSelectionValidatesCatalogAndCompositeOperations) {
+  EXPECT_TRUE(ToolSelection{}.all());
+  EXPECT_EQ(ToolSelection{}.catalog(), Session::tools());
+  for (auto list : {"", "graph.search,", ",graph.query", "graph.begin,,graph.search",
+                    "graph.begin,graph.begin", "graph.unknown", "graph.batch",
+                    "graph.stage_review,graph.preview,graph.create",
+                    "graph.stage_review,graph.batch,graph.create",
+                    "graph.extract,graph.mutate", "graph.extract,graph.create"}) {
+    EXPECT_THROW((void)ToolSelection(list), Error) << list;
+  }
+  EXPECT_NO_THROW((void)ToolSelection("graph.extract,graph.create,graph.mutate"));
+  ToolSelection limited("graph.batch,graph.begin,graph.preview,graph.create,"
+                        "graph.stage_review,graph.search");
+  EXPECT_FALSE(limited.all());
+  EXPECT_TRUE(limited.includes("graph.create"));
+  EXPECT_FALSE(limited.includes("graph.remove"));
+  EXPECT_FALSE(limited.includes("graph.unknown"));
+  EXPECT_EQ(limited.catalog().size(), 6u);
+  auto reversed = ToolSelection("graph.search,graph.stage_review,graph.create,"
+                                "graph.preview,graph.begin,graph.batch");
+  EXPECT_EQ(limited.catalog(), reversed.catalog());
+  for (const auto &tool : limited.catalog()) {
+    auto name = tool.at("name").string();
+    EXPECT_TRUE(limited.includes(name));
+    if (name == "graph.batch" || name == "graph.preview") {
+      auto &changes = tool.at("inputSchema").at("properties").at("changes");
+      EXPECT_EQ(changes.at("items").at("properties").at("op").at("enum"),
+                Value(Array{"graph.create"}));
+    }
+  }
+}
+
+TEST(Session, DisabledChangesStayDisabledInsideAtomicBatchesAndPreviews) {
+  Store store(":memory:");
+  SessionOptions options{runner};
+  options.tools = ToolSelection("graph.batch,graph.begin,graph.preview,graph.create,"
+                                "graph.stage_review,graph.search");
+  Session limited(store, options);
+  Session other(store, {runner});
+  auto token = limited.call("graph.begin").at("tx");
+  auto remove = Object{{"id", a}, {"tx", token}};
+  EXPECT_THROW(limited.call("graph.remove", remove), Error);
+  Object args{{"tx", token},
+              {"changes", Array{create(a, x), Object{{"op", "graph.remove"},
+                                                     {"args", Object{{"id", a}}}}}}};
+  EXPECT_THROW(limited.call("graph.batch", args), Error);
+  EXPECT_THROW(limited.call("graph.preview", args), Error);
+  Object view{{"tx", token}};
+  EXPECT_EQ(limited.call("graph.search", view).at("total"), Value(0));
+  args["changes"] = Array{create(a, x)};
+  auto review = limited.call("graph.preview", args).at("review");
+  limited.call("graph.stage_review", Object{{"tx", token}, {"review", review}});
+  EXPECT_EQ(limited.call("graph.search", view).at("total"), Value(1));
+  EXPECT_THROW(limited.call("graph.commit", view), Error);
+  EXPECT_EQ(other.call("graph.search").at("total"), Value(0));
+}
+
 TEST(Session, AtomicBatchReferencesAndSelectiveReads) {
   Store store(":memory:");
   Session api(store, {runner});

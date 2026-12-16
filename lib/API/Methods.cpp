@@ -35,7 +35,7 @@ bool matches(const Value &v, std::string_view type) {
          (type == "object" && std::holds_alternative<Object>(v.data)) ||
          (type == "boolean" && std::holds_alternative<bool>(v.data));
 }
-Object property(std::string_view key) {
+Object property(std::string_view key, const ToolSelection &selection) {
   Object result;
   if (!fieldType(key).empty())
     result["type"] = fieldType(key);
@@ -68,7 +68,7 @@ Object property(std::string_view key) {
         "Batch names mapped to UUIDs. Use $name in a change. See graph.describe topic batch.";
     result["maxProperties"] = 256;
     result["propertyNames"] = Object{{"pattern", "^[A-Za-z][A-Za-z0-9_]{0,62}$"}};
-    result["additionalProperties"] = property("id");
+    result["additionalProperties"] = property("id", selection);
   }
   if (key == "policy")
     result["enum"] = Array{"default", "tested", "critical", "release"};
@@ -115,11 +115,12 @@ Object property(std::string_view key) {
                {"properties", Object{{"hex", Object{{"type", "string"},
                                                     {"pattern", "^([0-9a-fA-F]{2})*$"}}}}}}};
     if (key != "data")
-      formats.emplace_back(Object{{"type", "object"},
-                                  {"required", Array{"fixture", "digest"}},
-                                  {"additionalProperties", false},
-                                  {"properties", Object{{"fixture", property("id")},
-                                                        {"digest", property("digest")}}}});
+      formats.emplace_back(
+          Object{{"type", "object"},
+                 {"required", Array{"fixture", "digest"}},
+                 {"additionalProperties", false},
+                 {"properties", Object{{"fixture", property("id", selection)},
+                                       {"digest", property("digest", selection)}}}});
     result["oneOf"] = std::move(formats);
   }
   if (key == "inputs") {
@@ -142,25 +143,27 @@ Object property(std::string_view key) {
   if (key == "edits") {
     result["minItems"] = 1;
     result["maxItems"] = 256;
-    result["items"] = Object{
-        {"type", "object"},
-        {"required", Array{"path", "body"}},
-        {"additionalProperties", false},
-        {"properties", Object{{"path", property("path")}, {"body", property("body")}}}};
+    result["items"] = Object{{"type", "object"},
+                             {"required", Array{"path", "body"}},
+                             {"additionalProperties", false},
+                             {"properties", Object{{"path", property("path", selection)},
+                                                   {"body", property("body", selection)}}}};
   }
   if (key == "body")
     result["description"] =
         "Integer, Boolean or prefix operation such as [\"add\",[\"arg\",0],1].";
   if (key == "changes") {
+    Array actions;
+    for (auto action : BatchActions)
+      if (selection.includes(action))
+        actions.emplace_back(action);
     result["minItems"] = 1;
     result["maxItems"] = 256;
     result["items"] =
         Object{{"type", "object"},
                {"required", Array{"op", "args"}},
-               {"properties",
-                Object{{"op", Object{{"enum", Array{"graph.create", "graph.mutate",
-                                                    "graph.add_test", "graph.remove"}}}},
-                       {"args", Object{{"type", "object"}}}}},
+               {"properties", Object{{"op", Object{{"enum", std::move(actions)}}},
+                                     {"args", Object{{"type", "object"}}}}},
                {"additionalProperties", false}};
   }
   return result;
@@ -386,17 +389,19 @@ void validate(std::string_view op, const Value &args) {
     throw Error("range", "expected a positive source commit");
 }
 
-Array toolList() {
+Array toolList(const ToolSelection &selection) {
   Array tools;
   for (const auto &method : methods()) {
+    if (!selection.includes(method.name))
+      continue;
     Object fields;
     Array required;
     for (auto key : method.required) {
-      fields.emplace(key, property(key));
+      fields.emplace(key, property(key, selection));
       required.emplace_back(key);
     }
     for (auto key : method.optional)
-      fields.emplace(key, property(key));
+      fields.emplace(key, property(key, selection));
     tools.emplace_back(Object{{"name", method.name},
                               {"description", method.description},
                               {"inputSchema", Object{{"type", "object"},
@@ -407,7 +412,31 @@ Array toolList() {
   return tools;
 }
 } // namespace api
-Array Session::tools() { return api::toolList(); }
+ToolSelection::ToolSelection(std::string_view text) {
+  while (true) {
+    auto end = text.find(',');
+    auto name = text.substr(0, end);
+    if (!Session::supports(name) || !names.emplace(name).second)
+      throw Error("usage", "expected unique graph tool names in --tools");
+    if (end == text.npos)
+      break;
+    text.remove_prefix(end + 1);
+  }
+  if ((includes("graph.batch") || includes("graph.preview")) &&
+      std::ranges::none_of(api::BatchActions, [&](auto action) { return includes(action); }))
+    throw Error("usage", "select at least one batch change operation");
+  if (includes("graph.stage_review") &&
+      (!includes("graph.preview") || !includes("graph.batch")))
+    throw Error("usage", "graph.stage_review requires graph.preview and graph.batch");
+  if (includes("graph.extract") && (!includes("graph.create") || !includes("graph.mutate")))
+    throw Error("usage", "graph.extract requires graph.create and graph.mutate");
+}
+
+bool ToolSelection::includes(std::string_view operation) const {
+  return all() ? Session::supports(operation) : names.contains(operation);
+}
+Array ToolSelection::catalog() const { return api::toolList(*this); }
+Array Session::tools() { return ToolSelection{}.catalog(); }
 bool Session::supports(std::string_view op) {
   return std::ranges::find(api::methods(), op, &api::Method::name) != api::methods().end();
 }

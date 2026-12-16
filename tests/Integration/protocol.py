@@ -1,8 +1,8 @@
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 cli, mcp, fixture = sys.argv[1:]
 example = Path(fixture).read_text()
@@ -11,14 +11,14 @@ with tempfile.TemporaryDirectory() as tmp:
     db = Path(tmp) / "protocol.sqlite"
     def command(tool, *extra, payload="", status=0):
         response = subprocess.run([cli, tool, db, *extra], input=payload, text=True,
-                                  capture_output=True, timeout=30)
+                                  capture_output=True, check=False, timeout=30)
         assert response.returncode == status, response
         return json.loads(response.stderr if status == 1 else response.stdout)
 
     ambiguous = ["--policy", "release", "--policy", "default"]
     assert command("apply", *ambiguous, payload=example, status=1)["error"] == "usage"
     server = subprocess.run([mcp, "--db", db, *ambiguous], input="", text=True,
-                            capture_output=True, timeout=30)
+                            capture_output=True, check=False, timeout=30)
     assert server.returncode == 1 and "only one policy" in server.stderr
     assert not db.exists()
     assert command("apply", "--jobs", "4", "--policy", "critical", payload=example)["ok"]
@@ -57,12 +57,12 @@ with tempfile.TemporaryDirectory() as tmp:
         process.stdin.flush()
         return json.loads(process.stdout.readline())
 
-    def rpc(method, args={}, version="2026-07-28", caps=True):
+    def rpc(method, args=None, version="2026-07-28", caps=True):
         meta = {"io.modelcontextprotocol/protocolVersion": version}
         if caps:
             meta["io.modelcontextprotocol/clientCapabilities"] = {}
         return frame(json.dumps({"jsonrpc": "2.0", "id": "t", "method": method,
-                                 "params": {"_meta": meta, **args}}))
+                                 "params": {"_meta": meta, **(args or {})}}))
 
     assert frame("{")["error"]["code"] == -32700
     assert frame("[" * 150)["error"]["code"] == -32700
@@ -102,5 +102,31 @@ with tempfile.TemporaryDirectory() as tmp:
     legacy = frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                "params": query}))["result"]
     assert json.loads(legacy["content"][0]["text"]) == modern["structuredContent"]
+    process.stdin.close()
+    assert process.wait(timeout=10) == 0
+
+    # Restrict both protocol generations to the launcher's exact selection.
+    selected = ["graph.query", "graph.search", "graph.preview", "graph.mutate"]
+    process = subprocess.Popen([mcp, "--db", db, "--tools", ",".join(selected), "--structured-only"],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    partial = rpc("tools/list")["result"]
+    assert partial["cacheScope"] == "private" and partial["ttlMs"] == 0
+    assert [t["name"] for t in partial["tools"]] == [t["name"] for t in tools if t["name"] in selected]
+    for tool in partial["tools"]:
+        if tool["name"] == "graph.preview":
+            changes = tool["inputSchema"]["properties"]["changes"]
+            assert changes["items"]["properties"]["op"]["enum"] == ["graph.mutate"]
+        else:
+            assert tool in tools
+    assert rpc("tools/call", query)["result"]["structuredContent"] == modern["structuredContent"]
+    for hidden in ["graph.begin", "graph.execute", "graph.commit"]:
+        assert rpc("tools/call", {"name": hidden})["error"]["code"] == -32602
+    assert frame(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                             "params": {"protocolVersion": "2025-11-25"}}))["result"]
+    legacy = frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))["result"]
+    assert legacy == {"tools": partial["tools"]}
+    hidden = frame(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                               "params": {"name": "graph.execute", "arguments": {"id": fn, "args": [0]}}}))
+    assert hidden["error"]["code"] == -32602
     process.stdin.close()
     assert process.wait(timeout=10) == 0

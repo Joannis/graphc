@@ -1,36 +1,39 @@
 """Optional interoperability test using the official MCP Python SDK 1.x or 2.x."""
 
 import asyncio
-from contextlib import asynccontextmanager
-from importlib.metadata import version
 import json
-from pathlib import Path
 import sys
 import tempfile
+from contextlib import asynccontextmanager
+from importlib.metadata import version
+from pathlib import Path
 
-from jsonschema import Draft202012Validator
 import mcp
+from jsonschema import Draft202012Validator
 from mcp.client.stdio import stdio_client
 
 
 @asynccontextmanager
-async def connect(binary, database, compact, specification=False):
+async def connect(binary, database, compact, specification=False, selected=None):
     params = mcp.StdioServerParameters(
         command=str(binary),
         args=["--db", str(database), "--policy", "critical"]
         + (["--structured-only"] if compact else [])
-        + (["--allow-spec-changes"] if specification else []),
+        + (["--allow-spec-changes"] if specification else [])
+        + (["--tools", ",".join(selected)] if selected is not None else []),
     )
     if hasattr(mcp, "Client"):
         async with mcp.Client(params) as client:
             assert client.protocol_version == "2026-07-28"
             yield client, client.protocol_version
     else:
-        async with stdio_client(params) as (reader, writer):
-            async with mcp.ClientSession(reader, writer) as client:
-                hello = await client.initialize()
-                assert hello.protocolVersion == "2025-11-25"
-                yield client, hello.protocolVersion
+        async with (
+            stdio_client(params) as (reader, writer),
+            mcp.ClientSession(reader, writer) as client,
+        ):
+            hello = await client.initialize()
+            assert hello.protocolVersion == "2025-11-25"
+            yield client, hello.protocolVersion
 
 
 async def tools(client, compact):
@@ -180,6 +183,15 @@ async def exercise(binary, database):
                            target=constant["change"]["args"]["id"])
         assert sites["total"] == 1 and sites["items"][0]["path"] == "/1"
         await call("abort", tx=draft)
+    selected = ["graph.query", "graph.search", "graph.preview", "graph.mutate"]
+    async with connect(binary, database, True, selected=selected) as (client, _):
+        call, subset = await tools(client, True)
+        assert subset == len(selected)
+        assert (await call("query", id=subject))["id"] == subject
+        plan = await call("preview", changes=[
+            {"op": "graph.mutate", "args": {"id": subject, "body": ["add", ["arg", 0], 1]}}
+        ])
+        assert not plan["staged"] and plan["review"]
     async with connect(binary, database, True, specification=True) as (client, _):
         call, _ = await tools(client, True)
         draft = (await call("begin"))["tx"]

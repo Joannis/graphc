@@ -68,7 +68,7 @@ cancellation. Use separate processes for concurrent agents. Each draft handle is
 random UUID valid only within one running process. A process may hold 16 drafts.
 EOF drops all uncommitted changes. See [the executable client](../examples/agent.py).
 
-The 2026-07-28 tool catalog includes the [cache hints](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+The full 2026-07-28 tool catalog includes the [cache hints](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
 `cacheScope: "private"` and `ttlMs: 60000`. These apply only to `tools/list`.
 Fetch graph data through tool calls each time the selected branch or draft may
 have changed. Use the same stdio connection throughout a transaction.
@@ -90,6 +90,20 @@ for sdk in 1.30.0 2.3.0; do
 done
 ```
 
+### Choose tools for one session
+
+For an agent that only inspects call relationships, launch a smaller catalog.
+
+```sh
+build/dev/graph-mcp --db "$db" --tools graph.search,graph.query,graph.dependencies,graph.dependents
+```
+
+Omit `--tools` for the full interface. A selected tool list controls the
+catalog, direct calls and nested batch edits. The launcher can combine it
+with `--structured-only`. The modern protocol advertises a private catalog
+with zero TTL for this option. Use the same transaction and policy controls
+as with a full list. See [requirements for composed operations](rfcs/0038-selected-tools.md).
+
 ### Compact results
 
 For a client that consumes `structuredContent`, launch `graph-mcp --db DB --structured-only`.
@@ -97,7 +111,8 @@ This optional mode sends the structured object with an empty `content` list. The
 keeps the [recommended text fallback](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
 Connections using versions earlier than 2025-06-18 retain that fallback in either mode.
 This choice only changes the transport. Errors and successful results use the same schema.
-Use `python3 examples/agent.py --bin build/dev --structured-only` for a complete client.
+Use `python3 examples/agent.py --bin build/dev --structured-only --selected-tools`
+for the complete editing workflow with 16 tool schemas.
 
 ## Read and write operations
 

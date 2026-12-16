@@ -60,3 +60,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0035 — Stage a review in the same session](rfcs/0035-staging-a-review.md)
 - [0036 — Shared type definitions](rfcs/0036-shared-layouts.md)
 - [0037 — Deterministic static libraries](rfcs/0037-static-libraries.md)
+- [0038 — Session-specific tool catalogs](rfcs/0038-selected-tools.md)

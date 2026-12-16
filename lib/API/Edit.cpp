@@ -3,6 +3,7 @@
 #include "References.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
+#include <algorithm>
 
 namespace graphc {
 namespace {
@@ -235,6 +236,8 @@ Value Session::edit(std::string_view op, const Value &args) {
   Array results, operations, generated, replay;
   Object refs;
   auto apply = [&](std::string_view action, const Value &values) {
+    if (!options.tools.all() && !options.tools.includes(action))
+      throw Error("operation", "change unavailable in this session");
     auto uuid = applyOne(*next, action, values);
     changed.insert(uuid);
     if (previewBatch || summaryOnly)
@@ -278,8 +281,7 @@ Value Session::edit(std::string_view op, const Value &args) {
       const auto &change = changes[index];
       const auto &action = change.at("op").string();
       if (change.object().size() != 2 ||
-          (action != "graph.create" && action != "graph.mutate" && action != "graph.remove" &&
-           action != "graph.add_test"))
+          std::ranges::find(api::BatchActions, action) == api::BatchActions.end())
         throw Error("operation", "invalid batch change");
       auto fields = change.at("args").object();
       // Nested operations are checked against the ordinary schema. They
