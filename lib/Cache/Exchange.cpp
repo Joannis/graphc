@@ -102,14 +102,24 @@ Value CacheExchange::publish(const Engine &engine, const Path &path, const Path 
   if (engine.mode != CacheMode::LookupOnly || engine.memo.empty() ||
       engine.memo.size() > static_cast<size_t>(MaxRecords))
     throw Error("cache_origin", "export requires 1..1000000 validated cache entries");
-  exchange::Signer signer(key);
   auto &store = engine.store;
   std::lock_guard lock(store.mutex);
+  // An Engine can evaluate a draft or a view from another store. Snapshot
+  // numbers are local, so check both the binding and its semantic digest.
+  const auto &view = engine.view();
+  if (view.id() <= 0 ||
+      !Statement(*store.db, "SELECT 1 FROM snapshots WHERE id=? AND digest=?")
+           .integer(1, view.id())
+           .text(2, view.digest().hex())
+           .step())
+    throw Error("cache_origin",
+                "signing requires a committed snapshot in the producer store");
   // A local result can depend on previously imported artifacts. Do not silently
   // re-attest even a derived entry using the operator's key.
   if (Statement(*store.db, "SELECT 1 FROM query_results WHERE worker IS NOT NULL LIMIT 1")
           .step())
     throw Error("cache_origin", "use a dedicated local-only producer store to sign results");
+  exchange::Signer signer(key);
   std::filesystem::create_directories(path);
   Directory directory(path);
   Publisher publisher{directory, {}, {}};
@@ -119,13 +129,12 @@ Value CacheExchange::publish(const Engine &engine, const Path &path, const Path 
     publisher.append(*store.db, entry.result);
   }
   publisher.flush();
-  auto message =
-      encode(Array{Protocol, Version, signer.worker().hex(), engine.view().digest().hex(),
-                   engine.memo.size(), std::move(publisher.pages)});
+  auto message = encode(Array{Protocol, Version, signer.worker().hex(), view.digest().hex(),
+                              engine.memo.size(), std::move(publisher.pages)});
   auto id = directory.put("cache-attestation", signer.sign(message));
   return Object{{"worker", signer.worker().hex()},
                 {"manifest", id.hex()},
-                {"snapshot", engine.view().digest().hex()},
+                {"snapshot", view.digest().hex()},
                 {"records", engine.memo.size()},
                 {"bytes", directory.bytes()}};
 }

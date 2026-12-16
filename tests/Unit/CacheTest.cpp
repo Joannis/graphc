@@ -7,6 +7,50 @@
 namespace graphc::test {
 namespace {
 
+TEST(CacheExchange, SigningRequiresACommittedSnapshotInTheProducerStore) {
+  TemporaryStore tmp;
+  auto key = tmp.dir / "worker.gckey";
+  auto remote = tmp.dir / "cas";
+  CacheExchange::createWorker(key);
+  Store source(tmp.file);
+  auto id = NodeID::named("draft");
+  auto fn = makeFunction(id, Signature{{}, Type::I64}, 42);
+  auto tx = source.begin();
+  tx.put(fn);
+  auto preview = tx.preview();
+  Engine producer(source, preview);
+  registerSemantics(producer);
+  auto result = producer.run("type_check", id);
+
+  auto publish = [&](const Snapshot &view) {
+    Engine checked(source, view, CacheMode::LookupOnly);
+    registerSemantics(checked);
+    EXPECT_EQ(checked.run("type_check", id).output, result.output);
+    return CacheExchange::publish(checked, remote, key);
+  };
+  EXPECT_THROW(publish(preview), Error);
+  EXPECT_FALSE(std::filesystem::exists(remote));
+
+  // An unrelated database may use the same local snapshot number.
+  Store other(":memory:");
+  auto foreign = other.begin();
+  foreign.put(fn);
+  auto theirs = foreign.commit();
+  tx.put(makeFunction(id, Signature{{}, Type::I64}, 41));
+  auto ours = tx.commit();
+  ASSERT_EQ(ours.id(), theirs.id());
+  ASSERT_NE(ours.digest(), theirs.digest());
+  EXPECT_THROW(publish(theirs), Error);
+  EXPECT_FALSE(std::filesystem::exists(remote));
+
+  auto publishable = source.begin();
+  publishable.put(fn);
+  auto committed = publishable.commit();
+  // The graph need not remain the latest head to be exportable.
+  source.begin().commit();
+  EXPECT_EQ(publish(committed).at("snapshot").string(), preview.digest().hex());
+}
+
 TEST(CacheExchange, MultiplePagesRequirePinnedSignatureEvenForRehashedFiles) {
   TemporaryStore tmp;
   auto key = tmp.dir / "worker.gckey";

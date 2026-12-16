@@ -11,7 +11,8 @@ class CacheExchange {
 public:
   using Path = std::filesystem::path;
   static Digest createWorker(const Path &key);
-  // Only includes entries already validated against this snapshot in lookup-only mode.
+  // Only includes entries validated in lookup-only mode against a snapshot
+  // whose commit number and semantic digest match the producer's store.
   static Value publish(const Engine &validated, const Path &directory, const Path &key);
   static Value ingest(Store &store, const Path &directory, Digest manifest,
                       Digest trustedWorker);

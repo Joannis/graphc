@@ -23,6 +23,11 @@ Only export locally validated, reusable built-in queries for one committed snaps
 No verification, compilation or execution runs during export. Unpublished drafts and
 obsolete historical candidates are excluded. Export rejects producer stores containing
 imported records, including when signing a result that could depend on an imported child.
+Native callers can evaluate queries against a preview or a snapshot loaded
+from a different store. Before opening the signing key or writing any cache
+files, require a positive snapshot number bound to the same semantic digest
+in the producer's store. This permits pinned historical commits. Matching
+local commit numbers alone would allow unrelated views to be signed.
 
 `graphc cache export` selects main by default. Choose a branch with `--branch`
 or a pinned local commit number with `--snapshot`. Use the latter when exporting
