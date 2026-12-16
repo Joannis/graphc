@@ -13,6 +13,32 @@ def changed(stats, query, labels):
     return sorted(labels[node] for node in stats["queries"][query]["nodes"])
 
 
+def objects(compilation, labels):
+    assert len(compilation["items"]) == compilation["total"]
+    return {labels[unit["id"]]: unit["object"] for unit in compilation["items"]}
+
+
+def cached_objects(call, labels, **view):
+    build = call("compile", **view)
+    assert build["stats"]["query_executions"] == 0
+    return objects(build, labels)
+
+
+def unchanged(call, labels, expected):
+    compiled = call("compile")
+    assert objects(compiled, labels) == expected
+    verified = call("verify")
+    assert verified["ok"] and verified["snapshot"] == compiled["snapshot"]
+    build, check = compiled["stats"], verified["stats"]
+    totals = {key: build[key] + check[key] for key in build}
+    for key in ("query_executions", "compilation_executions", "test_executions",
+                "verification_executions", "solver_checks", "jit_links"):
+        assert totals[key] == 0, (key, totals)
+    totals["compile_validations"] = build["cache_validations"]
+    totals["verify_validations"] = check["cache_validations"]
+    return totals
+
+
 def navigation(binary, database):
     labels, ids, tests = {}, {}, {}
     with Client(binary, database, "--policy", "tested") as client:
@@ -34,22 +60,25 @@ def navigation(binary, database):
         serialization = add("Serialization", ["sub", ARG, 1], 2)
         telemetry = add("Telemetry", serialization, 2)
         add("Application", ["add", nav, telemetry], 12)
+        compiled = call("compile", tx=tx)
         cold = call("verify", tx=tx)["stats"]
-        assert cold["compilation_executions"] == cold["test_executions"] == 6
+        assert compiled["stats"]["compilation_executions"] == cold["test_executions"] == 6
+        assert cold["compilation_executions"] == 0
+        original = objects(compiled, labels)
+        assert set(original) == set(ids)
         call("commit", tx=tx)
-        warm = call("verify")["stats"]
-        assert warm["query_executions"] == 0
+        warm = unchanged(call, labels, original)
         print("A  Unchanged build")
         print(f"Compilation executions:  {warm['compilation_executions']}")
         print(f"Test executions:         {warm['test_executions']}")
         print(f"Verification executions: {warm['verification_executions']}")
-        print(f"Cache validations:       {warm['cache_validations']}")
+        print(f"Cache validations:       {warm['cache_validations']} "
+              f"({warm['compile_validations']} compile, {warm['verify_validations']} verify)")
         print(f"JIT links:               {warm['jit_links']}")
 
     with Client(binary, database, "--policy", "tested") as client:
         call = client.call
-        restarted = call("verify")["stats"]
-        assert restarted["query_executions"] == 0
+        restarted = unchanged(call, labels, original)
         print("E  New process", json.dumps(restarted, sort_keys=True))
         tx = call("begin")["tx"]
         call("mutate", tx=tx, id=ids["Distance"], body=["if", ["eq", ARG, 3], 4, ARG])
@@ -58,6 +87,8 @@ def navigation(binary, database):
         checked = changed(affected, "run_test", labels)
         assert compiled == ["Distance"]
         assert checked == ["Application", "Distance", "Navigation"]
+        after = cached_objects(call, labels, tx=tx)
+        assert {k for k in original if after[k] != original[k]} == {"Distance"}
         print("B  Distance edit", {"compiled": compiled, "tested": checked})
         print("   Fully cached", sorted(set(ids) - set(checked)))
         call("commit", tx=tx)
@@ -71,6 +102,7 @@ def navigation(binary, database):
         edited = call("verify", tx=tx, verbose=True)["stats"]
         assert edited["compilation_executions"] == 0
         assert changed(edited, "run_test", labels) == ["Motor"]
+        assert cached_objects(call, labels, tx=tx) == after
         print("D  Test edit", {"compiled": changed(edited, "compile", labels),
                                 "tested": changed(edited, "run_test", labels)})
         call("commit", tx=tx)
@@ -94,6 +126,7 @@ def boundary(binary, database):
         labels = {inc: "increment", caller: "twice", spec: "increment", use: "twice",
                   a: "increment", b: "twice", proof: "twice"}
         call("commit", tx=tx)
+        original = cached_objects(call, labels)
         tx = call("begin")["tx"]
         call("mutate", tx=tx, id=inc, body=["sub", ARG, -1])
         stats = call("verify", tx=tx, verbose=True)["stats"]
@@ -101,6 +134,7 @@ def boundary(binary, database):
         assert changed(stats, "run_test", labels) == ["increment", "twice"]
         assert changed(stats, "verify_contract", labels) == ["increment"]
         assert stats["queries"]["verify_proof"]["reused"] == 1
+        assert cached_objects(call, labels, tx=tx)["twice"] == original["twice"]
         print("C  Preserved contract", {
             "compiled": changed(stats, "compile", labels),
             "tested": changed(stats, "run_test", labels),
