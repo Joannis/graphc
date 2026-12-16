@@ -1,4 +1,5 @@
 #include "graphc/Runtime/Executable.h"
+#include "HostObject.h"
 #include "Hosts.h"
 #include "graphc/Semantics/Module.h"
 #include <cerrno>
@@ -173,6 +174,7 @@ NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
     if (unit.object.empty() || unit.object.size() != unit.size ||
         hash("blob", unit.object) != unit.digest)
       throw Error("object", "missing or invalid object bytes", unit.id.str());
+    host::requireNative(unit.object, unit.id);
     auto filename = symbol(unit.id) + ".o";
     work.write(filename, unit.object);
     list += filename + "\n";

@@ -6,7 +6,14 @@
 namespace graphc {
 namespace api {
 namespace {
-Value compile(Engine &engine, const SessionOptions &options, const Value &args) {
+Target selectedTarget(const SessionOptions &options, const Value &args) {
+  if (auto *triple = args.find("triple"))
+    return Target::forTriple(triple->string(), options.target.optimization);
+  return options.target;
+}
+
+Value compile(Engine &engine, const Target &target, unsigned jobs, const Value &args) {
+  registerCompiler(engine, target);
   auto emit = text(args, "emit", "object");
   bool verbose = flag(args, "verbose");
   if (emit != "object") {
@@ -17,6 +24,7 @@ Value compile(Engine &engine, const SessionOptions &options, const Value &args) 
     if (result.bytes.size() > 512 * 1024)
       throw Error("limit", "IR exceeds the response limit");
     return Object{{"id", subject.str()},
+                  {"target", target.triple},
                   {"format", emit},
                   {"ir", std::move(result.bytes)},
                   {"digest", result.output.hex()},
@@ -26,13 +34,13 @@ Value compile(Engine &engine, const SessionOptions &options, const Value &args) 
   if (args.find("id") || args.find("entry"))
     root = selectedFunction(engine, args);
   Page results(args);
-  for (const auto &unit : compileUnits(engine, root, options.jobs, UnitOutput::DigestOnly))
+  for (const auto &unit : compileUnits(engine, root, jobs, UnitOutput::DigestOnly))
     results.append([&] {
       return Object{
           {"id", unit.id.str()}, {"object", unit.digest.hex()}, {"size", unit.size}};
     });
   return std::move(results).finish(
-      {{"target", options.target.triple},
+      {{"target", target.triple},
        {"snapshot", engine.view().digest().hex()},
        {"stats", statistics(engine, verbose)},
        {"persisted", engine.cacheMode() == CacheMode::Persistent}});
@@ -51,9 +59,9 @@ void boundReport(Object &result, const Value &args) {
 
 Value run(Engine &engine, const SessionOptions &options, std::string_view op,
           const Value &args) {
-  registerVerification(engine, options.target, options.runner, options.solver);
   if (op == "graph.compile")
-    return compile(engine, options, args);
+    return compile(engine, selectedTarget(options, args), options.jobs, args);
+  registerVerification(engine, options.target, options.runner, options.solver);
   if (op == "graph.smt") {
     auto part = text(args, "part");
     if (args.find("part") && part != "domain" && part != "violation")
@@ -265,7 +273,8 @@ Value Session::call(std::string_view op, const Value &args) {
   }
   if (op == "graph.explain") {
     Engine engine(store, snapshot, CacheMode::LookupOnly);
-    registerVerification(engine, options.target, options.runner, options.solver);
+    registerVerification(engine, api::selectedTarget(options, args), options.runner,
+                         options.solver);
     return api::explain(engine, args);
   }
   if (op == "graph.evidence") {

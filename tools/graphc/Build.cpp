@@ -123,6 +123,10 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     raw.emplace();
   if (run && (build.output || build.executable))
     throw Error("usage", "output flags are available with build");
+  if ((run || build.executable) && !options.target.isNative())
+    throw Error(
+        "target",
+        "run and --exe require the native target, use build --out for foreign objects");
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "building requires an existing store");
   Store store(argv[2]);
@@ -144,6 +148,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
       auto denied = report.value(engine, read.verbose).object();
+      denied["triple"] = options.target.triple;
       read.view.describe(denied, source);
       return denied;
     }

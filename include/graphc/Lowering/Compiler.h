@@ -8,9 +8,15 @@ struct Target {
   std::string cpu;
   std::string features;
   std::string layout;
-  unsigned optimization;
+  unsigned optimization = 0;
+  bool operator==(const Target &) const = default;
   Value identity() const;
+  // Only baseline CPUs and fixed platform ABIs are exposed to graph clients.
+  static Array triples();
+  static Target forTriple(std::string_view triple, unsigned optimization = 0);
   static Target native(unsigned optimization = 0);
+  bool isNative() const;
+  void validate() const;
 };
 
 std::string symbol(NodeID id);
@@ -19,7 +25,7 @@ std::string frameSymbol(NodeID id);
 std::string inputSymbol(NodeID id);
 std::string hostSymbol(NodeID id, bool framed, Effects effects);
 
-// Registers type_check -> mlir -> llvm_ir -> compile. Compile returns native
+// Registers type_check -> mlir -> llvm_ir -> compile. Compile returns target
 // relocatable bytes for one function, without importing callee implementations.
 void registerCompiler(Engine &engine, const Target &target);
 

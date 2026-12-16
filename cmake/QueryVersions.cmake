@@ -46,5 +46,5 @@ endforeach()
 graphc_query_version(graphc_verification TEST 4 ${sites} ${graph} ${types} ${abi} ${evidence}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
-  lib/Runtime/Reply.h lib/Runtime/Reply.cpp
+  lib/Runtime/HostObject.h lib/Runtime/Reply.h lib/Runtime/Reply.cpp
   lib/Verification/Sampling.h lib/Verification/Sampling.cpp)

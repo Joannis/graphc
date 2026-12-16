@@ -58,6 +58,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"solver_timeout_ms", options.solver.timeoutMs},
         {"jobs", options.jobs},
         {"target", options.target.triple},
+        {"targets", Target::triples()},
         {"optimization", options.target.optimization},
         {"cache", options.cache == CacheMode::Persistent}};
     options.policy.identify(result, "publication");

@@ -1,5 +1,6 @@
 #include "graphc/Runtime/Runner.h"
 #include "../Semantics/Sites.h"
+#include "HostObject.h"
 #include "Reply.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
@@ -212,6 +213,7 @@ Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array
     auto bytes = compile(id);
     if (bytes.empty() || bytes.size() > MaxInput - objects.size() || work.size() > MaxUnits)
       throw Error("limit", "program exceeds worker limits", subject.str());
+    host::requireNative(bytes, id);
     sizes.emplace_back(bytes.size());
     objects += bytes;
     for (auto edge : read(id).dependencies)

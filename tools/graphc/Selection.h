@@ -77,11 +77,16 @@ struct ReadOptions {
 
   SessionOptions parse(int argc, char **argv, int first, BuildSelection *build = nullptr) {
     std::vector<char *> common{argv[0]};
+    std::optional<std::string_view> triple;
     for (int i = first; i < argc; ++i) {
       std::string_view flag(argv[i]);
       if (view.consume(i, argc, argv))
         continue;
-      if (build && flag == "--stdin" && !build->standardInput)
+      if (flag == "--target") {
+        if (triple || i + 1 == argc || !*argv[i + 1] || *argv[i + 1] == '-')
+          throw Error("usage", "expected one --target TRIPLE");
+        triple = argv[++i];
+      } else if (build && flag == "--stdin" && !build->standardInput)
         build->standardInput = true;
       else if (build && flag == "--stdout" && !build->standardOutput)
         build->standardOutput = true;
@@ -104,7 +109,10 @@ struct ReadOptions {
     }
     if (build && ((build->root && build->entry) || (build->output && build->executable)))
       throw Error("usage", "choose one entry and one output mode");
-    return launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);
+    auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);
+    if (triple)
+      options.target = Target::forTriple(*triple, options.target.optimization);
+    return options;
   }
 };
 } // namespace graphc

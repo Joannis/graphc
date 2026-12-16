@@ -1,5 +1,8 @@
 #include "graphc/Lowering/Compiler.h"
+#include "graphc/Runtime/Runner.h"
 #include <gtest/gtest.h>
+#include <llvm/Object/ObjectFile.h>
+#include <llvm/Support/Error.h>
 
 namespace graphc::test {
 namespace {
@@ -111,6 +114,71 @@ TEST(Compiler, SeparateCompilationUsesCalleeABI) {
   Engine changed(store, tx.preview());
   registerCompiler(changed, Target::native());
   EXPECT_THROW(changed.run("compile", A), Error);
+}
+
+TEST(Compiler, CrossTargetsIsolateObjectsAndReuseMaterializedMLIR) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(F, unary, Array{"add", x, 1}));
+  tx.put(makeFunction(A, unary, Array{"call", F.str(), x}));
+  auto snapshot = tx.commit();
+  std::set<Digest> identities, outputs;
+  for (const auto &name : Target::triples()) {
+    auto target = Target::forTriple(name.string(), 2);
+    SCOPED_TRACE(target.triple);
+    EXPECT_EQ(target.isNative(), target == Target::native(2));
+    Engine engine(store, snapshot);
+    registerCompiler(engine, target);
+    auto result = engine.run("compile", A);
+    EXPECT_EQ(engine.stats("mlir").executions, identities.empty() ? 1u : 0u);
+    EXPECT_EQ(engine.stats("type_check").executions, identities.empty() ? 1u : 0u);
+    EXPECT_EQ(engine.stats("llvm_ir").executions, 1u);
+    EXPECT_EQ(engine.stats("compile").executions, 1u);
+    EXPECT_TRUE(identities.insert(result.identity).second);
+    EXPECT_TRUE(outputs.insert(result.output).second);
+    auto parsed = llvm::object::ObjectFile::createObjectFile(
+        llvm::MemoryBufferRef(result.bytes, "unit.o"));
+    ASSERT_TRUE(static_cast<bool>(parsed)) << llvm::toString(parsed.takeError());
+    llvm::Triple triple(target.triple);
+    EXPECT_EQ((*parsed)->getArch(), triple.getArch());
+    EXPECT_EQ((*parsed)->isMachO(), triple.isOSBinFormatMachO());
+    EXPECT_EQ((*parsed)->isELF(), triple.isOSBinFormatELF());
+    EXPECT_TRUE((*parsed)->isRelocatableObject());
+
+    Engine warm(store, snapshot);
+    registerCompiler(warm, target);
+    EXPECT_EQ(warm.run("compile", A).bytes, result.bytes);
+    EXPECT_EQ(warm.stats("compile").executions, 0u);
+    Engine fresh(store, snapshot, CacheMode::Disabled);
+    registerCompiler(fresh, target);
+    EXPECT_EQ(fresh.run("compile", A).bytes, result.bytes);
+    if (!target.isNative()) {
+      try {
+        Runner{"absent-worker"}.execute(engine, A, {41});
+        FAIL();
+      } catch (const Error &e) {
+        EXPECT_EQ(e.code, "target");
+        EXPECT_EQ(e.node, A.str());
+      }
+    }
+  }
+  EXPECT_EQ(outputs.size(), 3u);
+}
+
+TEST(Compiler, RejectUnsupportedTargetOptionsBeforeLLVM) {
+  EXPECT_THROW(Target::forTriple(""), Error);
+  EXPECT_THROW(Target::forTriple("x86_64-pc-linux-gnu-extra"), Error);
+  EXPECT_THROW(Target::native(3), Error);
+  Store store(":memory:");
+  Engine engine(store, store.head());
+  for (auto field : {&Target::cpu, &Target::triple, &Target::features, &Target::layout}) {
+    auto bad = Target::native();
+    bad.*field = "invalid";
+    EXPECT_THROW(registerCompiler(engine, bad), Error);
+    EXPECT_THROW(lowerMLIR("module {}", A, bad), Error);
+    EXPECT_THROW(emitObject("", A, bad), Error);
+  }
+  EXPECT_TRUE(engine.statistics().empty());
 }
 } // namespace
 } // namespace graphc::test

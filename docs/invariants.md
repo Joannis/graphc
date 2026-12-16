@@ -12,6 +12,8 @@
   local UUID. A draft cannot gain signing authority by projecting a subset.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
+- Match the full compilation target for LLVM IR, objects and test observations.
+  Cross-compilation cannot turn a host test pass into foreign-target evidence.
 - A cached test pass is empirical evidence for its inputs. Only the formal verifier may
   report a proof, scoped to a property and assumptions. Inconclusive states fail closed.
 - A loop invariant must hold at initialization and after every valid step. Constrain

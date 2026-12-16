@@ -21,6 +21,7 @@ Value publish(int argc, char **argv) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
       auto denied = report.value(engine, read.verbose).object();
+      denied["triple"] = options.target.triple;
       read.view.describe(denied, source);
       return denied;
     }
@@ -60,6 +61,7 @@ Value publish(int argc, char **argv) {
     }
   }
   auto result = CacheExchange::publish(engine, argv[4], argv[6]).object();
+  result["target"] = options.target.triple;
   read.view.describe(result, source);
   if (read.requirePolicy) {
     result["ok"] = true;

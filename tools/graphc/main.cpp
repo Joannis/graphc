@@ -23,13 +23,14 @@ Value help(std::string_view command = {}) {
       {"version", "graphc version"},
       {"tools", "graphc tools [graph.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
-      {"build", "graphc build DB [--root UUID | --entry NAME] [--out NEW_DIR | --exe "
+      {"build", "graphc build DB [--target TRIPLE] [--root UUID | --entry NAME] [--out "
+                "NEW_DIR | --exe "
                 "NEW_FILE] [--expect-interface DIGEST] [--module UUID] [view] [options]"},
       {"run", "graphc run DB [--root UUID | --entry NAME] [--expect-interface DIGEST] "
               "[--module UUID] [view] "
               "[options] [--stdin] "
               "[--stdout] [-- ARG ...]"},
-      {"verify", "graphc verify DB [--module UUID] [view] [options]"},
+      {"verify", "graphc verify DB [--target TRIPLE] [--module UUID] [view] [options]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"call", "graphc call DB graph.METHOD [--args JSON] [options] [< args.json]"},
@@ -37,11 +38,11 @@ Value help(std::string_view command = {}) {
       {"snapshot", Array{"graphc snapshot export DB NEW_FILE [--module UUID] [view]",
                          "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] "
                          "[--compose] [--allow-spec-changes] [options]"}},
-      {"cache",
-       Array{"graphc cache keygen NEW_KEY",
-             "graphc cache export DB DIR --sign KEY [--module UUID] [view] [options]",
-             "graphc cache import DB DIR MANIFEST --trust WORKER",
-             "graphc cache clear DB --all"}}};
+      {"cache", Array{"graphc cache keygen NEW_KEY",
+                      "graphc cache export DB DIR --sign KEY [--target TRIPLE] [--module "
+                      "UUID] [view] [options]",
+                      "graphc cache import DB DIR MANIFEST --trust WORKER",
+                      "graphc cache clear DB --all"}}};
   if (command.empty())
     return Object{{"commands", std::move(commands)},
                   {"help", "graphc COMMAND --help"},
@@ -52,6 +53,8 @@ Value help(std::string_view command = {}) {
   if (selected == commands.end())
     throw Error("usage", "unknown command");
   Object result{{"usage", std::move(selected->second)}};
+  if (command == "verify" || command == "build" || command == "cache")
+    result["targets"] = Target::triples();
   bool authoring = command == "session" || command == "call" || command == "apply";
   bool pinned = command == "build" || command == "run" || command == "verify" ||
                 command == "snapshot" || command == "cache";
@@ -126,6 +129,7 @@ Value verifyStore(int argc, char **argv) {
   auto report =
       verify(engine, options.policy, options.jobs).value(engine, read.verbose).object();
   read.view.describe(report, source);
+  report["triple"] = options.target.triple;
   return report;
 }
 
@@ -134,6 +138,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
       (std::string_view(argv[1]) == "version" || std::string_view(argv[1]) == "--version"))
     return Object{{"graphc", GRAPHC_VERSION},
                   {"llvm", LLVM_VERSION_STRING},
+                  {"target", Target::native().triple},
+                  {"targets", Target::triples()},
                   {"sqlite", sqlite3_libversion()},
                   {"worker_isolation", Runner::isolation()},
                   {"protocol", 1}};

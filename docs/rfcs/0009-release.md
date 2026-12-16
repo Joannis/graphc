@@ -23,7 +23,7 @@ is a protected specification edit. Both suites produce empirical evidence.
 After ordinary obligations pass, the `reproduce` query compares the compiled object
 with a new materialization, LLVM lowering and machine-code generation from the checked
 function, using fresh compiler contexts. Its identity includes all three stage versions
-and the native target. It observes both the typed function and compiled bytes. A
+and the [selected target](0028-cross-targets.md). It observes both the typed function and compiled bytes. A
 mismatch fails the release and produces no reusable success. Matching inputs allow
 persistent and signed cross-worker reuse of the observation. The report counts
 reproduction compilations as compilation work, and identifies them separately.

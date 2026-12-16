@@ -73,16 +73,13 @@ bool Report::ok() const {
 }
 
 Value statistics(const Engine &engine, bool verbose) {
-  uint64_t validations = 0, executed = 0, reused = 0, hits = 0, checks = 0, tests = 0,
-           compilations = 0;
+  uint64_t validations = 0, executed = 0, reused = 0, hits = 0, checks = 0, compilations = 0;
   Object queries;
   for (const auto &[name, s] : engine.statistics()) {
     validations += s.validations;
     executed += s.executions;
     reused += s.reused;
     hits += s.memoryHits;
-    if (name == "run_test")
-      tests += s.executions;
     if (name == "compile")
       compilations += s.executions;
     if (name == "type_check" || name == "check_module" || name == "verify_contract" ||
@@ -112,7 +109,7 @@ Value statistics(const Engine &engine, bool verbose) {
       {"solver_checks", engine.events("solver_check")},
       {"jit_links", engine.events("jit_link")},
       {"compilation_executions", compilations + engine.events("reproduction_compile")},
-      {"test_executions", tests},
+      {"test_executions", engine.events("test_execution")},
       {"test_cases", engine.events("test_case")},
       {"verification_executions", checks},
       {"query_executions", executed},

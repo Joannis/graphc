@@ -70,6 +70,10 @@ Object property(std::string_view key) {
   }
   if (key == "emit")
     result["enum"] = Array{"object", "mlir", "llvm_ir"};
+  if (key == "triple") {
+    result["enum"] = Target::triples();
+    result["description"] = "Compilation target. Defaults to the session target.";
+  }
   if (key == "query")
     result["enum"] = Array{"type_check", "mlir",        "llvm_ir",         "compile",
                            "reproduce",  "run_test",    "verify_contract", "verify_proof",
@@ -234,7 +238,7 @@ const std::vector<Method> &methods() {
        "Inspect cached inputs, origin and the first unmatched read. Defaults to compilation "
        "or the node's obligation. Runs no query bodies.",
        {"id"},
-       view({"query", "verbose"}, true)},
+       view({"query", "triple", "verbose"}, true)},
       {"graph.counterexamples",
        "List failed observations and solver witnesses, optionally for one subject or "
        "obligation.",
@@ -244,7 +248,7 @@ const std::vector<Method> &methods() {
        "Compile one function and its dependencies or all functions. Return object hashes, or "
        "select mlir or llvm_ir for one id or public entry.",
        {},
-       view({"id", "entry", "expect_interface", "emit", "verbose"}, true)},
+       view({"id", "entry", "expect_interface", "emit", "triple", "verbose"}, true)},
       {"graph.execute",
        "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker. "
        "Choose id or a public entry. Writers include output or outputs. Use graph.output for "

@@ -11,7 +11,8 @@ See the [six acceptance demos and validation record](docs/validation.md), the
 
 Use CMake 3.25+, Ninja, Python 3.10+ for tests, SQLite 3.37+, libsodium, Z3
 with C++ headers (tested with 4.8.12 and 4.16.0) and the **22.1.8**
-LLVM and MLIR development packages with shared LLVM and MLIR libraries. The build uses
+LLVM and MLIR development packages with shared libraries and the X86 and AArch64
+backends. The build uses
 LLVM's BLAKE3 implementation. CMake prefers a system GoogleTest 1.14+ and otherwise
 downloads a SHA-256 pinned GoogleTest 1.17.0 archive at configure time. Install
 GoogleTest first for an offline build.
@@ -401,8 +402,8 @@ A snapshot contains semantic data and metadata. It grants no trust to a producer
 See [snapshot files](docs/rfcs/0011-portable-snapshot.md) and
 [trusted workers and revocation](docs/rfcs/0008-cache-exchange.md). Only trust
 workers authorized to supply native code and evidence. The
-[manual CI handoff](.github/workflows/handoff.yml) builds on two separate runners
-and transfers only the synthetic release example and its signed cache.
+[manual CI handoff](.github/workflows/handoff.yml) uses separate Linux and macOS
+runners and transfers only synthetic graph examples and signed caches.
 
 ## Measure incremental work
 
@@ -427,6 +428,26 @@ object reproduction for both functions. The warm commands validate cached eviden
 Omit `--out` to populate the local cache only. Omit both policy options to compile without
 resolving test and proof obligations. The output contains relocatable objects and
 `manifest.jsonl`. See [the policy and object format](docs/rfcs/0009-release.md).
+
+## Cross-compile the same graph
+
+These commands use the release example above. Each run emits two relocatable
+objects, a C header, a failure handler and a manifest for the selected target.
+
+```sh
+build/dev/graphc version
+for triple in x86_64-pc-linux-gnu aarch64-unknown-linux-gnu arm64-apple-macosx14.0.0
+do
+  build/dev/graphc build "$work/program.sqlite" --target "$triple" -O2 --out "$work/$triple"
+done
+```
+
+Changing the target preserves type checks and semantic MLIR. The LLVM IR and
+objects have separate cache entries. Link with the destination C toolchain.
+`--exe` and worker execution require a matching platform. An uncached foreign
+test remains unsupported until a matching worker checks it. See
+[cross-compilation and target evidence](docs/rfcs/0028-cross-targets.md)
+for the signed handoff and consumer verification procedure.
 
 ## Embed GraphC in a C++ application
 

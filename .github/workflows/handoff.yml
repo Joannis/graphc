@@ -12,6 +12,10 @@ jobs:
       worker: ${{ steps.producer.outputs.worker }}
       manifest: ${{ steps.producer.outputs.manifest }}
       archive: ${{ steps.producer.outputs.archive }}
+      mac_worker: ${{ steps.cross.outputs.worker }}
+      mac_manifest: ${{ steps.cross.outputs.manifest }}
+      mac_archive: ${{ steps.cross.outputs.archive }}
+      mac_artifact: ${{ steps.cross.outputs.artifact }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -21,10 +25,20 @@ jobs:
       - run: cmake --build --preset release --target graphc --parallel 2
       - id: producer
         run: python3 tests/Integration/handoff.py produce build/release/graphc "$RUNNER_TEMP/cas" >> "$GITHUB_OUTPUT"
+      - id: cross
+        run: |
+          python3 tests/Integration/cross.py produce build/release/graphc "$RUNNER_TEMP/mac" \
+            --target arm64-apple-macosx14.0.0 >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: synthetic-graph
           path: ${{ runner.temp }}/cas
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: synthetic-cross-build
+          path: ${{ runner.temp }}/mac
           if-no-files-found: error
           retention-days: 1
 
@@ -49,3 +63,27 @@ jobs:
         run: |
           python3 tests/Integration/handoff.py consume build/release/graphc "$RUNNER_TEMP/cas" \
             --trust "$WORKER" --manifest "$MANIFEST" --archive "$ARCHIVE"
+
+  consume-cross:
+    needs: produce
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: brew install llvm@22 ninja z3 libsodium
+      - run: cmake --preset release -DBUILD_TESTING=OFF
+      - run: cmake --build --preset release --target graphc --parallel 2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: synthetic-cross-build
+          path: ${{ runner.temp }}/mac
+      - env:
+          WORKER: ${{ needs.produce.outputs.mac_worker }}
+          MANIFEST: ${{ needs.produce.outputs.mac_manifest }}
+          ARCHIVE: ${{ needs.produce.outputs.mac_archive }}
+          ARTIFACT: ${{ needs.produce.outputs.mac_artifact }}
+        run: |
+          python3 tests/Integration/cross.py consume build/release/graphc "$RUNNER_TEMP/mac" \
+            --target arm64-apple-macosx14.0.0 --trust "$WORKER" --manifest "$MANIFEST" \
+            --archive "$ARCHIVE" --artifact "$ARTIFACT"

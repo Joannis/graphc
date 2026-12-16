@@ -1,5 +1,7 @@
 #include "../Query/Index.h"
 #include "graphc/Lowering/Compiler.h"
+#include <algorithm>
+#include <array>
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/LegacyPassManager.h>
@@ -13,11 +15,32 @@
 
 namespace graphc {
 namespace {
+constexpr std::array<std::string_view, 3> Triples{
+    "aarch64-unknown-linux-gnu", "arm64-apple-macosx14.0.0", "x86_64-pc-linux-gnu"};
+
+const std::string &hostTriple() {
+  static const std::string host = [] {
+    llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
+#ifdef __APPLE__
+    // Pin the deployment platform instead of inferring it from the Darwin version.
+    triple.setOSName("macosx14.0.0");
+#endif
+    return triple.str();
+  }();
+  return host;
+}
+
 std::unique_ptr<llvm::TargetMachine> machine(const Target &target) {
   static std::once_flag initialized;
   std::call_once(initialized, [] {
-    if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter())
-      throw Error("target", "LLVM native target initialization failed");
+    LLVMInitializeAArch64TargetInfo();
+    LLVMInitializeX86TargetInfo();
+    LLVMInitializeAArch64Target();
+    LLVMInitializeX86Target();
+    LLVMInitializeAArch64TargetMC();
+    LLVMInitializeX86TargetMC();
+    LLVMInitializeAArch64AsmPrinter();
+    LLVMInitializeX86AsmPrinter();
   });
   llvm::Triple triple(target.triple);
   std::string diagnostics;
@@ -33,21 +56,41 @@ std::unique_ptr<llvm::TargetMachine> machine(const Target &target) {
     throw Error("target", "cannot create LLVM target machine");
   return result;
 }
+
+const auto &baselines() {
+  static const auto targets = [] {
+    std::map<std::string, Target, std::less<>> result;
+    for (auto triple : Triples) {
+      Target target{std::string(triple), "generic", "", "", 0};
+      target.layout = machine(target)->createDataLayout().getStringRepresentation();
+      result.emplace(triple, std::move(target));
+    }
+    return result;
+  }();
+  return targets;
+}
 } // namespace
 
-Target Target::native(unsigned optimization) {
+Array Target::triples() { return Array(Triples.begin(), Triples.end()); }
+
+Target Target::forTriple(std::string_view triple, unsigned optimization) {
   if (optimization != 0 && optimization != 2)
     throw Error("options", "machine code optimization must be 0 or 2");
-  Target target{llvm::sys::getDefaultTargetTriple(), "generic", "", "", optimization};
-#ifdef __APPLE__
-  // Pin the deployment platform explicitly. Translating a host Darwin
-  // version with LLVM's OS tables can yield a newer target than the SDK.
-  llvm::Triple apple(target.triple);
-  apple.setOSName("macosx14.0.0");
-  target.triple = apple.str();
-#endif
-  target.layout = machine(target)->createDataLayout().getStringRepresentation();
+  auto entry = baselines().find(triple);
+  if (entry == baselines().end())
+    throw Error("target", "unsupported target triple, see graphc version");
+  auto target = entry->second;
+  target.optimization = optimization;
   return target;
+}
+
+Target Target::native(unsigned optimization) { return forTriple(hostTriple(), optimization); }
+
+bool Target::isNative() const { return triple == hostTriple(); }
+
+void Target::validate() const {
+  if (*this != forTriple(triple, optimization))
+    throw Error("target", "expected the baseline CPU, features and data layout");
 }
 Value Target::identity() const {
   return Object{{"triple", triple},
@@ -64,6 +107,7 @@ Value Target::identity() const {
 }
 
 std::string emitObject(std::string_view text, NodeID id, const Target &target) {
+  target.validate();
   llvm::SMDiagnostic diag;
   llvm::LLVMContext ctx;
   auto module = llvm::parseAssemblyString(llvm::StringRef(text), diag, ctx);
@@ -88,6 +132,7 @@ std::string emitObject(std::string_view text, NodeID id, const Target &target) {
 }
 
 void registerCompiler(Engine &engine, const Target &target) {
+  target.validate();
   registerSemantics(engine);
   engine.define("mlir", GRAPHC_MLIR_VERSION,
                 Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 5}},

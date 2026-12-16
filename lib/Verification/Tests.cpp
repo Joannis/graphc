@@ -144,7 +144,7 @@ bool checkResults(const Test &test, const Value &payload, const std::vector<Arra
   return true;
 }
 
-std::string runTest(Context &ctx, NodeID id, const Runner &runner) {
+std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) {
   auto node = ctx.read(id);
   if (node.kind != NodeKind::Test)
     throw Error("test", "expected test node", id.str());
@@ -161,6 +161,17 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner) {
         }))
       throw Error("integration", "integration subject must call another function", id.str());
   }
+  if (!native) {
+    // A compatible signed result can satisfy this query during cache lookup.
+    // Reaching the body means we would have to execute on a different host.
+    ctx.nonReusable();
+    auto error =
+        Error("target", "test requires a matching worker or cached evidence", id.str());
+    return encode(Object{{"status", name(Status::Unsupported)},
+                         {"subject", subject.str()},
+                         {"details", Object{{"diagnostic", diagnostic(error)}}}});
+  }
+  ctx.event("test_execution");
   Object details;
   if (test.input)
     details["input"] = test.input->identity();
@@ -268,11 +279,12 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
                           SolverOptions solver) {
   registerCompiler(engine, target);
   detail::registerContracts(engine, solver);
-  engine.define(
-      "run_test", GRAPHC_TEST_VERSION,
-      Object{{"target", target.identity()},
-             {"runtime", runner.identity()},
-             {"semantics", SemanticsVersion}},
-      [runner](Context &ctx, NodeID id, const Value &) { return runTest(ctx, id, runner); });
+  engine.define("run_test", GRAPHC_TEST_VERSION,
+                Object{{"target", target.identity()},
+                       {"runtime", runner.identity()},
+                       {"semantics", SemanticsVersion}},
+                [runner, native = target.isNative()](Context &ctx, NodeID id, const Value &) {
+                  return runTest(ctx, id, runner, native);
+                });
 }
 } // namespace graphc

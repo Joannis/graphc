@@ -65,6 +65,7 @@ void lowerGuards(mlir::ModuleOp module) {
 
 std::string lowerMLIR(std::string_view text, NodeID id, const Target &target,
                       bool printLLVMDialect) {
+  target.validate();
   detail::Session session;
   session.context.loadDialect<mlir::LLVM::LLVMDialect>();
   mlir::registerBuiltinDialectTranslation(session.context);
