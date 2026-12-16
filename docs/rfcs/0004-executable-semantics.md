@@ -33,7 +33,10 @@ computations use function nodes. Local expression positions have no independent 
 Operands otherwise evaluate left to right. There are no implicit conversions, mutable
 memory, foreign calls, floating point or undefined arithmetic in this subset. The compiler
 rejects more than eight parameters, expression depth over 48 and more than 4096 operations
-in one expression. At most 256 function activations may be live along any call path.
+in one expression. The root has depth zero. Each operator and each leaf counts once.
+The index in an argument reference and the target UUID in a call are part of their
+operation. Only operand expressions increase depth. At most 256 function activations
+may be live along any call path.
 A further call fails a depth guard. Recursive functions are allowed to execute. The limit
 does not establish general termination.
 

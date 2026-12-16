@@ -70,6 +70,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"types", Array{"i64", "bool"}},
         {"max_parameters", MaxParameters},
         {"max_call_depth", MaxCallDepth},
+        {"max_expression_depth", MaxExpressionDepth},
+        {"max_expression_operations", MaxExpressionOperations},
         {"effects", "Only the empty effect set is executable."},
         {"expression",
          "Signed i64 or Boolean literal, or a prefix array. Index arguments from zero."},

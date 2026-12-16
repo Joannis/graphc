@@ -44,6 +44,16 @@ TEST(Semantics, RejectIllTypedOrUnsupportedGraphBeforeLowering) {
   EXPECT_THROW(checkPredicate(Array{"call", F.str(), x}, unary, true), Error);
 }
 
+TEST(Semantics, CountPredicateOperationsIncludingLeavesAndRoot) {
+  Value tree = true;
+  for (int i = 0; i < 11; ++i)
+    tree = Array{"and", tree, tree};
+  static_assert(MaxExpressionOperations == 4096);
+  Value boundary = Array{"not", tree};
+  EXPECT_EQ(checkPredicate(boundary, unary, false).op, Op::Not);
+  EXPECT_THROW(checkPredicate(Array{"not", boundary}, unary, false), Error);
+}
+
 TEST(Compiler, GraphToVerifiedMLIRLLVMAndNativeObject) {
   Store store(":memory:");
   auto tx = store.begin();

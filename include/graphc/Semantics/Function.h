@@ -6,6 +6,8 @@ namespace graphc {
 
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
+inline constexpr size_t MaxExpressionDepth = 48;
+inline constexpr size_t MaxExpressionOperations = 4096;
 
 enum class Type { I64, Bool };
 std::string_view name(Type);

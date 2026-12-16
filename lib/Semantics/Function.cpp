@@ -16,14 +16,22 @@ Op parseOp(std::string_view op) {
 }
 
 void collect(const Value &value, std::set<NodeID> &calls, size_t depth) {
-  if (depth > 48)
+  if (depth > MaxExpressionDepth)
     throw Error("limit", "expression nesting exceeds 48");
   auto *args = std::get_if<Array>(&value.data);
   if (!args)
     return;
-  if (args->size() >= 2 && (*args)[0].string() == "call")
-    calls.insert(NodeID::parse((*args)[1].string()));
-  for (size_t i = 1; i < args->size(); ++i)
+  // An argument index and a callee UUID are part of the opcode. Only
+  // operand expressions contribute to nesting, exactly as in the checker.
+  size_t first = 1;
+  if (args->size() >= 2) {
+    const auto &op = args->front().string();
+    if (op == "call")
+      calls.insert(NodeID::parse((*args)[1].string()));
+    if (op == "arg" || op == "call")
+      first = 2;
+  }
+  for (size_t i = first; i < args->size(); ++i)
     collect((*args)[i], calls, depth + 1);
 }
 } // namespace
@@ -123,7 +131,11 @@ Function Function::deserialize(std::string_view bytes) {
 
 Node functionNode(NodeID id, Value payload, Value metadata) {
   std::set<NodeID> calls;
-  collect(payload.at("body"), calls, 0);
+  try {
+    collect(payload.at("body"), calls, 0);
+  } catch (const Error &e) {
+    throw Error(e.code, e.what(), id.str());
+  }
   std::vector<Dependency> edges;
   for (auto callee : calls)
     edges.push_back({callee, DependencyKind::Implementation});

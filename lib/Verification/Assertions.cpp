@@ -8,7 +8,7 @@ void collect(const Value &expr, Array &path, std::set<Digest> &guards) {
   const auto *args = std::get_if<Array>(&expr.data);
   if (!args || args->empty())
     return;
-  if (path.size() > 48)
+  if (path.size() > MaxExpressionDepth)
     throw Error("limit", "expression nesting exceeds 48");
   const auto &op = args->front().string();
   if (op == "assert" && args->size() == 3)

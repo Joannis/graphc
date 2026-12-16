@@ -22,6 +22,22 @@ template <class Call> void expectFailure(std::string code, Call call, NodeID nod
   }
 }
 
+TEST(Runner, ArgumentAndCalleeReferencesAtMaximumExpressionDepth) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(G, Signature{{}, I}, 41));
+  const Signature select{{B, I}, I};
+  Value body = Array{"if", x, y, Array{"call", G.str()}};
+  for (size_t i = 1; i < MaxExpressionDepth; ++i)
+    body = Array{"add", std::move(body), 0};
+  tx.put(makeFunction(F, select, body));
+  Engine e(store, tx.commit());
+  registerCompiler(e, Target::native());
+  EXPECT_EQ(runner.execute(e, F, {true, 42}), Value(42));
+  EXPECT_EQ(runner.execute(e, F, {false, 0}), Value(41));
+  expectFailure("limit", [&] { makeFunction(F, select, Array{"add", body, 1}); }, F);
+}
+
 TEST(Runner, WrappingArithmeticLazyBranchesAndGuards) {
   Store store(":memory:");
   auto tx = store.begin();

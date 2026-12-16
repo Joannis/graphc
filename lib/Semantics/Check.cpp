@@ -18,11 +18,12 @@ struct Checker {
   Context *ctx;
   bool allowResult;
   std::map<NodeID, Signature> calls{};
-  size_t remaining = 4096;
+  size_t remaining = MaxExpressionOperations;
 
   Expr check(const Value &v, size_t depth = 0) {
-    if (depth > 48 || !remaining--)
+    if (depth > MaxExpressionDepth || !remaining)
       throw Error("limit", "expression exceeds depth 48 or 4096 operations");
+    --remaining;
     if (const auto *n = std::get_if<int64_t>(&v.data))
       return {Op::Integer, I64, *n};
     if (const auto *b = std::get_if<bool>(&v.data))
