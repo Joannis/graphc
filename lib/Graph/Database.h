@@ -2,6 +2,7 @@
 
 #include "graphc/Graph/Value.h"
 #include <memory>
+#include <mutex>
 #include <sqlite3.h>
 
 namespace graphc::detail {
@@ -11,6 +12,7 @@ class Lease;
 
 class Database {
 public:
+  std::mutex mutex;
   enum class Mode { Store, CacheReader };
   explicit Database(const std::string &path, Mode mode = Mode::Store);
   void execute(const char *sql) const;
@@ -46,6 +48,7 @@ public:
   explicit Lease(Statement &statement) : statement(statement) {}
   Lease(const Lease &) = delete;
   ~Lease() { statement.reset(); }
+  Statement &operator*() const { return statement; }
   Statement *operator->() const { return &statement; }
 
 private:

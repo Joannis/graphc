@@ -4,7 +4,7 @@
 namespace graphc::detail {
 namespace {
 constexpr int Application = 0x47524331; // GRC1
-constexpr int Schema = 3;
+constexpr int Schema = 4;
 
 void createSchema(Database &db) {
   db.execute(R"sql(
@@ -52,6 +52,27 @@ void addQueryCache(Database &db) {
     ) STRICT;
     CREATE INDEX queries_by_recency ON query_results(query_hash,seq DESC);
     PRAGMA user_version=2;
+  )sql");
+}
+void addPages(Database &db) {
+  db.execute(R"sql(
+    CREATE TABLE IF NOT EXISTS page_notes(
+      hash TEXT PRIMARY KEY, data BLOB NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS binding_pages(
+      hash TEXT PRIMARY KEY, pairs BLOB NOT NULL, kinds BLOB NOT NULL,
+      notes TEXT NOT NULL REFERENCES page_notes(hash)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS snapshot_pages(
+      snapshot INTEGER REFERENCES snapshots(id), first TEXT,
+      page TEXT NOT NULL REFERENCES binding_pages(hash),
+      PRIMARY KEY(snapshot,first)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS origins(
+      revision TEXT REFERENCES revisions(hash), node TEXT,
+      PRIMARY KEY(revision,node)
+    ) STRICT, WITHOUT ROWID;
+    PRAGMA user_version=4;
   )sql");
 }
 int64_t scalar(const Database &db, const char *sql) {
@@ -103,6 +124,12 @@ Database::Database(const std::string &path, Mode mode) {
     if (scalar(*this, "PRAGMA user_version") == 2)
       execute("ALTER TABLE query_results ADD COLUMN worker TEXT;"
               "PRAGMA user_version=3");
+    write.commit();
+  }
+  if (scalar(*this, "PRAGMA user_version") == 3) {
+    Write write(*this);
+    if (scalar(*this, "PRAGMA user_version") == 3)
+      addPages(*this);
     write.commit();
   }
   if (scalar(*this, "PRAGMA user_version") != Schema)

@@ -19,7 +19,7 @@ def command(*args, payload=None, success=True):
 def bindings(db):
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("PRAGMA application_id").fetchone()[0] == 0x47524331
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
         return conn.execute("SELECT snapshot, node, revision, metadata FROM bindings "
@@ -34,7 +34,9 @@ with tempfile.TemporaryDirectory() as work:
     saved = bindings(db)
     # Schema 1 predates the query table. Program and opaque blobs must survive.
     with closing(sqlite3.connect(db)) as conn:
-        conn.executescript("DROP TABLE query_results; PRAGMA user_version=1;")
+        conn.executescript("DROP TABLE query_results; DROP TABLE origins; "
+                           "DROP TABLE snapshot_pages; DROP TABLE binding_pages; "
+                           "DROP TABLE page_notes; PRAGMA user_version=1;")
         blobs = conn.execute("SELECT hash FROM blobs ORDER BY hash").fetchall()
     after = command("verify", db, "--policy", "release")
     assert after["ok"] and after["snapshot"] == program["snapshot"]

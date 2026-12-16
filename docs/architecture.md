@@ -32,3 +32,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0009 — Release evidence and object sets](rfcs/0009-release.md)
 - [0010 — Deterministic property tests and bounded fuzzing](rfcs/0010-sampled-tests.md)
 - [0011 — Portable graph snapshots](rfcs/0011-portable-snapshot.md)
+- [0012 — Structurally shared snapshot bindings](rfcs/0012-binding-pages.md)

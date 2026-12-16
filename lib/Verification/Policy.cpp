@@ -289,7 +289,10 @@ Report verifyTarget(Engine &engine, NodeID target, unsigned jobs) {
 void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {
   if (access == Access::Specification)
     return;
-  for (const auto &[id, old] : base.nodes()) {
+  for (auto id : candidate.changesFrom(base)) {
+    auto *old = base.find(id);
+    if (!old)
+      continue;
     auto *node = candidate.find(id);
     if (node && node->revision == old->revision)
       continue;

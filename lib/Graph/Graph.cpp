@@ -1,4 +1,5 @@
 #include "graphc/Graph/Graph.h"
+#include "Pages.h"
 #include <algorithm>
 #include <array>
 #include <mutex>
@@ -129,7 +130,42 @@ Snapshot::Snapshot(SnapshotID number, std::shared_ptr<const Bindings> bindings)
   content = hash("snapshot", entries);
 }
 
+Snapshot::Snapshot(SnapshotID number, std::shared_ptr<detail::Pages> data)
+    : number(number), pages(std::move(data)), reverseIndex(std::make_shared<ReverseIndex>()),
+      content(pages->digest()) {}
+
+const Bindings &Snapshot::nodes() const { return pages ? pages->nodes() : *bindings; }
+size_t Snapshot::size() const { return pages ? pages->size() : bindings->size(); }
+
+std::vector<NodeID> Snapshot::select(std::initializer_list<NodeKind> kinds) const {
+  if (pages)
+    return pages->select(kinds);
+  std::vector<NodeID> result;
+  for (const auto &[id, node] : nodes())
+    if (kinds.size() == 0 || std::find(kinds.begin(), kinds.end(), node->kind) != kinds.end())
+      result.push_back(id);
+  return result;
+}
+
+std::vector<NodeID> Snapshot::changesFrom(const Snapshot &before) const {
+  if (pages && before.pages)
+    return pages->changesFrom(*before.pages);
+  std::vector<NodeID> ids;
+  for (const auto &[id, previous] : before.nodes()) {
+    auto *node = find(id);
+    if (!node || node->revision != previous->revision || node->metadata != previous->metadata)
+      ids.push_back(id);
+  }
+  for (const auto &[id, node] : nodes())
+    if (!before.find(id))
+      ids.push_back(id);
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
 const Node *Snapshot::find(NodeID id) const {
+  if (pages)
+    return pages->find(id);
   auto it = nodes().find(id);
   return it == nodes().end() ? nullptr : it->second.get();
 }
@@ -140,6 +176,8 @@ const Node &Snapshot::at(NodeID id) const {
 }
 std::vector<Dependency> Snapshot::dependents(NodeID id) const { return incoming(id); }
 const std::vector<Dependency> &Snapshot::incoming(NodeID id) const & {
+  if (pages && !pages->ready())
+    return pages->incoming(id);
   std::call_once(reverseIndex->initialized, [&] {
     std::map<NodeID, std::vector<Dependency>> edges;
     for (const auto &[other, node] : nodes())

@@ -6,6 +6,9 @@
 #include <optional>
 
 namespace graphc {
+namespace detail {
+class Pages;
+}
 
 enum class NodeKind : uint8_t {
   Function,
@@ -66,7 +69,13 @@ class Snapshot {
 public:
   SnapshotID id() const { return number; }
   Digest digest() const { return content; }
-  const Bindings &nodes() const { return *bindings; }
+  // Iterating the complete map materializes all node payloads.
+  const Bindings &nodes() const;
+  size_t size() const;
+  // An empty filter selects every UUID without decoding payloads.
+  std::vector<NodeID> select(std::initializer_list<NodeKind> kinds = {}) const;
+  // Sorted IDs of differing bindings, including metadata and removals.
+  std::vector<NodeID> changesFrom(const Snapshot &before) const;
   const Node &at(NodeID id) const;
   const Node *find(NodeID id) const;
   std::vector<Dependency> dependents(NodeID id) const;
@@ -80,8 +89,10 @@ private:
   friend class Store;
   friend class Transaction;
   Snapshot(SnapshotID number, std::shared_ptr<const Bindings> bindings);
+  Snapshot(SnapshotID number, std::shared_ptr<detail::Pages> pages);
   SnapshotID number;
   std::shared_ptr<const Bindings> bindings;
+  std::shared_ptr<detail::Pages> pages;
   struct ReverseIndex;
   std::shared_ptr<ReverseIndex> reverseIndex;
   Digest content;

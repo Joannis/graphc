@@ -25,6 +25,7 @@ add_library(graphc_graph
   lib/Graph/Archive.cpp
   lib/Graph/Database.cpp
   lib/Graph/Graph.cpp
+  lib/Graph/Pages.cpp
   lib/Graph/Store.cpp
   lib/Graph/Identity.cpp
   lib/Graph/Value.cpp)

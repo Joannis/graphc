@@ -1,5 +1,6 @@
 #include "graphc/Graph/Store.h"
 #include "Database.h"
+#include "Pages.h"
 #include <algorithm>
 #include <cctype>
 
@@ -14,7 +15,8 @@ Bindings &Transaction::write() {
     throw Error("transaction", "transaction already committed");
   validated.reset();
   if (!staged)
-    staged = std::make_shared<Bindings>(original.nodes());
+    staged = original.pages ? std::make_shared<Bindings>()
+                            : std::make_shared<Bindings>(original.nodes());
   else if (staged.use_count() > 1)
     staged = std::make_shared<Bindings>(*staged);
   return *staged;
@@ -24,7 +26,9 @@ const Node *Transaction::find(NodeID id) const {
   if (!staged)
     return original.find(id);
   auto it = staged->find(id);
-  return it == staged->end() ? nullptr : it->second.get();
+  if (it != staged->end())
+    return it->second.get();
+  return original.pages ? original.find(id) : nullptr;
 }
 
 void Transaction::put(Node node) {
@@ -34,8 +38,12 @@ void Transaction::put(Node node) {
   write()[id] = std::make_shared<Node>(std::move(node));
 }
 void Transaction::erase(NodeID id) {
-  if (!write().erase(id))
+  if (!find(id))
     throw Error("missing_node", "cannot erase missing node", id.str());
+  if (original.pages)
+    write()[id] = nullptr;
+  else
+    write().erase(id);
 }
 
 Transaction Transaction::fork() const {
@@ -49,7 +57,12 @@ Transaction Transaction::fork() const {
 
 Snapshot Transaction::preview() const {
   if (!validated) {
-    validated = staged ? Snapshot(0, staged) : original;
+    if (!staged)
+      validated = original;
+    else if (original.pages)
+      validated = Snapshot(0, original.pages->edit(*staged));
+    else
+      validated = Snapshot(0, staged);
     validated->number = 0;
   }
   return *validated;
@@ -63,8 +76,9 @@ Snapshot Transaction::commit() {
 }
 
 Store::Store(const std::string &filename)
-    : db(std::make_unique<detail::Database>(filename)) {}
-Store::Store(std::unique_ptr<detail::Database> reader) : db(std::move(reader)) {}
+    : db(std::make_shared<detail::Database>(filename)), mutex(db->mutex) {}
+Store::Store(std::unique_ptr<detail::Database> reader)
+    : db(std::move(reader)), mutex(db->mutex) {}
 Store::~Store() = default;
 
 SnapshotID Store::root(std::string_view branch) const {
@@ -100,6 +114,13 @@ Snapshot Store::snapshot(SnapshotID number) const {
   Statement header(*db, "SELECT digest FROM snapshots WHERE id=?");
   if (!header.integer(1, number).step())
     throw Error("missing_snapshot", "unknown snapshot " + std::to_string(number));
+  if (auto pages = detail::Pages::read(db, number)) {
+    if (pages->digest().hex() != header.string(0))
+      throw Error("corrupt", "snapshot digest mismatch");
+    recentVersion = version;
+    recent = Snapshot(number, std::move(pages));
+    return *recent;
+  }
   auto bindings = std::make_shared<Bindings>();
   Statement query(*db, R"sql(
     SELECT b.node,b.revision,r.payload,b.metadata FROM bindings AS b
@@ -128,6 +149,9 @@ Transaction Store::begin(std::string_view branch) {
 
 Snapshot Store::commit(const Transaction &tx) {
   Snapshot result = tx.preview();
+  auto pages = result.pages;
+  if (!pages && result.size() >= detail::Pages::Capacity)
+    pages = detail::Pages::pack(db, result.nodes());
   std::lock_guard lock(mutex);
   detail::Write write(*db);
   auto base = tx.base().id();
@@ -144,20 +168,32 @@ Snapshot Store::commit(const Transaction &tx) {
   Statement edge(*db, "INSERT INTO edges(revision,target,kind) VALUES(?,?,?)");
   Statement binding(*db,
                     "INSERT INTO bindings(snapshot,node,revision,metadata) VALUES(?,?,?,?)");
-  for (const auto &[id, node] : result.nodes()) {
+  Statement origin(*db, "INSERT OR IGNORE INTO origins(revision,node) VALUES(?,?)");
+  const Bindings empty;
+  // Large snapshots store sparse edits. Seed the historical index once on
+  // the first transition from a classic snapshot to a paged one.
+  const auto &updates = tx.original.pages ? (tx.staged ? *tx.staged : empty) : result.nodes();
+  for (const auto &[id, node] : updates) {
+    if (!node)
+      continue;
     auto key = node->revision.hex();
-    if (tx.original.find(id) != node.get()) {
+    if (tx.original.pages || tx.original.find(id) != node.get()) {
       revision.text(1, key).blob(2, node->canonical()).run();
       if (sqlite3_changes(db->get()))
         for (auto dep : node->dependencies)
           edge.text(1, key).text(2, dep.target.str()).text(3, name(dep.kind)).run();
     }
-    binding.integer(1, result.id())
-        .text(2, id.str())
-        .text(3, key)
-        .blob(4, encode(node->metadata))
-        .run();
+    if (pages)
+      origin.text(1, key).text(2, id.str()).run();
+    else
+      binding.integer(1, result.id())
+          .text(2, id.str())
+          .text(3, key)
+          .blob(4, encode(node->metadata))
+          .run();
   }
+  if (pages)
+    pages->persist(result.id());
   Statement(*db, "UPDATE roots SET snapshot=? WHERE name=? AND snapshot=?")
       .integer(1, result.id())
       .text(2, tx.branch)
@@ -223,29 +259,42 @@ std::vector<RevisionChange> Store::nodeHistory(SnapshotID head, NodeID id) const
   std::lock_guard lock(mutex);
   if (!Statement(*db, "SELECT 1 FROM snapshots WHERE id=?").integer(1, head).step())
     throw Error("missing_snapshot", "unknown snapshot " + std::to_string(head));
-  // Compare just two indexed bindings per commit, including absent ones.
-  // Other branches' interleaved commit numbers never enter this walk.
+  // Use one point lookup per ancestor. The selected page may be shared
+  // across many consecutive snapshots, including unrelated changes.
   Statement query(*db, R"sql(
     WITH RECURSIVE chain(id,parent) AS (
       SELECT id,parent FROM snapshots WHERE id=?1
       UNION SELECT s.id,s.parent FROM snapshots s JOIN chain c ON s.id=c.parent
     )
-    SELECT c.id, p.revision, n.revision, p.metadata IS NOT n.metadata
-    FROM chain c
-    LEFT JOIN bindings p ON p.snapshot=c.parent AND p.node=?2
-    LEFT JOIN bindings n ON n.snapshot=c.id AND n.node=?2
-    WHERE p.revision IS NOT n.revision OR p.metadata IS NOT n.metadata
-    ORDER BY c.id DESC
+    SELECT c.id,b.revision,b.metadata,
+      (SELECT page FROM snapshot_pages WHERE snapshot=c.id AND first<=?2
+       ORDER BY first DESC LIMIT 1)
+    FROM chain c LEFT JOIN bindings b ON b.snapshot=c.id AND b.node=?2
+    ORDER BY c.id
   )sql");
   query.integer(1, head).text(2, id.str());
   std::vector<RevisionChange> result;
+  std::optional<detail::Pages::Note> old, current;
+  std::string lastPage;
   while (query.step()) {
-    auto from = query.string(1), to = query.string(2);
-    result.push_back({query.number(0),
-                      from.empty() ? std::nullopt : std::optional(Digest::parse(from)),
-                      to.empty() ? std::nullopt : std::optional(Digest::parse(to)),
-                      !from.empty() && !to.empty() && query.number(3) != 0});
+    auto revision = query.string(1), page = query.string(3);
+    if (!page.empty()) {
+      if (page != lastPage)
+        current = detail::Pages::historical(*db, page, id);
+    } else if (!revision.empty()) {
+      current.emplace(Digest::parse(revision), query.string(2));
+    } else {
+      current.reset();
+    }
+    lastPage = std::move(page);
+    if (current == old)
+      continue;
+    result.push_back({query.number(0), old ? std::optional(old->first) : std::nullopt,
+                      current ? std::optional(current->first) : std::nullopt,
+                      old && current && old->second != current->second});
+    old = current;
   }
+  std::reverse(result.begin(), result.end());
   return result;
 }
 
@@ -270,7 +319,13 @@ Snapshot Store::commonAncestor(SnapshotID left, SnapshotID right) const {
 }
 
 std::vector<Dependency> Store::dependents(SnapshotID number, NodeID id) const {
-  std::lock_guard lock(mutex);
+  std::unique_lock lock(mutex);
+  if (Statement(*db, "SELECT 1 FROM snapshot_pages WHERE snapshot=? LIMIT 1")
+          .integer(1, number)
+          .step()) {
+    lock.unlock();
+    return snapshot(number).dependents(id);
+  }
   Statement query(*db, R"sql(
     SELECT b.node,e.kind FROM edges e JOIN bindings b ON b.revision=e.revision
     WHERE e.target=? AND b.snapshot=?

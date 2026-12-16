@@ -48,8 +48,8 @@ private:
   bool closed = false;
 };
 
-// One connection per Store. Snapshots can outlive their store. A transaction
-// borrows the connection only when it commits.
+// One connection per Store. Immutable paged snapshots may retain the connection
+// for lazy reads after the Store goes out of scope.
 class Store {
 public:
   explicit Store(const std::string &filename);
@@ -77,8 +77,8 @@ private:
   friend class Cache;
   friend class CacheExchange;
   explicit Store(std::unique_ptr<detail::Database> reader);
-  std::unique_ptr<detail::Database> db;
-  mutable std::mutex mutex;
+  std::shared_ptr<detail::Database> db;
+  std::mutex &mutex;
   mutable std::optional<Snapshot> recent;
   mutable int64_t recentVersion = 0;
   Snapshot commit(const Transaction &tx);

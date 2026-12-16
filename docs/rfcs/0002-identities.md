@@ -62,8 +62,9 @@ the `uuid` digest of the name, setting the UUIDv8 version and RFC variant bits.
 
 Schema 1 uses SQLite application ID 0x47524331, STRICT tables, foreign keys, WAL for
 file stores and FULL synchronization. It refuses to adopt unrelated databases. An
-uncommitted preview has ID zero. Each commit copies all bindings, sharing revision and
-edge rows. Opening a snapshot currently loads and validates the whole graph. Queries
+uncommitted preview has ID zero. In schema 1 each commit copies bindings, sharing
+revision and edge rows. [RFC 0012](0012-binding-pages.md) adds structurally shared
+pages and lazy payload validation for large graphs in schema 4. Queries
 against an existing snapshot have indexed UUID lookup. SQL reverse lookups use the
 target and binding indexes. There is no garbage collection yet.
 

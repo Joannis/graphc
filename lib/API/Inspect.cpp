@@ -94,14 +94,6 @@ Value evidenceSummary(const Evidence &e) {
 }
 } // namespace
 
-std::set<NodeID> unionIDs(const Snapshot &a, const Snapshot &b) {
-  std::set<NodeID> ids;
-  for (auto *s : {&a, &b})
-    for (auto &[id, node] : s->nodes())
-      ids.insert(id);
-  return ids;
-}
-
 Value summary(const Node &node) {
   Object data{
       {"id", node.id.str()}, {"kind", name(node.kind)}, {"revision", node.revision.hex()}};
@@ -241,13 +233,12 @@ Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) 
     std::optional<NodeKind> kind;
     if (args.find("kind"))
       kind = nodeKind(args.at("kind").string());
-    for (auto &[uuid, node] : snapshot.nodes()) {
-      if (kind && *kind != node->kind)
-        continue;
-      if (!needle.empty() && text(node->metadata, "name").find(needle) == std::string::npos &&
+    for (auto uuid : kind ? snapshot.select({*kind}) : snapshot.select()) {
+      if (!needle.empty() &&
+          text(snapshot.at(uuid).metadata, "name").find(needle) == std::string::npos &&
           !uuid.str().starts_with(needle))
         continue;
-      rows.append([&] { return summary(*node); });
+      rows.append([&] { return summary(snapshot.at(uuid)); });
     }
   } else {
     auto uuid = id(args);
@@ -276,7 +267,12 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
   for (auto *engine : {&before, &after})
     registerVerification(*engine, options.target, options.runner, options.solver);
   Array rows;
-  for (auto uuid : unionIDs(base, candidate)) {
+  auto changedIDs = candidate.changesFrom(base);
+  std::set<NodeID> inspect(changedIDs.begin(), changedIDs.end());
+  // Unmodified obligations can still have changed evidence.
+  for (auto uuid : candidate.select({NodeKind::Contract, NodeKind::Test, NodeKind::Proof}))
+    inspect.insert(uuid);
+  for (auto uuid : inspect) {
     auto *old = base.find(uuid), *now = candidate.find(uuid);
     bool isObligation = (old && obligation(old->kind)) || (now && obligation(now->kind));
     if (same(old, now) && !isObligation)

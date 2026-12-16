@@ -178,7 +178,7 @@ Value Session::merge(const Value &args) {
   auto next = std::make_unique<Transaction>(current->fork());
   std::set<NodeID> changed;
   Array conflicts;
-  for (auto uuid : api::unionIDs(source, base)) {
+  for (auto uuid : source.changesFrom(base)) {
     auto *ancestor = base.find(uuid), *theirs = source.find(uuid), *ours = target.find(uuid);
     if (api::same(ancestor, theirs) || api::same(theirs, ours))
       continue;

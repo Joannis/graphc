@@ -31,7 +31,6 @@ inline bool obligation(NodeKind k) {
 inline bool same(const Node *a, const Node *b) {
   return a == b || (a && b && a->revision == b->revision && a->metadata == b->metadata);
 }
-std::set<NodeID> unionIDs(const Snapshot &a, const Snapshot &b);
 Value summary(const Node &node);
 // Count all matches but only materialize the requested window.
 struct Page {
