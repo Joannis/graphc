@@ -1,3 +1,4 @@
+#include "../Query/Index.h"
 #include "graphc/Semantics/Function.h"
 #include <algorithm>
 
@@ -143,6 +144,7 @@ Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResu
 }
 void registerSemantics(Engine &engine) {
   engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", 1}}, checkFunction);
+  detail::ResultIndex::enable(engine, "types", "1", {"type_check"});
 }
 
 } // namespace graphc

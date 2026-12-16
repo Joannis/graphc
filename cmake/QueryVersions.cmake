@@ -20,7 +20,8 @@ set(abi include/graphc/Lowering/Compiler.h lib/Lowering/ABI.cpp)
 set(dialect include/graphc/Dialect/Semantic/Sem.h include/graphc/Dialect/Semantic/Sem.td
   lib/Dialect/Semantic/Sem.cpp lib/Lowering/MLIR.h)
 set(evidence include/graphc/Verification/Verification.h lib/Verification/Observation.cpp)
-graphc_query_version(graphc_semantics TYPE 1 ${graph} ${types} lib/Semantics/Check.cpp)
+graphc_query_version(graphc_semantics TYPE 1 ${graph} ${types} lib/Semantics/Check.cpp
+  lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
 graphc_query_version(graphc_compiler MLIR 1 ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
 graphc_query_version(graphc_compiler IR 1 ${abi} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler OBJECT 1 ${abi} lib/Lowering/Codegen.cpp)

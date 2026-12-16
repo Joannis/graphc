@@ -64,6 +64,7 @@ Snapshot Transaction::preview() const {
     else
       validated = Snapshot(0, staged);
     validated->number = 0;
+    validated->draftBase = std::make_shared<Snapshot>(original);
   }
   return *validated;
 }
@@ -149,6 +150,7 @@ Transaction Store::begin(std::string_view branch) {
 
 Snapshot Store::commit(const Transaction &tx) {
   Snapshot result = tx.preview();
+  result.draftBase.reset();
   auto pages = result.pages;
   if (!pages && result.size() >= detail::Pages::Capacity)
     pages = detail::Pages::pack(db, result.nodes());
@@ -253,6 +255,20 @@ std::vector<SnapshotID> Store::history(SnapshotID head) const {
   if (result.empty())
     throw Error("missing_snapshot", "unknown snapshot " + std::to_string(head));
   return result;
+}
+
+std::optional<Snapshot> Store::predecessor(const Snapshot &view) const {
+  if (!view.id())
+    return view.draftBase ? std::optional(*view.draftBase) : std::nullopt;
+  SnapshotID parent;
+  {
+    std::lock_guard lock(mutex);
+    Statement query(*db, "SELECT parent FROM snapshots WHERE id=? AND digest=?");
+    if (!query.integer(1, view.id()).text(2, view.digest().hex()).step())
+      return {};
+    parent = query.number(0);
+  }
+  return parent ? std::optional(snapshot(parent)) : std::nullopt;
 }
 
 std::vector<RevisionChange> Store::nodeHistory(SnapshotID head, NodeID id) const {

@@ -135,6 +135,8 @@ public:
 private:
   friend class Context;
   friend class CacheExchange;
+  friend class detail::ResultIndex;
+  std::map<std::string, Digest, std::less<>> indexRecipes;
   struct Definition {
     std::string version;
     Value environment;

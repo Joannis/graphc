@@ -190,6 +190,7 @@ int64_t CacheExchange::clear(Store &store) {
   detail::Write transaction(*store.db);
   store.db->execute("DELETE FROM query_results");
   auto removed = sqlite3_changes64(store.db->get());
+  store.db->execute("DELETE FROM result_index");
   transaction.commit();
   return removed;
 }

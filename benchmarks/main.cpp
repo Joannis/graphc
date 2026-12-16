@@ -305,6 +305,23 @@ struct Trial {
 };
 
 int run(int argc, char **argv) {
+  if (argc == 5 && std::string_view(argv[1]) == "seed") {
+    Program program(number(argv[2]), argv[3]);
+    std::filesystem::path destination(argv[4]);
+    if (!std::filesystem::create_directory(destination))
+      throw Error("benchmark", "the output directory must be new");
+    Store store((destination / "program.sqlite").string());
+    auto tx = store.begin();
+    program.create(tx);
+    auto snapshot = tx.commit();
+    std::cout << json(Object{{"nodes", snapshot.size()},
+                             {"snapshot", snapshot.digest().hex()},
+                             {"subject", program.leaf.str()},
+                             {"unit", program.unit.str()},
+                             {"functions", program.functions.size()}})
+              << std::endl;
+    return 0;
+  }
   if (argc != 5)
     throw Error("usage", "graph-bench N SHAPE JOBS graph|pipeline|authoring|evidence");
   std::string_view mode(argv[4]);

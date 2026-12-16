@@ -6,7 +6,8 @@
 namespace graphc {
 namespace detail {
 class Database;
-}
+class ResultIndex;
+} // namespace detail
 class Store;
 class Cache;
 
@@ -66,6 +67,7 @@ public:
   std::vector<SnapshotID> history(std::string_view branch = "main") const;
   std::vector<SnapshotID> history(SnapshotID head) const;
   std::vector<RevisionChange> nodeHistory(SnapshotID head, NodeID id) const;
+  std::optional<Snapshot> predecessor(const Snapshot &) const;
   Snapshot commonAncestor(SnapshotID left, SnapshotID right) const;
   std::vector<Dependency> dependents(SnapshotID snapshot, NodeID id) const;
 
@@ -76,6 +78,7 @@ private:
   friend class Transaction;
   friend class Cache;
   friend class CacheExchange;
+  friend class detail::ResultIndex;
   explicit Store(std::unique_ptr<detail::Database> reader);
   std::shared_ptr<detail::Database> db;
   std::mutex &mutex;

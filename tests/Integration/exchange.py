@@ -106,4 +106,4 @@ with tempfile.TemporaryDirectory() as work:
     db.executescript("ALTER TABLE query_results DROP COLUMN worker; PRAGMA user_version=2;")
     db.close()
     assert run("verify", producer)["stats"]["query_executions"] == 0
-    assert scalar(producer, "PRAGMA user_version") == 4
+    assert scalar(producer, "PRAGMA user_version") == 5

@@ -45,6 +45,28 @@ column uses the median across repeats. C+V uses the combined time of each
 trial before taking the median. The warm row has no write or separate fresh
 run. It uses the cold snapshot's independent result.
 
+## Cross-process verification and publication
+
+```sh
+python3 benchmarks/restart.py --bin build/release --nodes 10000 --edits 5
+python3 benchmarks/restart.py --bin build/release --nodes 1000000 --edits 5 > build/restart.jsonl
+```
+
+The restart trial writes the deterministic graph once, verifies it cold, starts
+a new process to verify it again, and changes the leaf test several times.
+Each edit invokes the normal `graphc apply` with specification access. Each
+reopen runs `graphc verify --verbose`. Elapsed time includes process startup,
+opening the store, verification, any transaction and process shutdown. A final
+cache-disabled verification compares the complete evidence and diagnostics.
+Only trust a trial that ends in a `complete` record with `matches_disabled`.
+Use `--keep NEW_DIR` to retain the graph. The default deletes the temporary
+directory at the end of the run.
+
+Verification checks every function and the four attached obligations. It only
+compiles the two functions needed for those tests. Use the pipeline workload
+above for full code generation. Validation summaries report the number of
+carried type checks separately from ordinary query hits.
+
 ## Graphs and checks
 
 Sizes count all nodes. For a graph of size N, N−4 pure functions form a chain, binary

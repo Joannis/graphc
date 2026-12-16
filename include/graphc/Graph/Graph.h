@@ -65,6 +65,11 @@ public:
 using SnapshotID = int64_t;
 using Bindings = std::map<NodeID, std::shared_ptr<const Node>>;
 
+struct NodeSet {
+  Digest digest;
+  size_t count;
+};
+
 class Snapshot {
 public:
   SnapshotID id() const { return number; }
@@ -74,6 +79,8 @@ public:
   size_t size() const;
   // An empty filter selects every UUID without decoding payloads.
   std::vector<NodeID> select(std::initializer_list<NodeKind> kinds = {}) const;
+  // Semantic identity of one kind's sorted UUID and revision pairs.
+  NodeSet group(NodeKind kind) const;
   // Sorted IDs of differing bindings, including metadata and removals.
   std::vector<NodeID> changesFrom(const Snapshot &before) const;
   const Node &at(NodeID id) const;
@@ -93,6 +100,7 @@ private:
   SnapshotID number;
   std::shared_ptr<const Bindings> bindings;
   std::shared_ptr<detail::Pages> pages;
+  std::shared_ptr<const Snapshot> draftBase;
   struct ReverseIndex;
   std::shared_ptr<ReverseIndex> reverseIndex;
   Digest content;

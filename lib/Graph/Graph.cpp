@@ -1,4 +1,5 @@
 #include "graphc/Graph/Graph.h"
+#include "Hasher.h"
 #include "Pages.h"
 #include <algorithm>
 #include <array>
@@ -113,6 +114,8 @@ Digest Node::fingerprint(DependencyKind facet) const {
 struct Snapshot::ReverseIndex {
   std::once_flag initialized;
   std::map<NodeID, std::vector<Dependency>> edges;
+  std::mutex groupMutex;
+  std::map<NodeKind, NodeSet> groups;
 };
 
 Snapshot::Snapshot(SnapshotID number, std::shared_ptr<const Bindings> bindings)
@@ -145,6 +148,34 @@ std::vector<NodeID> Snapshot::select(std::initializer_list<NodeKind> kinds) cons
     if (kinds.size() == 0 || std::find(kinds.begin(), kinds.end(), node->kind) != kinds.end())
       result.push_back(id);
   return result;
+}
+
+NodeSet Snapshot::group(NodeKind kind) const {
+  std::lock_guard lock(reverseIndex->groupMutex);
+  if (auto it = reverseIndex->groups.find(kind); it != reverseIndex->groups.end())
+    return it->second;
+  NodeSet result{};
+  if (pages) {
+    result = pages->group(kind);
+  } else {
+    detail::Hasher hasher("node-set");
+    hasher.update(name(kind));
+    std::string records;
+    records.reserve(48 * 1024);
+    for (const auto &[id, node] : nodes()) {
+      if (node->kind != kind)
+        continue;
+      append(records, id);
+      append(records, node->revision);
+      if (++result.count % 1024 == 0) {
+        hasher.update(records);
+        records.clear();
+      }
+    }
+    hasher.update(records);
+    result.digest = hasher.finish();
+  }
+  return reverseIndex->groups.emplace(kind, result).first->second;
 }
 
 std::vector<NodeID> Snapshot::changesFrom(const Snapshot &before) const {

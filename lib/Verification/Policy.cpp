@@ -1,3 +1,4 @@
+#include "../Semantics/Functions.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
 
@@ -123,6 +124,9 @@ Value statistics(const Engine &engine, bool verbose) {
     result["parallel_cache_readers"] = engine.events("cache_reader");
   if (engine.events("reproduction_compile"))
     result["reproduction_compilations"] = engine.events("reproduction_compile");
+  for (auto event : {"type_checks_carried", "objects_carried"})
+    if (engine.events(event))
+      result[event] = engine.events(event);
   return result;
 }
 
@@ -191,6 +195,7 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
   bool hasIntegration = false;
   std::set<NodeID> untested, unproven;
   std::vector<QueryRequest> functions, obligations;
+  std::optional<detail::FunctionPlan> plan;
   const auto &snapshot = engine.view();
   if (target) {
     if (snapshot.at(*target).kind == NodeKind::Function)
@@ -198,26 +203,36 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
     for (auto id : obligationsFor(snapshot, *target))
       obligations.push_back({obligationQuery(snapshot.at(id).kind), id});
   } else {
-    for (const auto &[id, node] : snapshot.nodes()) {
-      if (node->kind == NodeKind::Function)
-        functions.push_back({"type_check", id});
-      else if (node->kind == NodeKind::Test || node->kind == NodeKind::Contract ||
-               node->kind == NodeKind::Proof)
-        obligations.push_back({obligationQuery(node->kind), id});
+    plan.emplace(engine, "types");
+    if (plan->previous && *plan->previous != "checked")
+      throw Error("corrupt", "invalid type check summary");
+    report.checked = plan->carried();
+    engine.event("type_checks_carried", plan->carried());
+    for (auto id : plan->work)
+      functions.push_back({"type_check", id});
+    if (required == Policy::Tested || required == Policy::Critical) {
+      auto &missing = required == Policy::Tested ? untested : unproven;
+      auto ids = snapshot.select({NodeKind::Function});
+      missing.insert(ids.begin(), ids.end());
     }
+    for (auto id : snapshot.select({NodeKind::Test, NodeKind::Contract, NodeKind::Proof}))
+      obligations.push_back({obligationQuery(snapshot.at(id).kind), id});
   }
   {
     auto checks = engine.runMany(functions, jobs);
+    bool reusable = true;
     for (size_t i = 0; i < functions.size(); ++i) {
       try {
-        checks[i].get();
+        reusable &= checks[i].get().reusable;
         ++report.checked;
-        untested.insert(functions[i].id);
-        unproven.insert(functions[i].id);
       } catch (const Error &e) {
+        untested.erase(functions[i].id);
+        unproven.erase(functions[i].id);
         report.diagnostics.push_back(diagnostic(e));
       }
     }
+    if (plan && reusable && report.diagnostics.empty())
+      plan->publish("checked");
   }
   auto observations = engine.runMany(obligations, jobs);
   for (size_t i = 0; i < obligations.size(); ++i) {
@@ -251,8 +266,9 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
       report.diagnostics.push_back(
           diagnostic(Error("missing_integration", "release requires an integration test")));
     if (report.ok()) {
-      for (auto &request : functions)
-        request.name = "reproduce";
+      functions.clear();
+      for (auto id : snapshot.select({NodeKind::Function}))
+        functions.push_back({"reproduce", id});
       auto checks = engine.runMany(functions, jobs);
       for (size_t i = 0; i < functions.size(); ++i) {
         try {

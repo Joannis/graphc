@@ -32,13 +32,13 @@ add_library(graphc_graph
 target_link_libraries(graphc_graph PUBLIC graphc_options PRIVATE GraphC::LLVM SQLite::SQLite3)
 
 find_package(Threads REQUIRED)
-add_library(graphc_query lib/Query/Query.cpp lib/Query/Cache.cpp lib/Query/Parallel.cpp)
+add_library(graphc_query lib/Query/Query.cpp lib/Query/Cache.cpp lib/Query/Index.cpp lib/Query/Parallel.cpp)
 target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3 Threads::Threads)
 
 add_library(graphc_exchange lib/Cache/Exchange.cpp lib/Cache/Directory.cpp lib/Cache/Signing.cpp)
 target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 GraphC::Sodium)
 
-add_library(graphc_semantics lib/Semantics/Function.cpp lib/Semantics/Check.cpp)
+add_library(graphc_semantics lib/Semantics/Function.cpp lib/Semantics/Check.cpp lib/Semantics/Functions.cpp)
 target_link_libraries(graphc_semantics PUBLIC graphc_query)
 
 add_subdirectory(include/graphc/Dialect/Semantic)
@@ -102,5 +102,9 @@ if(GRAPHC_BUILD_BENCHMARKS)
       ${PROJECT_SOURCE_DIR}/tests/Integration/benchmark.py $<TARGET_FILE_DIR:graph-bench>)
     set_tests_properties(bench.smoke PROPERTIES TIMEOUT 180)
     add_test(NAME bench.authoring COMMAND graph-bench 1000 fanout 1 authoring)
+    add_test(NAME bench.restart COMMAND ${Python3_EXECUTABLE}
+      ${PROJECT_SOURCE_DIR}/benchmarks/restart.py --bin $<TARGET_FILE_DIR:graph-bench>
+      --nodes 1100 --edits 2)
+    set_tests_properties(bench.restart PROPERTIES TIMEOUT 180)
   endif()
 endif()

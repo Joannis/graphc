@@ -27,6 +27,7 @@ public:
   const std::vector<Dependency> &incoming(NodeID id) const;
   std::vector<NodeID> changesFrom(const Pages &) const;
   std::vector<NodeID> select(std::initializer_list<NodeKind>) const;
+  NodeSet group(NodeKind) const;
   Digest digest() const { return content; }
   size_t size() const { return count; }
 

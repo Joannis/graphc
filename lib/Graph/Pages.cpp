@@ -354,6 +354,27 @@ std::vector<NodeID> Pages::select(std::initializer_list<NodeKind> kinds) const {
   return ids;
 }
 
+NodeSet Pages::group(NodeKind kind) const {
+  Hasher hasher("node-set");
+  hasher.update(name(kind));
+  size_t count = 0;
+  for (const auto &[first, page] : directory) {
+    size_t i = 0;
+    while (i < page->size()) {
+      if (page->kind(i) != kind) {
+        ++i;
+        continue;
+      }
+      auto begin = i++;
+      while (i < page->size() && page->kind(i) == kind)
+        ++i;
+      count += i - begin;
+      hasher.update(std::string_view(page->pairs).substr(Width * begin, Width * (i - begin)));
+    }
+  }
+  return {hasher.finish(), count};
+}
+
 std::optional<Pages::Note> Pages::binding(NodeID id) const {
   auto where = lookup(id);
   if (!where)
