@@ -81,15 +81,16 @@ std::string emitObject(std::string_view text, NodeID id, const Target &target) {
 
 void registerCompiler(Engine &engine, const Target &target) {
   registerSemantics(engine);
-  engine.define("mlir", "1", Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 1}},
+  engine.define("mlir", GRAPHC_MLIR_VERSION,
+                Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 1}},
                 [](Context &ctx, NodeID id, const Value &) {
                   return materialize(Function::deserialize(ctx.query("type_check", id)));
                 });
-  engine.define("llvm_ir", "1", target.identity(),
+  engine.define("llvm_ir", GRAPHC_IR_VERSION, target.identity(),
                 [target](Context &ctx, NodeID id, const Value &) {
                   return lowerMLIR(ctx.query("mlir", id), id, target);
                 });
-  engine.define("compile", "1", target.identity(),
+  engine.define("compile", GRAPHC_OBJECT_VERSION, target.identity(),
                 [target](Context &ctx, NodeID id, const Value &) {
                   return emitObject(ctx.query("llvm_ir", id), id, target);
                 });

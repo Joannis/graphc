@@ -28,3 +28,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0005 — Attached tests, policies and evidence](rfcs/0005-evidence.md)
 - [0006 — Contract verification](rfcs/0006-contracts.md)
 - [0007 — Agent transactions and diffs](rfcs/0007-transactions-and-diffs.md)
+- [0008 — Signed cache exchange](rfcs/0008-cache-exchange.md)

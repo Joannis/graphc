@@ -231,6 +231,11 @@ Runner Runner::sibling(const char *argv0) {
 
 Value Runner::identity() const {
   return Object{{"worker", protocol::Version},
+#ifdef GRAPHC_SANITIZED
+                {"sanitized", true},
+#else
+                {"sanitized", false},
+#endif
                 {"timeout_ms", timeout.count()},
                 {"depth", MaxCallDepth},
                 {"max_input", protocol::MaxInput}};

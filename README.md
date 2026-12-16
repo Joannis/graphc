@@ -6,7 +6,7 @@ SQLite store holds immutable program revisions and the evidence behind reusable 
 
 ## Build from a clean checkout
 
-Use CMake 3.25+, Ninja, Python 3.10+ for tests, SQLite 3.37+, Z3
+Use CMake 3.25+, Ninja, Python 3.10+ for tests, SQLite 3.37+, libsodium, Z3
 with C++ headers (tested with 4.8.12 and 4.16.0) and the **22.1.8**
 LLVM and MLIR development packages with shared LLVM and MLIR libraries. The build uses
 LLVM's BLAKE3 implementation. CMake prefers a system GoogleTest 1.14+ and otherwise
@@ -17,7 +17,7 @@ On an Apple Silicon Mac with Xcode command line tools and Homebrew, install
 [llvm@22](https://formulae.brew.sh/formula/llvm@22) and the other dependencies.
 
 ```sh
-brew install cmake ninja llvm@22 googletest z3
+brew install cmake ninja llvm@22 googletest z3 libsodium
 ```
 
 On Ubuntu 24.04 x86-64, the following script adds the signed
@@ -99,3 +99,28 @@ MCP stdio and transaction permissions. Start the server with
 `build/dev/graph-mcp --db /path/to/graph.sqlite`. The six demos use temporary
 stores and real subprocesses. [Demo F](examples/agent.py) discovers, breaks, tests,
 fixes and publishes a function using MCP calls alone.
+
+## Reuse work across trusted machines
+
+Use an access-controlled directory on a shared filesystem or transfer a finished
+batch. Keep the key private. On a dedicated producer, run the following using the
+program from the authoring example.
+
+```sh
+build/dev/graphc cache keygen "$work/producer.gckey"
+build/dev/graphc cache export "$work/program.sqlite" "$work/cas" --sign "$work/producer.gckey"
+```
+
+On a compatible consumer, set `WORKER` from the trusted key generation output,
+`MANIFEST` from the export and `CAS` to the transferred directory.
+
+```sh
+dest=$(mktemp -d)
+build/dev/graphc cache import "$dest/new.sqlite" "$CAS" "$MANIFEST" --trust "$WORKER"
+build/dev/graphc apply "$dest/new.sqlite" --policy critical < examples/increment.json
+```
+
+Only trust producers authorized to supply native code and evidence. See
+[RFC 0008](docs/rfcs/0008-cache-exchange.md) for the trust model and revocation.
+The [manual CI handoff](.github/workflows/handoff.yml) builds on two separate runners
+and transfers only synthetic cache data.

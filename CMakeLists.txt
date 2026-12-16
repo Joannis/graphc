@@ -27,6 +27,9 @@ target_link_libraries(graphc_graph PUBLIC graphc_options PRIVATE graphc_llvm SQL
 add_library(graphc_query lib/Query/Query.cpp lib/Query/Cache.cpp)
 target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3)
 
+add_library(graphc_exchange lib/Cache/Exchange.cpp lib/Cache/Directory.cpp lib/Cache/Signing.cpp)
+target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 graphc_sodium)
+
 add_library(graphc_semantics lib/Semantics/Function.cpp lib/Semantics/Check.cpp)
 target_link_libraries(graphc_semantics PUBLIC graphc_query)
 
@@ -49,6 +52,7 @@ add_executable(graph-runner tools/graph-runner/main.cpp)
 target_link_libraries(graph-runner PRIVATE graphc_abi graphc_llvm)
 if(GRAPHC_SANITIZE)
   target_compile_definitions(graph-runner PRIVATE GRAPHC_SANITIZED)
+  target_compile_definitions(graphc_runtime PRIVATE GRAPHC_SANITIZED)
 endif()
 add_dependencies(graphc_runtime graph-runner)
 
@@ -67,9 +71,11 @@ add_executable(graph-mcp tools/graph-mcp/main.cpp)
 target_link_libraries(graph-mcp PRIVATE graphc_api)
 target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
-add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp)
-target_link_libraries(graphc PRIVATE graphc_api graphc_llvm SQLite::SQLite3)
+add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp)
+target_link_libraries(graphc PRIVATE graphc_api graphc_exchange graphc_llvm SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
+
+include(cmake/QueryVersions.cmake)
 
 if(BUILD_TESTING)
   add_subdirectory(tests)

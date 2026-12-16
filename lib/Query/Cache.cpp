@@ -32,13 +32,19 @@ void Cache::record(const QueryResult &result, std::string_view identity,
   std::lock_guard lock(store.mutex);
   auto &db = *store.db;
   detail::Write transaction(db);
+  insert(db, result, identity, trace, duration, {});
+  transaction.commit();
+}
+
+bool Cache::insert(detail::Database &db, const QueryResult &result, std::string_view identity,
+                   std::string_view trace, int64_t duration, std::string_view worker) {
   detail::Statement(db, "INSERT OR IGNORE INTO blobs(hash,data) VALUES(?,?)")
       .text(1, result.output.hex())
       .blob(2, result.bytes)
       .run();
   detail::Statement(db, R"sql(
-    INSERT INTO query_results(query_hash,input_hash,output_hash,identity,trace,checksum,duration_ns)
-    VALUES(?,?,?,?,?,?,?) ON CONFLICT(query_hash,input_hash) DO NOTHING
+    INSERT INTO query_results(query_hash,input_hash,output_hash,identity,trace,checksum,duration_ns,worker)
+    VALUES(?,?,?,?,?,?,?,NULLIF(?,'')) ON CONFLICT(query_hash,input_hash) DO NOTHING
   )sql")
       .text(1, result.identity.hex())
       .text(2, result.inputs.hex())
@@ -47,6 +53,7 @@ void Cache::record(const QueryResult &result, std::string_view identity,
       .blob(5, trace)
       .text(6, checksum(result.identity, result.inputs, result.output))
       .integer(7, duration)
+      .text(8, worker)
       .run();
   if (!sqlite3_changes(db.get())) {
     detail::Statement other(
@@ -54,7 +61,8 @@ void Cache::record(const QueryResult &result, std::string_view identity,
     if (!other.text(1, result.identity.hex()).text(2, result.inputs.hex()).step() ||
         other.string(0) != result.output.hex())
       throw Error("nondeterminism", "two results for identical query inputs");
+    return false;
   }
-  transaction.commit();
+  return true;
 }
 } // namespace graphc

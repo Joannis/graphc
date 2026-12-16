@@ -141,7 +141,7 @@ Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResu
   return expr;
 }
 void registerSemantics(Engine &engine) {
-  engine.define("type_check", "1", Object{{"semantics", 1}}, checkFunction);
+  engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", 1}}, checkFunction);
 }
 
 } // namespace graphc

@@ -57,6 +57,7 @@ public:
 private:
   friend class Transaction;
   friend class Cache;
+  friend class CacheExchange;
   std::unique_ptr<detail::Database> db;
   mutable std::mutex mutex;
   Snapshot commit(const Transaction &tx);

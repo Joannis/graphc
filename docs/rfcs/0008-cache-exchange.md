@@ -1,0 +1,68 @@
+# RFC 0008 — Signed cache exchange
+
+Accepted for opt-in transfers between workers. A local SQLite store remains sufficient.
+Use a mounted POSIX directory or copy the closed batch to another machine. There is no
+network daemon, shared SQLite database, scheduler, remote execution or automatic upload.
+
+## Trust boundary
+
+The operator selects a trusted producer by the BLAKE3 `worker-ed25519` digest of its
+32-byte public key, provisioned independently of the cache. Treat signing authority as
+authority to supply executable code and verification evidence. Trust includes the worker's
+toolchain, local database, build configuration, libraries and runtime. A signature authenticates
+an assertion by that worker. It cannot establish that the worker ran the right compiler,
+or that a solver answer is mathematically correct. Do not trust a key supplied by a graph
+or an untrusted cache. Cache objects include semantic material in cleartext. Limit sharing
+to authorized readers. The CAS and its mount must meet the operator's availability needs.
+
+The signing and ingestion API is separate from the MCP server and agent operations.
+A signing file is `GCK 01` (three ASCII bytes and byte 1) and a 32-byte random seed.
+The CLI creates it exclusively with owner-only permissions. Keep it outside the cache.
+Use [libsodium's Ed25519 detached signatures](https://doc.libsodium.org/public-key_cryptography/public-key_signatures).
+Only export locally validated, reusable built-in queries at the current main head.
+No verification, compilation or execution runs during export. Unpublished drafts and
+obsolete historical candidates are excluded. Export rejects producer stores containing
+imported records, including when signing a result that could depend on an imported child.
+
+## Format 1
+
+All references are lowercase 64-character digests. Files are immutable. Publish temporary
+files with a hard link, checking any existing destination. Publish the manifest last.
+
+- A `blob` file is the raw output, including object code, IR or evidence.
+- A `cache-page` file is a GCV1 array of 1–256 records. Each record contains the decoded
+  query identity, decoded dependency trace and output digest as a three-element array.
+  The entire batch is strictly increasing by query identity digest.
+- The signed message is the GCV1 encoding of
+  `["graphc/cache/ed25519",1,worker,source_snapshot,record_count,[page_digests...]]`.
+  The `cache-attestation` file is the 32-byte public key, 64-byte signature and that
+  exact message. Its digest selects the batch. The snapshot digest provides provenance.
+  Matching queries can be reused in other snapshots.
+- Limit files to 16 MiB, total transfer to 4 GiB and batches to one million records.
+  Directories must support exclusive creation and hard links. Ingestion reads regular
+  files by digest without following symlinks. Partial exports can leave orphaned blobs.
+
+Verify the selected digest, worker pin and signature before parsing the manifest. Check
+every page, record and output. Insert the whole batch atomically, rejecting conflicting
+results. Import writes no graph bindings. A signed row is only a candidate. The existing
+query engine must match version, environment, parameters and replay the recorded reads.
+A valid row for another target cannot bypass local target checks.
+
+Schema 3 adds a nullable worker digest to query records. A null value means a local
+producer. Explicit import grants durable trust to that store. To revoke trust, stop users
+of the store and run `graphc cache clear DB --all`. This drops **all** query rows,
+including local derivatives. It preserves graph history and the blob store. There is no
+online revocation, key rotation service, garbage collector or independent proof checker.
+
+## Compatibility
+
+Built-in query versions include a stage-specific source stamp from
+[QueryVersions.cmake](../../cmake/QueryVersions.cmake). CMake computes a SHA-256 build
+version from an ordered list of source digests, without paths or clocks. BLAKE3 remains
+the content identity algorithm. Edits to those files can conservatively miss even when
+behavior is unchanged. Maintain the lists and bump the explicit revision for changes
+outside those inputs. The build assumes compatible upstream packages with the recorded
+versions. It does not measure local patches, compiler miscompilation or host compromise.
+Test evidence includes the target and runtime limits, including sanitizer mode. Solver
+evidence includes the solver version and options. Recompute locally with `--no-cache`
+when those trust assumptions are inappropriate.

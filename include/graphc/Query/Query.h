@@ -80,6 +80,7 @@ public:
 
 private:
   friend class Context;
+  friend class CacheExchange;
   struct Definition {
     std::string version;
     Value environment;

@@ -1,0 +1,32 @@
+# Reconfigure if the implementation of a built-in query changes. These build
+# stamps are version strings. All graph, query and blob IDs still use BLAKE3.
+function(graphc_query_version target stage revision)
+  set(recipe "graphc/${stage}/${revision}\n")
+  foreach(source IN LISTS ARGN)
+    set(file "${PROJECT_SOURCE_DIR}/${source}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
+    file(SHA256 "${file}" digest)
+    string(APPEND recipe "${digest}\n")
+  endforeach()
+  string(SHA256 version "${recipe}")
+  target_compile_definitions(${target} PRIVATE "GRAPHC_${stage}_VERSION=\"${revision}-${version}\"")
+endfunction()
+
+set(graph include/graphc/Graph/Graph.h lib/Graph/Graph.cpp
+  include/graphc/Graph/Value.h lib/Graph/Value.cpp
+  include/graphc/Graph/Identity.h lib/Graph/Identity.cpp)
+set(types include/graphc/Semantics/Function.h lib/Semantics/Function.cpp)
+set(abi include/graphc/Lowering/Compiler.h lib/Lowering/ABI.cpp)
+set(dialect include/graphc/Dialect/Semantic/Sem.h include/graphc/Dialect/Semantic/Sem.td
+  lib/Dialect/Semantic/Sem.cpp lib/Lowering/MLIR.h)
+set(evidence include/graphc/Verification/Verification.h)
+graphc_query_version(graphc_semantics TYPE 1 ${graph} ${types} lib/Semantics/Check.cpp)
+graphc_query_version(graphc_compiler MLIR 1 ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
+graphc_query_version(graphc_compiler IR 1 ${abi} ${dialect} lib/Lowering/Lower.cpp)
+graphc_query_version(graphc_compiler OBJECT 1 ${abi} lib/Lowering/Codegen.cpp)
+graphc_query_version(graphc_verification CONTRACT 1 ${graph} ${types} ${evidence}
+  lib/Semantics/Check.cpp lib/Verification/Solver.h lib/Verification/Solver.cpp
+  lib/Verification/Contracts.cpp)
+graphc_query_version(graphc_verification TEST 1 ${graph} ${types} ${abi} ${evidence}
+  include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
+  lib/Verification/Tests.cpp lib/Runtime/Runner.cpp tools/graph-runner/main.cpp)

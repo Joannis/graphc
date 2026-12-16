@@ -8,6 +8,7 @@
 #include <string_view>
 
 namespace graphc {
+Value cacheCommand(int argc, char **argv);
 Value oneShot(int argc, char **argv);
 int serveCLI(int argc, char **argv);
 } // namespace graphc
@@ -103,6 +104,8 @@ Value command(int argc, char **argv) {
                   {"llvm", LLVM_VERSION_STRING},
                   {"sqlite", sqlite3_libversion()},
                   {"protocol", 1}};
+  if (argc >= 3 && std::string_view(argv[1]) == "cache")
+    return cacheCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "demo")
     return demo(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "verify")
@@ -113,7 +116,7 @@ Value command(int argc, char **argv) {
       (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply"))
     return oneShot(argc, argv);
   throw Error("usage", "graphc version | tools | demo DB | verify DB | session DB | call DB "
-                       "METHOD | apply DB");
+                       "METHOD | apply DB | cache");
 }
 } // namespace
 

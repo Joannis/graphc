@@ -66,7 +66,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   registerCompiler(engine, target);
   detail::registerContracts(engine, solver);
   engine.define(
-      "run_test", "1",
+      "run_test", GRAPHC_TEST_VERSION,
       Object{{"target", target.identity()}, {"runtime", runner.identity()}, {"semantics", 1}},
       [runner](Context &ctx, NodeID id, const Value &) { return runTest(ctx, id, runner); });
 }

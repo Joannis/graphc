@@ -1,0 +1,49 @@
+name: Compatible worker handoff
+on: workflow_dispatch
+permissions:
+  contents: read
+
+# This manual integration test transfers only the example's signed cache.
+# The one-use private key and SQLite stores never leave their temporary directories.
+jobs:
+  produce:
+    runs-on: ubuntu-24.04
+    outputs:
+      worker: ${{ steps.producer.outputs.worker }}
+      manifest: ${{ steps.producer.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: sudo bash cmake/install-noble.sh
+      - run: cmake --preset release -DBUILD_TESTING=OFF
+      - run: cmake --build --preset release --target graphc --parallel 2
+      - id: producer
+        run: python3 tests/Integration/handoff.py produce build/release/graphc "$RUNNER_TEMP/cas" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: synthetic-graph
+          path: ${{ runner.temp }}/cas
+          if-no-files-found: error
+          retention-days: 1
+
+  consume:
+    needs: produce
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: sudo bash cmake/install-noble.sh
+      - run: cmake --preset release -DBUILD_TESTING=OFF
+      - run: cmake --build --preset release --target graphc --parallel 2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: synthetic-graph
+          path: ${{ runner.temp }}/cas
+      - env:
+          WORKER: ${{ needs.produce.outputs.worker }}
+          MANIFEST: ${{ needs.produce.outputs.manifest }}
+        run: |
+          python3 tests/Integration/handoff.py consume build/release/graphc "$RUNNER_TEMP/cas" \
+            --trust "$WORKER" --manifest "$MANIFEST"

@@ -126,10 +126,10 @@ Node makeProof(NodeID id, NodeID contract, Value metadata) {
 
 void detail::registerContracts(Engine &engine, SolverOptions options) {
   auto environment = solverIdentity(options);
-  engine.define("verify_contract", "1", environment,
+  engine.define("verify_contract", GRAPHC_CONTRACT_VERSION, environment,
                 [options](Context &ctx, NodeID id, const Value &) {
                   return verifyContract(ctx, id, options);
                 });
-  engine.define("verify_proof", "1", environment, verifyProof);
+  engine.define("verify_proof", GRAPHC_CONTRACT_VERSION, environment, verifyProof);
 }
 } // namespace graphc

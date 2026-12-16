@@ -1,0 +1,60 @@
+#include "../TestStore.h"
+#include "graphc/Cache/Exchange.h"
+#include "graphc/Semantics/Function.h"
+#include <fstream>
+#include <gtest/gtest.h>
+
+namespace graphc::test {
+namespace {
+
+TEST(CacheExchange, MultiplePagesRequirePinnedSignatureEvenForRehashedFiles) {
+  TemporaryStore tmp;
+  auto key = tmp.dir / "worker.gckey";
+  auto remote = tmp.dir / "cas";
+  auto pin = CacheExchange::createWorker(key);
+  EXPECT_THROW(CacheExchange::createWorker(key), Error);
+  Store source(tmp.file);
+  auto tx = source.begin();
+  for (int i = 0; i < 261; ++i)
+    tx.put(makeFunction(NodeID::named(std::to_string(i)), Signature{{}, Type::I64}, i));
+  auto graph = tx.commit();
+  Engine producer(source, graph);
+  Engine checked(source, graph, CacheMode::LookupOnly);
+  registerSemantics(producer);
+  registerSemantics(checked);
+  for (auto &[id, _] : graph.nodes()) {
+    auto cold = producer.run("type_check", id);
+    EXPECT_EQ(checked.run("type_check", id).output, cold.output);
+  }
+  EXPECT_THROW(CacheExchange::publish(producer, remote, key), Error);
+  auto published = CacheExchange::publish(checked, remote, key);
+  EXPECT_EQ(published.at("records").integer(), 261);
+  EXPECT_EQ(CacheExchange::publish(checked, remote, key), published);
+  auto id = Digest::parse(published.at("manifest").string());
+  Store destination(":memory:");
+  auto file = remote / id.hex();
+  std::ifstream input(file, std::ios::binary);
+  std::string envelope(std::istreambuf_iterator<char>{input}, {});
+  ASSERT_GT(envelope.size(), 96u);
+  envelope[32] ^= 1;
+  auto fake = hash("cache-attestation", envelope);
+  std::ofstream(remote / fake.hex(), std::ios::binary) << envelope;
+  try {
+    CacheExchange::ingest(destination, remote, fake, pin);
+    FAIL() << "accepted a forged attestation";
+  } catch (const Error &e) {
+    EXPECT_EQ(e.code, "attestation");
+  }
+  auto received = CacheExchange::ingest(destination, remote, id, pin);
+  EXPECT_EQ(received.at("inserted").integer(), 261);
+  EXPECT_TRUE(destination.head().nodes().empty());
+  Engine consumer(destination, graph);
+  registerSemantics(consumer);
+  for (auto &[uuid, _] : graph.nodes())
+    EXPECT_EQ(consumer.run("type_check", uuid).output,
+              checked.run("type_check", uuid).output);
+  EXPECT_EQ(consumer.stats("type_check").executions, 0u);
+  EXPECT_EQ(consumer.stats("type_check").reused, 261u);
+}
+} // namespace
+} // namespace graphc::test

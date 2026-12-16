@@ -10,5 +10,5 @@ test "$(gpg --show-keys --with-colons "$key" | awk -F: '/^fpr/ {print $10;exit}'
 echo "deb [signed-by=$key] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" > /etc/apt/sources.list.d/graphc-llvm.list
 apt-get update
 apt-get install -y --no-install-recommends \
-  cmake ninja-build build-essential python3 libgtest-dev libsqlite3-dev libz3-dev \
+  cmake ninja-build build-essential python3 libgtest-dev libsqlite3-dev libz3-dev libsodium-dev \
   llvm-22-dev libmlir-22-dev mlir-22-tools libzstd-dev zlib1g-dev libedit-dev

@@ -4,7 +4,7 @@
 namespace graphc::detail {
 namespace {
 constexpr int Application = 0x47524331; // GRC1
-constexpr int Schema = 2;
+constexpr int Schema = 3;
 
 void createSchema(Database &db) {
   db.execute(R"sql(
@@ -86,6 +86,13 @@ Database::Database(const std::string &path) {
     Write write(*this);
     if (scalar(*this, "PRAGMA user_version") == 1)
       addQueryCache(*this);
+    write.commit();
+  }
+  if (scalar(*this, "PRAGMA user_version") == 2) {
+    Write write(*this);
+    if (scalar(*this, "PRAGMA user_version") == 2)
+      execute("ALTER TABLE query_results ADD COLUMN worker TEXT;"
+              "PRAGMA user_version=3");
     write.commit();
   }
   if (scalar(*this, "PRAGMA user_version") != Schema)
