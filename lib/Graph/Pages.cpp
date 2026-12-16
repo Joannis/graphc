@@ -325,6 +325,13 @@ const Node *Pages::load(Location where) const {
   return cache.emplace_hint(cache.end(), id, std::move(node))->second.get();
 }
 
+std::optional<Digest> Pages::revisionOf(NodeID id) const {
+  // The checked binding pairs are immutable, even during lazy node loads.
+  if (auto where = lookup(id))
+    return where.revision();
+  return {};
+}
+
 const Node *Pages::find(NodeID id) const {
   if (ready()) {
     auto it = cache.find(id);

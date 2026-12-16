@@ -7,6 +7,22 @@
 namespace graphc {
 using detail::Statement;
 
+namespace {
+bool usePages(const Snapshot &snapshot) {
+  if (snapshot.size() >= detail::Pages::Capacity)
+    return true;
+  // A small number of large values can dominate reopen costs. Count the
+  // actual logical bytes that dense reads must decode, including duplicates.
+  size_t bytes = 0;
+  for (const auto &[_, node] : snapshot.nodes()) {
+    bytes += node->encodedBytes();
+    if (bytes >= 1024 * 1024)
+      return true;
+  }
+  return false;
+}
+} // namespace
+
 Transaction::Transaction(Store &store, std::string branch, Snapshot snapshot)
     : store(store), branch(std::move(branch)), original(std::move(snapshot)) {}
 
@@ -152,7 +168,7 @@ Snapshot Store::commit(const Transaction &tx) {
   Snapshot result = tx.preview();
   result.draftBase.reset();
   auto pages = result.pages;
-  if (!pages && result.size() >= detail::Pages::Capacity)
+  if (!pages && usePages(result))
     pages = detail::Pages::pack(db, result.nodes());
   std::lock_guard lock(mutex);
   detail::Write write(*db);

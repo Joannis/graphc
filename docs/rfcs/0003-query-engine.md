@@ -100,6 +100,15 @@ payload memo. Each hit still requires the same dependency validation and
 integrity checks. Only the coordinator writes reusable results. As before,
 offline trust revocation requires stopping readers and writers first.
 
+## Binding reads
+
+As described in [RFC 0012](0012-binding-pages.md), a snapshot has already
+validated its sorted UUID and revision pairs against the semantic digest.
+Compare those pairs directly for presence and implementation reads. A
+running body reading a node or projected facet always uses its checked
+payload. A matching implementation digest alone cannot validate a
+different facet after an edit.
+
 ## Deferred intermediate blobs
 
 When replaying a child query dependency, a matching trace, exact encoded identity

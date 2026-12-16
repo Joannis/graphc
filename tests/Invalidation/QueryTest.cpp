@@ -332,6 +332,55 @@ TEST(Query, RandomEditsAgreeWithFullRecomputation) {
   }
 }
 
+TEST(Query, ReplayReadsCheckedBindingPagesAndDefersUnusedRevisionBytes) {
+  TemporaryStore tmp;
+  auto defineSize = [](Engine &engine) {
+    engine.define("size", "1", {}, [](Context &ctx, NodeID id, const Value &) {
+      return ctx.exists(id) ? std::to_string(ctx.read(id).payload.at("data").string().size())
+                            : "missing";
+    });
+  };
+  auto data = Node(B, NodeKind::Constant, Object{{"data", std::string(1024 * 1024, 'x')}});
+  {
+    Store store(tmp.file);
+    auto tx = store.begin();
+    tx.put(data);
+    Engine initial(store, tx.commit());
+    defineSize(initial);
+    EXPECT_EQ(initial.run("size", B).bytes, "1048576");
+    auto change = store.begin();
+    change.put(Node(B, NodeKind::Constant, Object{{"data", "new"}}));
+    Engine updated(store, change.preview());
+    defineSize(updated);
+    EXPECT_EQ(updated.run("size", B).bytes, "3");
+    change.erase(B);
+    Engine erased(store, change.preview());
+    defineSize(erased);
+    EXPECT_EQ(erased.run("size", B).bytes, "missing");
+  }
+  // An unread payload can be damaged independently of the manifest.
+  // Validate all non-dereferencing lookups, then force a real payload read.
+  sqlite3 *raw = nullptr;
+  ASSERT_EQ(sqlite3_open(tmp.file.c_str(), &raw), SQLITE_OK);
+  ASSERT_EQ(
+      sqlite3_exec(raw, "UPDATE revisions SET payload=X'00'", nullptr, nullptr, nullptr),
+      SQLITE_OK);
+  ASSERT_EQ(sqlite3_changes(raw), 1);
+  sqlite3_close(raw);
+  Store store(tmp.file);
+  auto view = store.head();
+  EXPECT_EQ(view.revisionOf(B), data.revision);
+  Engine warm(store, view);
+  defineSize(warm);
+  EXPECT_EQ(warm.run("size", B).bytes, "1048576");
+  EXPECT_EQ(warm.stats("size").executions, 0u);
+  EXPECT_THROW(view.at(B), Error);
+  Engine fresh(store, view, CacheMode::Disabled);
+  defineSize(fresh);
+  EXPECT_THROW(fresh.run("size", B), Error);
+  EXPECT_THROW(warm.run("size", B, "different"), Error);
+}
+
 TEST(Query, TraceReplayDefersBlobsUntilAnActualConsumerReadsThem) {
   TemporaryStore tmp;
   Store store(tmp.file);

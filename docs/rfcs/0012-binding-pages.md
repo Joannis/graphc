@@ -11,8 +11,13 @@ Schema 4 adds four tables in one transaction. Schema 1–3 stores upgrade on ope
 Existing snapshots retain their original rows. Back up persistent stores before
 upgrading, since older executables reject newer schemas.
 
-A commit from an ordinary snapshot with at least 1,024 resulting bindings packs
-them in UUID order. Subsequent commits from paged snapshots use the same format
+A commit from an ordinary snapshot with at least 1,024 resulting bindings or
+1 MiB of logical record data packs them in UUID order. Count the GCV1 bytes
+of each revision and its metadata for every binding, including repeated
+revisions. The count is available when hashing the immutable node. This
+lets even a small graph with large [fixtures](0030-fixtures.md) open lazily.
+Previously written snapshots retain their existing representation.
+Subsequent commits from paged snapshots use the same format
 even below that threshold. An empty result has no pages. The relationship
 `snapshot_pages(snapshot, first, page)` is an immutable directory ordered by
 the first UUID of each page. The directory is copied at commit. A sparse edit
@@ -42,6 +47,14 @@ An indexed lookup validates just the requested binding. A loaded snapshot can
 retain its SQLite connection after the store goes out of scope. The store and
 its snapshots synchronize lazy reads on the same connection. Loaded bindings
 remain stable during concurrent reads and complete materialization.
+
+`Snapshot::revisionOf` reads an optional digest from a checked binding
+without touching the payload. Query trace replay uses it for existence
+and implementation reads. A changed revision still invalidates a
+consumer, while other facets require a checked materialized node.
+A matching trace can reuse evidence despite damage to unread bytes on
+disk. Accessing those bytes directly still fails, as does a fresh query
+that needs them. Use a snapshot export to read and validate every node.
 
 ### Discovery
 

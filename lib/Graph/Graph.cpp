@@ -51,10 +51,15 @@ Node::Node(NodeID id, NodeKind kind, Value payload, std::vector<Dependency> deps
            Value metadata)
     : id(id), kind(kind), payload(std::move(payload)),
       dependencies(normalize(std::move(deps))), metadata(std::move(metadata)),
-      revision(hash("revision", canonical())) {
-  this->payload.object();
-  this->metadata.object();
-  (void)encode(this->metadata);
+      revision(seal()) {}
+
+Digest Node::seal() {
+  payload.object();
+  metadata.object();
+  auto record = canonical();
+  // Each GCV1 encoding is capped at 16 MiB.
+  extent = static_cast<uint32_t>(record.size() + encode(metadata).size());
+  return hash("revision", record);
 }
 
 std::string Node::canonical() const {
@@ -217,6 +222,14 @@ std::vector<NodeID> Snapshot::changesFrom(const Snapshot &before) const {
       ids.push_back(id);
   std::sort(ids.begin(), ids.end());
   return ids;
+}
+
+std::optional<Digest> Snapshot::revisionOf(NodeID id) const {
+  if (pages)
+    return pages->revisionOf(id);
+  if (auto *node = find(id))
+    return node->revision;
+  return {};
 }
 
 const Node *Snapshot::find(NodeID id) const {

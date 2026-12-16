@@ -22,6 +22,7 @@ public:
   void persist(SnapshotID) const;
 
   std::shared_ptr<Pages> edit(const Bindings &delta) const;
+  std::optional<Digest> revisionOf(NodeID id) const;
   const Node *find(NodeID id) const;
   const Bindings &nodes() const;
   bool ready() const { return complete.load(std::memory_order_acquire); }

@@ -36,7 +36,7 @@ SemanticRead Context::read(NodeID id) {
   return {node.kind, node.payload, node.dependencies, node.revision};
 }
 bool Context::exists(NodeID id) {
-  bool present = engine.snapshot.find(id) != nullptr;
+  bool present = engine.snapshot.revisionOf(id).has_value();
   trace.emplace_back(Array{"exists", id.str(), present});
   return present;
 }
@@ -112,17 +112,23 @@ size_t Engine::matchingPrefix(const Array &trace, Context &context) {
     const auto &type = fields[0].string();
     auto id = NodeID::parse(fields[1].string());
     if (type == "exists" && fields.size() == 3) {
-      if ((snapshot.find(id) != nullptr) != fields[2].boolean())
+      if (snapshot.revisionOf(id).has_value() != fields[2].boolean())
         return matched;
     } else if (type == "kind" && fields.size() == 3) {
       auto *node = snapshot.find(id);
       if (!node || name(node->kind) != fields[2].string())
         return matched;
     } else if (type == "facet" && fields.size() == 4) {
-      auto *node = snapshot.find(id);
-      if (!node ||
-          node->fingerprint(dependencyKind(fields[2].string())).hex() != fields[3].string())
-        return matched;
+      auto kind = dependencyKind(fields[2].string());
+      if (kind == DependencyKind::Implementation) {
+        auto revision = snapshot.revisionOf(id);
+        if (!revision || revision->hex() != fields[3].string())
+          return matched;
+      } else {
+        auto *node = snapshot.find(id);
+        if (!node || node->fingerprint(kind).hex() != fields[3].string())
+          return matched;
+      }
     } else if (type == "resolved" && fields.size() == 3) {
       if (!snapshot.find(id) || resolved(id).hex() != fields[2].string())
         return matched;

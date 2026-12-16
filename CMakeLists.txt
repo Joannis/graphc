@@ -137,6 +137,9 @@ if(GRAPHC_BUILD_BENCHMARKS)
     add_test(NAME bench.discovery COMMAND ${Python3_EXECUTABLE}
       ${PROJECT_SOURCE_DIR}/benchmarks/discovery.py --bin $<TARGET_FILE_DIR:graph-bench>
       --nodes 2100)
-    set_tests_properties(bench.restart bench.discovery PROPERTIES TIMEOUT 180)
+    add_test(NAME bench.fixtures COMMAND ${Python3_EXECUTABLE}
+      ${PROJECT_SOURCE_DIR}/benchmarks/fixtures.py --bin $<TARGET_FILE_DIR:graph-bench>
+      --count 2 --bytes 262145 --trials 1)
+    set_tests_properties(bench.restart bench.discovery bench.fixtures PROPERTIES TIMEOUT 180)
   endif()
 endif()

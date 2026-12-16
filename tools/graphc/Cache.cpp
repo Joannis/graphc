@@ -26,7 +26,10 @@ Value publish(int argc, char **argv) {
       return denied;
     }
   }
-  for (auto &[id, node] : engine.view().nodes()) {
+  // Select candidate query roots without reading unrelated data constants.
+  for (auto id : engine.view().select({NodeKind::Module, NodeKind::Function, NodeKind::Test,
+                                       NodeKind::Contract, NodeKind::Proof})) {
+    const auto &node = engine.view().at(id);
     auto include = [&](std::string_view name) {
       try {
         engine.run(name, id);
@@ -35,9 +38,9 @@ Value publish(int argc, char **argv) {
           throw;
       }
     };
-    switch (node->kind) {
+    switch (node.kind) {
     case NodeKind::Module:
-      if (Module::accepts(*node))
+      if (Module::accepts(node))
         include("check_module");
       break;
     case NodeKind::Function:

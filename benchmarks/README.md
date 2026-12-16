@@ -35,6 +35,21 @@ Each CLI measurement spans a new process. Peak resident memory uses the
 child's `wait4` data. MCP times cover one round trip in an initialized
 stdio session. No program compilation or tests run in this trial.
 
+### Binary fixtures
+
+```sh
+python3 benchmarks/fixtures.py --bin build/release > build/fixtures.jsonl
+```
+
+Upload four deterministic 16 MiB binary inputs to the Adler-32 program via
+MCP. Each becomes a persistent fixture and a unit test with an independent
+Python zlib expectation. For each of three trials start new processes to
+verify the graph, list all eight observations and export a signed batch into
+a fresh temporary directory. Finish by comparing every verification result
+with cache disabled. Use `--count`, `--bytes` and `--trials` for other
+workloads. Reserve room for the store and all exports. Peak resident bytes
+come from `wait4` for each CLI process. The OS page cache is left in place.
+
 ### Graph and pipeline
 
 The `graph` workload measures persistence, loading, reverse lookup and SCC resolution

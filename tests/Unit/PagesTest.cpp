@@ -195,6 +195,50 @@ TEST(Pages, LazyReadsAreSafeDuringFullMaterialization) {
   EXPECT_EQ(sql(tmp, "SELECT count(*) FROM binding_pages"), 4);
 }
 
+TEST(Pages, LogicalByteThresholdCountsCopiesAndMetadataAcrossDrafts) {
+  TemporaryStore tmp;
+  Store store(tmp.file);
+  auto data = std::string(500 * 1024, 'x');
+  auto node = [&](int i, const std::string &name) {
+    return Node(key(i), NodeKind::Constant, Object{{"value", data}}, {},
+                Object{{"name", name}});
+  };
+  auto first = node(1, "");
+  EXPECT_EQ(first.encodedBytes(), first.canonical().size() + encode(first.metadata).size());
+  auto tx = store.begin();
+  tx.put(first);
+  tx.put(node(2, ""));
+  auto small = tx.commit();
+  EXPECT_FALSE(small.revisionOf(key(0)));
+  EXPECT_EQ(small.revisionOf(key(2)), first.revision);
+  EXPECT_EQ(sql(tmp, "SELECT count(*) FROM binding_pages"), 0);
+  auto edit = store.begin();
+  edit.put(node(2, std::string(32 * 1024, 'y')));
+  auto large = edit.commit();
+  EXPECT_EQ(large.digest(), small.digest());
+  EXPECT_EQ(sql(tmp, "SELECT count(*) FROM binding_pages"), 1);
+  EXPECT_EQ(sql(tmp, "SELECT count(*) FROM revisions"), 1);
+  Store again(tmp.file);
+  auto view = again.head();
+  EXPECT_EQ(view.revisionOf(key(1)), first.revision);
+  EXPECT_EQ(view.revisionOf(key(2)), first.revision);
+  EXPECT_FALSE(view.revisionOf(key(3)));
+  EXPECT_EQ(view.changesFrom(again.snapshot(small.id())), std::vector{key(2)});
+  auto draft = again.begin();
+  draft.erase(key(1));
+  draft.put(item(2, 42));
+  draft.put(first);
+  draft.put(item(3, 43));
+  auto changed = draft.preview();
+  EXPECT_EQ(changed.revisionOf(key(1)), first.revision);
+  EXPECT_EQ(changed.revisionOf(key(2)), item(2, 42).revision);
+  EXPECT_EQ(changed.revisionOf(key(3)), item(3, 43).revision);
+  draft.erase(key(1));
+  EXPECT_FALSE(draft.preview().revisionOf(key(1)));
+  EXPECT_TRUE(view.revisionOf(key(1)));
+  EXPECT_TRUE(changed.revisionOf(key(1)));
+}
+
 TEST(Pages, DetectManifestPayloadAndMetadataCorruption) {
   for (auto patch : {"UPDATE binding_pages SET kinds=zeroblob(length(kinds))",
                      "UPDATE binding_pages SET pairs=zeroblob(length(pairs))",

@@ -50,6 +50,13 @@ class Node {
 public:
   const NodeID id;
   const NodeKind kind;
+
+private:
+  // Set once while hashing the immutable revision. Excluded from identity.
+  uint32_t extent = 0;
+  Digest seal();
+
+public:
   const Value payload;
   const std::vector<Dependency> dependencies;
   const Value metadata;
@@ -57,6 +64,8 @@ public:
 
   Node(NodeID id, NodeKind kind, Value payload, std::vector<Dependency> deps = {},
        Value metadata = Object{});
+  // Combined GCV1 size of the semantic record and metadata, before deduplication.
+  size_t encodedBytes() const { return extent; }
   std::string canonical() const;
   static Node fromBytes(NodeID id, std::string_view bytes, Value metadata);
   Value projection(DependencyKind) const;
@@ -102,6 +111,8 @@ public:
   Snapshot subset(std::span<const NodeID> ids) const;
   // Sorted IDs of differing bindings, including metadata and removals.
   std::vector<NodeID> changesFrom(const Snapshot &before) const;
+  // Check a binding without materializing its payload or metadata.
+  std::optional<Digest> revisionOf(NodeID id) const;
   const Node &at(NodeID id) const;
   const Node *find(NodeID id) const;
   std::vector<Dependency> dependents(NodeID id) const;
