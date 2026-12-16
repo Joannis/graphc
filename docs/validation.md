@@ -1,8 +1,8 @@
 # GraphC validation record
 
-These observations use binaries built from `7cc27b7` on 16 December 2026.
-The [demo driver](../examples/demos.py) at `e1ed9b5` adds explicit object
-comparisons using the same binaries. The
+Unless specified, these observations use binaries built from `2e20268` on
+16 December 2026. The [demo driver](../examples/demos.py) checks explicit
+object comparisons across processes. The
 [benchmark report](../benchmarks/RESULTS.md) identifies its own revisions.
 Run the [clean build](../README.md#build-from-a-clean-checkout) first.
 
@@ -42,17 +42,23 @@ with `actionlint`. These numbers describe local runs.
 
 | Environment | Build | Compiler | SQLite | Z3 | Passing CTest tests |
 | --- | --- | --- | --- | --- | --- |
-| macOS 27.0.1 ARM64 | Debug and Release | Apple Clang 21 | 3.54.0 | 4.16.0 | 94 each |
-| Ubuntu 24.04.5 x86-64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 94 |
-| Ubuntu 24.04.5 ARM64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 94 |
+| macOS 27.0.1 ARM64 | Debug and Release | Apple Clang 21 | 3.54.0 | 4.16.0 | 96 each |
+| Ubuntu 24.04.5 x86-64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 96 |
+| Ubuntu 24.04.5 ARM64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 96 |
 
 Fresh Git archives built using the documented presets on macOS and Ubuntu
 x86-64. The macOS source path contained spaces. The normal suite includes
 installation, relocation and a separate CMake client. It runs the dialect
 fixtures under lit on Ubuntu and directly with FileCheck on macOS.
-The ASan and UBSan preset passed 93 tests on each of macOS ARM64 and Ubuntu
-x86-64. It omits the SDK relocation check. A separate macOS
+The ASan and UBSan preset passed 95 tests on each of the three platforms.
+It omits the SDK relocation check. A separate macOS
 ThreadSanitizer build passed the 21 query and parallel tests five times.
+
+On the ARM64 Linux VM, two tests reached their 90-second limit in an earlier
+unoptimized sanitizer build. The same binaries passed individually in 69 and
+147 seconds. A small string-reading example reproduced the slowdown with
+address instrumentation. The `sanitize` preset now uses `-O1 -g`. Both tests
+passed three more times at that setting with the original deadlines.
 
 ## Correctness checks
 
@@ -88,6 +94,46 @@ for seed in 7 11 1337 59131 9221 44641 32160 1281; do
 done
 for seed in 0 1 7 11 19 29 153 261 817 1029 1337 4591 8341 15123 42424 51519 61789 99999 1234567 98654213; do
   python3 tests/Verification/differential.py build/release/graphc --seed "$seed"
+done
+```
+
+## Reproducible counterexamples
+
+```sh
+python3 examples/capacity.py --bin build/release
+```
+
+Both original tests passed the proposed page-count edit. The proof rejected
+it. Before `2e20268`, the same solver version and verification key on Linux
+x86-64 and ARM64 yielded different valid witnesses. Reusing the key for two
+different outputs would conflict with the cache's determinism check.
+
+The [witness selection rule](rfcs/0006-contracts.md#reproducible-counterexamples)
+now yields `9223372036854771713` on the Mac and all three Linux installations.
+The worker replayed the incorrect answer of `-2251799813685248`. The repaired
+answer is `2251799813685248`. The new regression test and 56 boundary pairs
+passed. Only the leaf proof ran after repair. The original caller's proof key
+remained current.
+
+All four installations returned identical evidence and repaired graph
+digests. The verification keys agreed on Linux. The Mac used a different
+solver version, so its verification key differed.
+
+| Content | BLAKE3 digest |
+| --- | --- |
+| Refutation evidence | `20b16e08c223f8f2564905bad8ab2e68e656ab4340dd1d2eba4e0d9bf8811122` |
+| Repaired snapshot | `be39e28ebce805fd251a4819584323900570b3b3d67582a32562569a7dd0c7b0` |
+
+The [finite-set oracle](../tests/Verification/witnesses.py) independently
+orders the failing tuples for generated contracts with zero to eight arguments.
+The first request, a process restart and a cache-disabled run agreed for all
+432 checks. The Mac and Linux x86-64 also returned identical evidence digests
+for every check, including tuples with common prefixes several hundred bits
+long. The script emits one JSON line per seed for comparison.
+
+```sh
+for seed in 71 1 11 1337 418 553 32 19 4747 61789 100003 892220; do
+  python3 tests/Verification/witnesses.py build/release/graph-mcp --seed "$seed"
 done
 ```
 
@@ -176,3 +222,8 @@ objects remained usable. A second release build reused all 14 records. Using
 `7cc27b7` on both sides also gave 14 hits on the first import. All three
 checks returned 42 and matched the fresh object-set digest. For other pairs,
 omit `--expect-reused` to report the observed stage counts.
+
+Comparing `7cc27b7` and `2e20268` in both directions exercised a verifier-only
+change. Only the two contract checks ran. Reuse covered the other 12 records,
+including tests and reproducibility checks. The matching option for this
+comparison is `--expect-reused type_check mlir llvm_ir compile run_test reproduce`.

@@ -3,8 +3,8 @@
 Measured on 16 December 2026 on an Apple M4 Max with 16 CPU cores, 48 GiB RAM,
 macOS 27.0.1, Apple Clang 21, LLVM and MLIR 22.1.8, SQLite 3.54.0 and Z3 4.16.0.
 The target was `arm64-apple-darwin27.0.0`, generic CPU, machine optimization level 0.
-The matrix, scaling, authoring and MCP trials used the `7cc27b7` release binaries.
-The million-node and revision comparisons identify their own builds below.
+The matrix, scaling and authoring trials used the `7cc27b7` release binaries.
+The additional workloads and revision comparisons identify their own builds below.
 These are local observations. Builds and VM tests ran concurrently for parts of the
 experiment. There was no CPU pinning or OS page-cache reset.
 
@@ -135,10 +135,10 @@ snapshot. Timings exclude IPC.
 
 | Mode | Runs | Request tokens | Response tokens |
 | --- | --- | --- | --- |
-| Default | 7 | 1362 | 12662 |
-| Structured only | 7 | 1397 | 7677 |
+| Default | 7 | 1360 | 12724 |
+| Structured only | 7 | 1372 | 7733 |
 
-Medians of seven paired runs using the local `o200k_base` tokenizer.
+Medians of seven paired runs on `2e20268` using the local `o200k_base` tokenizer.
 The requests contain fresh UUIDs. Response counts include tool discovery. The
 default includes a text copy of the structured result. The compact mode omits
 that copy. Counts describe the wire traffic for this workflow. Billing depends
