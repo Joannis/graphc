@@ -18,7 +18,7 @@ def uid(n):
 LIBRARY, PROOF, BREAK, MAIN, APP = map(uid, range(1, 6))
 # Reserve an entire final line, including CRLF. Each 57 input bytes produce 76 digits.
 MAX_INPUT = (original.CAPACITY // 78) * 57
-OPTIONS = ["--structured-only", "-O2"]
+OPTIONS = ["--structured-only", "-O2", *original.SOLVER]
 SPEC = "--allow-spec-changes"
 
 
@@ -85,6 +85,7 @@ def produce(directory, work):
             "--policy",
             "critical",
             "-O2",
+            *original.SOLVER,
         )
     assert signed["snapshot"] == archive["snapshot"] == preview["component"]
     assert signed["source_snapshot"] == archive["source_snapshot"] == published["snapshot"]
@@ -155,6 +156,7 @@ def compose(directory, work, db, pins):
         "--policy",
         "critical",
         "-O2",
+        *original.SOLVER,
     )
 
 

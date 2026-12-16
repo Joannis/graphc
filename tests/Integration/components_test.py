@@ -73,7 +73,7 @@ def check_imports(binary, root, pins):
         command("verify", src, *group, "--policy", "release", status=2)["snapshot"]
         == pins["component"]
     )
-    report = command("verify", src, *group, "--policy", "critical", "-O2")
+    report = command("verify", src, *group, "--policy", "critical", "-O2", *seed.SOLVER)
     assert report["stats"]["query_executions"] == 0 and report["checked"] == 2
     run(binary / "graphc", "build", src, *group, "--root", seed.MAIN, status=1)
     previous = command("build", src, *group, "-O2")
@@ -153,7 +153,9 @@ def check_outputs(binary, root, extended):
     db = root / "consumer.sqlite"
     cli = binary / "graphc"
     executable = root / "wrapped"
-    report = json.loads(run(cli, "build", db, "-O2", "--policy", "release", "--exe", executable))
+    report = json.loads(
+        run(cli, "build", db, "-O2", *seed.SOLVER, "--policy", "release", "--exe", executable)
+    )
     assert report["stats"]["query_executions"] == 0 and report["entry"] == app.MAIN
     sizes = [0, 1, 2, 3, 55, 56, 57, 58, 59, 112, 113, 114, 115, 4096, 65537]
     if extended:

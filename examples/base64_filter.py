@@ -15,6 +15,9 @@ def uid(n):
 
 
 DIGIT, GROUP, MAIN, DIGIT_RULE, GROUP_RULE, MAIN_RULE = map(uid, range(1, 7))
+# Include the timeout in the verifier identity everywhere this example is reused.
+# The division proof can take several seconds on emulated hosts.
+SOLVER = ["--solver-ms", "20000"]
 CAPACITY = 16 * 1024 * 1024
 MAX_INPUT = CAPACITY // 4 * 3
 LENGTH = ["input_length"]
@@ -165,6 +168,7 @@ def create(bin_dir, database):
         bin_dir / "graph-mcp",
         database,
         "--structured-only",
+        *SOLVER,
         "--policy",
         "release",
         "--jobs",

@@ -13,7 +13,7 @@ from native_program import native
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples"))
 from agent import Client
-from base64_filter import ALPHABET, DIGIT, GROUP, GROUP_RULE, MAIN, MAIN_RULE, MAX_INPUT
+from base64_filter import ALPHABET, DIGIT, GROUP, GROUP_RULE, MAIN, MAIN_RULE, MAX_INPUT, SOLVER
 
 
 def command(*args, data=b"", status=0):
@@ -24,7 +24,7 @@ def command(*args, data=b"", status=0):
 
 
 def check_mcp(mcp, db):
-    with Client(mcp, db, "-O2", "--policy", "release", "--structured-only") as client:
+    with Client(mcp, db, "-O2", *SOLVER, "--policy", "release", "--structured-only") as client:
         call = client.call
         report = call("verify", verbose=True)
         assert report["stats"]["query_executions"] == 0 and report["reproducible_artifacts"] == 3
@@ -95,7 +95,7 @@ def run(binary, extended):
         for optimization in (0, 2):
             options = ["-O2"] if optimization else []
             standalone = root / f"encode-{optimization}"
-            cmd = [cli, "build", db, *options, "--policy", "release", "--exe", standalone]
+            cmd = [cli, "build", db, *options, *SOLVER, "--policy", "release", "--exe", standalone]
             published = json.loads(command(*cmd))
             assert published["ok"] and published["units"] == 3
             if optimization:
@@ -110,9 +110,13 @@ def run(binary, extended):
             too_large = b"\0" * (MAX_INPUT + 1)
             assert json.loads(command(*run, data=too_large, status=1))["error"] == "assertion"
             assert json.loads(native(standalone, status=2, data=too_large))["error"] == "assertion"
-        cached = json.loads(command(cli, "verify", db, "-O2", "--policy", "release", "--verbose"))
+        cached = json.loads(
+            command(cli, "verify", db, "-O2", *SOLVER, "--policy", "release", "--verbose")
+        )
         fresh = json.loads(
-            command(cli, "verify", db, "-O2", "--policy", "release", "--verbose", "--no-cache")
+            command(
+                cli, "verify", db, "-O2", *SOLVER, "--policy", "release", "--verbose", "--no-cache"
+            )
         )
         assert fresh["stats"]["query_reused"] == 0 and cached["stats"]["query_executions"] == 0
         assert cached["results"] == fresh["results"] and fresh["ok"]

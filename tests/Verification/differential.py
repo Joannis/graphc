@@ -121,7 +121,7 @@ def fixture(seed):
 
 @contextmanager
 def session(cli, db, *options):
-    process = subprocess.Popen([cli, "session", db, "--jobs", "4", *options],
+    process = subprocess.Popen([cli, "session", db, "--jobs", "4", "--solver-ms", "20000", *options],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     def call(op, **args):
         process.stdin.write(json.dumps({"op": "graph." + op, "args": args}) + "\n")

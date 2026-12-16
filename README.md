@@ -169,7 +169,7 @@ bytes without a trailing newline.
 work=$(mktemp -d)
 python3 examples/base64_filter.py --bin build/dev --db "$work/filter.sqlite"
 printf GraphC | build/dev/graphc run "$work/filter.sqlite" -O2 --stdin --stdout
-build/dev/graphc build "$work/filter.sqlite" -O2 --policy release --exe "$work/encode"
+build/dev/graphc build "$work/filter.sqlite" -O2 --solver-ms 20000 --policy release --exe "$work/encode"
 "$work/encode" < examples/readings.csv
 ```
 
@@ -188,7 +188,7 @@ work=$(mktemp -d)
 python3 examples/components.py --bin build/dev --work "$work/demo"
 db="$work/demo/consumer.sqlite"
 build/dev/graphc call "$db" graph.exports
-build/dev/graphc build "$db" --policy release -O2 --exe "$work/wrapped"
+build/dev/graphc build "$db" --policy release -O2 --solver-ms 20000 --exe "$work/wrapped"
 "$work/wrapped" < examples/readings.csv
 ```
 
