@@ -20,7 +20,7 @@ struct PendingResult {
 class Cache {
 public:
   explicit Cache(Store &store) : store(store) {}
-  std::vector<Candidate> load(Digest identity, int64_t before);
+  std::vector<Candidate> load(Digest key, std::string_view identity, int64_t before);
   void record(const QueryResult &result, std::string_view identity, std::string_view trace,
               int64_t duration);
   void record(std::span<const PendingResult> entries);

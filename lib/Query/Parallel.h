@@ -29,7 +29,7 @@ struct Engine::Batch {
     ~Lease();
     Batch &batch;
     Digest key;
-    std::optional<QueryResult> cached;
+    std::optional<MemoEntry> cached;
   };
 };
 } // namespace graphc

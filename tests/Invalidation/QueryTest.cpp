@@ -237,6 +237,74 @@ TEST(Query, RandomEditsAgreeWithFullRecomputation) {
   }
 }
 
+TEST(Query, TraceReplayDefersBlobsUntilAnActualConsumerReadsThem) {
+  TemporaryStore tmp;
+  Store store(tmp.file);
+  auto snap = setup(store);
+  Engine initial(store, snap);
+  define(initial);
+  auto expected = initial.run("app", A, "app=");
+  auto child = initial.run("parity", B);
+  for (auto jobs : {1u, 4u}) {
+    Engine warm(store, snap);
+    define(warm);
+    auto outcomes = warm.runMany(std::vector<QueryRequest>(8, {"app", A, "app="}), jobs);
+    for (auto &entry : outcomes)
+      EXPECT_EQ(entry.get().bytes, expected.bytes);
+    EXPECT_EQ(warm.stats("parity").fingerprintHits, 1u);
+    EXPECT_EQ(warm.stats("parity").blobReads, 0u);
+    EXPECT_EQ(warm.stats("app").blobReads, 1u);
+    // Both a new query body and direct API consumers need the real bytes.
+    EXPECT_EQ(warm.run("app", A, "other=").bytes, "other=1");
+    EXPECT_EQ(warm.run("parity", B).bytes, child.bytes);
+    EXPECT_EQ(warm.stats("parity").blobReads, 1u);
+    EXPECT_EQ(warm.stats("parity").executions, 0u);
+  }
+  sqlite3 *raw = nullptr;
+  ASSERT_EQ(sqlite3_open(tmp.file.c_str(), &raw), SQLITE_OK);
+  auto sql = "UPDATE blobs SET data=X'00' WHERE hash='" + child.output.hex() + "'";
+  ASSERT_EQ(sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
+  ASSERT_EQ(sqlite3_changes(raw), 1);
+  sqlite3_close(raw);
+  Engine warm(store, snap);
+  define(warm);
+  EXPECT_EQ(warm.run("app", A, "app=").bytes, expected.bytes);
+  EXPECT_THROW(warm.run("parity", B), Error);
+  EXPECT_THROW(warm.run("app", A, "compute="), Error);
+  Engine exporter(store, snap, CacheMode::LookupOnly);
+  define(exporter);
+  EXPECT_THROW(exporter.run("app", A, "app="), Error);
+}
+
+TEST(Query, ConcurrentFingerprintUpgradePreservesEmptyAndBinaryOutputs) {
+  Store store(":memory:");
+  auto snapshot = setup(store);
+  auto prepare = [](Engine &engine) {
+    engine.define("child", "1", {}, [](Context &, NodeID id, const Value &) {
+      return id == B ? std::string{} : std::string("abc\0xyz", 7);
+    });
+    engine.define("parent", "1", {}, [](Context &ctx, NodeID id, const Value &) {
+      return "value=" + ctx.query("child", id);
+    });
+  };
+  Engine first(store, snapshot);
+  prepare(first);
+  for (auto id : {B, C})
+    first.run("parent", id);
+  Engine second(store, snapshot);
+  prepare(second);
+  for (auto id : {B, C})
+    second.run("parent", id);
+  EXPECT_EQ(second.stats("child").fingerprintHits, 2u);
+  std::vector<QueryRequest> requests;
+  for (int i = 0; i < 128; ++i)
+    requests.push_back({"child", i % 2 ? B : C});
+  auto replies = second.runMany(requests, 8);
+  for (size_t i = 0; i < requests.size(); ++i)
+    EXPECT_EQ(replies[i].get().bytes, first.run("child", requests[i].id).bytes);
+  EXPECT_EQ(second.stats("child").executions, 0u);
+}
+
 TEST(Query, CorruptionFailsClosed) {
   TemporaryStore temp;
   Store store(temp.file);

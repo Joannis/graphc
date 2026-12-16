@@ -122,7 +122,11 @@ bool Engine::validate(const Value &trace) {
       if (!definitions.contains(fields[2].string()))
         return false;
       try {
-        auto child = run(fields[2].string(), id, fields[3]);
+        // A consumer observes an output fingerprint. Only a query body that
+        // actually runs needs the child's bytes. Lookup-only export validates
+        // and collects the complete transitive set of artifacts.
+        auto child =
+            evaluate(fields[2].string(), id, fields[3], mode == CacheMode::LookupOnly);
         if (!child.reusable || child.output.hex() != fields[4].string())
           return false;
       } catch (const Error &error) {
@@ -141,6 +145,11 @@ bool Engine::validate(const Value &trace) {
 }
 
 QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameters) {
+  return evaluate(name, id, parameters, true);
+}
+
+QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &parameters,
+                             bool needBytes) {
   started = true;
   auto it = definitions.find(name);
   if (it == definitions.end())
@@ -150,16 +159,22 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
   auto identity = encode(
       Array{1, name, definition.version, id.str(), parameters, definition.environment});
   auto key = hash("query", identity);
+  auto reuse = [&](MemoEntry entry) {
+    ++stats.memoryHits;
+    if (needBytes && !entry.loaded) {
+      entry.result.bytes = store.blob(entry.result.output);
+      ++stats.blobReads;
+      remember(entry.result);
+    }
+    return std::move(entry.result);
+  };
   std::optional<Batch::Lease> lease;
   if (batch && &batch->parent != this && mode != CacheMode::Disabled) {
     lease.emplace(*batch, *this, key, id);
-    if (lease->cached) {
-      ++stats.memoryHits;
-      return std::move(*lease->cached);
-    }
+    if (lease->cached)
+      return reuse(std::move(*lease->cached));
   } else if (auto hit = memo.find(key); hit != memo.end()) {
-    ++stats.memoryHits;
-    return hit->second;
+    return reuse(hit->second);
   }
   if (active.size() >= 128 || !active.insert(key).second)
     throw Error("query_cycle", "cyclic or excessively deep query: " + std::string(name),
@@ -171,7 +186,7 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
     // Older versions matter on branch changes and after reverting an edit.
     int64_t before = std::numeric_limits<int64_t>::max();
     while (true) {
-      auto candidates = cache.load(key, before);
+      auto candidates = cache.load(key, identity, before);
       if (candidates.empty())
         break;
       for (const auto &candidate : candidates) {
@@ -179,10 +194,15 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
           previous = candidate.output;
         ++stats.validations;
         if (validate(decode(candidate.trace))) {
-          auto bytes = store.blob(candidate.output);
+          QueryResult result{key, candidate.inputs, candidate.output, {}, true};
+          if (needBytes) {
+            result.bytes = store.blob(candidate.output);
+            ++stats.blobReads;
+          } else {
+            ++stats.fingerprintHits;
+          }
           ++stats.reused;
-          QueryResult result{key, candidate.inputs, candidate.output, std::move(bytes), true};
-          remember(result);
+          remember(result, needBytes);
           return result;
         }
       }

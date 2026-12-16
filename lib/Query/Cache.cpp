@@ -3,26 +3,40 @@
 
 namespace graphc {
 namespace {
-std::string checksum(Digest key, Digest inputs, Digest output) {
-  return hash("query-record", key.hex() + inputs.hex() + output.hex()).hex();
+std::string checksum(const std::string &key, const std::string &inputs,
+                     const std::string &output) {
+  return hash("query-record", key + inputs + output).hex();
 }
 } // namespace
 
-std::vector<Candidate> Cache::load(Digest identity, int64_t before) {
-  std::lock_guard lock(store.mutex);
-  auto select = store.db->cached(R"sql(
-    SELECT seq,input_hash,output_hash,trace,checksum,identity FROM query_results
-    WHERE query_hash=? AND seq<? ORDER BY seq DESC LIMIT 16
-  )sql");
-  select->text(1, identity.hex()).integer(2, before);
+std::vector<Candidate> Cache::load(Digest key, std::string_view identity, int64_t before) {
+  // Hold the connection lock only for SQLite. Independent workers can validate
+  // checksums and decode their traces in parallel.
+  struct Row {
+    int64_t seq;
+    std::string inputs, output, trace, checksum, identity;
+  };
+  std::vector<Row> rows;
+  auto hex = key.hex();
+  {
+    std::lock_guard lock(store.mutex);
+    auto select = store.db->cached(R"sql(
+      SELECT seq,input_hash,output_hash,trace,checksum,identity FROM query_results
+      WHERE query_hash=? AND seq<? ORDER BY seq DESC LIMIT 16
+    )sql");
+    select->text(1, hex).integer(2, before);
+    while (select->step())
+      rows.push_back({select->number(0), select->string(1), select->string(2),
+                      select->string(3), select->string(4), select->string(5)});
+  }
   std::vector<Candidate> results;
-  while (select->step()) {
-    Candidate c{select->number(0), Digest::parse(select->string(1)),
-                Digest::parse(select->string(2)), select->string(3)};
-    if (hash("query", select->string(5)) != identity || hash("inputs", c.trace) != c.inputs ||
-        select->string(4) != checksum(identity, c.inputs, c.output))
+  results.reserve(rows.size());
+  for (auto &row : rows) {
+    auto inputs = hash("inputs", row.trace);
+    if (row.identity != identity || inputs.hex() != row.inputs ||
+        row.checksum != checksum(hex, row.inputs, row.output))
       throw Error("corrupt", "query cache checksum mismatch");
-    results.push_back(std::move(c));
+    results.push_back({row.seq, inputs, Digest::parse(row.output), std::move(row.trace)});
   }
   return results;
 }
@@ -60,7 +74,7 @@ bool Cache::insert(detail::Database &db, const QueryResult &result, std::string_
       .text(3, result.output.hex())
       .blob(4, identity)
       .blob(5, trace)
-      .text(6, checksum(result.identity, result.inputs, result.output))
+      .text(6, checksum(result.identity.hex(), result.inputs.hex(), result.output.hex()))
       .integer(7, duration)
       .text(8, worker)
       .run();

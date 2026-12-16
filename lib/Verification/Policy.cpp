@@ -114,6 +114,8 @@ Value statistics(const Engine &engine, bool verbose) {
                                    {"reused", s.reused},
                                    {"memory_hits", s.memoryHits},
                                    {"validations", s.validations},
+                                   {"blob_reads", s.blobReads},
+                                   {"fingerprint_hits", s.fingerprintHits},
                                    {"nodes", std::move(nodes)},
                                    {"nodes_truncated", s.executedNodes.size() > 100},
                                    {"unchanged", s.unchangedOutputs},

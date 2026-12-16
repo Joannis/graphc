@@ -65,3 +65,19 @@ discards tentative in-memory entries and fails the batch. Earlier durable groups
 valid independently. A crash can lose buffered work. Single `run` calls continue to
 persist each new reusable observation immediately. Hot SQL statements are reset and
 reused under the store mutex.
+
+## Deferred intermediate blobs
+
+When replaying a child query dependency, a matching trace, exact encoded identity
+and checked output digest are sufficient to compare the observed value. Retain the
+digest in the snapshot memo. A running body, public query request or cache export
+always obtains and hashes the actual bytes before using them. A digest-only entry
+is distinct from a materialized empty string. Concurrent readers can independently
+fetch a deferred blob and upgrade the shared entry under the batch lock.
+
+This can leave corruption of an unused intermediate blob undetected until someone
+requests its bytes. It never allows those unchecked bytes into a compiler input,
+test, result or export. Lookup-only traversal checks the full dependency closure,
+including blob integrity. Verbose statistics count persistent fingerprint-only
+hits and actual blob reads per query. Multiple reads can occur during concurrent
+upgrades. Changes to memo representation do not alter persistent identities.

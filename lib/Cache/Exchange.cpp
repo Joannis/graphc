@@ -113,8 +113,11 @@ Value CacheExchange::publish(const Engine &engine, const Path &path, const Path 
   std::filesystem::create_directories(path);
   Directory directory(path);
   Publisher publisher{directory, {}, {}};
-  for (const auto &[_, result] : engine.memo)
-    publisher.append(*store.db, result);
+  for (const auto &[_, entry] : engine.memo) {
+    if (!entry.loaded)
+      throw Error("cache_origin", "cannot export an unvalidated artifact");
+    publisher.append(*store.db, entry.result);
+  }
   publisher.flush();
   auto message =
       encode(Array{Protocol, Version, signer.worker().hex(), engine.view().digest().hex(),

@@ -10,6 +10,8 @@ void merge(QueryStats &into, const QueryStats &from) {
   into.reused += from.reused;
   into.memoryHits += from.memoryHits;
   into.validations += from.validations;
+  into.blobReads += from.blobReads;
+  into.fingerprintHits += from.fingerprintHits;
   into.unchangedOutputs += from.unchangedOutputs;
   into.changedOutputs += from.changedOutputs;
   into.failures += from.failures;
@@ -101,12 +103,17 @@ Engine::Batch::Lease::~Lease() {
   }
 }
 
-void Engine::remember(const QueryResult &result) {
+void Engine::remember(const QueryResult &result, bool loaded) {
+  auto save = [&](Engine &engine) {
+    auto [it, added] = engine.memo.try_emplace(result.identity, result, loaded);
+    if (!added && loaded && !it->second.loaded)
+      it->second = {result, true};
+  };
   if (batch) {
     std::lock_guard lock(batch->mutex);
-    batch->parent.memo.emplace(result.identity, result);
+    save(batch->parent);
   } else {
-    memo.emplace(result.identity, result);
+    save(*this);
   }
 }
 

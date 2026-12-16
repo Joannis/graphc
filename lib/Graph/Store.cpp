@@ -243,11 +243,14 @@ Digest Store::putBlob(std::string_view bytes) {
   return key;
 }
 std::string Store::blob(Digest id) const {
-  std::lock_guard lock(mutex);
-  auto query = db->cached("SELECT data FROM blobs WHERE hash=?");
-  if (!query->text(1, id.hex()).step())
-    throw Error("missing_blob", "unknown blob " + id.hex());
-  auto data = query->string(0);
+  std::string data;
+  {
+    std::lock_guard lock(mutex);
+    auto query = db->cached("SELECT data FROM blobs WHERE hash=?");
+    if (!query->text(1, id.hex()).step())
+      throw Error("missing_blob", "unknown blob " + id.hex());
+    data = query->string(0);
+  }
   if (hash("blob", data) != id)
     throw Error("corrupt", "blob digest mismatch");
   return data;

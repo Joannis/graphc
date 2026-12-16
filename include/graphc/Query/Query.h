@@ -15,6 +15,8 @@ struct QueryStats {
   uint64_t reused = 0;
   uint64_t memoryHits = 0;
   uint64_t validations = 0;
+  uint64_t blobReads = 0;
+  uint64_t fingerprintHits = 0;
   uint64_t unchangedOutputs = 0;
   uint64_t changedOutputs = 0;
   uint64_t failures = 0;
@@ -115,12 +117,20 @@ private:
   std::map<std::string, Definition, std::less<>> definitions;
   std::map<std::string, QueryStats, std::less<>> counters;
   std::map<std::string, uint64_t, std::less<>> eventsByName;
-  std::map<Digest, QueryResult> memo;
+  // Internal trace replay can stop at an output digest. Public callers and
+  // query bodies must always get fully materialized, digest-checked bytes.
+  struct MemoEntry {
+    QueryResult result;
+    bool loaded;
+  };
+  std::map<Digest, MemoEntry> memo;
   std::set<Digest> active;
   std::optional<std::map<NodeID, Digest>> groups;
   struct Batch;
   Batch *batch = nullptr;
-  void remember(const QueryResult &);
+  void remember(const QueryResult &, bool loaded = true);
+  QueryResult evaluate(std::string_view name, NodeID id, const Value &parameters,
+                       bool needBytes);
   Digest resolved(NodeID id);
   bool validate(const Value &trace);
 };
