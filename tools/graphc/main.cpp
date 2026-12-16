@@ -129,6 +129,7 @@ Value command(int argc, char **argv) {
     return Object{{"graphc", GRAPHC_VERSION},
                   {"llvm", LLVM_VERSION_STRING},
                   {"sqlite", sqlite3_libversion()},
+                  {"worker_isolation", Runner::isolation()},
                   {"protocol", 1}};
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "build" || std::string_view(argv[1]) == "run"))

@@ -55,7 +55,8 @@ comparison rejects negative and out-of-range indices. Only the valid branch
 forms the byte address and loads i8. The failure branch reports the subject
 UUID and supplies zero if a faulty host failure handler returns.
 
-Worker protocol 4 supplies either a null data length for a pure call or a
+Worker protocol 4, retained for requests by [protocol 5](0020-worker-filter.md),
+supplies either a null data length for a pure call or a
 size and that many raw bytes before the object bodies. The supervisor and
 worker enforce the independent data and object limits. The worker constructs
 the pointer from its own buffer, selects the corresponding typed entry and

@@ -75,6 +75,8 @@ no-new-privileges and a 1 GiB address-space limit in non-sanitized builds. ASan 
 a large virtual address range. macOS monitors physical footprint from the parent every
 10 ms during I/O and stops the worker above 512 MiB. Sampling can miss transient peaks.
 
+[Worker transport 5](0020-worker-filter.md) adds a mandatory post-link syscall
+filter to the default Linux worker on x86-64 and AArch64.
 This boundary contains failures of pure generated programs. It does not isolate a
 malicious native object from the OS. Use a trusted compiler installation and local
 database. No agent operation accepts raw objects, host paths for the worker or

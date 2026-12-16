@@ -40,3 +40,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0017 — A read-only input effect](rfcs/0017-input-snapshots.md)
 - [0018 — Addressing expressions within a revision](rfcs/0018-expression-paths.md)
 - [0019 — Extracting a function](rfcs/0019-function-extraction.md)
+- [0020 — Restricting the worker after linking](rfcs/0020-worker-filter.md)

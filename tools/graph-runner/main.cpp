@@ -1,3 +1,4 @@
+#include "Filter.h"
 #include "graphc/Lowering/Compiler.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
@@ -17,13 +18,9 @@ namespace {
 using namespace graphc;
 using namespace graphc::protocol;
 
-size_t currentCase = 0;
-[[noreturn]] void respond(Object response) {
-  response.emplace("worker", GRAPHC_WORKER_VERSION);
-  auto bytes = encode(std::move(response));
-  if (bytes.size() > MaxResponse)
+[[noreturn]] void sendReply(std::string_view remaining) noexcept {
+  if (remaining.size() > MaxResponse)
     std::_Exit(2);
-  std::string_view remaining(bytes);
   while (!remaining.empty()) {
     auto n = write(STDOUT_FILENO, remaining.data(), remaining.size());
     if (n < 0 && errno == EINTR)
@@ -35,22 +32,35 @@ size_t currentCase = 0;
   std::_Exit(0);
 }
 
-extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo) {
-  NodeID id;
-  for (int i = 0; i < 8; ++i) {
-    id.bytes[i] = static_cast<uint8_t>(hi >> (56 - 8 * i));
-    id.bytes[i + 8] = static_cast<uint8_t>(lo >> (56 - 8 * i));
-  }
-  const char *reason = code == 1   ? "division"
-                       : code == 2 ? "assertion"
-                       : code == 3 ? "depth"
-                       : code == 4 ? "bounds"
-                       : code == 5 ? "variant"
-                                   : "guard";
-  respond(Object{{"error", reason},
-                 {"case", currentCase},
-                 {"message", std::string(reason) + " guard failed"},
-                 {"node", id.str()}});
+// After restricting the worker, both normal and guard exits use this fixed
+// buffer and bypass JIT and allocator teardown.
+constexpr std::string_view implementation = GRAPHC_WORKER_VERSION;
+constexpr size_t tag = ReplyMagic.size() + implementation.size();
+static_assert(tag + 3 + MaxCases * MaxSlots * 8 <= MaxResponse);
+static_assert(MaxCases <= 256 && tag + 18 <= MaxResponse);
+char response[MaxResponse];
+size_t currentCase = 0;
+
+void word(char *out, uint64_t bits) noexcept {
+  for (size_t i = 0; i < 8; ++i)
+    out[i] = static_cast<char>(bits >> (56 - 8 * i));
+}
+
+extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo) noexcept {
+  if (code < 1 || code > 5)
+    std::_Exit(2);
+  response[tag] = static_cast<char>(code);
+  response[tag + 1] = static_cast<char>(currentCase);
+  word(response + tag + 2, hi);
+  word(response + tag + 10, lo);
+  sendReply({response, tag + 18});
+}
+
+[[noreturn]] void fail(const Error &error) {
+  sendReply(encode(Object{{"worker", implementation},
+                          {"error", error.code},
+                          {"message", error.what()},
+                          {"node", error.node}}));
 }
 
 void limit(int resource, rlim_t amount) {
@@ -101,7 +111,7 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   return std::move(*expected);
 }
 
-Array execute() {
+[[noreturn]] void execute() {
   size_t length = 0;
   for (unsigned char byte : receive(4))
     length = (length << 8) | byte;
@@ -133,8 +143,8 @@ Array execute() {
   for (const auto &row : cases) {
     if (row.array().size() != in)
       throw Error("protocol", "incorrect input width");
-    for (const auto &word : row.array())
-      (void)word.integer();
+    for (const auto &item : row.array())
+      (void)item.integer();
   }
 
   if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter())
@@ -164,15 +174,23 @@ Array execute() {
       int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
   using Framed = void (*)(const int64_t *, int64_t *);
   using WithInput = void (*)(const int64_t *, int64_t *, const uint8_t *, uint64_t);
-  Array results;
-  results.reserve(cases.size());
-  for (currentCase = 0; currentCase < cases.size(); ++currentCase) {
-    // Allocate full frames so even a mismatched width in a request cannot
-    // grant a generated wrapper access beyond the allocation.
-    std::array<int64_t, MaxSlots> input{}, output{};
-    auto &args = cases[currentCase].array();
-    for (size_t i = 0; i < in; ++i)
-      input[i] = args[i].integer();
+  std::copy(ReplyMagic.begin(), ReplyMagic.end(), response);
+  std::copy(implementation.begin(), implementation.end(), response + ReplyMagic.size());
+  response[tag] = 0;
+  response[tag + 1] = static_cast<char>(cases.size() - 1);
+  response[tag + 2] = static_cast<char>(out);
+  auto *cursor = response + tag + 3;
+  std::vector<std::array<int64_t, MaxSlots>> inputs(cases.size());
+  for (size_t i = 0; i < cases.size(); ++i)
+    for (size_t j = 0; j < in; ++j)
+      inputs[i][j] = cases[i].array()[j].integer();
+
+  if (!worker::restrictExecution())
+    fail(Error("isolation", "cannot install worker syscall filter"));
+  for (currentCase = 0; currentCase < inputs.size(); ++currentCase) {
+    // Full frames keep a mismatched request width within the allocation.
+    const auto &input = inputs[currentCase];
+    std::array<int64_t, MaxSlots> output{};
     if (reads)
       address.toPtr<WithInput>()(input.data(), output.data(),
                                  reinterpret_cast<const uint8_t *>(data.data()), data.size());
@@ -183,19 +201,22 @@ Array execute() {
       std::copy_n(input.begin(), MaxParameters, scalars.begin());
       output[0] = std::apply(address.toPtr<Entry>(), scalars);
     }
-    results.emplace_back(Array(output.begin(), output.begin() + out));
+    for (size_t j = 0; j < out; ++j) {
+      word(cursor, static_cast<uint64_t>(output[j]));
+      cursor += 8;
+    }
   }
-  return results;
+  sendReply({response, static_cast<size_t>(cursor - response)});
 }
 } // namespace
 
 int main() {
   try {
     restrictWorker();
-    respond(Object{{"values", execute()}});
+    execute();
   } catch (const Error &error) {
-    respond(Object{{"error", error.code}, {"message", error.what()}, {"node", error.node}});
+    fail(error);
   } catch (const std::exception &error) {
-    respond(Object{{"error", "worker"}, {"message", error.what()}, {"node", ""}});
+    fail(Error("worker", error.what()));
   }
 }

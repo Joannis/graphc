@@ -1,5 +1,5 @@
 include(GoogleTest)
-add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/CompilerTest.cpp Unit/SessionTest.cpp
+add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/CompilerTest.cpp Unit/SessionTest.cpp Unit/ReplyTest.cpp
   Invalidation/Catalog.cpp Invalidation/Functions.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
   Verification/Input.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Contracts.cpp Verification/Release.cpp Verification/Sampling.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR SQLite::SQLite3 GTest::gtest_main)
@@ -20,6 +20,17 @@ else()
   set_tests_properties(dialect.filecheck PROPERTIES TIMEOUT 90)
 endif()
 target_compile_definitions(graphc_tests PRIVATE GRAPHC_RUNNER="$<TARGET_FILE:graph-runner>")
+if(GRAPHC_SECCOMP)
+  add_executable(graphc_filter_probe Integration/FilterTest.cpp
+    ${PROJECT_SOURCE_DIR}/tools/graph-runner/Filter.cpp)
+  target_link_libraries(graphc_filter_probe PRIVATE graphc_options)
+  target_compile_definitions(graphc_filter_probe PRIVATE GRAPHC_SECCOMP)
+  if(GRAPHC_SANITIZE)
+    target_compile_definitions(graphc_filter_probe PRIVATE GRAPHC_SANITIZED)
+  endif()
+  add_test(NAME runner.seccomp COMMAND graphc_filter_probe)
+  set_tests_properties(runner.seccomp PROPERTIES TIMEOUT 5)
+endif()
 add_test(NAME runner.protocol COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/worker.py $<TARGET_FILE:graph-runner>)
 add_test(NAME cli.demo COMMAND ${Python3_EXECUTABLE}

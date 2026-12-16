@@ -198,8 +198,12 @@ Functions support wrapping signed 64-bit arithmetic, Booleans, comparisons, lazy
 conditionals, assertions, calls, [local values, bounded iteration and bit operations](docs/rfcs/0015-local-values-and-folds.md).
 Try [population count](examples/popcount.json) with `graphc apply` and
 `graphc run DB -- -1`. See [semantics and worker limits](docs/rfcs/0004-executable-semantics.md).
-Run the CLI alongside its matching `graph-runner`. Use a trusted local store. The bounded
-worker is a separate process with no general OS sandbox.
+Run the CLI alongside its matching `graph-runner`. Use a trusted local store.
+The worker runs in a separate process with resource limits. Linux x86-64 and
+AArch64 builds default to a mandatory post-link syscall filter. macOS uses
+process isolation without that filter. Check `worker_isolation` with `graphc version`.
+See [filter requirements and scope](docs/rfcs/0020-worker-filter.md), including
+the explicit build option for emulators lacking seccomp.
 
 See [architecture](docs/architecture.md), [invariants](docs/invariants.md)
 and [development instructions](AGENTS.md).

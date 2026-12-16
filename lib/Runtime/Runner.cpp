@@ -1,4 +1,5 @@
 #include "graphc/Runtime/Runner.h"
+#include "Reply.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 #include <array>
@@ -117,7 +118,7 @@ void waitFor(int fd, short events, Clock::time_point deadline, [[maybe_unused]] 
   }
 }
 
-Array invoke(const Runner &runner, std::string_view input, size_t count) {
+Array invoke(const Runner &runner, std::string_view input, size_t count, size_t width) {
   if (!runner.binary.is_absolute() || runner.timeout.count() < 1 ||
       runner.timeout > minutes(1))
     throw Error("worker", "expected an absolute worker path and a timeout of 1..60000 ms");
@@ -176,27 +177,7 @@ Array invoke(const Runner &runner, std::string_view input, size_t count) {
       throw Error("worker", "oversized worker response");
   }
   child.reap(deadline);
-  auto result = decode(response);
-  auto *worker = result.find("worker");
-  if (!worker || worker->string() != GRAPHC_WORKER_VERSION)
-    throw Error("worker", "execution worker implementation mismatch");
-  if (auto *error = result.find("error")) {
-    const auto &code = error->string();
-    const auto &message = result.at("message").string();
-    const auto &node = result.at("node").string();
-    if (code == "division" || code == "assertion" || code == "depth" || code == "bounds" ||
-        code == "variant") {
-      auto index = result.at("case").integer();
-      if (index < 0 || static_cast<size_t>(index) >= count)
-        throw Error("worker", "invalid worker case index");
-      throw GuardFailure(code, message, node, static_cast<size_t>(index));
-    }
-    throw Error(code, message, node);
-  }
-  const auto &values = result.at("values").array();
-  if (values.size() != count)
-    throw Error("worker", "unexpected worker result count");
-  return values;
+  return parseReply(response, GRAPHC_WORKER_VERSION, count, width);
 }
 
 template <class Read, class Compile>
@@ -249,7 +230,7 @@ Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array
   if (input)
     packet += input->bytes();
   packet += objects;
-  auto results = invoke(runner, packet, cases.size());
+  auto results = invoke(runner, packet, cases.size(), sig.result.width());
   for (auto &value : results) {
     std::vector<int64_t> slots;
     for (const auto &word : value.array())
@@ -270,9 +251,18 @@ Runner Runner::sibling(const char *argv0) {
   return {exe.parent_path() / "graph-runner"};
 }
 
+std::string_view Runner::isolation() {
+#ifdef GRAPHC_SECCOMP
+  return "linux_seccomp";
+#else
+  return "process";
+#endif
+}
+
 Value Runner::identity() const {
   return Object{{"worker", protocol::Version},
                 {"implementation", GRAPHC_WORKER_VERSION},
+                {"isolation", isolation()},
                 {"max_cases", protocol::MaxCases},
                 {"max_data", MaxInputBytes},
 #ifdef GRAPHC_SANITIZED

@@ -54,6 +54,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"critical", "Default plus a proven contract for each function."},
         {"release", "Default plus an integration test and reproducible native objects."},
         {"worker_timeout_ms", options.runner.timeout.count()},
+        {"worker_isolation", Runner::isolation()},
         {"solver_timeout_ms", options.solver.timeoutMs},
         {"jobs", options.jobs},
         {"target", options.target.triple},

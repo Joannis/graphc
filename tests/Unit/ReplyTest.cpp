@@ -1,0 +1,67 @@
+#include "../../lib/Runtime/Reply.h"
+#include "graphc/Runtime/Protocol.h"
+#include <gtest/gtest.h>
+
+namespace graphc::protocol {
+namespace {
+const std::string prefix = std::string(ReplyMagic) + "stamp";
+Array parse(std::string_view packet, size_t count = 2, size_t width = 1) {
+  return parseReply(packet, "stamp", count, width);
+}
+
+TEST(WorkerReply, ParentChecksMagicStampShapeBoundsAndEveryTruncation) {
+  auto packet = prefix + std::string("\x00\x01\x01", 3) + std::string(8, '\xff') +
+                std::string("\x80", 1) + std::string(7, '\0');
+  EXPECT_EQ(parse(packet), (Array{Array{-1}, Array{INT64_MIN}}));
+  for (size_t i = 0; i < packet.size(); ++i)
+    EXPECT_THROW(parse(std::string_view(packet).substr(0, i)), Error);
+  EXPECT_THROW(parse(packet + "!"), Error);
+  EXPECT_THROW(parse(packet, 1, 2), Error);
+  EXPECT_THROW(parse(packet, 0), Error);
+  EXPECT_THROW(parse(packet, MaxCases + 1), Error);
+  EXPECT_THROW(parse(packet, 2, 0), Error);
+  EXPECT_THROW(parse(packet, 2, MaxSlots + 1), Error);
+  EXPECT_THROW(parseReply(packet, "other", 2, 1), Error);
+  packet[0] = 'D';
+  EXPECT_THROW(parse(packet), Error);
+  EXPECT_THROW(parse(std::string(MaxResponse + 1, 0)), Error);
+  // A v4 result or any canonical pre-link diagnostic must never become values.
+  EXPECT_THROW(parse(encode(Object{{"worker", "stamp"}, {"values", Array{Array{42}}}}), 1),
+               Error);
+  const auto failure = encode(Object{{"worker", "stamp"},
+                                     {"error", "isolation"},
+                                     {"message", "filter unavailable"},
+                                     {"node", ""}});
+  try {
+    parse(failure);
+    FAIL();
+  } catch (const Error &e) {
+    EXPECT_EQ(e.code, "isolation");
+  }
+}
+
+TEST(WorkerReply, GuardOriginAndIndexAreBoundedAndDisjointFromValues) {
+  const auto id = NodeID::named("worker-guard");
+  auto packet =
+      prefix + std::string("\x04\xff", 2) + std::string(id.bytes.begin(), id.bytes.end());
+  try {
+    parse(packet, 256);
+    FAIL();
+  } catch (const GuardFailure &e) {
+    EXPECT_EQ(e.index, 255u);
+    EXPECT_EQ(e.node, id.str());
+    EXPECT_EQ(e.code, "bounds");
+  }
+  for (auto bad : {packet + "x", packet.substr(0, packet.size() - 1), packet}) {
+    try {
+      parse(bad, 255);
+      FAIL();
+    } catch (const Error &e) {
+      EXPECT_EQ(e.code, "worker");
+    }
+  }
+  packet[prefix.size()] = 6;
+  EXPECT_THROW(parse(packet, 256), Error);
+}
+} // namespace
+} // namespace graphc::protocol

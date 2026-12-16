@@ -16,6 +16,7 @@ struct Runner {
   std::filesystem::path binary;
   std::chrono::milliseconds timeout{5000};
   static Runner sibling(const char *argv0);
+  static std::string_view isolation();
   Value identity() const;
   // Only accept graph functions. There is deliberately no public raw-object
   // execution entry point on the agent-facing API.

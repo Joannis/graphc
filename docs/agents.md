@@ -36,7 +36,8 @@ Common launch options for call, session, apply and graph-mcp are `--policy`
 (default, tested, critical, release), `--no-cache`, `-O2`, `--jobs N` for 1–16
 parallel workers, `--timeout-ms N` for the worker,
 `--solver-ms N` per solver check and `--allow-spec-changes` for a trusted specification
-editor. Timeouts are positive and at most 60,000 ms. Select a single policy.
+editor. `graph.describe` with `topic: "policy"` reports the configured
+[worker isolation](rfcs/0020-worker-filter.md). Timeouts are positive and at most 60,000 ms. Select a single policy.
 Duplicate policy arguments fail before the database opens. Launch configuration is trusted.
 Do not grant an untrusted client the ability to replace binaries, edit the database,
 select its permissions or control the launcher.

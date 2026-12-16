@@ -19,6 +19,8 @@ with tempfile.TemporaryDirectory() as work:
         topics = call("describe")["topics"]
         assert topics == schema["inputSchema"]["properties"]["topic"]["enum"]
         spec = {topic: call("describe", topic=topic) for topic in topics}
+        info = json.loads(subprocess.check_output([cli, "version"]))
+        assert spec["policy"]["worker_isolation"] == info["worker_isolation"]
         assert spec["policy"]["publication"] == "critical"
         assert spec["policy"]["access"] == "implementation"
         assert call("describe", topic="private_key", error=True)["error"] == "topic"
