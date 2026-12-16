@@ -1,3 +1,5 @@
+#include "../../lib/Query/Cache.h"
+#include "../TestStore.h"
 #include "graphc/Verification/Verification.h"
 #include <atomic>
 #include <barrier>
@@ -7,6 +9,67 @@ namespace graphc::test {
 namespace {
 const auto left = NodeID::named("left"), right = NodeID::named("right"),
            shared = NodeID::named("shared");
+
+TEST(Parallel, DedicatedReadersAreReadOnlyAndObserveNewDurableBlobs) {
+  TemporaryStore tmp;
+  Store store(tmp.file);
+  // Open the reader before the first graph operation on a brand new WAL.
+  auto reader = Cache(store).reader();
+  ASSERT_NE(reader, nullptr);
+  auto first = store.putBlob("one");
+  EXPECT_EQ(reader->blob(first), "one");
+  EXPECT_THROW(reader->putBlob("forbidden"), Error);
+  EXPECT_THROW(store.blob(hash("blob", "forbidden")), Error);
+  auto second = store.putBlob("two");
+  EXPECT_EQ(reader->blob(second), "two");
+  Store memory(":memory:");
+  EXPECT_EQ(Cache(memory).reader(), nullptr);
+}
+
+TEST(Parallel, FileReadersFollowTheSelectedGraphAcrossAnIndependentBranchUpdate) {
+  TemporaryStore tmp;
+  Store store(tmp.file);
+  Store writer(tmp.file);
+  auto constant = [](NodeID id, int value) {
+    return Node(id, NodeKind::Constant, Object{{"value", value}});
+  };
+  auto tx = store.begin();
+  tx.put(constant(left, 1));
+  tx.put(constant(right, 2));
+  auto before = tx.commit();
+  std::once_flag edit;
+  std::vector<QueryRequest> tasks;
+  for (int i = 0; i < 1024; ++i)
+    tasks.push_back({"select", i % 2 ? left : right, i});
+  auto check = [&](const Snapshot &snapshot, CacheMode mode, int expected, size_t runs,
+                   unsigned jobs, size_t readers) {
+    Engine engine(store, snapshot, mode);
+    engine.define("select", "1", {}, [&](Context &ctx, NodeID id, const Value &param) {
+      std::call_once(edit, [&] {
+        auto change = writer.begin();
+        change.put(constant(left, 3));
+        change.commit();
+      });
+      auto value = ctx.read(id).payload.at("value").integer();
+      return std::to_string(param.integer()) + "/" + std::to_string(value);
+    });
+    auto outcomes = engine.runMany(tasks, jobs);
+    for (size_t i = 0; i < outcomes.size(); ++i)
+      ASSERT_EQ(outcomes[i].get().bytes,
+                std::to_string(i) + "/" + std::to_string(i % 2 ? expected : 2));
+    EXPECT_EQ(engine.events("cache_reader"), readers);
+    EXPECT_EQ(engine.stats("select").executions, runs);
+    EXPECT_EQ(engine.stats("select").reused, tasks.size() - runs);
+  };
+  check(before, CacheMode::Persistent, 1, 1024, 4, 4);
+  auto after = store.head();
+  ASSERT_NE(before.id(), after.id());
+  check(before, CacheMode::LookupOnly, 1, 0, 4, 4);
+  check(after, CacheMode::Persistent, 3, 512, 4, 4);
+  check(after, CacheMode::Disabled, 3, 1024, 4, 0);
+  check(before, CacheMode::Persistent, 1, 0, 4, 4);
+  check(after, CacheMode::Persistent, 3, 0, 1, 0);
+}
 
 TEST(Parallel, SharesNestedQueriesAndPreservesResultsInRequestOrder) {
   Store store(":memory:");

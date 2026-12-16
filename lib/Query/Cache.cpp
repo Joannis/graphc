@@ -9,6 +9,32 @@ std::string checksum(const std::string &key, const std::string &inputs,
 }
 } // namespace
 
+std::unique_ptr<Store> Cache::reader() {
+  std::lock_guard lock(store.mutex);
+  auto *db = store.db->get();
+  auto *file = sqlite3_db_filename(db, "main");
+  if (!file || !*file)
+    return {}; // In-memory databases have no independent file to reopen.
+  auto checkPath = [&] {
+    int moved = 0;
+    int rc = sqlite3_file_control(db, "main", SQLITE_FCNTL_HAS_MOVED, &moved);
+    if (rc == SQLITE_NOTFOUND)
+      return false;
+    if (rc != SQLITE_OK || moved)
+      throw Error("database", "cannot reopen a moved graph store");
+    return true;
+  };
+  if (!checkPath())
+    return {};
+  // Materialize the WAL and shared-memory index on the writable handle.
+  // A newly initialized database may not yet have performed a WAL read.
+  store.db->execute("PRAGMA user_version");
+  auto reader = std::make_unique<detail::Database>(file, detail::Database::Mode::CacheReader);
+  if (!checkPath())
+    return {};
+  return std::unique_ptr<Store>(new Store(std::move(reader)));
+}
+
 std::vector<Candidate> Cache::load(Digest key, std::string_view identity, int64_t before) {
   // Hold the connection lock only for SQLite. Independent workers can validate
   // checksums and decode their traces in parallel.

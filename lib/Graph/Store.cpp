@@ -64,6 +64,7 @@ Snapshot Transaction::commit() {
 
 Store::Store(const std::string &filename)
     : db(std::make_unique<detail::Database>(filename)) {}
+Store::Store(std::unique_ptr<detail::Database> reader) : db(std::move(reader)) {}
 Store::~Store() = default;
 
 SnapshotID Store::root(std::string_view branch) const {

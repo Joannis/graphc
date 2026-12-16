@@ -11,7 +11,8 @@ class Lease;
 
 class Database {
 public:
-  explicit Database(const std::string &path);
+  enum class Mode { Store, CacheReader };
+  explicit Database(const std::string &path, Mode mode = Mode::Store);
   void execute(const char *sql) const;
   sqlite3 *get() const { return handle.get(); }
   [[noreturn]] void fail() const;

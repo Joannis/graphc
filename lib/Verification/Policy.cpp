@@ -119,6 +119,8 @@ Value statistics(const Engine &engine, bool verbose) {
       {"memory_hits", hits}};
   if (verbose)
     result["queries"] = std::move(queries);
+  if (verbose && engine.events("cache_reader"))
+    result["parallel_cache_readers"] = engine.events("cache_reader");
   if (engine.events("reproduction_compile"))
     result["reproduction_compilations"] = engine.events("reproduction_compile");
   return result;

@@ -62,17 +62,27 @@ int64_t scalar(const Database &db, const char *sql) {
 }
 } // namespace
 
-Database::Database(const std::string &path) {
+Database::Database(const std::string &path, Mode mode) {
   if (path.empty() || path.find('\0') != path.npos)
     throw Error("database", "invalid database path");
   sqlite3 *raw = nullptr;
-  int rc = sqlite3_open_v2(path.c_str(), &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
-                           nullptr);
+  auto flags = mode == Mode::CacheReader ? SQLITE_OPEN_READONLY
+                                         : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+  int rc = sqlite3_open_v2(path.c_str(), &raw, flags, nullptr);
   handle.reset(raw);
   if (rc != SQLITE_OK)
     fail();
   sqlite3_busy_timeout(get(), 5000);
   execute("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF");
+  if (mode == Mode::CacheReader) {
+    // The coordinator already owns a fully initialized store. Readers
+    // must never create a file, run migrations or change journal mode.
+    if (scalar(*this, "PRAGMA application_id") != Application ||
+        scalar(*this, "PRAGMA user_version") != Schema)
+      throw Error("schema", "unexpected cache reader database");
+    execute("PRAGMA cache_size=-4096; PRAGMA query_only=ON");
+    return;
+  }
   if (scalar(*this, "PRAGMA application_id") == 0) {
     Write write(*this);
     if (!scalar(*this, "PRAGMA application_id") && !scalar(*this, "PRAGMA user_version") &&

@@ -20,6 +20,7 @@ struct PendingResult {
 class Cache {
 public:
   explicit Cache(Store &store) : store(store) {}
+  std::unique_ptr<Store> reader();
   std::vector<Candidate> load(Digest key, std::string_view identity, int64_t before);
   QueryInspection::Record describe(Digest key, const Candidate &candidate, Array trace,
                                    size_t matched);

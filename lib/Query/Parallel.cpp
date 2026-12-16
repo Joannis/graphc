@@ -209,9 +209,17 @@ std::vector<QueryOutcome> Engine::runMany(std::span<const QueryRequest> requests
   }
 
   auto count = std::min<size_t>(jobs, requests.size());
+  // Amortize opening one read-only WAL connection per worker on large
+  // batches. Cache writes still go through the coordinator's connection.
+  bool independent = mode != CacheMode::Disabled && requests.size() >= 128 * count;
+  std::vector<std::unique_ptr<Store>> readers;
   std::vector<std::unique_ptr<Engine>> workers;
   for (size_t i = 0; i < count; ++i) {
-    auto &worker = workers.emplace_back(std::make_unique<Engine>(store, snapshot, mode));
+    auto &reader = readers.emplace_back(independent ? Cache(store).reader() : nullptr);
+    if (reader)
+      event("cache_reader");
+    auto &worker = workers.emplace_back(
+        std::make_unique<Engine>(reader ? *reader : store, snapshot, mode));
     worker->definitions = definitions;
     for (const auto &[name, _] : definitions)
       worker->counters.try_emplace(name);

@@ -74,12 +74,31 @@ valid independently. A crash can lose buffered work. Single `run` calls continue
 persist each new reusable observation immediately. Hot SQL statements are reset and
 reused under the store mutex.
 
-Each connection requests a [32 MiB page cache](https://sqlite.org/pragma.html#pragma_cache_size)
+The writer requests a [32 MiB page cache](https://sqlite.org/pragma.html#pragma_cache_size)
 and [automatic WAL checkpoints](https://sqlite.org/pragma.html#pragma_wal_autocheckpoint)
 at 8,192 pages. The latter threshold depends on page size and does not cap WAL growth.
 These settings reduce repeated synchronization of small batches on large builds.
 Full synchronization on every transaction is unchanged. The trade-offs are more
 memory for the connection and longer individual writes.
+
+## Parallel reads
+
+For at least 128 top-level requests per worker, a parallel batch can open one
+[read-only SQLite connection](https://sqlite.org/wal.html#read_only_databases)
+per worker. Each reader requests a 4 MiB page cache. The writable handle first
+reads the WAL so a new store has its shared index. Verify the file path on the
+coordinator before and after each open. Keep live stores in place and use the
+snapshot and signed cache formats for transfers. In-memory databases, file
+systems without the SQLite moved-file check, small batches and serial evaluation
+share the original connection. Disabled evaluation opens no additional readers.
+Verbose statistics report the number of readers opened across all batches.
+
+Each worker reads the same immutable graph snapshot. Query candidates and
+payloads use short SQLite reads. This allows a reader to fetch blobs written
+by the coordinator after the batch started, including results evicted from the
+payload memo. Each hit still requires the same dependency validation and
+integrity checks. Only the coordinator writes reusable results. As before,
+offline trust revocation requires stopping readers and writers first.
 
 ## Deferred intermediate blobs
 
