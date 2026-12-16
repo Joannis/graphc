@@ -55,6 +55,9 @@ Object property(std::string_view key) {
     result["description"] = "Boolean postcondition over [\"arg\",n] and [\"result\"].";
   if (key == "emit")
     result["enum"] = Array{"object", "mlir", "llvm_ir"};
+  if (key == "query")
+    result["enum"] = Array{"type_check", "mlir",     "llvm_ir",         "compile",
+                           "reproduce",  "run_test", "verify_contract", "verify_proof"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer"};
   if (key == "inputs") {
@@ -140,6 +143,11 @@ const std::vector<Method> &methods() {
        "Compare with from or the draft base to see stale evidence.",
        {"id"},
        view({"from", "verbose"}, true)},
+      {"graph.explain",
+       "Inspect cached inputs, origin and the first unmatched read. Defaults to compilation "
+       "or the node's obligation. Runs no query bodies.",
+       {"id"},
+       view({"query", "verbose"}, true)},
       {"graph.counterexamples",
        "List failed observations and solver witnesses, optionally for one subject or "
        "obligation.",

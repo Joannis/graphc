@@ -41,6 +41,28 @@ std::vector<Candidate> Cache::load(Digest key, std::string_view identity, int64_
   return results;
 }
 
+QueryInspection::Record Cache::describe(Digest key, const Candidate &candidate, Array trace,
+                                        size_t matched) {
+  std::lock_guard lock(store.mutex);
+  detail::Statement info(*store.db, R"sql(
+    SELECT worker,duration_ns FROM query_results
+    WHERE seq=? AND query_hash=? AND input_hash=? AND output_hash=?
+  )sql");
+  if (!info.integer(1, candidate.seq)
+           .text(2, key.hex())
+           .text(3, candidate.inputs.hex())
+           .text(4, candidate.output.hex())
+           .step())
+    throw Error("cache_changed", "cache record disappeared during inspection");
+  auto worker = info.string(0);
+  return {candidate.inputs,
+          candidate.output,
+          worker.empty() ? std::nullopt : std::optional(Digest::parse(worker)),
+          info.number(1),
+          std::move(trace),
+          matched};
+}
+
 void Cache::record(const QueryResult &result, std::string_view identity,
                    std::string_view trace, int64_t duration) {
   std::lock_guard lock(store.mutex);

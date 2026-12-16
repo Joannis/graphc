@@ -130,6 +130,69 @@ Value paginate(Array rows, const Value &args, Object header) {
   return std::move(page).finish(std::move(header));
 }
 
+Value explain(Engine &engine, const Value &args) {
+  auto target = id(args);
+  auto kind = engine.view().at(target).kind;
+  auto defaultQuery = kind == NodeKind::Function   ? "compile"
+                      : kind == NodeKind::Contract ? "verify_contract"
+                      : kind == NodeKind::Proof    ? "verify_proof"
+                      : kind == NodeKind::Test     ? "run_test"
+                                                   : "";
+  auto query = text(args, "query", defaultQuery);
+  if (query.empty() ||
+      (query != defaultQuery &&
+       !(kind == NodeKind::Function && (query == "type_check" || query == "mlir" ||
+                                        query == "llvm_ir" || query == "reproduce"))))
+    throw Error("query", "no such built-in query for this node kind", target.str());
+  auto inspection = engine.explain(query, target);
+  auto fields = header(engine.view());
+  fields["id"] = target.str();
+  fields["query"] = query;
+  fields["identity"] = inspection.identity.hex();
+  fields["stats"] = statistics(engine);
+  bool verbose = flag(args, "verbose");
+  if (verbose) {
+    fields["version"] = std::move(inspection.version);
+    fields["environment"] = std::move(inspection.environment);
+  }
+  Page rows(args);
+  if (!inspection.record) {
+    fields["cache_status"] = "absent";
+    return std::move(rows).finish(std::move(fields));
+  }
+  const auto &record = *inspection.record;
+  fields["cache_status"] = record.current() ? "current" : "stale";
+  fields["inputs"] = record.inputs.hex();
+  fields["output"] = record.output.hex();
+  fields["origin"] = record.worker ? "worker" : "local";
+  if (record.worker)
+    fields["worker"] = record.worker->hex();
+  else if (verbose)
+    fields["duration_ns"] = record.durationNanos;
+  if (!record.current())
+    fields["first_unmatched"] = record.matched;
+  for (size_t i = 0; i < record.trace.size(); ++i) {
+    rows.append([&] {
+      const auto &r = record.trace[i].array();
+      if (r.size() < 3)
+        throw Error("corrupt", "invalid query read", target.str());
+      const auto &tag = r[0].string();
+      Object row{{"index", i},
+                 {"read", tag},
+                 {"id", r[1]},
+                 {"state", i < record.matched    ? "matched"
+                           : i == record.matched ? "unmatched"
+                                                 : "unchecked"}};
+      if (tag == "facet" || tag == "query")
+        row[tag] = r[2];
+      if (verbose)
+        row["expected"] = r.back();
+      return row;
+    });
+  }
+  return std::move(rows).finish(std::move(fields));
+}
+
 Value evidence(Store &store, const SessionOptions &options, const Snapshot &snapshot,
                const std::optional<Snapshot> &base, const Value &args) {
   Engine current(store, snapshot, CacheMode::LookupOnly);

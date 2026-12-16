@@ -28,6 +28,11 @@ with tempfile.TemporaryDirectory() as work:
         claim = call("create", tx=tx, kind="contract",
                      payload=contract(fn, ["eq", RESULT, ARG]))["id"]
         proof = call("create", tx=tx, kind="proof", payload={"contract": claim})["id"]
+        missing = call("explain", tx=tx, id=fn)
+        assert missing["cache_status"] == "absent" and missing["query"] == "compile"
+        assert "output" not in missing and missing["items"] == []
+        no_work(missing)
+        assert call("explain", id=fn, tx=tx, query="verify_contract", error=True)["error"] == "query"
         first = call("evidence", id=fn, tx=tx)
         assert first["total"] == 3 and {item["obligation"] for item in first["items"]} == {claim, proof, test}
         assert all(r["status"] == "not_evaluated" for r in first["items"])
@@ -37,6 +42,18 @@ with tempfile.TemporaryDirectory() as work:
         assert "policy" not in one and one["target"] == fn and one["obligations"] == 3
         assert one["stats"]["test_executions"] == 1 and one["stats"]["solver_checks"] == 1
         passed = call("evidence", id=fn, tx=tx, limit=1)
+        current = call("explain", id=fn, tx=tx, verbose=True)
+        assert current["origin"] == "local" and current["cache_status"] == "current"
+        assert current["environment"]["llvm"].startswith("22.1.8")
+        assert current["items"][0]["query"] == "llvm_ir"
+        assert all(r["state"] == "matched" for r in current["items"])
+        assert "duration_ns" in current and "worker" not in current
+        no_work(current)
+        small = call("explain", id=claim, tx=tx, limit=1)
+        assert small["next"] == 1 and small["items"][0]["read"] == "facet"
+        assert "environment" not in small and "expected" not in small["items"][0]
+        assert small["query"] == "verify_contract"
+        no_work(small)
         assert passed["next"] == 1 and passed["total"] == 3
         no_work(passed)
         page = call("evidence", id=fn, tx=tx, limit=2, offset=passed["next"])
@@ -56,6 +73,15 @@ with tempfile.TemporaryDirectory() as work:
         call("mutate", id=fn, tx=tx, body=["add", ARG, 0])
         stale = call("evidence", id=fn, tx=tx)
         no_work(stale)
+        cause = call("explain", id=claim, tx=tx, offset=small["next"], verbose=True)
+        assert cause["cache_status"] == "stale" and cause["first_unmatched"] == 1
+        assert cause["items"][0]["query"] == "type_check"
+        assert cause["items"][0]["state"] == "unmatched" and cause["items"][0]["id"] == fn
+        assert cause["identity"] == small["identity"] and cause["inputs"] == small["inputs"]
+        no_work(cause)
+        downstream = call("explain", id=proof, tx=tx)
+        assert downstream["cache_status"] == "stale"
+        no_work(downstream)
         assert stale["from"] == commit
         assert all(item["status"] == "stale" and "previous_key" in item for item in stale["items"])
         still_current = call("evidence", id=fn, snapshot=commit)
@@ -66,6 +92,9 @@ with tempfile.TemporaryDirectory() as work:
         updated = call("evidence", id=fn, tx=tx, from_=commit, error=True)
         assert updated["error"] == "field"
         updated = call("evidence", id=fn, tx=tx, **{"from": commit})
+        restored = call("explain", id=proof, tx=tx)
+        assert restored["cache_status"] == "current" and restored["inputs"] == downstream["inputs"]
+        no_work(restored)
         no_work(updated)
         assert {item["obligation"]: item["status"] for item in updated["items"]} == {
             claim: "proven", proof: "proven", test: "stale"}

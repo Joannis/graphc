@@ -105,3 +105,20 @@ and keep the exact checked fingerprints. A subsequent byte request fetches and
 rehashes its blob. The bound excludes the snapshot, keys, result objects returned
 to callers and SQLite buffers. Lookup-only traversal for signed exports still
 retains all verified payloads. There is no total process memory guarantee.
+
+## Read-only explanations
+
+`Engine::explain` is available on an idle lookup-only engine. It takes the same
+name, UUID and parameters as `run` and uses the same candidate search, trace replay
+and integrity checks. Return the matching record if one exists, even after a
+revert. Otherwise describe the newest candidate for the exact identity, including
+the number of consecutive reads that matched. A changed input, missing child or
+changed child output stops replay. Later reads remain unchecked. Without any
+candidate the identity, version and environment are still available.
+
+The trace describes what the earlier body observed. A stale record is never an
+authorization to use its result. A matching record can contain a failed observation.
+The worker pin describes who supplied the record directly. It does not describe
+the origin of the entire dependency closure. Local durations include nested calls
+and are excluded from fingerprints. Inspection neither invokes a body nor updates
+the evidence store.

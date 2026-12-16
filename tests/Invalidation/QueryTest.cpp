@@ -44,6 +44,53 @@ void build(Engine &e, std::string expected) {
   EXPECT_FALSE(e.run("closure", A).bytes.empty());
 }
 
+TEST(Query, InspectionReportsFirstUnmatchedReadAndFindsHistoricalReverts) {
+  Store store(":memory:");
+  auto initial = setup(store);
+  Engine cold(store, initial);
+  define(cold);
+  auto old = cold.run("app", A, "result=");
+  auto leaf = cold.run("parity", B);
+  EXPECT_THROW(cold.explain("app", A, "result="), Error);
+  auto change = store.begin();
+  change.put(constant(B, 2));
+  Engine check(store, change.preview(), CacheMode::LookupOnly);
+  define(check);
+  auto absent = check.explain("app", A, "other=");
+  EXPECT_FALSE(absent.record);
+  EXPECT_NE(absent.identity, old.identity);
+  auto stale = check.explain("app", A, "result=");
+  EXPECT_EQ(stale.identity, old.identity);
+  ASSERT_TRUE(stale.record);
+  EXPECT_FALSE(stale.record->current());
+  EXPECT_EQ(stale.record->inputs, old.inputs);
+  EXPECT_EQ(stale.record->output, old.output);
+  EXPECT_EQ(stale.record->matched, 1u);
+  ASSERT_EQ(stale.record->trace.size(), 2u);
+  EXPECT_EQ(stale.record->trace[1].array()[2].string(), "parity");
+  EXPECT_FALSE(stale.record->worker);
+  EXPECT_EQ(check.stats("app").executions, 0u);
+  EXPECT_EQ(check.stats("parity").executions, 0u);
+  for (int i = 2; i < 21; ++i) {
+    change.put(constant(B, i));
+    Engine child(store, change.preview());
+    define(child);
+    child.run("parity", B);
+  }
+  Engine revert(store, initial, CacheMode::LookupOnly);
+  define(revert);
+  for (int repeated = 0; repeated < 2; ++repeated) {
+    auto match = revert.explain("parity", B);
+    ASSERT_TRUE(match.record);
+    EXPECT_TRUE(match.record->current());
+    EXPECT_EQ(match.record->inputs, leaf.inputs);
+    EXPECT_EQ(match.record->output, leaf.output);
+    EXPECT_EQ(match.record->matched, 1u);
+  }
+  EXPECT_EQ(revert.stats("parity").executions, 0u);
+  EXPECT_GE(revert.stats("parity").validations, 40u);
+}
+
 TEST(Query, PersistentRedGreenAndUnrelatedReuse) {
   TemporaryStore tmp;
   {

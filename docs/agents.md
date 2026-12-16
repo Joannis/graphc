@@ -82,6 +82,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.execute | `id` and one `args` array for a scalar `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. |
 | graph.verify | Check the snapshot or one `id`. An explicit `policy` applies only to a full snapshot. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.evidence | Read matching cached evidence for `id` without executing checks. Optional `verbose` includes details. Use `from` for a previous committed view. |
+| graph.explain | Inspect a query identity, cache status, origin and paginated dependency reads for `id`. Optional `query` and `verbose`. |
 | graph.counterexamples | Resolve and list failed observations and solver witnesses, optionally scoped to one `id`. |
 | graph.diff | Compare a draft to its base or specify `from` as a committed snapshot number. Includes changed facets and differences in known evidence. |
 | graph.commit | `tx`. Recheck permissions and the launch policy. Publish with compare-and-swap. Failed checks leave the draft editable. After a head conflict, begin a new transaction. |
@@ -124,6 +125,28 @@ dependencies. A scoped response identifies its `target` and omits the snapshot
 policy. The `verified` flag in scoped counterexample responses also applies only to
 the target. A successful scoped check does not authorize publication. `graph.commit`
 always checks the entire snapshot under the configured launch policy.
+
+### Explain a cache decision
+
+```sh
+echo '{"id":"10000000-0000-4000-8000-000000000001","query":"compile","verbose":true}' | \
+  build/dev/graphc call "$work/program.sqlite" graph.explain
+```
+
+By default a function selects `compile` and an obligation selects its verification
+query. A function can also select `type_check`, `mlir`, `llvm_ir` or `reproduce`.
+The result has a `cache_status` of `current`, `stale` or `absent` for this exact
+identity. A different target, query version or environment can yield `absent`.
+Use `verbose` to see the implementation version, environment, expected read
+values and local execution duration where available.
+
+For `stale`, the reported output and dependency list belong to a prior observation.
+Use `first_unmatched` as a zero-based offset. If that entry is a child query, ask
+`graph.explain` for the indicated `id` and `query` in the same view. An unresolved
+child can later re-establish the same output. Subsequent reads remain `unchecked`.
+An imported entry includes the signing `worker` pin. Local entries can depend on
+imported ones. For a test or proof, consult `graph.evidence` to distinguish a
+current failure from a current success. None of these inspections executes queries.
 
 Batch edits, merges and CLI `apply` report `staging_stats` for the type queries
 run while staging. On `apply`, `stats` covers the separate publication check.

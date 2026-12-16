@@ -39,6 +39,23 @@ struct QueryRequest {
   Value parameters{};
 };
 
+// A diagnostic view of a matching cache record or the most recent stale
+// candidate. The payload itself is never part of this description.
+struct QueryInspection {
+  struct Record {
+    Digest inputs, output;
+    std::optional<Digest> worker;
+    int64_t durationNanos;
+    Array trace;
+    size_t matched;
+    bool current() const { return matched == trace.size(); }
+  };
+  Digest identity;
+  std::string version;
+  Value environment;
+  std::optional<Record> record;
+};
+
 struct QueryOutcome {
   QueryResult result;
   std::exception_ptr failure;
@@ -99,6 +116,7 @@ public:
   Engine(const Engine &) = delete;
   void define(std::string name, std::string version, Value environment, QueryBody body);
   QueryResult run(std::string_view name, NodeID id, const Value &parameters = {});
+  QueryInspection explain(std::string_view name, NodeID id, const Value &parameters = {});
   // Synchronous batch. Inputs and outputs have the same order. Concurrent
   // bodies must use immutable captures or synchronize their own state.
   static constexpr unsigned MaxJobs = 16;
@@ -147,9 +165,9 @@ private:
   void remember(const QueryResult &, bool loaded = true);
   void saveMemo(const QueryResult &, bool loaded, bool pending);
   QueryResult evaluate(std::string_view name, NodeID id, const Value &parameters,
-                       bool needBytes);
+                       bool needBytes, QueryInspection *inspection = nullptr);
   Digest resolved(NodeID id);
-  bool validate(const Value &trace, Context &context);
+  size_t matchingPrefix(const Array &trace, Context &context);
 };
 
 } // namespace graphc

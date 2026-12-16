@@ -103,8 +103,9 @@ Digest Engine::resolved(NodeID id) {
   return groups->at(id);
 }
 
-bool Engine::validate(const Value &trace, Context &context) {
-  for (const auto &read : trace.array()) {
+size_t Engine::matchingPrefix(const Array &trace, Context &context) {
+  size_t matched = 0;
+  for (const auto &read : trace) {
     const auto &fields = read.array();
     if (fields.size() < 3)
       throw Error("corrupt", "invalid query dependency");
@@ -112,24 +113,24 @@ bool Engine::validate(const Value &trace, Context &context) {
     auto id = NodeID::parse(fields[1].string());
     if (type == "exists" && fields.size() == 3) {
       if ((snapshot.find(id) != nullptr) != fields[2].boolean())
-        return false;
+        return matched;
     } else if (type == "kind" && fields.size() == 3) {
       auto *node = snapshot.find(id);
       if (!node || name(node->kind) != fields[2].string())
-        return false;
+        return matched;
     } else if (type == "facet" && fields.size() == 4) {
       auto *node = snapshot.find(id);
       if (!node ||
           node->fingerprint(dependencyKind(fields[2].string())).hex() != fields[3].string())
-        return false;
+        return matched;
     } else if (type == "resolved" && fields.size() == 3) {
       if (!snapshot.find(id) || resolved(id).hex() != fields[2].string())
-        return false;
+        return matched;
     } else if (type == "query" && fields.size() == 5) {
       // Only a child's observable output propagates. A changed implementation
       // or environment forces the child to run before we can compare outputs.
       if (!definitions.contains(fields[2].string()))
-        return false;
+        return matched;
       auto observe = [&](QueryOutcome observation) {
         // Retrying a failed child at each level of a previously green
         // chain doubles the work at each step. Forward this observation
@@ -146,10 +147,10 @@ bool Engine::validate(const Value &trace, Context &context) {
             evaluate(fields[2].string(), id, fields[3], mode == CacheMode::LookupOnly);
         if (!child.reusable) {
           observe({std::move(child), {}});
-          return false;
+          return matched;
         }
         if (child.output.hex() != fields[4].string())
-          return false;
+          return matched;
       } catch (const Error &error) {
         // A body may recover from a child failure. Re-evaluate the parent to
         // observe its current control flow. Never hide a store integrity error.
@@ -157,26 +158,40 @@ bool Engine::validate(const Value &trace, Context &context) {
             error.code == "nondeterminism" || error.code == "missing_blob")
           throw;
         observe({{}, std::current_exception()});
-        return false;
+        return matched;
       } catch (...) {
         // Native clients may use their own exception types. Keep their
         // recovery paths consistent with cache-disabled evaluation.
         observe({{}, std::current_exception()});
-        return false;
+        return matched;
       }
     } else {
       throw Error("corrupt", "unknown query dependency");
     }
+    ++matched;
   }
-  return true;
+  return matched;
 }
 
 QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameters) {
   return evaluate(name, id, parameters, true);
 }
 
+QueryInspection Engine::explain(std::string_view name, NodeID id, const Value &parameters) {
+  if (mode != CacheMode::LookupOnly || batch || !active.empty())
+    throw Error("cache_mode", "query inspection requires an idle lookup-only engine");
+  QueryInspection inspection;
+  try {
+    evaluate(name, id, parameters, true, &inspection);
+  } catch (const Error &error) {
+    if (error.code != "cache_miss")
+      throw;
+  }
+  return inspection;
+}
+
 QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &parameters,
-                             bool needBytes) {
+                             bool needBytes, QueryInspection *inspection) {
   started = true;
   auto it = definitions.find(name);
   if (it == definitions.end())
@@ -186,6 +201,8 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
   auto identity = encode(
       Array{1, name, definition.version, id.str(), parameters, definition.environment});
   auto key = hash("query", identity);
+  if (inspection)
+    *inspection = {key, definition.version, definition.environment, {}};
   auto reuse = [&](MemoEntry entry) {
     ++stats.memoryHits;
     if (needBytes && !entry.loaded) {
@@ -200,7 +217,7 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
     lease.emplace(*batch, *this, key, id);
     if (lease->cached)
       return reuse(std::move(*lease->cached));
-  } else if (auto hit = memo.find(key); hit != memo.end()) {
+  } else if (auto hit = memo.find(key); !inspection && hit != memo.end()) {
     return reuse(hit->second);
   }
   if (active.size() >= MaxActiveQueries || !active.insert(key).second)
@@ -221,7 +238,15 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
         if (!previous)
           previous = candidate.output;
         ++stats.validations;
-        if (validate(decode(candidate.trace), context)) {
+        auto trace = decode(candidate.trace);
+        auto matched = matchingPrefix(trace.array(), context);
+        bool valid = matched == trace.array().size();
+        // A historical match supersedes an earlier mismatch on a revert.
+        // Keep only the newest candidate when every trace is stale.
+        if (inspection && (valid || !inspection->record))
+          inspection->record =
+              cache.describe(key, candidate, std::get<Array>(std::move(trace.data)), matched);
+        if (valid) {
           QueryResult result{key, candidate.inputs, candidate.output, {}, true};
           if (needBytes) {
             result.bytes = store.blob(candidate.output);

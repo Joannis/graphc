@@ -100,6 +100,11 @@ with tempfile.TemporaryDirectory() as work:
     replica["changes"][2]["args"].update(args=[1], expected=2)
     warm = run("apply", consumer, *policy, payload=json.dumps(replica))
     assert warm["ok"] and warm["stats"]["query_executions"] == 0
+    observation = run("call", consumer, "graph.explain",
+                      payload=json.dumps({"id": second, "query": "reproduce", "verbose": True}))
+    assert observation["cache_status"] == "current" and observation["origin"] == "worker"
+    assert observation["worker"] == pin and "duration_ns" not in observation
+    assert observation["stats"]["query_executions"] == 0
     assert warm["reproducible_artifacts"] == 2
     assert run("build", consumer, *policy, "--out", root / "d")["artifact"] == new["artifact"]
     assert files(root / "d") == baseline
