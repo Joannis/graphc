@@ -383,10 +383,7 @@ std::string Store::blob(Digest id) const {
   std::string data;
   {
     std::lock_guard lock(mutex);
-    auto query = db->cached("SELECT data FROM blobs WHERE hash=?");
-    if (!query->text(1, id.hex()).step())
-      throw Error("missing_blob", "unknown blob " + id.hex());
-    data = query->string(0);
+    data = db->readBlob(id.hex());
   }
   if (hash("blob", data) != id)
     throw Error("corrupt", "blob digest mismatch");

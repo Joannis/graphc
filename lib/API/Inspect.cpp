@@ -247,8 +247,8 @@ Value explain(Engine &engine, const Value &args) {
   fields["id"] = target.str();
   fields["query"] = query;
   fields["identity"] = inspection.identity.hex();
-  fields["stats"] = statistics(engine);
   bool verbose = flag(args, "verbose");
+  fields["stats"] = statistics(engine, verbose);
   if (verbose) {
     fields["version"] = std::move(inspection.version);
     fields["environment"] = std::move(inspection.environment);
@@ -293,11 +293,11 @@ Value explain(Engine &engine, const Value &args) {
 
 Value evidence(Store &store, const SessionOptions &options, const Snapshot &snapshot,
                const std::optional<Snapshot> &base, const Value &args) {
-  Engine current(store, snapshot, CacheMode::LookupOnly);
+  Engine current(store, snapshot, CacheMode::Inspect);
   registerVerification(current, options.target, options.runner, options.solver);
   std::optional<Engine> previous;
   if (base) {
-    previous.emplace(store, *base, CacheMode::LookupOnly);
+    previous.emplace(store, *base, CacheMode::Inspect);
     registerVerification(*previous, options.target, options.runner, options.solver);
   }
   auto target = id(args);
@@ -324,10 +324,11 @@ Value evidence(Store &store, const SessionOptions &options, const Snapshot &snap
   }
   auto result = header(snapshot);
   result["target"] = target.str();
-  result["stats"] = statistics(current);
+  bool verbose = flag(args, "verbose");
+  result["stats"] = statistics(current, verbose);
   if (previous) {
     result["from"] = base->id();
-    result["previous_stats"] = statistics(*previous);
+    result["previous_stats"] = statistics(*previous, verbose);
   }
   return std::move(rows).finish(std::move(result));
 }
@@ -379,8 +380,7 @@ Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) 
 
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
            const Snapshot &candidate, const Value &args) {
-  Engine before(store, base, CacheMode::LookupOnly),
-      after(store, candidate, CacheMode::LookupOnly);
+  Engine before(store, base, CacheMode::Inspect), after(store, candidate, CacheMode::Inspect);
   for (auto *engine : {&before, &after})
     registerVerification(*engine, options.target, options.runner, options.solver);
   Array rows;

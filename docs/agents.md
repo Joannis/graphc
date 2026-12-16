@@ -317,7 +317,11 @@ Use `first_unmatched` as a zero-based offset. If that entry is a child query, as
 child can later re-establish the same output. Subsequent reads remain `unchecked`.
 An imported entry includes the signing `worker` pin. Local entries can depend on
 imported ones. For a test or proof, consult `graph.evidence` to distinguish a
-current failure from a current success. None of these inspections executes queries.
+current failure from a current success. None of these inspections executes
+query bodies. `current` describes a matching dependency trace. The agent
+can inspect evidence without fetching intermediate objects or test fixtures.
+A direct request for data, execution or cache export checks the bytes it uses.
+With `verbose`, inspection reports per-query `blob_reads` and `fingerprint_hits`.
 
 Batch edits, merges and CLI `apply` report `staging_stats` for the type queries
 run while staging. On `apply`, `stats` covers the separate publication check.

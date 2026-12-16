@@ -1,8 +1,10 @@
 #include "../TestStore.h"
 #include "graphc/Cache/Exchange.h"
+#include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Function.h"
 #include <fstream>
 #include <gtest/gtest.h>
+#include <sqlite3.h>
 
 namespace graphc::test {
 namespace {
@@ -57,6 +59,67 @@ TEST(CacheExchange, SigningRequiresACommittedSnapshotInTheProducerStore) {
   EXPECT_EQ(publish(selected.subset(ids)), publish(committed));
   auto unchanged = source.begin();
   EXPECT_THROW(publish(unchanged.preview().subset(ids)), Error);
+}
+
+TEST(CacheExchange, ExportRehashesEvictedBlobsBeforeWritingThem) {
+  TemporaryStore tmp;
+  auto key = tmp.dir / "worker.gckey";
+  auto remote = tmp.dir / "cas";
+  auto pin = CacheExchange::createWorker(key);
+  constexpr size_t length = 11 * 1024 * 1024;
+  std::array ids{NodeID::named("a"), NodeID::named("b"), NodeID::named("c")};
+  std::vector<Digest> outputs;
+  {
+    Store producer(tmp.file);
+    auto tx = producer.begin();
+    for (size_t i = 0; i < ids.size(); ++i)
+      for (const auto &node :
+           makeFixture(ids[i], Input(std::string(length, static_cast<char>('a' + i)))))
+        tx.put(node);
+    Engine initial(producer, tx.commit());
+    registerFixtures(initial);
+    for (auto id : ids)
+      outputs.push_back(initial.run("fixture", id).output);
+  }
+  Store store(tmp.file);
+  auto graph = store.head();
+  Engine inspection(store, graph, CacheMode::Inspect);
+  registerFixtures(inspection);
+  EXPECT_EQ(inspection.run("fixture", ids[0]).output, outputs[0]);
+  EXPECT_THROW(CacheExchange::publish(inspection, remote, key), Error);
+  EXPECT_FALSE(std::filesystem::exists(remote));
+
+  Engine checked(store, graph, CacheMode::LookupOnly);
+  registerFixtures(checked);
+  for (size_t i = 0; i < ids.size(); ++i)
+    ASSERT_EQ(checked.run("fixture", ids[i]).output, outputs[i]);
+  ASSERT_EQ(checked.stats("fixture").blobReads, 3u);
+  auto receipt = CacheExchange::publish(checked, remote, key);
+  EXPECT_EQ(receipt.at("records").integer(), 3);
+  auto manifest = Digest::parse(receipt.at("manifest").string());
+  Store destination(":memory:");
+  auto transfer = CacheExchange::ingest(destination, remote, manifest, pin);
+  EXPECT_EQ(transfer.at("inserted").integer(), 3);
+  for (size_t i = 0; i < ids.size(); ++i)
+    EXPECT_EQ(destination.blob(outputs[i]), std::string(length, static_cast<char>('a' + i)));
+
+  // The third result does not fit in the 32 MiB memo. Change its disk
+  // contents between the validated lookup and a second publication.
+  sqlite3 *raw = nullptr;
+  ASSERT_EQ(sqlite3_open(tmp.file.c_str(), &raw), SQLITE_OK);
+  auto sql = "UPDATE blobs SET data=X'00' WHERE hash='" + outputs.back().hex() + "'";
+  ASSERT_EQ(sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
+  ASSERT_EQ(sqlite3_changes(raw), 1);
+  sqlite3_close(raw);
+  auto rejected = tmp.dir / "rejected";
+  try {
+    CacheExchange::publish(checked, rejected, key);
+    FAIL() << "signed a changed cache blob";
+  } catch (const Error &e) {
+    EXPECT_EQ(e.code, "corrupt");
+  }
+  EXPECT_FALSE(std::filesystem::exists(rejected / manifest.hex()));
+  EXPECT_FALSE(std::filesystem::exists(rejected / hash("blob", std::string(1, '\0')).hex()));
 }
 
 TEST(CacheExchange, MultiplePagesRequirePinnedSignatureEvenForRehashedFiles) {

@@ -24,7 +24,7 @@ struct Engine::Batch {
   void finish();
 
   struct Lease {
-    Lease(Batch &batch, Engine &worker, Digest key, NodeID id);
+    Lease(Batch &batch, Engine &worker, Digest key, NodeID id, bool needBytes);
     Lease(const Lease &) = delete;
     ~Lease();
     Batch &batch;

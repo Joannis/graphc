@@ -162,6 +162,13 @@ Lease Database::cached(const char *sql) {
   return Lease(*it->second);
 }
 
+std::string Database::readBlob(std::string_view digest) {
+  auto query = cached("SELECT data FROM blobs WHERE hash=?");
+  if (!query->text(1, digest).step())
+    throw Error("missing_blob", "unknown blob " + std::string(digest));
+  return query->string(0);
+}
+
 Statement::Statement(const Database &db, const char *sql) : db(db) {
   sqlite3_stmt *raw = nullptr;
   int rc = sqlite3_prepare_v2(db.get(), sql, -1, &raw, nullptr);

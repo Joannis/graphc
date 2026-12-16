@@ -153,8 +153,8 @@ Value Report::value(const Engine &engine, bool verbose) const {
 }
 
 std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation) {
-  if (engine.cacheMode() != CacheMode::LookupOnly)
-    throw Error("cache_mode", "evidence inspection requires lookup-only mode");
+  if (!engine.readOnly())
+    throw Error("cache_mode", "evidence inspection requires a read-only engine");
   auto *node = engine.view().find(obligation);
   if (!node || (node->kind != NodeKind::Test && node->kind != NodeKind::Contract &&
                 node->kind != NodeKind::Proof))

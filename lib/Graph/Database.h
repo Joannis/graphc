@@ -20,6 +20,8 @@ public:
   [[noreturn]] void fail() const;
   // Only for short, non-nested statements under the connection's Store mutex.
   Lease cached(const char *sql);
+  // Caller holds the connection lock and must rehash the returned bytes.
+  std::string readBlob(std::string_view digest);
 
 private:
   std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> handle{nullptr, sqlite3_close_v2};

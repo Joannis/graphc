@@ -9,7 +9,10 @@
 
 namespace graphc {
 
-enum class CacheMode { Persistent, Disabled, LookupOnly };
+// Both read-only modes prohibit executing query bodies. LookupOnly checks
+// every transitive blob for signing. Inspect validates traces by fingerprint
+// and only fetches the results a caller requests.
+enum class CacheMode { Persistent, Disabled, LookupOnly, Inspect };
 
 struct QueryStats {
   uint64_t executions = 0;
@@ -131,6 +134,9 @@ public:
   }
   const Snapshot &view() const { return snapshot; }
   CacheMode cacheMode() const { return mode; }
+  bool readOnly() const {
+    return mode == CacheMode::LookupOnly || mode == CacheMode::Inspect;
+  }
 
 private:
   friend class Context;
@@ -154,6 +160,11 @@ private:
   struct MemoEntry {
     QueryResult result;
     bool loaded;
+    MemoEntry copyFor(bool needBytes) const {
+      if (needBytes || !loaded)
+        return *this;
+      return {{result.identity, result.inputs, result.output, {}, result.reusable}, false};
+    }
   };
   std::map<Digest, MemoEntry> memo;
   // Persisted outputs can be fetched on demand. Retain all fingerprints

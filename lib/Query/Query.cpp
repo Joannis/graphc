@@ -146,11 +146,9 @@ size_t Engine::matchingPrefix(const Array &trace, Context &context) {
               QueryRequest{fields[2].string(), id, fields[3]}, std::move(observation));
       };
       try {
-        // A consumer observes an output fingerprint. Only a query body that
-        // actually runs needs the child's bytes. Lookup-only export validates
-        // and collects the complete transitive set of artifacts.
-        auto child =
-            evaluate(fields[2].string(), id, fields[3], mode == CacheMode::LookupOnly);
+        // A consumer observes an output fingerprint. Even in signing mode,
+        // an already validated child need not be reloaded for every caller.
+        auto child = evaluate(fields[2].string(), id, fields[3], false);
         if (!child.reusable) {
           observe({std::move(child), {}});
           return matched;
@@ -184,11 +182,11 @@ QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameter
 }
 
 QueryInspection Engine::explain(std::string_view name, NodeID id, const Value &parameters) {
-  if (mode != CacheMode::LookupOnly || batch || !active.empty())
-    throw Error("cache_mode", "query inspection requires an idle lookup-only engine");
+  if (!readOnly() || batch || !active.empty())
+    throw Error("cache_mode", "query inspection requires an idle read-only engine");
   QueryInspection inspection;
   try {
-    evaluate(name, id, parameters, true, &inspection);
+    evaluate(name, id, parameters, false, &inspection);
   } catch (const Error &error) {
     if (error.code != "cache_miss")
       throw;
@@ -220,11 +218,11 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
   };
   std::optional<Batch::Lease> lease;
   if (batch && &batch->parent != this && mode != CacheMode::Disabled) {
-    lease.emplace(*batch, *this, key, id);
+    lease.emplace(*batch, *this, key, id, needBytes);
     if (lease->cached)
       return reuse(std::move(*lease->cached));
   } else if (auto hit = memo.find(key); !inspection && hit != memo.end()) {
-    return reuse(hit->second);
+    return reuse(hit->second.copyFor(needBytes));
   }
   if (active.size() >= MaxActiveQueries || !active.insert(key).second)
     throw Error("query_cycle", "cyclic or excessively deep query: " + std::string(name),
@@ -254,14 +252,18 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
               cache.describe(key, candidate, std::get<Array>(std::move(trace.data)), matched);
         if (valid) {
           QueryResult result{key, candidate.inputs, candidate.output, {}, true};
-          if (needBytes) {
+          // Validate every selected output for signing on its first lookup,
+          // including intermediate results. Only consumers requesting the
+          // bytes need to reload a memoized result after payload eviction.
+          bool load = needBytes || mode == CacheMode::LookupOnly;
+          if (load) {
             result.bytes = store.blob(candidate.output);
             ++stats.blobReads;
           } else {
             ++stats.fingerprintHits;
           }
           ++stats.reused;
-          remember(result, needBytes);
+          remember(result, load);
           return result;
         }
         if (context.probe)
@@ -272,7 +274,7 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
         break;
     }
   }
-  if (mode == CacheMode::LookupOnly)
+  if (readOnly())
     throw Error("cache_miss", "no matching query result", id.str());
   ++stats.executions;
   stats.executedNodes.push_back(id);

@@ -71,7 +71,7 @@ struct Publisher {
     pageSize = 0;
   }
 
-  void append(detail::Database &db, const QueryResult &result) {
+  void append(detail::Database &db, const QueryResult &result, bool loaded) {
     Statement query(db, R"sql(
       SELECT identity,trace FROM query_results
       WHERE query_hash=? AND input_hash=? AND output_hash=? AND worker IS NULL
@@ -90,7 +90,16 @@ struct Publisher {
     auto size = identity.size() + trace.size() + 80;
     if (records.size() == MaxPageRecords || pageSize + size > PageBudget)
       flush();
-    auto blob = directory.put("blob", result.bytes);
+    // A validated lookup can exceed the payload memo budget. Reread
+    // evicted bytes under the existing lock and reject corruption before
+    // writing anything derived from those bytes to the remote directory.
+    std::string restored;
+    if (!loaded) {
+      restored = db.readBlob(result.output.hex());
+      if (hash("blob", restored) != result.output)
+        throw Error("corrupt", "blob digest mismatch");
+    }
+    auto blob = directory.put("blob", loaded ? result.bytes : restored);
     expect(blob == result.output);
     records.emplace_back(Array{std::move(id), std::move(deps), blob.hex()});
     pageSize += size;
@@ -125,11 +134,8 @@ Value CacheExchange::publish(const Engine &engine, const Path &path, const Path 
   std::filesystem::create_directories(path);
   Directory directory(path);
   Publisher publisher{directory, {}, {}};
-  for (const auto &[_, entry] : engine.memo) {
-    if (!entry.loaded)
-      throw Error("cache_origin", "cannot export an unvalidated artifact");
-    publisher.append(*store.db, entry.result);
-  }
+  for (const auto &[_, entry] : engine.memo)
+    publisher.append(*store.db, entry.result, entry.loaded);
   publisher.flush();
   auto message = encode(Array{Protocol, Version, signer.worker().hex(), view.digest().hex(),
                               engine.memo.size(), std::move(publisher.pages)});

@@ -275,7 +275,7 @@ Value Session::call(std::string_view op, const Value &args) {
                                      : api::exports(engine, args);
   }
   if (op == "graph.explain") {
-    Engine engine(store, snapshot, CacheMode::LookupOnly);
+    Engine engine(store, snapshot, CacheMode::Inspect);
     registerVerification(engine, api::selectedTarget(options, args), options.runner,
                          options.solver);
     return api::explain(engine, args);

@@ -120,25 +120,36 @@ fetch a deferred blob and upgrade the shared entry under the batch lock.
 
 This can leave corruption of an unused intermediate blob undetected until someone
 requests its bytes. It never allows those unchecked bytes into a compiler input,
-test, result or export. Lookup-only traversal checks the full dependency closure,
-including blob integrity. Verbose statistics count persistent fingerprint-only
+test, result or export. Signing traversal (`CacheMode::LookupOnly`) checks
+the full dependency closure, including blob integrity. Once checked, a
+repeated trace read needs only the matching fingerprint. Verbose statistics
+count persistent fingerprint-only
 hits and actual blob reads per query. Multiple reads can occur during concurrent
 upgrades. Changes to memo representation do not alter persistent identities.
 
-Ordinary persistent evaluation retains at most 32 MiB of duplicate payload bytes
+All modes retain at most 32 MiB of duplicate query payload bytes
 per engine after each group commits. A pending group can temporarily exceed that
 budget. Keep all pending bytes available to dependent queries until SQLite commits.
 Under the shared memo lock, discard excess payloads from the newly durable group
 and keep the exact checked fingerprints. A subsequent byte request fetches and
 rehashes its blob. The bound excludes the snapshot, keys, result objects returned
-to callers and SQLite buffers. Lookup-only traversal for signed exports still
-retains all verified payloads. There is no total process memory guarantee.
+to callers and SQLite buffers. Signed exports refetch evicted bytes and
+verify their digest before writing the corresponding file. This extra
+publication I/O is outside the query counters. There is no total process
+memory guarantee.
 
 ## Read-only explanations
 
-`Engine::explain` is available on an idle lookup-only engine. It takes the same
-name, UUID and parameters as `run` and uses the same candidate search, trace replay
-and integrity checks. Return the matching record if one exists, even after a
+`Engine::explain` is available on an idle, read-only engine. It takes
+the same name, UUID and parameters as `run` and uses the same candidate
+search and trace replay. In `CacheMode::Inspect` it never reads the output
+blob. A direct `run` in that mode still fetches and verifies the requested
+bytes. Intermediate reads can use previously checked output digests.
+`graph.explain`, `graph.evidence` and `graph.diff` use this mode. Neither
+read-only mode runs query bodies or persists new results. Only a
+`LookupOnly` engine can sign a batch.
+
+Return the matching record if one exists, even after a
 revert. Otherwise describe the newest candidate for the exact identity, including
 the number of consecutive reads that matched. A changed input, missing child or
 changed child output stops replay. Later reads remain unchecked. Without any

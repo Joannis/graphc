@@ -116,13 +116,14 @@ void Engine::Batch::finish() {
   }
 }
 
-Engine::Batch::Lease::Lease(Batch &state, Engine &worker, Digest identity, NodeID id)
+Engine::Batch::Lease::Lease(Batch &state, Engine &worker, Digest identity, NodeID id,
+                            bool needBytes)
     : batch(state), key(identity) {
   std::unique_lock lock(batch.mutex);
   while (true) {
     auto &memo = batch.parent.memo;
     if (auto result = memo.find(key); result != memo.end()) {
-      cached = result->second;
+      cached = result->second.copyFor(needBytes);
       return;
     }
     auto [owner, acquired] = batch.owners.emplace(key, &worker);
@@ -155,9 +156,10 @@ Engine::Batch::Lease::~Lease() {
 }
 
 void Engine::saveMemo(const QueryResult &result, bool loaded, bool pending) {
-  // Lookup-only export needs the checked bytes of every signed observation.
-  bool retain = loaded && (pending || mode == CacheMode::LookupOnly ||
-                           memoPayloadBytes + result.bytes.size() <= MemoPayloadLimit);
+  // Even the signer can refetch checked payloads one at a time. Only
+  // pending results may still be missing from the shared blob store.
+  bool retain =
+      loaded && (pending || memoPayloadBytes + result.bytes.size() <= MemoPayloadLimit);
   auto [it, added] = memo.try_emplace(
       result.identity,
       QueryResult{result.identity, result.inputs, result.output, {}, result.reusable}, false);

@@ -124,7 +124,15 @@ def verify(mcp, db, raw, ref, part):
         result = call("verify", verbose=True, policy="tested")
         assert result["stats"]["query_executions"] == 0
         assert result["stats"]["queries"]["fixture"]["blob_reads"] == 0
-        refs = call("explain", id=second)["items"]
+        explanation = call("explain", id=second, verbose=True)
+        assert all(q["blob_reads"] == 0 for q in explanation["stats"]["queries"].values())
+        refs = explanation["items"]
+        evidence = call("evidence", id=second, verbose=True)
+        metrics = evidence["stats"]["queries"]
+        assert evidence["items"][0]["status"] == "passed"
+        assert metrics["run_test"]["blob_reads"] == 1
+        assert metrics["fixture"]["fingerprint_hits"] == 1
+        assert metrics["fixture"]["blob_reads"] == 0
         assert any(row["id"] == sample and row["query"] == "fixture" for row in refs)
         assert call("explain", id=sample)["cache_status"] == "current"
         observed = call("execute", id=checksum, args=[], input=ref)

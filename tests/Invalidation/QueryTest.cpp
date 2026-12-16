@@ -415,6 +415,20 @@ TEST(Query, TraceReplayDefersBlobsUntilAnActualConsumerReadsThem) {
   EXPECT_EQ(warm.run("app", A, "app=").bytes, expected.bytes);
   EXPECT_THROW(warm.run("parity", B), Error);
   EXPECT_THROW(warm.run("app", A, "compute="), Error);
+  Engine observer(store, snap, CacheMode::Inspect);
+  define(observer);
+  auto description = observer.explain("app", A, "app=");
+  ASSERT_TRUE(description.record);
+  EXPECT_TRUE(description.record->current());
+  EXPECT_EQ(observer.stats("app").blobReads, 0u);
+  EXPECT_EQ(observer.stats("parity").blobReads, 0u);
+  EXPECT_EQ(observer.run("app", A, "app=").bytes, expected.bytes);
+  EXPECT_EQ(observer.stats("app").blobReads, 1u);
+  EXPECT_EQ(observer.stats("parity").blobReads, 0u);
+  EXPECT_THROW(observer.run("parity", B), Error);
+  EXPECT_THROW(observer.run("app", A, "other-uncached="), Error);
+  EXPECT_EQ(observer.stats("app").executions, 0u);
+  EXPECT_EQ(observer.stats("parity").executions, 0u);
   Engine exporter(store, snap, CacheMode::LookupOnly);
   define(exporter);
   EXPECT_THROW(exporter.run("app", A, "app="), Error);
@@ -477,8 +491,8 @@ TEST(Query, LargeBatchesRetainPendingBytesThenReloadDurablePayloadsWithoutExecut
     EXPECT_EQ(engine.stats("large").executions, requests.size());
     EXPECT_GT(engine.stats("large").blobReads, 0u);
   }
-  // The lookup-only exchange requires every checked payload, even when
-  // the total exceeds the ordinary query memo's byte budget.
+  // The lookup-only exchange checks all payloads and still bounds the
+  // retained bytes. Later requests may reload the excess.
   Engine exporter(store, snapshot, CacheMode::LookupOnly);
   setupQueries(exporter);
   for (const auto &outcome : exporter.runMany(requests, 2))
@@ -487,7 +501,7 @@ TEST(Query, LargeBatchesRetainPendingBytesThenReloadDurablePayloadsWithoutExecut
   EXPECT_EQ(reads, requests.size());
   for (const auto &request : requests)
     EXPECT_EQ(exporter.run("large", B, request.parameters).bytes.size(), 1024u * 1024u);
-  EXPECT_EQ(exporter.stats("large").blobReads, reads);
+  EXPECT_GT(exporter.stats("large").blobReads, reads);
   EXPECT_EQ(exporter.stats("large").executions, 0u);
 }
 

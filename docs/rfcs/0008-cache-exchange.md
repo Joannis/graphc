@@ -38,6 +38,10 @@ both the graph and its cached results during concurrent development. With an exp
 `--policy`, first resolve all its requirements in lookup-only mode. Return exit 2
 without writing any cache files if observations are missing or insufficient.
 Only `graphc verify` or another evaluating operation can fill those gaps.
+Every output selected for signing is read and hashed during lookup. The
+32 MiB query memo can discard durable payloads. Publication fetches and
+rehashes evicted bytes individually, rejecting missing or changed data
+before writing its file. A fingerprint-only inspection cannot be signed.
 The policy is a local signing prerequisite. The signed message still describes
 individual records and their source snapshot. It carries no authority to override
 the consumer's publication policy. Without the option, a partial cache is allowed.
