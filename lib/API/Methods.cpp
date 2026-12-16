@@ -20,7 +20,7 @@ std::string_view fieldType(std::string_view key) {
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
       key == "seed" || key == "cases" || key == "if_source" || key == "depth")
     return "integer";
-  if (key == "verbose")
+  if (key == "verbose" || key == "preview")
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input")
     return "";
@@ -37,7 +37,7 @@ Object property(std::string_view key) {
   Object result;
   if (!fieldType(key).empty())
     result["type"] = fieldType(key);
-  if (key == "id" || key == "subject" || key == "target")
+  if (key == "id" || key == "subject" || key == "target" || key == "helper_id")
     result["format"] = "uuid";
   if (key == "limit" || key == "cases") {
     result["minimum"] = 1;
@@ -155,6 +155,12 @@ const std::vector<Method> &methods() {
        "[{path,body}] from graph.expressions.",
        {"tx", "id"},
        {"if_revision", "body", "payload", "metadata", "name", "dependencies", "edits"}},
+      {"graph.extract",
+       "Move an expression into a new function, capturing parameters and locals. "
+       "Use preview to check the change without staging it. Adds a call and may require "
+       "revised contract assumptions.",
+       {"tx", "id", "if_revision", "path", "name"},
+       {"helper_id", "preview"}},
       {"graph.remove",
        "Stage removal. Protected specifications require server permission.",
        {"tx", "id"},

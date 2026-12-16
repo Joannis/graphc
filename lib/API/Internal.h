@@ -45,6 +45,12 @@ private:
   size_t offset, limit, total = 0;
   Array items;
 };
+struct Extraction {
+  Object create;
+  Array edits;
+  Object info;
+};
+Extraction planExtraction(Engine &engine, const Value &args);
 Value expressions(Engine &engine, const Value &args);
 void patchBody(Value &body, const Array &edits, NodeID subject);
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args);

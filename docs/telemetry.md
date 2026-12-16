@@ -64,3 +64,29 @@ The test then changes only the implementation of `ascii_digit`. The classifier
 and its one contract require rechecking. Five empirical tests are reachable
 through callers. The other six objects, five tests and one formal result
 stay reusable. The test asserts the exact affected UUIDs.
+
+## Maintain the application through MCP
+
+[The refactoring agent](../examples/refactor.py) opens a new branch from
+`main`. Run these commands in the same shell after building the example.
+
+```sh
+python3 examples/refactor.py --bin build/release --db "$work/telemetry.sqlite" --branch alerts
+build/release/graphc verify "$work/telemetry.sqlite" -O2 --branch alerts --policy release
+build/release/graphc build "$work/telemetry.sqlite" -O2 --branch alerts --exe "$work/alerts"
+"$work/alerts" 10 < examples/readings.csv
+```
+
+The agent discovers `record_reading`, filters its expression index by `ge`
+and retrieves just the comparison and its scope. It previews a new helper
+named `is_alert`. The two captured values are the measurement and threshold.
+It stages that proposal, adds a negative equality boundary case and proves
+that the result is true exactly when the measurement is not below the
+threshold. This leaves `main` unchanged.
+
+With the matching optimized evidence from the first example, the refactor
+compiles and reproduces two objects. The new helper and its caller change.
+Six previous tests rerun, along with one new test and one new contract.
+All 22 release obligations are resolved before the branch advances. The
+integration test checks every dataset again against the independent parser
+and compares warm and cache-disabled verification results.

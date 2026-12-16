@@ -146,7 +146,16 @@ Value Session::edit(std::string_view op, const Value &args) {
     else
       results.emplace_back(Object{{"id", uuid.str()}, {"removed", true}});
   };
-  if (op == "graph.batch") {
+  std::optional<api::Extraction> extraction;
+  if (op == "graph.extract") {
+    Engine engine(store, current->preview(), options.cache);
+    registerSemantics(engine);
+    extraction = api::planExtraction(engine, args);
+    apply("graph.create", std::move(extraction->create));
+    apply("graph.mutate", Object{{"id", args.at("id")},
+                                 {"if_revision", args.at("if_revision")},
+                                 {"edits", std::move(extraction->edits)}});
+  } else if (op == "graph.batch") {
     const auto &changes = args.at("changes").array();
     if (changes.empty() || changes.size() > 256)
       throw Error("limit", "expected 1..256 batch changes");
@@ -168,6 +177,18 @@ Value Session::edit(std::string_view op, const Value &args) {
   }
   auto snapshot = next->preview();
   auto stats = validateStaged(store, options, current->preview(), snapshot, changed);
+  if (extraction) {
+    auto info = std::move(extraction->info);
+    bool preview = api::flag(args, "preview");
+    info.emplace("staged", !preview);
+    info.emplace("helper", std::move(results.at(0)));
+    info.emplace("caller", std::move(results.at(1)));
+    info.emplace("snapshot", snapshot.digest().hex());
+    info.emplace("staging_stats", std::move(stats));
+    if (!preview)
+      current = std::move(next);
+    return info;
+  }
   current = std::move(next);
   if (op == "graph.batch")
     return Object{{"changes", std::move(results)},

@@ -1,42 +1,9 @@
-#include "../Semantics/Body.h"
 #include "Internal.h"
+#include "Traversal.h"
 
 namespace graphc::api {
 namespace {
-struct Site {
-  const Value &raw;
-  const Expr &expr;
-  std::string_view path;
-  size_t depth;
-  const std::vector<Type> &locals;
-};
-
-template <typename Visitor>
-void visit(const Value &raw, const Expr &expr, const std::string &path, size_t depth,
-           std::vector<Type> &locals, Visitor &visitor) {
-  visitor(Site{raw, expr, path, depth, locals});
-  if (expr.op == Op::Literal)
-    return;
-  size_t child = 0;
-  detail::eachOperand(raw, [&](const Value &value, size_t position, std::string_view field) {
-    auto before = locals.size();
-    if (expr.op == Op::Let && position == 2)
-      locals.push_back(expr.inputs.at(0).type);
-    if (expr.op == Op::Fold && position == 4) {
-      locals.push_back(Type::I64);
-      locals.push_back(expr.inputs.at(1).type);
-    }
-    if (child >= expr.inputs.size())
-      throw Error("encoding", "typed expression has missing operands");
-    visit(value, expr.inputs[child++], detail::childPath(path, position, field), depth + 1,
-          locals, visitor);
-    locals.resize(before);
-  });
-  if (child != expr.inputs.size())
-    throw Error("encoding", "typed expression has extra operands");
-}
-
-Value describeSite(const Site &site) {
+Value describeSite(const Site<const Value> &site) {
   const auto &expr = site.expr;
   Object row{{"path", site.path}, {"operation", name(expr.op)}, {"type", name(expr.type)}};
   switch (expr.op) {
@@ -103,7 +70,7 @@ Value expressions(Engine &engine, const Value &args) {
   auto header = summary(node).object();
   Page page(args);
   std::optional<size_t> first;
-  auto accept = [&](const Site &site) {
+  auto accept = [&](const Site<const Value> &site) {
     if (site.path == root) {
       first = site.depth;
       if (flag(args, "verbose")) {

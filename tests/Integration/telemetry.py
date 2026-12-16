@@ -12,7 +12,8 @@ from native_program import native
 cli, server, examples = sys.argv[1:]
 sys.path.insert(0, examples)
 from agent import Client
-from telemetry import DIGIT, EXPECTED, MAIN, SAMPLE, author, uid
+from telemetry import ADD, DIGIT, EXPECTED, MAIN, SAMPLE, author, uid
+from refactor import extract
 
 
 def graph(*args, data=b""):
@@ -112,3 +113,22 @@ with tempfile.TemporaryDirectory() as work:
         assert set(queries["run_test"]["nodes"]) == {uid(n) for n in (11, 12, 15, 17, 18)}
         assert call("commit", tx=tx)["stats"]["query_executions"] == 0
     assert graph("verify", database, "-O2", "--policy", "release")["stats"]["query_executions"] == 0
+
+    # Discover and refactor only the comparison expression on an isolated branch.
+    edit = extract(server, database, "alerts")
+    assert edit["path"] == "/1/alerts/2/1" and edit["call_depth_bound"] == 5
+    assert edit["verified"] == 22 and edit["commit_executions"] == 0
+    assert set(edit["compiled"]) == set(edit["reproduced"]) == {uid(ADD), edit["helper"]}
+    old_tests = {uid(n) for n in range(11, 21)}
+    assert len(edit["tests"]) == 7
+    assert set(edit["tests"]) & old_tests == {uid(n) for n in (13, 14, 15, 17, 18, 20)}
+    assert len(edit["contracts"]) == 1 and edit["contracts"][0] not in {uid(21), uid(22)}
+    cmd = ["verify", database, "--branch", "alerts", "--policy", "release", "-O2", "--verbose"]
+    warm = graph(*cmd)
+    assert warm["stats"]["query_executions"] == 0
+    assert graph(*cmd, "--no-cache")["results"] == warm["results"]
+    assert graph("build", database, "-O2")["units"] == 7
+    target = root / "telemetry-alerts"
+    assert graph("build", database, "-O2", "--branch", "alerts", "--exe", target)["units"] == 8
+    for data, threshold in inputs():
+        assert json.loads(native(target, threshold, data=data)) == reference(data, threshold)

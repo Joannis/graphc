@@ -122,6 +122,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.begin, graph.abort | Begin on optional `branch`. Abort takes `tx`. |
 | graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable and obligation edges are derived. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
 | graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. Local `edits` require `if_revision`. |
+| graph.extract | `tx`, `id`, `if_revision`, `path`, `name` and optional `helper_id`. Inspect `preview` first to see the inferred interface, captures, effects and impact on contract assumptions. |
 | graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
@@ -163,6 +164,19 @@ A diagnostic can include the failing `location.field`, `location.path` and
 `location.operation` in the candidate. A type error in an edit leaves the previous
 draft intact. Use `graph.describe` with `"topic":"expressions"` for a compact
 example. See [the path rules](rfcs/0018-expression-paths.md).
+
+### Extract a helper
+
+Use `graph.extract` with `preview: true` to validate a proposed helper and
+replacement call in a fork of the current draft. Inspect its `interface`,
+`effects`, ordered `arguments`, `depth_bound` and `contracts_to_review`.
+Run the request again with the preview's `helper.id` as `helper_id` and omit
+`preview` to stage it. The draft must still contain the reviewed `if_revision`.
+Check the resulting `snapshot` digest against the preview if the draft may
+have changed. Add tests and specifications in the same transaction. An
+existing caller contract needs a review of its assumption list. Publication
+continues to require the configured policy. See [the telemetry example](telemetry.md)
+and [extraction rules](rfcs/0019-function-extraction.md).
 
 ### Find the previous revision
 

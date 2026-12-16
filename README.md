@@ -110,6 +110,15 @@ build/dev/graphc build "$work/telemetry.sqlite" -O2 --policy release --exe "$wor
 "$work/report" 10 < examples/readings.csv
 ```
 
+Continue with a second agent that finds the alert comparison, extracts a typed
+helper on a new branch and proves its threshold rule. The original branch stays
+available for comparison.
+
+```sh
+python3 examples/refactor.py --bin build/dev --db "$work/telemetry.sqlite"
+build/dev/graphc run "$work/telemetry.sqlite" -O2 --branch alerts --stdin -- 10 < examples/readings.csv
+```
+
 ## Compile a checksum tool
 
 The [Adler-32 graph](examples/adler32.json) takes a read-only snapshot of

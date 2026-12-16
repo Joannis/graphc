@@ -39,3 +39,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0016 — Structural values](rfcs/0016-structural-values.md)
 - [0017 — A read-only input effect](rfcs/0017-input-snapshots.md)
 - [0018 — Addressing expressions within a revision](rfcs/0018-expression-paths.md)
+- [0019 — Extracting a function](rfcs/0019-function-extraction.md)

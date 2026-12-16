@@ -65,6 +65,9 @@ async def exercise(binary, database):
         await call("batch", tx=tx, changes=changes)
         subject = (await call("search", kind="function", tx=tx))["items"][0]["id"]
         selected = await call("expressions", tx=tx, id=subject, operation="integer")
+        plan = await call("extract", tx=tx, id=subject, path="", if_revision=selected["revision"],
+                          name="helper", preview=True)
+        assert not plan["staged"] and plan["contracts_to_review"] == 1
         literal = selected["items"][0]
         assert literal["path"] == "/2" and literal["value"] == 1
         await call("mutate", tx=tx, id=subject, if_revision=selected["revision"],

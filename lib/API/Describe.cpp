@@ -145,6 +145,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Set path and verbose to retrieve a subtree, full type, parameters, effects and "
          "locals from innermost to outermost. depth limits rows relative to path."},
         {"example_body", body},
+        {"extract", "Use graph.extract with tx, id, if_revision, path and name to make a new "
+                    "function. Inspect captures and contracts_to_review with preview, then "
+                    "supply helper_id to reuse the previewed UUID."},
         {"edits", Array{Object{{"path", "/2"}, {"body", 2}}}},
         {"mutate", "Pass tx, id, if_revision from graph.expressions and 1..256 disjoint "
                    "edits to graph.mutate. Paths address the unmodified body."},
