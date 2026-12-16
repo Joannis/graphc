@@ -136,6 +136,12 @@ async def exercise(binary, database):
             "body": ["byte", 17]})
         read = await call("execute", tx=draft, id=reader["id"], args=[], input_digest=copied["digest"])
         assert read["result"] == 65 and read["input"]["bytes"] == 18
+        fixture = await call("fixture", tx=draft, input_digest=copied["digest"], name="letters")
+        repeated = await call("execute", tx=draft, id=reader["id"], args=[], input=fixture["reference"])
+        assert repeated["input"] == read["input"] and repeated["result"] == 65
+        case = await call("add_test", tx=draft, subject=reader["id"], args=[],
+                          input=fixture["reference"], expected=65)
+        assert (await call("verify", tx=draft, id=case["id"]))["ok"]
         await call("abort", tx=draft)
     async with connect(binary, database, True, specification=True) as (client, _):
         call, _ = await tools(client, True)

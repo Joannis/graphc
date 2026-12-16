@@ -82,25 +82,32 @@ Object property(std::string_view key) {
     result["description"] = "Compilation target. Defaults to the session target.";
   }
   if (key == "query")
-    result["enum"] = Array{"type_check", "mlir",        "llvm_ir",         "compile",
-                           "reproduce",  "run_test",    "verify_contract", "verify_proof",
-                           "smt",        "check_module"};
+    result["enum"] = Array{"type_check", "mlir",         "llvm_ir",         "compile",
+                           "reproduce",  "run_test",     "verify_contract", "verify_proof",
+                           "smt",        "check_module", "fixture"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer", "array", "object", "string"};
   if (key == "data" || key == "input" || key == "expected_output") {
-    result["description"] = key == "input"
-                                ? "Read-only byte snapshot, UTF-8 text or {\"hex\":\"00ff\"}."
-                                : "Exact output bytes for unit and integration tests of "
-                                  "writers. Use UTF-8 or hex.";
+    result["description"] =
+        key == "input"
+            ? "Read-only byte snapshot, UTF-8 text, hex or graph.fixture reference."
+            : "Exact bytes for a writer test. UTF-8 text, hex or graph.fixture reference.";
     if (key == "data")
       result["description"] = "At most 262144 decoded bytes, UTF-8 text or a hex object.";
-    result["oneOf"] = Array{
+    Array formats{
         Object{{"type", "string"}},
         Object{{"type", "object"},
                {"required", Array{"hex"}},
                {"additionalProperties", false},
                {"properties", Object{{"hex", Object{{"type", "string"},
                                                     {"pattern", "^([0-9a-fA-F]{2})*$"}}}}}}};
+    if (key != "data")
+      formats.emplace_back(Object{{"type", "object"},
+                                  {"required", Array{"fixture", "digest"}},
+                                  {"additionalProperties", false},
+                                  {"properties", Object{{"fixture", property("id")},
+                                                        {"digest", property("digest")}}}});
+    result["oneOf"] = std::move(formats);
   }
   if (key == "inputs") {
     result["minItems"] = 1;
@@ -264,6 +271,11 @@ const std::vector<Method> &methods() {
        "expect_digest at the start. Only a completed input replaces the prior input.",
        {},
        {"bytes", "data", "upload", "offset", "expect_digest", "output_digest"}},
+      {"graph.fixture",
+       "Persist a completed graph.input in a draft. Use its reference as input or "
+       "expected_output. Archives and signed test caches can contain the bytes.",
+       {"tx", "input_digest"},
+       {"id", "name", "metadata"}},
       {"graph.execute",
        "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker. "
        "Choose id or a public entry. Writers include output or outputs. Use graph.output for "

@@ -43,7 +43,10 @@ set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/grap
 foreach(target graph-runner graphc_runtime)
   graphc_query_version(${target} WORKER "${GRAPHC_LLVM_VERSION}-${GRAPHC_SANITIZE}-${GRAPHC_SECCOMP}" ${worker})
 endforeach()
-graphc_query_version(graphc_verification TEST 4 ${sites} ${graph} ${types} ${abi} ${evidence}
+set(fixtures include/graphc/Runtime/Fixture.h lib/Runtime/Fixture.cpp
+  include/graphc/Runtime/Input.h lib/Runtime/Input.cpp)
+graphc_query_version(graphc_runtime FIXTURE 1 ${graph} ${fixtures} include/graphc/Semantics/Function.h)
+graphc_query_version(graphc_verification TEST 5 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
   lib/Runtime/HostObject.h lib/Runtime/Reply.h lib/Runtime/Reply.cpp

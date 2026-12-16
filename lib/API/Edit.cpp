@@ -1,5 +1,6 @@
 #include "../Semantics/Invariant.h"
 #include "Internal.h"
+#include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
 
 namespace graphc {
@@ -129,6 +130,15 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
         auto sig = Signature::fromPayload(subject.payload);
         if (node->kind == NodeKind::Test) {
           checkTest(uuid, node->payload, sig);
+          for (auto key : {"input", "expected_output"}) {
+            const auto *value = node->payload.find(key);
+            if (!value)
+              continue;
+            auto ref = FixtureRef::parse(*value);
+            if (ref && *ref != FixtureRef::fromRoot(candidate.at(ref->id)))
+              throw Error("fixture_digest", "fixture digest does not match the test pin",
+                          ref->id.str());
+          }
         } else {
           const auto &contract = node->payload.at("contract");
           checkPredicate(contract.at("requires"), sig, false, "contract.requires");
@@ -165,7 +175,22 @@ Value Session::edit(std::string_view op, const Value &args) {
       results.emplace_back(Object{{"id", uuid.str()}, {"removed", true}});
   };
   std::optional<api::Extraction> extraction;
-  if (op == "graph.extract") {
+  if (op == "graph.fixture") {
+    const auto &input = requireInput(args.at("input_digest"));
+    auto uuid = args.find("id") ? api::id(args) : NodeID::random();
+    auto nodes = makeFixture(uuid, input.snapshot, metadata(args, nullptr));
+    for (auto &node : nodes) {
+      if (next->find(node.id))
+        throw Error("exists", "fixture or chunk UUID already exists", node.id.str());
+      next->put(node);
+      changed.insert(node.id);
+    }
+    auto result = api::summary(nodes.front()).object();
+    result["reference"] = FixtureRef::fromRoot(nodes.front()).value();
+    result["bytes"] = input.snapshot.bytes().size();
+    result["chunks"] = nodes.size() - 1;
+    results.emplace_back(std::move(result));
+  } else if (op == "graph.extract") {
     Engine engine(store, current->preview(), options.cache);
     registerSemantics(engine);
     extraction = api::planExtraction(engine, args);

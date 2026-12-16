@@ -1,5 +1,6 @@
 #include "Internal.h"
 #include "graphc/Runtime/Executable.h"
+#include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
 #include <algorithm>
 #include <deque>
@@ -60,7 +61,7 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
     } else if (key == "body" || key == "effects" || key == "interface" || key == "contract" ||
                key == "subject" || key == "expected" || key == "args" || key == "predicate" ||
                key == "seed" || key == "cases" || key == "input" ||
-               key == "expected_output" || key == "invariant") {
+               key == "expected_output" || key == "invariant" || key == "resources") {
       response[key] = node.payload.at(key);
     } else if (key != "id" && key != "name" && key != "kind" && key != "revision") {
       throw Error("field", "unknown selected field '" + key + "'");
@@ -229,6 +230,7 @@ Value explain(Engine &engine, const Value &args) {
   auto target = id(args);
   auto kind = engine.view().at(target).kind;
   auto defaultQuery = Module::accepts(engine.view().at(target)) ? "check_module"
+                      : isFixture(engine.view().at(target))     ? "fixture"
                       : kind == NodeKind::Function              ? "compile"
                       : kind == NodeKind::Contract              ? "verify_contract"
                       : kind == NodeKind::Proof                 ? "verify_proof"

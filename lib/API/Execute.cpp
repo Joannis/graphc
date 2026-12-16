@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "graphc/Runtime/Fixture.h"
 #include "graphc/Runtime/Protocol.h"
 
 namespace graphc {
@@ -14,7 +15,10 @@ Value Session::execute(const Value &args) {
   std::optional<Input> supplied;
   const Input *input = nullptr;
   if (auto *data = args.find("input")) {
-    supplied = Input::parse(*data);
+    if (auto ref = FixtureRef::parse(*data))
+      supplied.emplace(ref->read(engine));
+    else
+      supplied = Input::parse(*data);
     input = &*supplied;
     result["input"] = input->identity();
   } else if (auto *digest = args.find("input_digest")) {

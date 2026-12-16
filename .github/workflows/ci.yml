@@ -27,7 +27,9 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1
       - name: Check full-sized binary uploads and worker pipelines
         if: matrix.preset == 'release'
-        run: python3 tests/Integration/upload.py --bin build/release --extended
+        run: |
+          python3 tests/Integration/upload.py --bin build/release --extended
+          python3 tests/Integration/fixtures.py --bin build/release --extended
       - name: Resolve release evidence for the example
         if: matrix.preset == 'release'
         run: |

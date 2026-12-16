@@ -47,6 +47,10 @@ Value describe(const SessionOptions &options, const Value &args) {
     return Object{
         {"max_bytes", MaxInputBytes},
         {"max_chunk_bytes", MaxChunkBytes},
+        {"persist",
+         "Use graph.fixture with tx and input_digest to stage graph constants. "
+         "Use the returned reference as input or expected_output. "
+         "Stored fixture bytes travel with graph archives and related signed test caches."},
         {"start", Object{{"bytes", 3}, {"data", Object{{"hex", "ff00"}}}}},
         {"continue", Object{{"upload", "handle from start"}, {"offset", 2}, {"data", "a"}}},
         {"complete",

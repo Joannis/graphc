@@ -58,7 +58,7 @@ class Client:
         return data
 
     def upload(self, data, *, expect_digest=None):
-        """Return the digest for graph.execute without sending a large JSON frame."""
+        """Upload in bounded frames for graph.execute or graph.fixture."""
         limits = self.call("describe", topic="input")
         if len(data) > limits["max_bytes"]:
             raise ValueError("input exceeds the server limit")

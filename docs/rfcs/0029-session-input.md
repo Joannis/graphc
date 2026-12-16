@@ -43,7 +43,8 @@ The transfer does not implicitly give either function extra capabilities.
 Inputs and outputs are buffered. Chunk delivery does not change program
 semantics, effect declarations, compiled code, verification evidence or
 the worker ABI. A transient upload creates no graph nodes or persistent
-test results. A program that reads stdin directly can also use
+test results. To keep an input explicitly, call [graph.fixture](0030-fixtures.md)
+in a transaction. A program that reads stdin directly can also use
 `graphc run DB --stdin`.
 
 ## Example

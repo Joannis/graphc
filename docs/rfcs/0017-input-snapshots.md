@@ -39,6 +39,8 @@ valid UTF-8 as a string and other bytes as lowercase hex. The API reports a
 separate byte count and BLAKE3 digest under the `input-bytes` domain. Changing
 a fixture changes the test identity without changing the subject's code.
 The seeded generator varies ordinary arguments and holds the fixture fixed.
+[RFC 0030](0030-fixtures.md) adds an alternative UUID and digest reference
+for large or shared fixtures.
 Property predicates read the same snapshot used for native execution.
 
 ## Lowering and cache safety

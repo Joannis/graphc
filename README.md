@@ -189,6 +189,10 @@ python3 examples/pipeline.py --bin build/dev --db "$work/pipeline.sqlite" < exam
 ```
 
 See [session input and output limits](docs/rfcs/0029-session-input.md).
+Use [graph.fixture](docs/rfcs/0030-fixtures.md) to turn an upload into a
+repeatable test. Test nodes pin the exact bytes by digest and can share one
+input or expected output across processes. Saved fixtures can travel in
+graph archives and signed caches in cleartext.
 
 ## Reuse a library in a second application
 

@@ -1,6 +1,7 @@
 #include "../Semantics/Sites.h"
 #include "Sampling.h"
 #include "Solver.h"
+#include "graphc/Runtime/Fixture.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
@@ -13,20 +14,34 @@ struct Test {
   std::optional<Expr> predicate;
   std::optional<Input> input{};
   std::optional<Output> expectedOutput{};
+  std::optional<FixtureRef> inputRef{}, outputRef{};
   bool sampled() const { return suite == TestSuite::Property || suite == TestSuite::Fuzz; }
+  std::vector<Dependency> dependencies() const {
+    std::vector<Dependency> deps{{subject, DependencyKind::Implementation}};
+    if (inputRef)
+      deps.push_back({inputRef->id, DependencyKind::Resource});
+    if (outputRef && (!inputRef || inputRef->id != outputRef->id))
+      deps.push_back({outputRef->id, DependencyKind::Resource});
+    std::sort(deps.begin(), deps.end());
+    return deps;
+  }
 };
 
 Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
   Test test{NodeID::parse(payload.at("subject").string()), TestSuite::Unit, {}};
   const auto *label = payload.find("suite");
-  if (auto *input = payload.find("input"))
-    test.input = Input::parse(*input);
-  if (sig && sig->effects.input != bool(test.input))
+  auto *input = payload.find("input");
+  if (input) {
+    test.inputRef = FixtureRef::parse(*input);
+    if (!test.inputRef)
+      test.input = Input::parse(*input);
+  }
+  if (sig && sig->effects.input != bool(input))
     throw Error("effects",
                 sig->effects.input ? "missing test input snapshot"
                                    : "function does not declare the input effect",
                 id.str());
-  size_t fields = payload.object().size() - (test.input ? 1 : 0);
+  size_t fields = payload.object().size() - (input ? 1 : 0);
   if (label) {
     auto &name = label->string();
     if (name == "integration")
@@ -52,11 +67,14 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
         test.predicate = checkPredicate(predicate, *sig, true);
     }
   } else {
-    if (auto *output = payload.find("expected_output")) {
-      test.expectedOutput = Output::parse(*output);
+    auto *output = payload.find("expected_output");
+    if (output) {
+      test.outputRef = FixtureRef::parse(*output);
+      if (!test.outputRef)
+        test.expectedOutput = Output::parse(*output);
       --fields;
     }
-    if (sig && sig->effects.output != bool(test.expectedOutput))
+    if (sig && sig->effects.output != bool(output))
       throw Error("effects",
                   sig->effects.output ? "missing expected_output"
                                       : "function does not declare the output effect",
@@ -150,10 +168,10 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
     throw Error("test", "expected test node", id.str());
   const auto &payload = node.payload;
   auto subject = NodeID::parse(payload.at("subject").string());
-  if (node.dependencies != std::vector<Dependency>{{subject, DependencyKind::Implementation}})
-    throw Error("test", "invalid test dependencies", id.str());
   auto sig = readSignature(ctx, subject);
   auto test = parseTest(id, payload, &sig);
+  if (node.dependencies != test.dependencies())
+    throw Error("test", "invalid test dependencies", id.str());
   if (test.suite == TestSuite::Integration) {
     const auto &edges = ctx.read(subject).dependencies;
     if (std::none_of(edges.begin(), edges.end(), [&](auto edge) {
@@ -170,6 +188,16 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
     return encode(Object{{"status", name(Status::Unsupported)},
                          {"subject", subject.str()},
                          {"details", Object{{"diagnostic", diagnostic(error)}}}});
+  }
+  if (test.inputRef)
+    test.input.emplace(test.inputRef->read(ctx));
+  if (test.outputRef) {
+    // Both roles may refer to exactly the same bytes. Compare the full pin
+    // before sharing the read, even in a cache-disabled validation run.
+    if (test.inputRef == test.outputRef)
+      test.expectedOutput.emplace(std::string(test.input->bytes()));
+    else
+      test.expectedOutput.emplace(test.outputRef->read(ctx));
   }
   ctx.event("test_execution");
   Object details;
@@ -234,8 +262,8 @@ Node testNode(NodeID id, Value payload, Value metadata) {
     std::get<Object>(payload.data)["expected_output"] = test.expectedOutput->value();
   if (test.suite == TestSuite::Unit)
     std::get<Object>(payload.data).erase("suite");
-  return Node(id, NodeKind::Test, std::move(payload),
-              {{test.subject, DependencyKind::Implementation}}, std::move(metadata));
+  return Node(id, NodeKind::Test, std::move(payload), test.dependencies(),
+              std::move(metadata));
 }
 
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metadata,
@@ -278,6 +306,7 @@ Node makeFuzzTest(NodeID id, NodeID subject, int64_t seed, unsigned cases, Value
 void registerVerification(Engine &engine, const Target &target, const Runner &runner,
                           SolverOptions solver) {
   registerCompiler(engine, target);
+  registerFixtures(engine);
   detail::registerContracts(engine, solver);
   engine.define("run_test", GRAPHC_TEST_VERSION,
                 Object{{"target", target.identity()},

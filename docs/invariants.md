@@ -28,7 +28,9 @@
   export table of a pinned snapshot. Reject duplicate bindings and stale guarantees.
   A matching public interface does not certify the implementation.
 - An input-reading call receives only the explicitly supplied, immutable bytes. Test
-  fixtures belong to the obligation identity. ABI changes include effect declarations.
+  fixtures belong to the obligation identity. Validate the ordered bytes and each use's
+  digest pin, including separate input and expected output pins on the same root.
+  ABI changes include effect declarations.
 - A writer appends only within its declared output capability. Commit no partial
   output to the worker channel on failure. Charge caller capacity for every callee
   slice. A fresh verification context must never assume arbitrary space remains.

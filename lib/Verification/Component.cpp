@@ -1,5 +1,7 @@
 #include "graphc/Verification/Component.h"
+#include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Verification/Verification.h"
 #include <set>
 
 namespace graphc {
@@ -35,8 +37,17 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
       if (incoming.kind != DependencyKind::Implementation)
         continue;
       auto kind = source.at(incoming.target).kind;
-      if (kind == NodeKind::Test)
-        selected.insert(incoming.target);
+      if (kind == NodeKind::Test && selected.insert(incoming.target).second) {
+        const auto &test = source.at(incoming.target);
+        if (test.dependencies != testNode(test.id, test.payload).dependencies)
+          throw Error("component", "inconsistent test edges", test.id.str());
+        for (auto edge : test.dependencies) {
+          if (edge.kind != DependencyKind::Resource || !selected.insert(edge.target).second)
+            continue;
+          auto ids = fixtureParts(source.at(edge.target));
+          selected.insert(ids.begin(), ids.end());
+        }
+      }
       if (kind == NodeKind::Contract) {
         selected.insert(incoming.target);
         for (auto back : source.incoming(incoming.target))

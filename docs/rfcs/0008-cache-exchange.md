@@ -12,7 +12,8 @@ authority to supply executable code and verification evidence. Trust includes th
 toolchain, local database, build configuration, libraries and runtime. A signature authenticates
 an assertion by that worker. It cannot establish that the worker ran the right compiler,
 or that a solver answer is mathematically correct. Do not trust a key supplied by a graph
-or an untrusted cache. Cache objects include semantic material in cleartext. Limit sharing
+or an untrusted cache. Cache objects include semantic material in cleartext, including
+full [binary test fixtures](0030-fixtures.md) for selected test queries. Limit sharing
 to authorized readers. The CAS and its mount must meet the operator's availability needs.
 
 The signing and ingestion API is separate from the MCP server and agent operations.
