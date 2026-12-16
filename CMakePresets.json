@@ -13,7 +13,14 @@
       }
     },
     { "name": "release", "inherits": "dev", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
-    { "name": "sanitize", "inherits": "dev", "cacheVariables": { "GRAPHC_SANITIZE": "ON" } }
+    {
+      "name": "sanitize",
+      "inherits": "dev",
+      "cacheVariables": {
+        "GRAPHC_SANITIZE": "ON",
+        "CMAKE_CXX_FLAGS_DEBUG": "-O1 -g"
+      }
+    }
   ],
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev", "jobs": 6 },

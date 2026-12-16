@@ -40,7 +40,10 @@ ctest --preset dev
 build/dev/graphc version
 ```
 
-The `release` and `sanitize` presets enable optimized and ASan/UBSan builds respectively.
+The `release` preset enables optimization. The `sanitize` preset uses AddressSanitizer
+and UndefinedBehaviorSanitizer with debug information, frame pointers and
+[`-O1`](https://clang.llvm.org/docs/AddressSanitizer.html#usage).
+It keeps debug assertions enabled.
 Use `-DCMAKE_PREFIX_PATH=/prefix` at configure time for a custom installation.
 Tests require LLVM [FileCheck](https://llvm.org/docs/CommandGuide/FileCheck.html)
 and Python's SQLite module with SQLite 3.37+. When the toolchain supplies
