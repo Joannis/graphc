@@ -92,6 +92,9 @@ add_test(NAME api.output COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/output.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
 set_tests_properties(api.input api.output PROPERTIES TIMEOUT 180)
+add_test(NAME api.upload COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/upload.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.upload PROPERTIES TIMEOUT 180)
 add_test(NAME api.expressions COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/expressions.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples)

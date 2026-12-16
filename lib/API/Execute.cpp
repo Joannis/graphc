@@ -11,10 +11,16 @@ Value Session::execute(const Value &args) {
   if (bool(args.find("args")) == bool(inputs))
     throw Error("arguments", "supply exactly one of args or inputs", subject.str());
   Object result{{"id", subject.str()}};
-  std::optional<Input> input;
+  std::optional<Input> supplied;
+  const Input *input = nullptr;
   if (auto *data = args.find("input")) {
-    input = Input::parse(*data);
+    supplied = Input::parse(*data);
+    input = &*supplied;
     result["input"] = input->identity();
+  } else if (auto *digest = args.find("input_digest")) {
+    const auto &stored = requireInput(*digest);
+    input = &stored.snapshot;
+    result["input"] = stored.identity;
   }
 
   std::vector<Array> cases;
@@ -30,8 +36,7 @@ Value Session::execute(const Value &args) {
   }
 
   std::vector<std::string> captured;
-  auto values = options.runner.executeMany(engine, subject, cases, nullptr,
-                                           input ? &*input : nullptr, &captured);
+  auto values = options.runner.executeMany(engine, subject, cases, nullptr, input, &captured);
   engine.event("jit_link");
   if (inputs)
     result["results"] = std::move(values);

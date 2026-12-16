@@ -31,7 +31,8 @@ computes a checksum using a record accumulator and no mutable state.
 An empty snapshot grants the capability. Omitting it does not. Reject missing
 or unexpected input before execution. The standard 1 MiB wire limit and GCV1
 record limits apply independently. Larger binary data fits the CLI stdin
-path. Buffer the entire input once. Incremental streaming is outside this ABI.
+path and [session uploads](0029-session-input.md). Buffer the entire
+input once. Incremental streaming is outside this ABI.
 
 Test fixtures are part of the test revision. The test builder canonicalizes
 valid UTF-8 as a string and other bytes as lowercase hex. The API reports a

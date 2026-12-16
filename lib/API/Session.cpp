@@ -130,6 +130,8 @@ Snapshot Session::view(const Value &args) {
 
 Value Session::call(std::string_view op, const Value &args) {
   api::validate(op, args);
+  if (op == "graph.input")
+    return receive(args);
   if (op == "graph.execute")
     return execute(args);
   if (op == "graph.output") {

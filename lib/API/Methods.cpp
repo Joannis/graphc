@@ -19,12 +19,12 @@ std::string_view fieldType(std::string_view key) {
     return "array";
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
       key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
-      key == "site")
+      key == "site" || key == "bytes")
     return "integer";
   if (key == "verbose" || key == "preview")
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
-      key == "expected_output")
+      key == "expected_output" || key == "data")
     return "";
   return "string";
 }
@@ -40,7 +40,7 @@ Object property(std::string_view key) {
   if (!fieldType(key).empty())
     result["type"] = fieldType(key);
   if (key == "id" || key == "subject" || key == "target" || key == "helper_id" ||
-      key == "module")
+      key == "module" || key == "upload")
     result["format"] = "uuid";
   if (key == "limit" || key == "cases") {
     result["minimum"] = 1;
@@ -48,6 +48,13 @@ Object property(std::string_view key) {
   }
   if (key == "offset")
     result["minimum"] = 0;
+  if (key == "bytes") {
+    result["minimum"] = 0;
+    result["maximum"] = MaxInputBytes;
+  }
+  if (key == "digest" || key == "expect_digest" || key == "input_digest" ||
+      key == "output_digest")
+    result["pattern"] = "^[a-f0-9]{64}$";
   if (key == "if_source")
     result["minimum"] = 1;
   if (key == "policy")
@@ -80,11 +87,13 @@ Object property(std::string_view key) {
                            "smt",        "check_module"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer", "array", "object", "string"};
-  if (key == "input" || key == "expected_output") {
+  if (key == "data" || key == "input" || key == "expected_output") {
     result["description"] = key == "input"
                                 ? "Read-only byte snapshot, UTF-8 text or {\"hex\":\"00ff\"}."
                                 : "Exact output bytes for unit and integration tests of "
                                   "writers. Use UTF-8 or hex.";
+    if (key == "data")
+      result["description"] = "At most 262144 decoded bytes, UTF-8 text or a hex object.";
     result["oneOf"] = Array{
         Object{{"type", "string"}},
         Object{{"type", "object"},
@@ -249,12 +258,19 @@ const std::vector<Method> &methods() {
        "select mlir or llvm_ir for one id or public entry.",
        {},
        view({"id", "entry", "expect_interface", "emit", "triple", "verbose"}, true)},
+      {"graph.input",
+       "Stage a session input from bytes (total size) and data (first chunk). Continue with "
+       "upload, offset and data. Or reuse output_digest from graph.execute. Optionally pin "
+       "expect_digest at the start. Only a completed input replaces the prior input.",
+       {},
+       {"bytes", "data", "upload", "offset", "expect_digest", "output_digest"}},
       {"graph.execute",
        "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker. "
        "Choose id or a public entry. Writers include output or outputs. Use graph.output for "
-       "further bytes.",
+       "further bytes. Supply input inline or input_digest from graph.input.",
        {},
-       view({"id", "entry", "expect_interface", "args", "inputs", "input", "verbose"})},
+       view({"id", "entry", "expect_interface", "args", "inputs", "input", "input_digest",
+             "verbose"})},
       {"graph.output",
        "Retrieve up to 32768 bytes at an offset by digest from the last graph.execute in "
        "this session. Data is UTF-8 or a hex object.",
@@ -308,6 +324,8 @@ void validate(std::string_view op, const Value &args) {
     throw Error("field", "module and id are exclusive");
   if (args.find("entry") && args.find("id"))
     throw Error("field", "entry and id are exclusive");
+  if (args.find("input") && args.find("input_digest"))
+    throw Error("field", "input and input_digest are exclusive");
   if (args.find("expect_interface") && !args.find("entry"))
     throw Error("field", "expect_interface requires entry");
   if (op == "graph.execute" && !args.find("entry") && !args.find("id"))

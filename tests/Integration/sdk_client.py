@@ -127,6 +127,15 @@ async def exercise(binary, database):
         assert buffer["next"] == 16 and buffer["data"] == "A" * 16
         rest = await call("output", digest=buffer["digest"], offset=buffer["next"])
         assert rest["data"] == "AA" and "next" not in rest
+        copied = await call("input", output_digest=buffer["digest"])
+        part = await call("input", bytes=18, data={"hex": "41"}, expect_digest=copied["digest"])
+        delivered = await call("input", upload=part["upload"], offset=1, data="A" * 17)
+        assert delivered == copied
+        reader = await call("create", tx=draft, kind="function", payload={
+            "interface": {"params": [], "result": "i64"}, "effects": ["input"],
+            "body": ["byte", 17]})
+        read = await call("execute", tx=draft, id=reader["id"], args=[], input_digest=copied["digest"])
+        assert read["result"] == 65 and read["input"]["bytes"] == 18
         await call("abort", tx=draft)
     async with connect(binary, database, True, specification=True) as (client, _):
         call, _ = await tools(client, True)

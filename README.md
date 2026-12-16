@@ -177,6 +177,19 @@ build/dev/graphc build "$work/filter.sqlite" -O2 --solver-ms 20000 --policy rele
 The first filter invocation emits `R3JhcGhD`. The encoder accepts up to
 12 MiB. Read [how the contracts and byte tests fit together](docs/base64.md).
 
+To chain the encoder and an Adler-32 checksum through MCP, use the
+[pipeline example](examples/pipeline.py). It uploads input in chunks and
+passes the entire encoded output to the next worker by digest. Run it twice
+on one store to see compilation and verification reuse with different data.
+
+```sh
+work=$(mktemp -d)
+printf GraphC | python3 examples/pipeline.py --bin build/dev --db "$work/pipeline.sqlite"
+python3 examples/pipeline.py --bin build/dev --db "$work/pipeline.sqlite" < examples/readings.csv
+```
+
+See [session input and output limits](docs/rfcs/0029-session-input.md).
+
 ## Reuse a library in a second application
 
 [The component example](docs/rfcs/0025-components.md) exports the encoder's

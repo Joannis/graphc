@@ -22,7 +22,7 @@ Value create(const Node &node, std::string label) {
 
 Array topics() {
   return {"overview", "function", "types",  "expressions", "contract",
-          "test",     "policy",   "module", "example"};
+          "test",     "policy",   "module", "example",     "input"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -43,6 +43,19 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"draft", "Pass tx to every draft operation in the same process."},
         {"example", "Use the example topic's changes with graph.batch on an empty store."}};
   }
+  if (topic == "input")
+    return Object{
+        {"max_bytes", MaxInputBytes},
+        {"max_chunk_bytes", MaxChunkBytes},
+        {"start", Object{{"bytes", 3}, {"data", Object{{"hex", "ff00"}}}}},
+        {"continue", Object{{"upload", "handle from start"}, {"offset", 2}, {"data", "a"}}},
+        {"complete",
+         "Pass digest as input_digest on graph.execute. Reuse it within this session."},
+        {"replace", "One pending upload and one complete input. A new start cancels the "
+                    "pending upload."},
+        {"copy",
+         "Use graph.input with output_digest from the last execution to reuse the bytes."},
+        {"pin", "Optional expect_digest on start or copy checks the input-bytes digest."}};
   if (topic == "policy") {
     Object result{
         {"access",
@@ -97,7 +110,8 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Execution returns output or outputs with digest, bytes, data and optional next. "
          "Read the rest with graph.output before executing again."},
         {"input", "With the input effect pass input as UTF-8 text or {\"hex\":\"00ff\"} to "
-                  "execute and add_test. Index bytes from zero, result 0..255."},
+                  "execute and add_test. For large execution inputs see topic input. "
+                  "Index bytes from zero, result 0..255."},
         {"expression",
          "Signed i64 or Boolean literal, or a prefix array. Index arguments from zero."},
         {"forms",

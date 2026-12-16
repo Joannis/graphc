@@ -29,6 +29,20 @@ private:
   SessionOptions options;
   std::map<std::string, std::unique_ptr<Transaction>, std::less<>> drafts;
   std::map<Digest, Output> outputs;
+  struct Upload {
+    NodeID handle;
+    size_t size;
+    std::optional<Digest> expected;
+    std::string bytes;
+  };
+  struct ReadyInput {
+    Input snapshot;
+    Value identity;
+  };
+  std::optional<Upload> pending;
+  std::optional<ReadyInput> ready;
+  Value receive(const Value &args);
+  const ReadyInput &requireInput(const Value &digest) const;
   Value execute(const Value &args);
   std::unique_ptr<Transaction> &draft(const Value &args);
   Snapshot view(const Value &args);

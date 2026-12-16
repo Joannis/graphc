@@ -106,6 +106,9 @@ For a function declaring the `input` effect, supply a read-only snapshot with
 `graph.add_test`. Use `["input_length"]` and `["byte",i]` to access it.
 The `input` field is shared by all cases in `inputs`. Never pass paths or
 open files to the server. See [input snapshots](rfcs/0017-input-snapshots.md).
+For a larger execution input, use [graph.input](rfcs/0029-session-input.md)
+to upload chunks or reuse a previous result by digest. Pass the completed
+`input_digest` to `graph.execute` in the same session.
 
 For a byte writer declare `"effects":["output"]`, or
 `"effects":["input","output"]` for a transform. `["emit",x]` appends one
@@ -140,6 +143,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. |
+| graph.input | Start with total `bytes` and `data` up to 256 KiB. Continue with `upload`, `offset` and `data`. Or pass `output_digest` to copy a previous output. Optionally pin `expect_digest` at the start. |
 | graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
 | graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |

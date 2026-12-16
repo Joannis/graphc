@@ -49,3 +49,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0026 — Inductive verification of a bounded fold](rfcs/0026-loop-invariants.md)
 - [0027 — Declarative publication policies](rfcs/0027-evidence-policies.md)
 - [0028 — Cross-compilation and target evidence](rfcs/0028-cross-targets.md)
+- [0029 — Bounded input uploads and worker pipelines](rfcs/0029-session-input.md)

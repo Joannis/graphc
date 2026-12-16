@@ -57,6 +57,23 @@ class Client:
         assert reply["isError"] == error, (operation, data)
         return data
 
+    def upload(self, data, *, expect_digest=None):
+        """Return the digest for graph.execute without sending a large JSON frame."""
+        limits = self.call("describe", topic="input")
+        if len(data) > limits["max_bytes"]:
+            raise ValueError("input exceeds the server limit")
+        step = limits["max_chunk_bytes"]
+        first = {"bytes": len(data), "data": {"hex": data[:step].hex()}}
+        if expect_digest is not None:
+            first["expect_digest"] = expect_digest
+        reply = self.call("input", **first)
+        while not reply["complete"]:
+            offset = reply["next"]
+            reply = self.call("input", upload=reply["upload"], offset=offset,
+                              data={"hex": data[offset:offset+step].hex()})
+        assert reply["bytes"] == len(data)
+        return reply["digest"]
+
     def __enter__(self):
         return self
 

@@ -3,6 +3,7 @@
 #include "graphc/API/Session.h"
 
 namespace graphc::api {
+inline constexpr size_t MaxChunkBytes = 256 * 1024;
 struct Method {
   std::string_view name, description;
   std::vector<std::string_view> required, optional;
