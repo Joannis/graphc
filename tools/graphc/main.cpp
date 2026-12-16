@@ -50,15 +50,13 @@ Object demo(int argc, char **argv) {
   registerCompiler(engine, target);
   std::string object;
   auto value = Runner::sibling(argv[0]).execute(engine, id, Array{21}, &object);
-  const auto &stats = engine.stats("compile");
-  Object result{{"node", id.str()},
-                {"snapshot", snapshot.digest().hex()},
-                {"target", target.triple},
-                {"result", value.integer()},
-                {"compilation_executions", stats.executions},
-                {"compilation_reused", stats.reused},
-                {"cache_validations", stats.validations},
-                {"jit_links", 1}};
+  engine.event("jit_link");
+  auto result = statistics(engine).object();
+  result.emplace("node", id.str());
+  result.emplace("snapshot", snapshot.digest().hex());
+  result.emplace("target", target.triple);
+  result.emplace("result", value.integer());
+  result.emplace("compilation_reused", engine.stats("compile").reused);
   if (!objectPath.empty()) {
     writeExclusive(objectPath, object);
     result["object"] = hash("blob", object).hex();

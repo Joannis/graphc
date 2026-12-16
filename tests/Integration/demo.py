@@ -20,6 +20,10 @@ with tempfile.TemporaryDirectory() as tmp:
     fresh, third = build("fresh", "--no-cache")
     assert cold["compilation_executions"] == fresh["compilation_executions"] == 1
     assert warm["compilation_executions"] == 0 and warm["compilation_reused"] == 1
+    # Validate the type check, MLIR materialization, LLVM lowering and object.
+    assert warm["query_executions"] == 0 and warm["cache_validations"] == warm["query_reused"] == 4
+    for r in (cold, fresh):
+        assert r["query_executions"] == 4 and r["cache_validations"] == r["query_reused"] == 0
     assert cold["snapshot"] == warm["snapshot"] == fresh["snapshot"]
     assert cold["object"] == warm["object"] == fresh["object"]
     assert first == second == third

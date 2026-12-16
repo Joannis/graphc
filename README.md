@@ -57,7 +57,9 @@ build/dev/graphc demo "$work/program.sqlite" --no-cache
 ```
 
 The example creates a typed function, doubles 21 when positive and returns 42. The first
-process compiles one object. The next reports `compilation_executions: 0` and one JIT link.
+process compiles one object. The next reports `compilation_executions: 0`, four
+validated query results and one JIT link. The four stages are type checking,
+MLIR materialization, LLVM IR lowering and native code generation.
 The last process bypasses query caches. The CLI will only create new object files.
 `graph-opt --lower-to-llvm` and `graph-opt --emit-llvm` read MLIR from stdin.
 
