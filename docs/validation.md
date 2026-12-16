@@ -43,6 +43,7 @@ with `actionlint`. These numbers describe local runs.
 | Environment | Build | Compiler | SQLite | Z3 | Passing CTest tests |
 | --- | --- | --- | --- | --- | --- |
 | macOS 27.0.1 ARM64 | Debug and Release | Apple Clang 21 | 3.54.0 | 4.16.0 | 96 each |
+| macOS 27.0.1 ARM64 | Release, shared GraphC libraries | Homebrew Clang 22.1.8 | 3.54.0 | 4.16.0 | 96 |
 | Ubuntu 24.04.5 x86-64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 96 |
 | Ubuntu 24.04.5 ARM64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 96 |
 
@@ -53,6 +54,11 @@ fixtures under lit on Ubuntu and directly with FileCheck on macOS.
 The ASan and UBSan preset passed 95 tests on each of the three platforms.
 It omits the SDK relocation check. A separate macOS
 ThreadSanitizer build passed the 21 query and parallel tests five times.
+
+On the Mac, the shared-library build imported all 14 release records
+from the static GraphC build made with Apple Clang. A cache-disabled build
+matched the object-set digest. Both builds returned identical JSON for the
+page-count example, including the counterexample and its evidence.
 
 On the ARM64 Linux VM, two tests reached their 90-second limit in an earlier
 unoptimized sanitizer build. The same binaries passed individually in 69 and

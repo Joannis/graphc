@@ -23,6 +23,22 @@ On an Apple Silicon Mac with Xcode command line tools and Homebrew, install
 brew install cmake ninja llvm@22 googletest z3 libsodium
 ```
 
+The default macOS build uses Apple Clang and links Homebrew LLVM and MLIR.
+If you also want Homebrew Clang as the C++ compiler, select one
+[macOS SDK](https://cmake.org/cmake/help/latest/variable/CMAKE_OSX_SYSROOT.html)
+before configuring a fresh build directory. This keeps the compiler and
+CMake's SQLite header search on the same SDK.
+
+```sh
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+toolchain="$(brew --prefix llvm@22)/bin"
+cmake -S . -B build/clang-shared -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=ON -DCMAKE_OSX_SYSROOT="$SDKROOT" \
+  -DCMAKE_C_COMPILER="$toolchain/clang" -DCMAKE_CXX_COMPILER="$toolchain/clang++"
+cmake --build build/clang-shared --parallel 4
+ctest --test-dir build/clang-shared --output-on-failure
+```
+
 On Ubuntu 24.04 x86-64, the following script adds the signed
 [LLVM Noble repository](https://apt.llvm.org/) and installs the development packages.
 Read the script before using it on a shared machine.
