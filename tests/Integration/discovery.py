@@ -40,3 +40,24 @@ with tempfile.TemporaryDirectory() as work:
         assert executed["result"] == unit["expected"] == 42
         assert executed["stats"]["compilation_executions"] == 0
         assert call("verify")["stats"]["query_executions"] == 0
+
+        # A reviewed commit also pins metadata, even if the semantic digest
+        # stays constant as another editor advances the source branch.
+        original = call("branch", name="drafts/rename")
+        page = call("branches", limit=1)
+        assert page["total"] == 2 and page["items"] == [original]
+        assert call("branches", offset=page["next"])["items"][0]["branch"] == "main"
+        target = call("begin")["tx"]
+        source = call("begin", branch=original["branch"])["tx"]
+        call("mutate", tx=source, id=unit["subject"], name="renamed")
+        updated = call("commit", tx=source)
+        assert updated["snapshot"] == original["snapshot"] and updated["committed"] != original["commit"]
+        args = {"source": original["branch"], "tx": target}
+        assert call("merge", **args, if_source=0, error=True)["error"] == "range"
+        stale = call("merge", **args, if_source=original["commit"], error=True)
+        assert stale["error"] == "conflict" and call("diff", tx=target)["total"] == 0
+        head = call("branches")["items"][0]
+        merged = call("merge", **args, if_source=head["commit"])
+        assert merged["source_commit"] == updated["committed"] and merged["staged"] == 1
+        assert call("commit", tx=target)["stats"]["query_executions"] == 0
+        assert call("query", id=unit["subject"], fields=["metadata"])["name"] == "renamed"

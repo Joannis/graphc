@@ -149,11 +149,26 @@ TEST(Session, ConcurrencyAndThreeWayMerge) {
     api.call("graph.mutate", Object{{"tx", token}, {"id", uuid}, {"body", value}});
     return api.call("graph.commit", Object{{"tx", token}});
   };
-  change(left, "main", a, 1);
-  change(right, "feature", b, 2);
+  auto main = change(left, "main", a, 1);
+  auto feature = change(right, "feature", b, 2);
+  auto heads = s1.branches();
+  ASSERT_EQ(heads.size(), 2u);
+  EXPECT_EQ(heads[0].name, "feature");
+  EXPECT_EQ(heads[0].commit, feature.at("committed").integer());
+  EXPECT_EQ(heads[0].digest.hex(), feature.at("snapshot").string());
+  EXPECT_EQ(heads[1].name, "main");
+  EXPECT_EQ(heads[1].commit, main.at("committed").integer());
   auto token = left.call("graph.begin").at("tx");
-  auto merged = left.call("graph.merge", Object{{"tx", token}, {"source", "feature"}});
+  EXPECT_THROW(left.call("graph.merge", Object{{"tx", token},
+                                               {"source", "feature"},
+                                               {"if_source", initial.at("committed")}}),
+               Error);
+  EXPECT_EQ(left.call("graph.diff", Object{{"tx", token}}).at("total").integer(), 0);
+  auto merged = left.call(
+      "graph.merge",
+      Object{{"tx", token}, {"source", "feature"}, {"if_source", feature.at("committed")}});
   ASSERT_TRUE(merged.at("ok").boolean());
+  EXPECT_EQ(merged.at("source_commit"), feature.at("committed"));
   EXPECT_EQ(merged.at("base"), initial.at("committed"));
   auto result = left.call("graph.commit", Object{{"tx", token}});
   EXPECT_TRUE(result.at("ok").boolean());
@@ -164,10 +179,11 @@ TEST(Session, ConcurrencyAndThreeWayMerge) {
   EXPECT_EQ(current.at(NodeID::parse(b)).payload.at("body").integer(), 2);
   left.call("graph.branch", Object{{"name", "conflict"}});
   change(left, "main", b, 3);
-  change(right, "conflict", b, 4);
+  auto other = change(right, "conflict", b, 4);
   auto draft = left.call("graph.begin").at("tx");
   auto conflict = left.call("graph.merge", Object{{"tx", draft}, {"source", "conflict"}});
   EXPECT_FALSE(conflict.at("ok").boolean());
+  EXPECT_EQ(conflict.at("source_commit"), other.at("committed"));
   EXPECT_EQ(conflict.at("conflicts"), Value(Array{b}));
   EXPECT_EQ(left.call("graph.diff", Object{{"tx", draft}}).at("total").integer(), 0);
 }

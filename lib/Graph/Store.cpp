@@ -186,6 +186,18 @@ void Store::branch(std::string_view name, SnapshotID from) {
     throw Error("branch", "branch exists or source snapshot is missing");
 }
 
+std::vector<BranchHead> Store::branches() const {
+  std::lock_guard lock(mutex);
+  Statement query(*db, R"sql(
+    SELECT roots.name,roots.snapshot,snapshots.digest
+    FROM roots JOIN snapshots ON roots.snapshot=snapshots.id ORDER BY roots.name
+  )sql");
+  std::vector<BranchHead> result;
+  while (query.step())
+    result.push_back({query.string(0), query.number(1), Digest::parse(query.string(2))});
+  return result;
+}
+
 std::vector<SnapshotID> Store::history(std::string_view branch) const {
   return history(headID(branch));
 }

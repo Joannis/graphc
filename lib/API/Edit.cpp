@@ -169,7 +169,10 @@ Value Session::edit(std::string_view op, const Value &args) {
 
 Value Session::merge(const Value &args) {
   auto &current = draft(args);
-  auto source = store.head(args.at("source").string());
+  auto selected = store.headID(args.at("source").string());
+  if (auto *expected = args.find("if_source"); expected && expected->integer() != selected)
+    throw Error("conflict", "source branch advanced, review its current head");
+  auto source = store.snapshot(selected);
   auto base = store.commonAncestor(current->base().id(), source.id());
   auto target = current->preview();
   auto next = std::make_unique<Transaction>(current->fork());
@@ -193,13 +196,17 @@ Value Session::merge(const Value &args) {
     auto count = conflicts.size();
     if (count > 100)
       conflicts.resize(100);
-    return Object{{"ok", false}, {"conflicts", std::move(conflicts)}, {"count", count}};
+    return Object{{"ok", false},
+                  {"source_commit", selected},
+                  {"conflicts", std::move(conflicts)},
+                  {"count", count}};
   }
   auto candidate = next->preview();
   auto stats = validateStaged(store, options, target, candidate, changed);
   current = std::move(next);
   return Object{{"ok", true},
                 {"base", base.id()},
+                {"source_commit", selected},
                 {"source", source.id()},
                 {"staged", changed.size()},
                 {"staging_stats", std::move(stats)}};

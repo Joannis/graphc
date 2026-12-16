@@ -18,6 +18,15 @@ produce a conflict without staging any changes. References are revalidated after
 The initial history is single-parent. Repeated merges may conservatively conflict.
 No attempt is made to reconcile subexpressions or prove that two edits are equivalent.
 
+`graph.branches` reads all current heads and digests in one SQL statement.
+Each page reflects the state when requested. Concurrent branch creation can
+shift page offsets. Review a source by its local commit number and pass that
+number as `if_source` to `graph.merge`. A different head, even a metadata-only
+edit, produces a conflict before staging. Once selected, the source commit is
+immutable. The merge result identifies it as `source_commit`. A later source
+edit does not change the draft. Publication still compares the target head
+to the draft's original base.
+
 A semantic diff compares local fingerprints, test and contract membership and metadata.
 Changes to commitments carry a possible-weakening marker. This is a review signal,
 not an implication proof. Lookup-only engines on each view compare evidence keys

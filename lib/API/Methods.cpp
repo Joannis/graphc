@@ -18,7 +18,7 @@ std::string_view fieldType(std::string_view key) {
       key == "fields")
     return "array";
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
-      key == "seed" || key == "cases")
+      key == "seed" || key == "cases" || key == "if_source")
     return "integer";
   if (key == "verbose")
     return "boolean";
@@ -45,6 +45,8 @@ Object property(std::string_view key) {
   }
   if (key == "offset")
     result["minimum"] = 0;
+  if (key == "if_source")
+    result["minimum"] = 1;
   if (key == "policy")
     result["enum"] = Array{"default", "tested", "critical", "release"};
   if (key == "topic")
@@ -176,15 +178,20 @@ const std::vector<Method> &methods() {
        "Create a branch from a committed branch or snapshot.",
        {"name"},
        {"branch", "snapshot"}},
+      {"graph.branches",
+       "List branch names, current commit numbers and snapshot digests in name order.",
+       {},
+       {"limit", "offset"}},
       {"graph.history",
        "List commits newest first. Supply id for its changed bindings only. Pin a snapshot "
        "for paging.",
        {},
        {"id", "branch", "snapshot", "limit", "offset"}},
       {"graph.merge",
-       "Stage a three-way node merge from a branch. Conflicts leave the draft unchanged.",
+       "Stage a three-way node merge. Use if_source to require a reviewed source commit. "
+       "Conflicts leave the draft unchanged.",
        {"tx", "source"},
-       {}}};
+       {"if_source"}}};
   return methods;
 }
 
@@ -210,6 +217,8 @@ void validate(std::string_view op, const Value &args) {
     throw Error("range", "limit must be 1..100");
   if (auto *offset = args.find("offset"); offset && offset->integer() < 0)
     throw Error("range", "negative offset");
+  if (auto *source = args.find("if_source"); source && source->integer() < 1)
+    throw Error("range", "expected a positive source commit");
 }
 
 Array toolList() {

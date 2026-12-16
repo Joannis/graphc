@@ -142,6 +142,16 @@ Value Session::call(std::string_view op, const Value &args) {
     return publish(args);
   if (op == "graph.merge")
     return merge(args);
+  if (op == "graph.branches") {
+    api::Page entries(args);
+    for (const auto &head : store.branches()) {
+      entries.append([&] {
+        return Object{
+            {"branch", head.name}, {"commit", head.commit}, {"snapshot", head.digest.hex()}};
+      });
+    }
+    return std::move(entries).finish();
+  }
   if (op == "graph.history") {
     api::Page entries(args);
     auto head = args.find("snapshot") ? args.at("snapshot").integer()

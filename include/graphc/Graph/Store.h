@@ -10,6 +10,12 @@ class Database;
 class Store;
 class Cache;
 
+struct BranchHead {
+  std::string name;
+  SnapshotID commit;
+  Digest digest;
+};
+
 struct RevisionChange {
   SnapshotID snapshot;
   std::optional<Digest> previous;
@@ -56,6 +62,7 @@ public:
   Snapshot snapshot(SnapshotID number) const;
   Transaction begin(std::string_view branch = "main");
   void branch(std::string_view name, SnapshotID from);
+  std::vector<BranchHead> branches() const;
   std::vector<SnapshotID> history(std::string_view branch = "main") const;
   std::vector<SnapshotID> history(SnapshotID head) const;
   std::vector<RevisionChange> nodeHistory(SnapshotID head, NodeID id) const;

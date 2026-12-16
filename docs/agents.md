@@ -87,8 +87,9 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.diff | Compare a draft to its base or specify `from` as a committed snapshot number. Includes changed facets and differences in known evidence. |
 | graph.commit | `tx`. Recheck permissions and the launch policy. Publish with compare-and-swap. Failed checks leave the draft editable. After a head conflict, begin a new transaction. |
 | graph.branch | Create `name` from a committed branch or snapshot. |
+| graph.branches | List current branch heads in name order. Each item has `branch`, local `commit` and semantic `snapshot`. |
 | graph.history | List commits newest first from a branch or pinned snapshot. Supply `id` to see changes to one binding. |
-| graph.merge | Stage changes from `source` branch into `tx`. Resolve node conflicts separately before commit. |
+| graph.merge | Stage changes from `source` branch into `tx`. Supply `if_source` with the reviewed commit number to reject a moved source. Resolve node conflicts separately before commit. |
 
 Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A contract
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
