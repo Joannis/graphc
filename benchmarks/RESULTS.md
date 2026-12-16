@@ -137,6 +137,31 @@ interface and obligations. `reverse` and `impact` return up to five results with
 totals. The draft read selects just the body. Staging and diff still inspect the
 snapshot. Timings exclude IPC.
 
+### Search across one million nodes
+
+On 16 December 2026, three paired runs of `discovery.py` compared release
+builds on a 48 GB Apple M4 Max. Each used the same seeded chain on local
+storage with a warm OS file cache. The store held 999,996 named functions,
+two contracts and two tests. The default search requested one function
+matching `bench.fn.999995`. The two builds returned identical JSON, including
+the node revision and snapshot. Exact name and full UUID selected the same page.
+
+| CLI search | Commit | Min ms | Median ms | Max ms | Median peak RSS (decimal MB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Default | `6ba47fa` | 9922.757 | 10130.729 | 10131.620 | 1343.9 |
+| Default | `7dd56a9` | 270.732 | 273.709 | 274.905 | 132.3 |
+| Exact name | `7dd56a9` | 269.894 | 270.434 | 273.596 | 132.2 |
+| UUID | `7dd56a9` | 144.590 | 147.277 | 149.055 | 99.3 |
+
+CLI timings include process startup, opening the view and returning the
+answer. The harness measured elapsed time with `perf_counter_ns` and resident
+memory with `wait4`. In three new structured-only MCP sessions at `7dd56a9`,
+the first default search took 244.196–255.332 ms after initialization. Nine
+repeats took 5.515–5.909 ms (median 5.678 ms) with metadata already in memory.
+One UUID search in each warm session took 0.067–0.082 ms. These MCP timings
+include stdio transport. The harness also checked last-page totals and draft
+rename isolation. This experiment measured discovery only.
+
 ## Demo F wire tokens
 
 | Mode | Runs | Request tokens | Response tokens |
