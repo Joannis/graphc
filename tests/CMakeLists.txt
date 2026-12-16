@@ -59,6 +59,10 @@ add_test(NAME cli.executable COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/executable.py $<TARGET_FILE:graphc>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
 set_tests_properties(cli.executable PROPERTIES TIMEOUT 180)
+add_test(NAME acceptance.telemetry COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/telemetry.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
+  ${PROJECT_SOURCE_DIR}/examples)
+set_tests_properties(acceptance.telemetry PROPERTIES TIMEOUT 240)
 add_test(NAME api.input COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/input_bytes.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER})

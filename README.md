@@ -97,6 +97,19 @@ For embedding, `build --out NEW_DIR` emits an object set, a manifest, typed
 `graphc.h` calls and an optional C failure handler. See
 [native applications and C callers](docs/rfcs/0014-native-applications.md).
 
+## Build a data processing application through MCP
+
+[The telemetry example](docs/telemetry.md) creates a parser, a four-channel
+aggregator, tests and formal obligations through the stdio agent interface.
+Export a standalone program and run it with an alert threshold of 10.
+
+```sh
+work=$(mktemp -d)
+python3 examples/telemetry.py --bin build/dev --db "$work/telemetry.sqlite"
+build/dev/graphc build "$work/telemetry.sqlite" -O2 --policy release --exe "$work/report"
+"$work/report" 10 < examples/readings.csv
+```
+
 ## Compile a checksum tool
 
 The [Adler-32 graph](examples/adler32.json) takes a read-only snapshot of

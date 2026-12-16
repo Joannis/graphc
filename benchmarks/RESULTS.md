@@ -396,3 +396,23 @@ the runtime. A fresh build with disabled caches avoids those writes.
 
 Reproduce with the release preset at that commit and
 `python3 benchmarks/restart.py --nodes 1000000 --jobs 4 --edits 5 --build`.
+
+## Seven-function MCP application
+
+Using release binaries at `c8cb601` with the [telemetry client](../examples/telemetry.py),
+five runs in each mode produced the same semantic snapshot, beginning with
+`655c1914a5ee`. Each trial included initialization, the transaction, all 19
+release obligations, a compilation request, an invocation and commit. After
+explicit verification the commit gate executed zero further queries.
+
+| MCP mode | Request bytes | Response bytes | Request tokens | Response tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Structured only | 16,138 | 6,964 | 5,582–5,612 | 2,807–2,813 |
+| With text fallback | 16,138 | 13,831 | 5,577–5,607 | 5,485–5,497 |
+
+The optional `--tokens` flag counts JSON-RPC lines using `o200k_base`.
+Add `--text-fallback` for the second row. The range includes random transaction
+handles. These counts describe the wire traffic and exclude any LLM's prompts,
+reasoning or billing. In a separate maximum-size run, the native program and
+the isolated worker both read 16,777,216 bytes of repeated `3,-1234\n` records.
+Both reported 2,097,152 readings with a sum of −2,587,885,568.
