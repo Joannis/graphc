@@ -113,6 +113,7 @@ public:
       return args.at(expr.number);
     case Op::Local:
       return locals.at(locals.size() - 1 - expr.number);
+    case Op::Constant:
     case Op::Literal:
     case Op::Record:
     case Op::Array: {

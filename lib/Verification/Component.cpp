@@ -16,6 +16,7 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
 
   std::set<NodeID> selected{module};
   std::vector<NodeID> functions;
+  std::set<NodeID> constants, fixtures;
   auto visit = [&](NodeID id) {
     if (source.at(id).kind != NodeKind::Function)
       throw Error("component", "expected a function", id.str());
@@ -29,6 +30,18 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
   for (size_t i = 0; i < functions.size(); ++i) {
     auto id = functions[i];
     for (auto edge : source.at(id).dependencies) {
+      if (edge.kind == DependencyKind::Resource) {
+        if (constants.insert(edge.target).second) {
+          const auto &data = source.at(edge.target);
+          try {
+            (void)Constant::read({data.kind, data.payload, data.dependencies, data.revision});
+          } catch (const Error &e) {
+            throw e.atNode(edge.target.str());
+          }
+          selected.insert(edge.target);
+        }
+        continue;
+      }
       if (edge.kind != DependencyKind::Implementation)
         throw Error("component", "invalid function dependency", id.str());
       visit(edge.target);
@@ -42,9 +55,12 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
         if (test.dependencies != testNode(test.id, test.payload).dependencies)
           throw Error("component", "inconsistent test edges", test.id.str());
         for (auto edge : test.dependencies) {
-          if (edge.kind != DependencyKind::Resource || !selected.insert(edge.target).second)
+          if (edge.kind != DependencyKind::Resource)
+            continue;
+          if (!fixtures.insert(edge.target).second)
             continue;
           auto ids = fixtureParts(source.at(edge.target));
+          selected.insert(edge.target);
           selected.insert(ids.begin(), ids.end());
         }
       }

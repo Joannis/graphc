@@ -21,8 +21,8 @@ Value create(const Node &node, std::string label) {
 } // namespace
 
 Array topics() {
-  return {"overview", "function", "types",  "expressions", "contract",
-          "test",     "policy",   "module", "example",     "input"};
+  return {"overview", "function", "types",   "expressions", "contract", "test",
+          "policy",   "module",   "example", "input",       "constant"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -45,6 +45,19 @@ Value describe(const SessionOptions &options, const Value &args) {
                    "review as if_review and reuse any generated IDs."},
         {"example", "Use the example topic's changes with graph.batch on an empty store."}};
   }
+  if (topic == "constant") {
+    auto id = NodeID::named("graphc.api.example.table");
+    auto table = makeConstant(id, Type::array(Type::I64, 3), Array{2, 3, 5});
+    return Object{
+        {"change", create(table, "primes")},
+        {"read", Array{"const", id.str()}},
+        {"lookup", Array{"at", Array{"const", id.str()}, Array{"arg", 0}}},
+        {"types", "Use a descriptor from topic types. Value must match the descriptor."},
+        {"access", "Create without dependencies. Changes to existing data require "
+                   "specification access."},
+        {"scope",
+         "Function bodies only. Contracts and test predicates use independent literals."}};
+  }
   if (topic == "input")
     return Object{
         {"max_bytes", MaxInputBytes},
@@ -66,8 +79,9 @@ Value describe(const SessionOptions &options, const Value &args) {
     Object result{
         {"access",
          options.access == Access::Specification ? "specification" : "implementation"},
-        {"protected", "Existing obligations, signatures, effects, assertions, export modules "
-                      "and node removal."},
+        {"protected",
+         "Existing obligations, signatures, effects, assertions, constants, export modules "
+         "and node removal."},
         {"default", "Check types and effects. Satisfy every attached obligation."},
         {"tested", "Default plus a unit test for each function."},
         {"critical", "Default plus a proven contract for each function."},
@@ -125,7 +139,8 @@ Value describe(const SessionOptions &options, const Value &args) {
                Array{"emit", "byte"}, Array{"if", "condition", "yes", "no"},
                Array{"assert", "condition", "value"}, Array{"let", "initializer", "body"},
                Array{"local", 0}, Array{"fold", "static maximum", "count", "initial", "step"},
-               Array{"call", "function UUID", "arguments..."}}},
+               Array{"call", "function UUID", "arguments..."},
+               Array{"const", "constant UUID"}}},
         {"locals", "Index from the innermost binding. A fold step binds local 0 to the "
                    "accumulator and local 1 to the zero-based iteration index."},
         {"loop", "Count must be between zero and the declared maximum, inclusive."},
@@ -170,8 +185,8 @@ Value describe(const SessionOptions &options, const Value &args) {
   }
   if (topic == "expressions") {
     return Object{
-        {"inspect", "Use graph.expressions with id, optionally filtered by operation or call "
-                    "target UUID."},
+        {"inspect", "Use graph.expressions with id, optionally filtered by operation or "
+                    "call or const target UUID."},
         {"paths", "Relative to the function body. Empty string selects the root. /1/2 "
                   "selects the second operand of the first operand in a binary tree. Only "
                   "expressions are selectable."},

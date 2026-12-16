@@ -5,7 +5,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 5;
+inline constexpr int SemanticsVersion = 6;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionDepth = 48;
@@ -25,6 +25,16 @@ struct Effects {
   Value value() const;
   bool operator==(const Effects &) const = default;
 };
+
+// A named immutable literal resolved in the selected graph snapshot.
+struct Constant {
+  Type type;
+  Value value;
+  static bool reserved(const Value &payload);
+  static Constant parse(const Value &payload);
+  static Constant read(SemanticRead);
+};
+Node makeConstant(NodeID id, const Type &type, Value value, Value metadata = Object{});
 
 struct Signature {
   std::vector<Type> parameters;
@@ -90,7 +100,8 @@ enum class Op {
   Byte,
   Emit,
   OutputLength,
-  OutputByte
+  OutputByte,
+  Constant
 };
 std::string_view name(Op);
 
@@ -100,6 +111,8 @@ struct Expr {
   int64_t number = 0;
   NodeID target{};
   std::vector<Expr> inputs{};
+  bool literal() const { return op == Op::Literal || op == Op::Constant; }
+  bool hasTarget() const { return op == Op::Call || op == Op::Constant; }
   Value pack() const;
   static Expr unpack(const Value &);
 };

@@ -178,8 +178,9 @@ TEST(Session, PreviewSharesFunctionSelectionWithTheCompilerAndRespectsPermission
   for (auto &row : report.at("items").array()) {
     EXPECT_NE(row.at("id"), c);
     EXPECT_TRUE(row.at("compile").find("previous"));
-    if (row.at("id") == a)
+    if (row.at("id") == a) {
       EXPECT_EQ(row.at("changes"), Array{"call_interface"});
+    }
   }
   EXPECT_TRUE(api.call("graph.verify").at("ok").boolean());
   options.cache = CacheMode::Disabled;

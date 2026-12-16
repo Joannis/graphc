@@ -189,8 +189,8 @@ const std::vector<Method> &methods() {
        {"module"},
        view({"kind"}, true)},
       {"graph.expressions",
-       "Page through a function's typed expression paths. Filter by operation or call "
-       "target. "
+       "Page through a function's typed expression paths. Filter by operation or "
+       "call or const target. "
        "Use path or a native site with depth for a subtree, verbose for its body and scope.",
        {"id"},
        view({"operation", "target", "path", "site", "depth", "verbose"}, true)},
@@ -211,7 +211,7 @@ const std::vector<Method> &methods() {
       {"graph.create",
        "Stage a node. Function payload has interface {params,result}, effects (a subset of "
        "[\"input\",\"output\"]) and body. "
-       "See graph.describe topic types. Omit id to generate one.",
+       "See graph.describe topics types and constant. Omit id to generate one.",
        {"tx", "kind", "payload"},
        {"id", "name", "metadata", "dependencies"}},
       {"graph.mutate",

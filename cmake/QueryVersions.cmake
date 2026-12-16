@@ -25,7 +25,7 @@ set(evidence include/graphc/Verification/Verification.h include/graphc/Verificat
   lib/Verification/Observation.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
-graphc_query_version(graphc_semantics TYPE 1 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics TYPE 2 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
 graphc_query_version(graphc_semantics MODULE 1 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)

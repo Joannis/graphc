@@ -8,8 +8,10 @@ package database, network service or new wire format.
 
 1. Start with one module and its exported functions.
 2. Follow function calls to a fixed point, visiting each UUID once.
+   Include [typed constants](0032-typed-constants.md) read by each selected function.
 3. Include all tests and contracts attached to the selected functions.
-   Include proof requests for the selected contracts.
+   Include proof requests for the selected contracts and
+   [fixtures](0030-fixtures.md) used by the selected tests.
 4. Require the selected UUIDs to resolve every outgoing edge. Reject a
    dangling reference even if the full store contains the missing target.
 

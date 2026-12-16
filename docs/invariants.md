@@ -15,6 +15,9 @@
   local UUID. A draft cannot gain signing authority by projecting a subset.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
+- Every constant read records its resolved revision in the selected snapshot. Carrying
+  function checks and objects across a data edit requires accounting for all direct
+  readers. Expected results in predicates must remain independent of that data.
 - Match the full compilation target for LLVM IR, objects and test observations.
   Cross-compilation cannot turn a host test pass into foreign-target evidence.
 - A cached test pass is empirical evidence for its inputs. Only the formal verifier may

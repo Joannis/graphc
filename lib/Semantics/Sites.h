@@ -6,7 +6,7 @@ namespace graphc::detail {
 // Synthetic lanes of a literal have no independent source expression.
 template <class Visitor> void eachExpression(const Expr &expr, const Visitor &visit) {
   visit(expr);
-  if (expr.op != Op::Literal)
+  if (!expr.literal())
     for (const auto &operand : expr.inputs)
       eachExpression(operand, visit);
 }

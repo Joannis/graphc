@@ -7,7 +7,8 @@ The following boundaries describe the design. The README tracks implemented feat
 1. **Graph** owns canonical data, identities, typed edges, SQLite transactions and roots.
 2. **Query** validates recorded reads of graph facets and child query results. It compares
    outputs after recomputation so an unchanged result stops propagation.
-3. **Semantics** checks signatures, operation types and effects before lowering or proof.
+3. **Semantics** resolves typed constants and checks signatures, operations and effects
+   before lowering or proof.
 4. **Verification** resolves test and contract obligations. Each record says what ran,
    which assumptions it used and which status it established.
 5. **Dialect and lowering** materialize a snapshot as MLIR, verify it, lower to the LLVM
@@ -52,3 +53,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0029 — Bounded input uploads and worker pipelines](rfcs/0029-session-input.md)
 - [0030 — Persistent binary test fixtures](rfcs/0030-fixtures.md)
 - [0031 — Preview and pin an edit batch](rfcs/0031-batch-review.md)
+- [0032 — Typed graph constants](rfcs/0032-typed-constants.md)

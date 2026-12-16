@@ -20,6 +20,7 @@ Value describeSite(const Site<const Value> &site) {
     row["maximum"] = expr.number;
     break;
   case Op::Call:
+  case Op::Constant:
     row["target"] = expr.target.str();
     break;
   case Op::Field:
@@ -70,8 +71,8 @@ Value expressions(Engine &engine, const Value &args) {
   std::optional<NodeID> target;
   if (args.find("target"))
     target = id(args, "target");
-  if (target && !filter.empty() && filter != "call")
-    throw Error("field", "target filters only call expressions", subject.str());
+  if (target && !filter.empty() && filter != "call" && filter != "const")
+    throw Error("field", "target filters only call and const expressions", subject.str());
   auto depth = args.find("depth") ? static_cast<uint64_t>(args.at("depth").integer())
                                   : MaxExpressionDepth;
   if (depth > MaxExpressionDepth)
@@ -97,7 +98,7 @@ Value expressions(Engine &engine, const Value &args) {
       return;
     if (!filter.empty() && filter != name(site.expr.op))
       return;
-    if (target && (site.expr.op != Op::Call || site.expr.target != *target))
+    if (target && (!site.expr.hasTarget() || site.expr.target != *target))
       return;
     page.append([&] { return describeSite(site); });
   };

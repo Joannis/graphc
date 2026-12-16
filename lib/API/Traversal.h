@@ -16,7 +16,7 @@ template <class V, class Visitor>
 void visit(V &raw, const Expr &expr, const std::string &path, size_t depth,
            std::vector<Type> &locals, Visitor &visitor) {
   visitor(Site<V>{raw, expr, path, depth, locals});
-  if (expr.op == Op::Literal)
+  if (expr.literal())
     return;
   size_t child = 0;
   detail::eachOperand(raw, [&](V &value, size_t position, std::string_view field) {

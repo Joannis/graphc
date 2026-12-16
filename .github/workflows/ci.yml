@@ -30,6 +30,7 @@ jobs:
         run: |
           python3 tests/Integration/upload.py --bin build/release --extended
           python3 tests/Integration/fixtures.py --bin build/release --extended
+          python3 tests/Integration/crc32_test.py --bin build/release --extended
       - name: Resolve release evidence for the example
         if: matrix.preset == 'release'
         run: |

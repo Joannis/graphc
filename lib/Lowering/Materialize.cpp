@@ -257,6 +257,7 @@ private:
       auto range = impl.getArguments().slice(start, expr.type.width());
       return Values(range.begin(), range.end());
     }
+    case Op::Constant:
     case Op::Literal:
     case Op::Array:
     case Op::Record: {

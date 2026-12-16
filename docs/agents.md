@@ -105,6 +105,12 @@ The [scalar operation table](rfcs/0004-executable-semantics.md) and
 the executable prefix grammar. Query `graph.describe` with `topic: "function"` or `topic: "types"`
 to discover it from an agent.
 
+For a [shared typed constant](rfcs/0032-typed-constants.md), request
+`graph.describe` with topic `constant`. Stage its `change` with
+`graph.batch` and use the returned `read` or `lookup` in function
+bodies. `graph.query` with `fields: ["resources"]` returns the type and
+value. Use independent literals for predicates and contracts.
+
 For a function declaring the `input` effect, supply a read-only snapshot with
 `"input":"text"` or `"input":{"hex":"ff00"}` in `graph.execute` and
 `graph.add_test`. Use `["input_length"]` and `["byte",i]` to access it.
@@ -139,11 +145,11 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects and pinned contract revisions. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
 | graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `invariant`, `input`, `expected_output`, `resources`, `dependencies` or `fingerprints` as needed. |
-| graph.expressions | Page through the typed expressions of function `id`. Filter on `operation` or call `target`, or focus on a `path` with relative `depth`. Set `verbose` for the selected body, scope and full type. |
+| graph.expressions | Page through the typed expressions of function `id`. Filter on `operation` or a call or constant `target`, or focus on a `path` with relative `depth`. Set `verbose` for the selected body, scope and full type. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
 | graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
 | graph.begin, graph.abort | Begin on optional `branch`. Abort takes `tx`. |
-| graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable, obligation and export edges are derived. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
+| graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable, obligation and export edges are derived. Typed constants have no outgoing edges. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
 | graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. Local `edits` require `if_revision`. |
 | graph.extract | `tx`, `id`, `if_revision`, `path`, `name` and optional `helper_id`. Inspect `preview` first to see the inferred interface, captures, effects and impact on contract assumptions. |
 | graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. |

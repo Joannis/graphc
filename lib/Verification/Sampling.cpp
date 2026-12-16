@@ -93,6 +93,7 @@ struct Evaluation {
       return args.at(expr.number);
     case Op::Local:
       return locals.at(locals.size() - 1 - expr.number);
+    case Op::Constant:
     case Op::Literal: {
       std::vector<int64_t> slots;
       for (const auto &literal : expr.inputs)

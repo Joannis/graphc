@@ -389,7 +389,7 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
   std::set<NodeID> inspect(changedIDs.begin(), changedIDs.end());
   detail::FunctionChanges functions;
   if (impact) {
-    functions = detail::functionChanges(candidate, base, changedIDs);
+    functions = detail::functionChanges(candidate, base, changedIDs, true);
     inspect.insert(functions.work.begin(), functions.work.end());
   }
   const bool checkCache = options.cache != CacheMode::Disabled;
@@ -471,9 +471,10 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
       row["possible_weakening"] = true;
     }
     if (unit) {
-      // A caller can require revalidation without a change to its body.
-      if (old && old->revision == now->revision)
+      if (functions.callers.contains(uuid))
         changes.emplace_back("call_interface");
+      if (functions.readers.contains(uuid))
+        changes.emplace_back("constant_value");
       Object artifact;
       std::string state = "disabled";
       if (checkCache) {

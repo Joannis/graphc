@@ -4,6 +4,14 @@ namespace graphc::detail {
 namespace {
 constexpr size_t MinimumSize = 1024;
 
+NodeSet inputs(const Snapshot &snapshot) {
+  auto functions = snapshot.group(NodeKind::Function);
+  auto constants = snapshot.group(NodeKind::Constant);
+  return {hash("function-inputs",
+               encode(Array{1, functions.digest.hex(), constants.digest.hex()})),
+          functions.count};
+}
+
 bool isFunction(const Node *node) { return node && node->kind == NodeKind::Function; }
 
 bool visibleChange(const Node &a, const Node &b) {
@@ -17,7 +25,7 @@ bool visibleChange(const Node &a, const Node &b) {
 FunctionPlan::FunctionPlan(Engine &engine, std::string_view name) : index(engine, name) {
   const auto &snapshot = engine.view();
   if (index && snapshot.size() >= MinimumSize) {
-    auto functions = snapshot.group(NodeKind::Function);
+    auto functions = inputs(snapshot);
     key = functions.digest;
     count = functions.count;
     previous = index.get(*key);
@@ -39,7 +47,7 @@ bool FunctionPlan::reuseParent(const Snapshot &snapshot) {
   auto base = index.predecessor();
   if (!base || base->size() < MinimumSize)
     return false;
-  auto old = base->group(NodeKind::Function);
+  auto old = inputs(*base);
   previous = index.get(old.digest);
   if (!previous)
     return false;
@@ -53,28 +61,34 @@ bool FunctionPlan::reuseParent(const Snapshot &snapshot) {
 }
 
 FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
-                                std::span<const NodeID> changed) {
+                                std::span<const NodeID> changed, bool explain) {
   FunctionChanges result;
   for (auto id : changed) {
     auto *before = base.find(id), *now = snapshot.find(id);
-    if (!isFunction(now)) {
-      if (isFunction(before))
-        result.removed.push_back(id);
-      // A dangling edge is rejected by snapshot construction. An unchanged
-      // caller with a non-function target must still fail its type check.
-      if (!now || !isFunction(before))
-        continue;
-    } else {
-      if (before && now->revision == before->revision)
-        continue;
+    if (before && now && before->revision == now->revision)
+      continue;
+    if (isFunction(now))
       result.work.insert(id);
-      if (!isFunction(before) || !visibleChange(*before, *now))
+    else if (isFunction(before))
+      result.removed.push_back(id);
+
+    // Prior successful checks prove every unchanged call and constant read
+    // resolved to the right kind. New references are in changed functions,
+    // and snapshot construction rules out missing targets.
+    if (!before || !now)
+      continue;
+    auto readers = before->kind == NodeKind::Constant;
+    auto callers = isFunction(before) && (!isFunction(now) || visibleChange(*before, *now));
+    if (!readers && !callers)
+      continue;
+    auto kind = readers ? DependencyKind::Resource : DependencyKind::Implementation;
+    for (auto edge : snapshot.incoming(id)) {
+      if (edge.kind != kind || !isFunction(snapshot.find(edge.target)))
         continue;
+      result.work.insert(edge.target);
+      if (explain)
+        (readers ? result.readers : result.callers).insert(edge.target);
     }
-    for (auto edge : snapshot.incoming(id))
-      if (edge.kind == DependencyKind::Implementation &&
-          snapshot.at(edge.target).kind == NodeKind::Function)
-        result.work.insert(edge.target);
   }
   return result;
 }

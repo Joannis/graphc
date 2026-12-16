@@ -146,6 +146,16 @@ async def exercise(binary, database):
         case = await call("add_test", tx=draft, subject=reader["id"], args=[],
                           input=fixture["reference"], expected=65)
         assert (await call("verify", tx=draft, id=case["id"]))["ok"]
+        constant = await call("describe", topic="constant")
+        await call("batch", tx=draft, changes=[constant["change"]])
+        primes = await call("create", tx=draft, kind="function", payload={
+            "interface": {"params": ["i64"], "result": "i64"}, "effects": [],
+            "body": constant["lookup"]})
+        lookup = await call("execute", tx=draft, id=primes["id"], args=[2])
+        assert lookup["result"] == 5
+        sites = await call("expressions", tx=draft, id=primes["id"], operation="const",
+                           target=constant["change"]["args"]["id"])
+        assert sites["total"] == 1 and sites["items"][0]["path"] == "/1"
         await call("abort", tx=draft)
     async with connect(binary, database, True, specification=True) as (client, _):
         call, _ = await tools(client, True)

@@ -18,6 +18,7 @@ struct Checker {
   bool allowResult;
   bool invariant = false;
   std::map<NodeID, Signature> calls{};
+  std::map<NodeID, Expr> constants{};
   size_t remaining = MaxExpressionOperations;
   std::vector<Type> locals{};
   size_t descriptors = MaxDescriptorCost, slots = MaxExpressionSlots;
@@ -52,6 +53,16 @@ struct Checker {
     if (!failed)
       failed = &v;
     throw;
+  }
+
+  static Expr literal(const Type &type, const Value &v, std::optional<NodeID> id = {}) {
+    auto values = type.flatten(v);
+    auto lanes = type.slots();
+    Expr expr{id ? Op::Constant : Op::Literal, type, 0, id.value_or(NodeID{})};
+    for (size_t i = 0; i < lanes.size(); ++i)
+      expr.inputs.emplace_back(lanes[i] == I64 ? Op::Integer : Op::Boolean, lanes[i],
+                               values[i]);
+    return expr;
   }
 
   Expr infer(const Value &v, size_t depth) {
@@ -97,14 +108,16 @@ struct Checker {
     }
     if (op == "literal") {
       arity(2);
-      auto type = Type::parse(a[1]);
-      auto values = type.flatten(a[2]);
-      auto slots = type.slots();
-      Expr literal{Op::Literal, type};
-      for (size_t i = 0; i < slots.size(); ++i)
-        literal.inputs.emplace_back(slots[i] == I64 ? Op::Integer : Op::Boolean, slots[i],
-                                    values[i]);
-      return literal;
+      return literal(Type::parse(a[1]), a[2]);
+    }
+    if (op == "const") {
+      arity(1);
+      expect(ctx != nullptr, "const is only valid in a function body");
+      auto id = NodeID::parse(a[1].string());
+      if (auto it = constants.find(id); it != constants.end())
+        return it->second;
+      auto constant = Constant::read(ctx->read(id));
+      return constants.emplace(id, literal(constant.type, constant.value, id)).first->second;
     }
     if (op == "array") {
       expect(a.size() >= 2 && a.size() <= MaxSlots + 1, "expected 1..64 array elements");
@@ -306,7 +319,10 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     std::vector<Dependency> expected;
     for (const auto &[callee, unused] : checker.calls)
       expected.push_back({callee, DependencyKind::Implementation});
-    expect(node.dependencies == expected, "declared edges do not match call targets");
+    for (const auto &[constant, unused] : checker.constants)
+      expected.push_back({constant, DependencyKind::Resource});
+    std::sort(expected.begin(), expected.end());
+    expect(node.dependencies == expected, "declared edges do not match calls and constants");
     return Function{id, std::move(sig), std::move(body), std::move(checker.calls)}
         .serialize();
   } catch (const Error &e) {
@@ -361,7 +377,7 @@ void registerSemantics(Engine &engine) {
   Module::registerCheck(engine);
   engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}},
                 checkFunction);
-  detail::ResultIndex::enable(engine, "types", "1", {"type_check"});
+  detail::ResultIndex::enable(engine, "types", "2", {"type_check"});
 }
 
 } // namespace graphc

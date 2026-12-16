@@ -5,7 +5,7 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 48> Ops{"integer",
+constexpr std::array<std::string_view, 49> Ops{"integer",
                                                "boolean",
                                                "arg",
                                                "result",
@@ -52,8 +52,9 @@ constexpr std::array<std::string_view, 48> Ops{"integer",
                                                "byte",
                                                "emit",
                                                "output_length",
-                                               "output_byte"};
-static_assert(Ops.size() == static_cast<size_t>(Op::OutputByte) + 1);
+                                               "output_byte",
+                                               "const"};
+static_assert(Ops.size() == static_cast<size_t>(Op::Constant) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);
@@ -62,17 +63,22 @@ Op parseOp(std::string_view op) {
   return static_cast<Op>(it - Ops.begin());
 }
 
-void collect(const Value &root, const Value &value, std::set<NodeID> &calls,
+void collect(const Value &root, const Value &value, std::vector<Dependency> &edges,
              size_t depth) try {
   if (depth > MaxExpressionDepth)
     throw Error("limit", "expression nesting exceeds 48");
   auto *args = std::get_if<Array>(&value.data);
   if (!args)
     return;
-  if (args->size() >= 2 && args->front().string() == "call")
-    calls.insert(NodeID::parse((*args)[1].string()));
+  if (args->size() >= 2) {
+    auto &op = args->front().string();
+    if (op == "call" || op == "const")
+      edges.push_back(
+          {NodeID::parse((*args)[1].string()),
+           op == "call" ? DependencyKind::Implementation : DependencyKind::Resource});
+  }
   detail::eachOperand(value, [&](const Value &child, size_t, std::string_view) {
-    collect(root, child, calls, depth + 1);
+    collect(root, child, edges, depth + 1);
   });
 } catch (const Error &e) {
   if (e.location)
@@ -163,6 +169,41 @@ Value Effects::value() const {
   return names;
 }
 
+bool Constant::reserved(const Value &payload) {
+  auto *format = payload.find("format");
+  auto *s = format ? std::get_if<std::string>(&format->data) : nullptr;
+  return s && s->starts_with("graphc.constant/");
+}
+
+Constant Constant::parse(const Value &payload) {
+  if (payload.object().size() != 2 || !reserved(payload) ||
+      payload.at("format").string() != "graphc.constant/1")
+    throw Error("constant", "expected graphc.constant/1 and resources");
+  const auto &data = payload.at("resources");
+  if (data.object().size() != 2)
+    throw Error("constant", "expected type and value");
+  auto type = Type::parse(data.at("type"));
+  const auto &value = data.at("value");
+  type.validate(value);
+  return {std::move(type), value};
+}
+
+Constant Constant::read(SemanticRead node) {
+  if (node.kind != NodeKind::Constant || !node.dependencies.empty())
+    throw Error("constant", "expected a typed constant without dependencies");
+  return parse(node.payload);
+}
+
+Node makeConstant(NodeID id, const Type &type, Value value, Value metadata) try {
+  type.validate(value);
+  Object data{{"type", type.value()}, {"value", std::move(value)}};
+  return Node(id, NodeKind::Constant,
+              Object{{"format", "graphc.constant/1"}, {"resources", std::move(data)}}, {},
+              std::move(metadata));
+} catch (const Error &e) {
+  throw e.atNode(id.str());
+}
+
 Object Signature::description() const {
   return {{"interface", value()}, {"effects", effects.value()}};
 }
@@ -223,7 +264,7 @@ std::vector<int64_t> Signature::flatten(const Array &arguments) const {
 
 Value Expr::pack() const {
   Array out{name(op), type.value()};
-  if (op == Op::Call)
+  if (hasTarget())
     out.emplace_back(target.str());
   else
     out.emplace_back(number);
@@ -236,7 +277,7 @@ Expr Expr::unpack(const Value &value) {
   if (v.size() < 3)
     throw Error("encoding", "invalid typed expression");
   Expr expr{parseOp(v[0].string()), Type::parse(v[1])};
-  if (expr.op == Op::Call)
+  if (expr.hasTarget())
     expr.target = NodeID::parse(v[2].string());
   else
     expr.number = v[2].integer();
@@ -265,16 +306,13 @@ Function Function::deserialize(std::string_view bytes) {
 }
 
 Node functionNode(NodeID id, Value payload, Value metadata) {
-  std::set<NodeID> calls;
+  std::vector<Dependency> edges;
   try {
     const auto &root = payload.at("body");
-    collect(root, root, calls, 0);
+    collect(root, root, edges, 0);
   } catch (const Error &e) {
     throw e.atNode(id.str());
   }
-  std::vector<Dependency> edges;
-  for (auto callee : calls)
-    edges.push_back({callee, DependencyKind::Implementation});
   return Node(id, NodeKind::Function, std::move(payload), std::move(edges),
               std::move(metadata));
 }

@@ -238,6 +238,21 @@ with known values. The [input effect](docs/rfcs/0017-input-snapshots.md)
 supports arbitrary bytes up to 16 MiB per invocation. MCP takes explicit data
 in a tool call. It has no graph operation for opening a local file.
 
+The [CRC-32 example](examples/crc32.py) creates two functions and a
+[typed graph constant](docs/rfcs/0032-typed-constants.md) through MCP.
+Its helper contract checks all 32-bit words against four independent
+bit transitions. The entry contract checks safety and result bounds.
+
+```sh
+work=$(mktemp -d)
+python3 examples/crc32.py --bin build/dev --db "$work/crc.sqlite"
+build/dev/graphc build "$work/crc.sqlite" -O2 --exe "$work/crc32" --policy release --solver-ms 20000
+printf 123456789 | "$work/crc32"
+```
+
+The program prints `3421780262`. Change a table value with specification
+access and `graph.preview` will show which readers and evidence may change.
+
 ## Work with structured input
 
 The [reading example](examples/reading.json) returns a measurement or an explicit

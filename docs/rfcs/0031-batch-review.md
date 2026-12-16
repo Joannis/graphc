@@ -75,9 +75,11 @@ of old and new guarantees.
 
 `compile_candidates` uses the same [function change rules](0013-function-index.md)
 as separate compilation. It includes new and changed implementations
-and direct callers that observe a changed ABI or effects. Candidates are
-unique. Removed functions are counted separately. A `call_interface`
-row identifies an affected caller whose own revision is unchanged.
+and direct callers that observe a changed ABI or effects. It also includes
+readers of changed [typed constants](0032-typed-constants.md). Candidates
+are unique. Removed functions are counted separately. `call_interface`
+and `constant_value` identify affected callers and readers even when
+their own revision is unchanged.
 
 `objects` counts candidates by trace status for the reported target and
 optimization. A matching cache entry can already exist after a revert or

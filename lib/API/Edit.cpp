@@ -25,6 +25,16 @@ Value metadata(const Value &args, const Node *old) {
 Node buildNode(NodeID uuid, NodeKind kind, Value payload, Value meta, const Value &args,
                const Node *old) {
   const auto *edges = args.find("dependencies");
+  if (kind == NodeKind::Constant && Constant::reserved(payload)) {
+    if (edges)
+      throw Error("field", "typed constants have no dependencies", uuid.str());
+    try {
+      (void)Constant::parse(payload);
+      return Node(uuid, kind, std::move(payload), {}, std::move(meta));
+    } catch (const Error &error) {
+      throw error.atNode(uuid.str());
+    }
+  }
   if (kind == NodeKind::Module && Module::reserved(payload)) {
     if (edges)
       throw Error("field", "export edges are derived from bindings", uuid.str());
