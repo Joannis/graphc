@@ -16,8 +16,10 @@ prefix, for example `./-draft.sqlite`. To select a branch named `-draft`,
 use `--branch=-draft`. Structured graph operations accept that name directly.
 
 - `graphc tools` prints the operation catalog. Append a method such as `graph.mutate` for one input schema.
-- `graphc call DB graph.search` reads one JSON argument object from stdin. Empty
-  stdin means `{}`. This is useful for committed reads, execution and verification.
+- `graphc call DB graph.search --args '{"kind":"function"}'` supplies one JSON
+  object without reading stdin. Omit `--args` to read a piped or redirected
+  object, including multiline JSON. A terminal or empty stdin defaults to `{}`.
+  Prefer stdin for sensitive arguments and requests above the OS command line limit.
 - `graphc session DB` reads newline-delimited objects of the form
   `{"op":"graph.search","args":{"kind":"function"}}`. Each line yields one JSON
   result or a diagnostic with `error`, `message` and `node`. Keep the process alive

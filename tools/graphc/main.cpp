@@ -32,7 +32,7 @@ Value help(std::string_view command = {}) {
       {"verify", "graphc verify DB [--module UUID] [view] [options]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
-      {"call", "graphc call DB graph.METHOD [options] < args.json"},
+      {"call", "graphc call DB graph.METHOD [--args JSON] [options] [< args.json]"},
       {"apply", "graphc apply DB [options] < changes.json"},
       {"snapshot", Array{"graphc snapshot export DB NEW_FILE [--module UUID] [view]",
                          "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] "

@@ -1,6 +1,7 @@
 #include "../Options.h"
 #include "graphc/API/JSON.h"
 #include <iostream>
+#include <unistd.h>
 
 namespace graphc {
 namespace {
@@ -19,9 +20,25 @@ Value readArguments() {
 Value oneShot(int argc, char **argv) {
   bool apply = std::string_view(argv[1]) == "apply";
   if (!apply && (argc < 4 || std::string_view(argv[3]).starts_with('-')))
-    throw Error("usage", "graphc call DB graph.operation [options] < args.json");
-  auto options = launchOptions(argc, argv, apply ? 3 : 4);
-  auto args = readArguments();
+    throw Error("usage", "graphc call DB graph.operation [--args JSON] [options]");
+  std::vector<char *> common{argv[0]};
+  const char *inlineArgs = nullptr;
+  for (int i = apply ? 3 : 4; i < argc; ++i) {
+    if (!apply && std::string_view(argv[i]) == "--args") {
+      if (inlineArgs || i + 1 == argc || *argv[i + 1] == '-')
+        throw Error("usage", "expected one --args JSON");
+      inlineArgs = argv[++i];
+    } else {
+      collectOption(common, i, argc, argv);
+    }
+  }
+  auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1);
+  Value args = Object{};
+  if (inlineArgs)
+    args = parseJSON(inlineArgs);
+  else if (apply || !::isatty(STDIN_FILENO))
+    args = readArguments();
+  args.object();
   Store store(argv[2]);
   Session session(store, options);
   if (!apply)

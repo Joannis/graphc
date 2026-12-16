@@ -1,6 +1,8 @@
 """Discover commands and reject misplaced flags before opening any output."""
 import json
+import os
 from pathlib import Path
+import pty
 import subprocess
 import sys
 import tempfile
@@ -38,6 +40,10 @@ with tempfile.TemporaryDirectory() as work:
         ["demo", "--no-cache"], ["demo", "new", "--object", "--no-cache"],
         ["demo", "new", "--object", "a", "--object", "b"],
         ["apply", "--verbose"], ["call", "new", "--no-cache"],
+        ["apply", "new", "--args", "{}"], ["call", "new", "graph.history", "--args"],
+        ["call", "new", "graph.history", "--args", "{}", "--args", "{}"],
+        ["call", "new", "graph.history", "--args", "--no-cache"],
+        ["call", "new", "graph.history", "--policy-file", "--args", "{}", "release"],
         ["call", "--no-cache", "graph.search"], ["session", "-O2"],
         ["cache", "keygen", "--all"], ["cache", "keygen", "--help"],
         ["cache", "export", "new", "--no-cache", "--sign", "key"],
@@ -48,6 +54,27 @@ with tempfile.TemporaryDirectory() as work:
         ["build", "new", "--out", "--no-cache"], ["verify", "--verbose"],
     ]:
         run(cli, *args, error=True)
+    assert not list(root.iterdir()), list(root.iterdir())
+    # A human (or a process inheriting a terminal) should never need to send
+    # an explicit EOF to retrieve the current head.
+    history = [cli, "call", ":memory:", "graph.history"]
+    master, slave = pty.openpty()
+    try:
+        terminal = subprocess.run(history, stdin=slave, capture_output=True, timeout=10,
+                                  check=True)
+        assert json.loads(terminal.stdout) == run(*history)
+    finally:
+        os.close(slave)
+        os.close(master)
+    describe = [cli, "call", ":memory:", "graph.describe"]
+    arguments = '{\n  "topic": "policy"\n}'
+    piped = run(*describe, "--solver-ms", "4321", payload=arguments)
+    assert piped["solver_timeout_ms"] == 4321
+    assert run(*describe, "--args", arguments, "--solver-ms", "4321", payload="bad") == piped
+    assert run(*describe, "--solver-ms", "4321", "--args", arguments) == piped
+    invalid = subprocess.run([cli, "call", "new", "graph.history", "--args", '{"x":1,"x":1}'],
+                             cwd=root, capture_output=True, timeout=10)
+    assert invalid.returncode == 1 and json.loads(invalid.stderr)["error"] == "json"
     assert not list(root.iterdir()), list(root.iterdir())
     # A relative path prefix unambiguously addresses a dash-prefixed filename.
     assert run(cli, "demo", "./-db", "--object", "./-unit.o")["result"] == 42

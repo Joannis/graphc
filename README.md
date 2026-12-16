@@ -126,7 +126,7 @@ reviewed interface and four exact test and contract revisions.
 ```sh
 policy=examples/release-policy.json
 build/dev/graphc verify "$work/program.sqlite" --policy-file "$policy"
-build/dev/graphc call "$work/program.sqlite" graph.requirements --policy-file "$policy" < /dev/null
+build/dev/graphc call "$work/program.sqlite" graph.requirements --policy-file "$policy"
 build/dev/graphc build "$work/program.sqlite" --policy-file "$policy" --out "$work/reviewed"
 ```
 
@@ -312,7 +312,7 @@ The following commands use an editable JSON fixture and a separate store.
 ```sh
 work=$(mktemp -d)
 build/dev/graphc apply "$work/program.sqlite" --policy critical < examples/increment.json
-echo '{"kind":"function"}' | build/dev/graphc call "$work/program.sqlite" graph.search
+build/dev/graphc call "$work/program.sqlite" graph.search --args '{"kind":"function"}'
 echo '{"id":"10000000-0000-4000-8000-000000000001","args":[41]}' | \
   build/dev/graphc call "$work/program.sqlite" graph.execute
 python3 examples/demos.py --bin build/dev
