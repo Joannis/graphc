@@ -1,4 +1,4 @@
-#include "../Options.h"
+#include "Selection.h"
 #include "graphc/Graph/Archive.h"
 
 namespace graphc {
@@ -11,22 +11,13 @@ Value exportSnapshot(int argc, char **argv) {
   if ((argc != 5 && argc != 7) || !std::filesystem::is_regular_file(argv[3]))
     throw Error("usage", Usage);
   Store store(argv[3]);
-  auto select = [&] {
-    if (argc == 5)
-      return store.head();
-    std::string_view flag(argv[5]), value(argv[6]);
-    if (flag == "--branch")
-      return store.head(value);
-    if (flag == "--snapshot") {
-      SnapshotID number{};
-      auto end = value.data() + value.size();
-      auto parsed = std::from_chars(value.data(), end, number);
-      if (parsed.ec == std::errc{} && parsed.ptr == end && number > 0)
-        return store.snapshot(number);
-    }
-    throw Error("usage", Usage);
-  };
-  auto snapshot = select();
+  Selection view;
+  if (argc == 7) {
+    int index = 5;
+    if (!view.consume(index, argc, argv))
+      throw Error("usage", Usage);
+  }
+  auto snapshot = view.select(store);
   auto digest = writeArchive(snapshot, argv[4]);
   return Object{{"archive", digest.hex()},
                 {"snapshot", snapshot.digest().hex()},

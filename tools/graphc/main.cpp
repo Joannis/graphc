@@ -1,5 +1,5 @@
-#include "../Options.h"
 #include "Build.h"
+#include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
 #include "graphc/Verification/Verification.h"
@@ -67,14 +67,17 @@ Object demo(int argc, char **argv) {
 }
 
 Value verifyStore(int argc, char **argv) {
-  bool verbose = false;
-  auto options = launchOptions(argc, argv, 3, &verbose);
+  ReadOptions read;
+  auto options = read.parse(argc, argv, 3);
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "verification requires an existing store");
   Store store(argv[2]);
-  Engine engine(store, store.head(), options.cache);
+  Engine engine(store, read.view.select(store), options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
-  return verify(engine, options.policy, options.jobs).value(engine, verbose);
+  auto report =
+      verify(engine, options.policy, options.jobs).value(engine, read.verbose).object();
+  report["commit"] = engine.view().id();
+  return report;
 }
 
 Value command(int argc, char **argv) {

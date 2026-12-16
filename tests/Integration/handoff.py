@@ -33,8 +33,12 @@ with tempfile.TemporaryDirectory() as work:
         assert cold["staging_stats"]["verification_executions"] == 2
         assert cold["stats"]["reproduction_compilations"] == 2
         args.directory.mkdir(parents=True, exist_ok=True)
-        graph = run("snapshot", "export", db, archive)
-        bundle = run("cache", "export", db, objects, "--sign", key)
+        selection = ["--snapshot", str(cold["committed"])]
+        graph = run("snapshot", "export", db, archive, *selection)
+        bundle = run("cache", "export", db, objects, "--sign", key, *selection,
+                     "--policy", "release")
+        assert bundle["verified_policy"] == "release" and bundle["stats"]["query_executions"] == 0
+        assert bundle["commit"] == graph["commit"] == cold["committed"]
         assert bundle["worker"] == worker and bundle["records"] == 14
         assert bundle["snapshot"] == graph["snapshot"]
         print("worker=" + worker)

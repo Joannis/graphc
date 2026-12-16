@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory() as work:
     original = run("build", producer, *policy, "--out", root / "a")
     assert original["units"] == 2 and original["verified_policy"] == "release"
     assert original["stats"]["query_executions"] == 0
+    assert verified["commit"] == original["commit"]
+    run("call", producer, "graph.branch", payload=json.dumps({"name": "candidate"}))
     baseline = files(root / "a")
     assert set(baseline) == {"manifest.jsonl", first + ".o", second + ".o"}
     header, *rows = map(json.loads, baseline["manifest.jsonl"].splitlines())
@@ -92,8 +94,35 @@ with tempfile.TemporaryDirectory() as work:
     # Import and verify the current snapshot including reproducibility observations.
     key, cas = root / "producer.gckey", root / "cas"
     pin = run("cache", "keygen", key)["worker"]
+    # A missing optimized test result must not produce an attestation or
+    # run the worker while attempting to satisfy a release gate.
+    denied = run("cache", "export", producer, cas, "--sign", key, *policy, "-O2", status=2)
+    assert not denied["ok"] and denied["stats"]["query_executions"] == 0
+    assert any(d["error"] == "cache_miss" for d in denied["diagnostics"])
+    assert not cas.exists()
+    rejected = run("cache", "export", producer, cas, "--sign", key,
+                   "--policy", "tested", status=2)
+    assert any(d["error"] == "missing_test" for d in rejected["diagnostics"])
+    assert not cas.exists()
+    selected = []
+    for selector in (["--branch", "candidate"], ["--snapshot", str(original["commit"])]):
+        check = run("verify", producer, *policy, *selector)
+        artifact = run("build", producer, *policy, *selector)
+        prior = run("cache", "export", producer, cas, "--sign", key, *policy, *selector)
+        for reply in (check, artifact, prior):
+            assert reply["snapshot"] == original["snapshot"] and reply["commit"] == original["commit"]
+            assert reply["stats"]["query_executions"] == 0
+        assert prior["verified_policy"] == "release" and prior["records"] == 14
+        selected.append(prior["manifest"])
+    assert selected[0] == selected[1]
+    for command in [("verify", producer), ("build", producer),
+                    ("cache", "export", producer, cas, "--sign", key)]:
+        for invalid in [("--branch", "main", "--snapshot", "2"), ("--snapshot", "0"),
+                        ("--policy", "release", "--policy", "default")]:
+            assert run(*command, *invalid, status=1)["error"] == "usage"
     signed = run("cache", "export", producer, cas, "--sign", key)
     assert signed["records"] == 14
+    assert signed["manifest"] != selected[0] and signed["snapshot"] == changed["snapshot"]
     run("cache", "import", consumer, cas, signed["manifest"], "--trust", pin)
     replica = json.loads(example)
     replica["changes"][0]["args"]["name"] = "renamed"

@@ -1,37 +1,11 @@
 #include "Build.h"
-#include "../Options.h"
+#include "Selection.h"
 #include "graphc/API/JSON.h"
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 
 namespace graphc {
 namespace {
-struct BuildOptions {
-  std::optional<NodeID> root;
-  std::optional<std::filesystem::path> output;
-  std::string branch = "main";
-  bool check = false;
-  bool verbose = false;
-
-  SessionOptions parse(int argc, char **argv) {
-    std::vector<char *> common{argv[0]};
-    for (int i = 3; i < argc; ++i) {
-      std::string_view flag(argv[i]);
-      if (flag == "--root" && i + 1 < argc && !root)
-        root = NodeID::parse(argv[++i]);
-      else if (flag == "--branch" && i + 1 < argc)
-        branch = argv[++i];
-      else if (flag == "--out" && i + 1 < argc && !output)
-        output = argv[++i];
-      else {
-        check |= flag == "--policy";
-        common.push_back(argv[i]);
-      }
-    }
-    return launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);
-  }
-};
-
 Digest objectSet(const Target &target, const std::vector<CompiledUnit> &units) {
   auto contents = encode(Array{1, target.identity()});
   for (const auto &unit : units) {
@@ -85,18 +59,22 @@ void writeExclusive(const std::filesystem::path &path, std::string_view bytes) {
 }
 
 Value buildCommand(int argc, char **argv) {
-  BuildOptions build;
-  auto options = build.parse(argc, argv);
+  ReadOptions read;
+  BuildSelection build;
+  auto options = read.parse(argc, argv, 3, &build);
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "building requires an existing store");
   Store store(argv[2]);
-  Engine engine(store, store.head(build.branch), options.cache);
+  Engine engine(store, read.view.select(store), options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
   std::map<NodeID, Digest> checked;
-  if (build.check) {
+  if (read.requirePolicy) {
     auto report = verify(engine, options.policy, options.jobs);
-    if (!report.ok())
-      return report.value(engine, build.verbose);
+    if (!report.ok()) {
+      auto denied = report.value(engine, read.verbose).object();
+      denied["commit"] = engine.view().id();
+      return denied;
+    }
     for (const auto &entry : report.artifacts)
       checked.emplace(NodeID::parse(entry.at("subject").string()),
                       Digest::parse(entry.at("object").string()));
@@ -104,7 +82,7 @@ Value buildCommand(int argc, char **argv) {
   auto units = compileUnits(engine, build.root, options.jobs);
   if (units.empty())
     throw Error("empty", "no functions to build");
-  if (build.check && options.policy == Policy::Release)
+  if (read.requirePolicy && options.policy == Policy::Release)
     for (auto &unit : units)
       if (!checked.contains(unit.id) || checked.at(unit.id) != unit.digest)
         throw Error("nonreproducible", "object differs from release evidence", unit.id.str());
@@ -116,9 +94,10 @@ Value buildCommand(int argc, char **argv) {
                 {"artifact", digest.hex()},
                 {"target", options.target.triple},
                 {"snapshot", engine.view().digest().hex()},
+                {"commit", engine.view().id()},
                 {"materialized", build.output.has_value()},
-                {"stats", statistics(engine, build.verbose)}};
-  if (build.check)
+                {"stats", statistics(engine, read.verbose)}};
+  if (read.requirePolicy)
     result["verified_policy"] = name(options.policy);
   return result;
 }

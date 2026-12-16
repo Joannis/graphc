@@ -19,10 +19,20 @@ The signing and ingestion API is separate from the MCP server and agent operatio
 A signing file is `GCK 01` (three ASCII bytes and byte 1) and a 32-byte random seed.
 The CLI creates it exclusively with owner-only permissions. Keep it outside the cache.
 Use [libsodium's Ed25519 detached signatures](https://doc.libsodium.org/public-key_cryptography/public-key_signatures).
-Only export locally validated, reusable built-in queries at the current main head.
+Only export locally validated, reusable built-in queries for one committed snapshot.
 No verification, compilation or execution runs during export. Unpublished drafts and
 obsolete historical candidates are excluded. Export rejects producer stores containing
 imported records, including when signing a result that could depend on an imported child.
+
+`graphc cache export` selects main by default. Choose a branch with `--branch`
+or a pinned local commit number with `--snapshot`. Use the latter when exporting
+both the graph and its cached results during concurrent development. With an explicit
+`--policy`, first resolve all its requirements in lookup-only mode. Return exit 2
+without writing any cache files if observations are missing or insufficient.
+Only `graphc verify` or another evaluating operation can fill those gaps.
+The policy is a local signing prerequisite. The signed message still describes
+individual records and their source snapshot. It carries no authority to override
+the consumer's publication policy. Without the option, a partial cache is allowed.
 
 ## Format 1
 

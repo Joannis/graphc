@@ -30,9 +30,11 @@ It cannot establish semantic correctness or reproducibility on every future mach
 
 ## Object sets
 
-`graphc build DB` builds the current main snapshot. A branch and an optional root
-function can be selected. A root includes all statically reachable implementation
-dependencies, even across a cycle. The CLI reports object count and an `object-set`
+`graphc build DB` and `graphc verify DB` use the current main snapshot by default.
+They accept either `--branch NAME` or `--snapshot N`, and report the resolved local
+`commit` number. Build also accepts an optional root function. A root includes all
+statically reachable implementation dependencies, even across a cycle. The CLI
+reports object count and an `object-set`
 digest over GCV1 `[1,target_identity]` followed by sorted, fixed-width pairs of
 16-byte function UUID and 32-byte object blob digest. Nonsemantic metadata and tests
 are outside this identity. The separate snapshot digest identifies the program used.

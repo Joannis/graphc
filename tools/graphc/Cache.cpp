@@ -1,4 +1,4 @@
-#include "../Options.h"
+#include "Selection.h"
 #include "graphc/Cache/Exchange.h"
 
 namespace graphc {
@@ -6,12 +6,23 @@ namespace {
 Value publish(int argc, char **argv) {
   if (!std::filesystem::is_regular_file(argv[3]))
     throw Error("database", "cache export requires an existing store");
-  auto options = launchOptions(argc, argv, 7);
+  ReadOptions read;
+  auto options = read.parse(argc, argv, 7);
   if (options.cache == CacheMode::Disabled)
     throw Error("options", "export requires the cache");
   Store store(argv[3]);
-  Engine engine(store, store.head(), CacheMode::LookupOnly);
+  Engine engine(store, read.view.select(store), CacheMode::LookupOnly);
   registerVerification(engine, options.target, options.runner, options.solver);
+  if (read.requirePolicy) {
+    // Export has no authority to run code or discharge missing obligations.
+    // Check the requested policy entirely from existing reusable evidence.
+    auto report = verify(engine, options.policy, options.jobs);
+    if (!report.ok()) {
+      auto denied = report.value(engine, read.verbose).object();
+      denied["commit"] = engine.view().id();
+      return denied;
+    }
+  }
   for (auto &[id, node] : engine.view().nodes()) {
     auto include = [&](std::string_view name) {
       try {
@@ -42,7 +53,15 @@ Value publish(int argc, char **argv) {
       break;
     }
   }
-  return CacheExchange::publish(engine, argv[4], argv[6]);
+  auto result = CacheExchange::publish(engine, argv[4], argv[6]).object();
+  result["commit"] = engine.view().id();
+  if (read.requirePolicy) {
+    result["ok"] = true;
+    result["verified_policy"] = name(options.policy);
+  }
+  if (read.verbose || read.requirePolicy)
+    result["stats"] = statistics(engine, read.verbose);
+  return result;
 }
 } // namespace
 

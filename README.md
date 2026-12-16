@@ -125,11 +125,18 @@ have independent SQLite stores and source checkouts.
 ```sh
 work=$(mktemp -d)
 mkdir "$work/transfer"
-build/dev/graphc apply "$work/program.sqlite" --policy release < examples/release.json
-build/dev/graphc snapshot export "$work/program.sqlite" "$work/transfer/program.gcs"
+build/dev/graphc apply "$work/program.sqlite" --policy release < examples/release.json > "$work/applied.json"
+commit=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["committed"])' < "$work/applied.json")
+build/dev/graphc snapshot export "$work/program.sqlite" "$work/transfer/program.gcs" --snapshot "$commit"
 build/dev/graphc cache keygen "$work/producer.gckey"
-build/dev/graphc cache export "$work/program.sqlite" "$work/transfer/cas" --sign "$work/producer.gckey"
+build/dev/graphc cache export "$work/program.sqlite" "$work/transfer/cas" \
+  --sign "$work/producer.gckey" --snapshot "$commit" --policy release
 ```
+
+The commands pin one local commit so further edits cannot change which program
+gets signed. Cache export checks the selected policy from existing evidence only.
+If evidence is missing, run `graphc verify DB --snapshot N --policy release` before
+export. The consumer independently enforces its selected policy.
 
 Transfer only the `transfer` directory or mount it read-only on the consumer. Set
 `TRANSFER` to that directory. Supply the public `WORKER` pin, `MANIFEST` and `ARCHIVE`
@@ -152,7 +159,7 @@ and transfers only the synthetic release example and its signed cache.
 
 ## Measure incremental work
 
-Use `--jobs 4` with `graphc verify`, `graphc call`, `graphc apply`, `graphc session`
+Use `--jobs 4` with `graphc verify`, `graphc build`, `graphc call`, `graphc apply`, `graphc session`
 or `graph-mcp` to allow four parallel workers. One worker is the default.
 See the [measured results](benchmarks/RESULTS.md) and [benchmark commands](benchmarks/README.md)
 for graph shapes, counters, cache-disabled comparisons, parallel scaling and MCP
