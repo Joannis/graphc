@@ -18,7 +18,7 @@ seconds. Persisting the cold results took 76.82 seconds including compilation
 and verification.
 
 The [workload description](README.md) explains the five topologies and exact edits.
-Every graph has N−4 compiled functions but just two tests and two contracts. Verification
+Each main matrix graph has N−4 compiled functions and just two tests and two contracts. Verification
 includes checking every function's type and effects. The other functions are outside
 the four obligations. These results do not measure proving an entire large program.
 
@@ -143,6 +143,48 @@ The requests contain fresh UUIDs. Response counts include tool discovery. The
 default includes a text copy of the structured result. The compact mode omits
 that copy. Counts describe the wire traffic for this workflow. Billing depends
 on the client and model.
+
+## Verification with a test and contract per function
+
+The [per-function workload](README.md#verification-on-every-function) used
+`da418be` with the same compiler sources. Each function has a test and a
+contract. The largest programs have 12,288 nodes. All 40 phases matched
+cache-disabled object and evidence comparisons. The first table measures
+the verification stage alone. Disabled uses the original snapshot. The
+second table counts queries across compilation and verification.
+
+A shared leaf edit in the 4,096-function graph reran **4,096 tests and one
+proof**. In the independent pairs, editing a leaf reran **two tests and one
+proof**. The second implementation edit produced the same counts. Both
+graphs recompiled only the edited unit each time. Changing just one test
+executed a single query in each graph. The warm phases validated 40,960
+records each. Trials ran concurrently with the million-node pipeline and
+some other builds. Small timing differences between phases include that
+variation.
+
+| Functions | Shape | Jobs | Runs | Cold ms | Warm ms | Leaf ms | Equivalent ms | Test ms | Disabled ms | Store MiB | Peak MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 | fanout | 4 | 1 | 120.36 | 2.37 | 107.47 | 106.51 | 14.35 | 146.84 | 1.3 | 110.3 |
+| 32 | pairs | 4 | 1 | 121.13 | 2.27 | 14.67 | 13.89 | 14.39 | 139.58 | 1.0 | 111.3 |
+| 256 | fanout | 4 | 1 | 915.46 | 14.01 | 848.94 | 850.64 | 20.71 | 1,100.19 | 9.8 | 123.7 |
+| 256 | pairs | 4 | 1 | 896.87 | 13.45 | 23.05 | 23.60 | 20.59 | 1,024.32 | 7.2 | 119.4 |
+| 1024 | fanout | 4 | 1 | 3,611.53 | 42.70 | 3,361.00 | 3,340.27 | 49.78 | 4,357.52 | 39.0 | 162.2 |
+| 1024 | pairs | 4 | 1 | 3,591.07 | 40.59 | 46.76 | 46.77 | 47.40 | 4,121.30 | 28.6 | 173.8 |
+| 4096 | fanout | 4 | 1 | 15,866.29 | 199.65 | 13,954.55 | 13,917.44 | 223.58 | 18,137.75 | 155.4 | 253.6 |
+| 4096 | pairs | 4 | 1 | 14,373.01 | 236.38 | 204.61 | 189.77 | 212.42 | 16,924.04 | 113.8 | 234.2 |
+
+## Affected tests and executed / reused queries
+
+| Functions | Shape | Jobs | Leaf tests | Cold | Warm | Leaf | Equivalent | Test |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 | fanout | 4 | 32 | 192 / 128 | 0 / 320 | 37 / 283 | 37 / 283 | 1 / 319 |
+| 32 | pairs | 4 | 2 | 192 / 128 | 0 / 320 | 7 / 313 | 7 / 313 | 1 / 319 |
+| 256 | fanout | 4 | 256 | 1,536 / 1,024 | 0 / 2,560 | 261 / 2,299 | 261 / 2,299 | 1 / 2,559 |
+| 256 | pairs | 4 | 2 | 1,536 / 1,024 | 0 / 2,560 | 7 / 2,553 | 7 / 2,553 | 1 / 2,559 |
+| 1024 | fanout | 4 | 1024 | 6,144 / 4,096 | 0 / 10,240 | 1,029 / 9,211 | 1,029 / 9,211 | 1 / 10,239 |
+| 1024 | pairs | 4 | 2 | 6,144 / 4,096 | 0 / 10,240 | 7 / 10,233 | 7 / 10,233 | 1 / 10,239 |
+| 4096 | fanout | 4 | 4096 | 24,576 / 16,384 | 0 / 40,960 | 4,101 / 36,859 | 4,101 / 36,859 | 1 / 40,959 |
+| 4096 | pairs | 4 | 2 | 24,576 / 16,384 | 0 / 40,960 | 7 / 40,953 | 7 / 40,953 | 1 / 40,959 |
 
 ## Graph storage and resolution
 
