@@ -9,6 +9,31 @@ namespace {
 using Term = z3::expr;
 using Terms = std::vector<Term>;
 
+struct SymbolicInput {
+  Term length, bytes;
+  explicit SymbolicInput(z3::context &z)
+      : length(z.bv_const("input_length", 64)),
+        bytes(z.constant("input", z.array_sort(z.bv_sort(64), z.bv_sort(8)))) {}
+
+  Term at(unsigned i) const { return z3::select(bytes, length.ctx().bv_val(i, 64)); }
+  uint64_t size(const z3::model &model) const {
+    return model.eval(length, true).get_numeral_uint64();
+  }
+  void describe(Object &witness, const z3::model &model) const {
+    const auto n = size(model);
+    witness["input_length"] = n;
+    if (n > 4096) {
+      witness["input_omitted"] = true;
+      return;
+    }
+    std::string data;
+    data.reserve(n);
+    for (unsigned i = 0; i < n; ++i)
+      data.push_back(static_cast<char>(model.eval(at(i), true).get_numeral_uint64()));
+    witness["input"] = Input(std::move(data)).value();
+  }
+};
+
 struct Failure {
   Term condition;
   std::string reason;
@@ -16,8 +41,9 @@ struct Failure {
 
 class Translation {
 public:
-  Translation(z3::context &context, const std::map<NodeID, Specification> &callees)
-      : z(context), callees(callees), assumptions(z.bool_val(true)) {}
+  Translation(z3::context &context, const std::map<NodeID, Specification> &callees,
+              const SymbolicInput *input)
+      : z(context), callees(callees), input(input), assumptions(z.bool_val(true)) {}
   Term variable(std::string name, const Type &type) {
     return type == Type::Bool ? z.bool_const(name.c_str())
                               : z.bv_const(name.c_str(), 64 * type.width());
@@ -41,6 +67,16 @@ public:
       return z.bv_val(expr.number, 64);
     case Op::Boolean:
       return z.bool_val(expr.number != 0);
+    case Op::InputLength:
+    case Op::Byte: {
+      if (!input)
+        throw Error("unsupported", "input operation in pure formula");
+      if (expr.op == Op::InputLength)
+        return input->length;
+      auto index = child(0);
+      require(live, z3::ult(index, input->length), "bounds", record);
+      return z3::zext(z3::select(input->bytes, index), 56);
+    }
     case Op::Argument:
       return args.at(expr.number);
     case Op::Local:
@@ -239,6 +275,7 @@ public:
 private:
   z3::context &z;
   const std::map<NodeID, Specification> &callees;
+  const SymbolicInput *input;
   Term assumptions;
   Terms locals;
   std::vector<Failure> failures;
@@ -301,6 +338,28 @@ bool canonicalize(Context &ctx, z3::solver &solver, const Terms &args, z3::model
   return true;
 }
 
+bool selectWitness(Context &ctx, z3::solver &solver, const Terms &args,
+                   const std::optional<SymbolicInput> &input, z3::model &model,
+                   SolverOptions options) {
+  if (!input)
+    return canonicalize(ctx, solver, args, model, options);
+  // First minimize the byte count, then the ordinary arguments. Lock that
+  // prefix before selecting the lexicographically smallest concrete bytes.
+  Terms prefix{input->length};
+  prefix.insert(prefix.end(), args.begin(), args.end());
+  if (!canonicalize(ctx, solver, prefix, model, options))
+    return false;
+  auto size = input->size(model);
+  if (size > 256)
+    return false;
+  for (const auto &term : prefix)
+    solver.add(term == model.eval(term, true));
+  Terms bytes;
+  for (unsigned i = 0; i < size; ++i)
+    bytes.push_back(input->at(i));
+  return canonicalize(ctx, solver, bytes, model, options);
+}
+
 SolverResult inconclusive(z3::solver &solver) {
   auto reason = solver.reason_unknown();
   auto status =
@@ -315,6 +374,8 @@ Value solverIdentity(SolverOptions options) {
   return Object{{"solver", "z3"},
                 {"version", Z3_get_full_version()},
                 {"logic", "QF_BV"},
+                {"input_logic", "QF_AUFBV"},
+                {"max_input", MaxInputBytes},
                 {"timeout_ms", options.timeoutMs},
                 {"rlimit", options.resourceLimit},
                 {"seed", 0},
@@ -328,9 +389,15 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
                    const std::map<NodeID, Specification> &callees, SolverOptions options) {
   try {
     z3::context z;
-    Translation translation(z, callees);
-    Terms args;
+    std::optional<SymbolicInput> input;
     Term live = z.bool_val(true);
+    if (fn.sig.effects.input) {
+      input.emplace(z);
+      live = z3::ule(input->length, z.bv_val(static_cast<unsigned>(MaxInputBytes), 64));
+    }
+    const char *logic = input ? "QF_AUFBV" : "QF_BV";
+    Translation translation(z, callees, input ? &*input : nullptr);
+    Terms args;
     for (const auto &type : fn.sig.parameters) {
       args.push_back(translation.variable("arg_" + std::to_string(args.size()), type));
       if (!type.scalar())
@@ -345,7 +412,7 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
     };
     // Empty domains should not silently discharge arbitrary properties.
     if (spec.pre.op != Op::Boolean || !spec.pre.number) {
-      z3::solver domain(z, "QF_BV");
+      z3::solver domain(z, logic);
       configure(domain);
       domain.add(live);
       ctx.event("solver_check");
@@ -360,7 +427,7 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
     auto returned = live;
     auto post = translation.eval(spec.post, args, &body, live);
     translation.require(live, post, "postcondition", true);
-    z3::solver solver(z, "QF_BV");
+    z3::solver solver(z, logic);
     configure(solver);
     solver.add(translation.violation());
     ctx.event("solver_check");
@@ -370,7 +437,8 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
     if (status == z3::unsat)
       return {Status::Proven, {{"solver", "unsat"}}};
     auto model = solver.get_model();
-    bool canonical = callees.empty() && canonicalize(ctx, solver, args, model, options);
+    bool canonical =
+        callees.empty() && selectWitness(ctx, solver, args, input, model, options);
     // SAT already supplied a valid witness. Exhausting the additional
     // selection budget must not put an arbitrary choice in the shared cache.
     if (!canonical)
@@ -382,6 +450,8 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
                    {"reason", translation.cause(model)},
                    {"canonical", canonical},
                    {"abstract", !callees.empty()}};
+    if (input)
+      input->describe(example, model);
     if (model.eval(returned, true).is_true())
       example["actual"] = slots::concrete(model, body, fn.sig.result);
     // Arbitrary results allowed by a weak callee specification need not be

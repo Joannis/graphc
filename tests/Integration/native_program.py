@@ -18,8 +18,9 @@ def limits():
 
 def native(executable, *args, status=0, data=""):
     path = Path(executable).resolve()
-    result = subprocess.run([path, *map(str, args)], input=data, text=True, env={},
+    result = subprocess.run([path, *map(str, args)], input=data, text=isinstance(data, str), env={},
                             cwd=path.parent, capture_output=True, timeout=8, preexec_fn=limits)
     assert result.returncode == status, (result.args, result.returncode, result.stderr)
     assert not (result.stdout if status else result.stderr), result
-    return (result.stderr if status else result.stdout).rstrip("\n")
+    output = result.stderr if status else result.stdout
+    return (output if isinstance(output, str) else output.decode()).rstrip("\n")

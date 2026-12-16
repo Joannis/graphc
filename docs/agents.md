@@ -98,6 +98,12 @@ The [scalar operation table](rfcs/0004-executable-semantics.md) and
 the executable prefix grammar. Query `graph.describe` with `topic: "function"` or `topic: "types"`
 to discover it from an agent.
 
+For a function with `"effects":["input"]`, supply a read-only snapshot with
+`"input":"text"` or `"input":{"hex":"ff00"}` in `graph.execute` and
+`graph.add_test`. Use `["input_length"]` and `["byte",i]` to access it.
+The `input` field is shared by all cases in `inputs`. Never pass paths or
+open files to the server. See [input snapshots](rfcs/0017-input-snapshots.md).
+
 Omit a selector to read the main branch. Otherwise choose **one** of `tx` (draft),
 `branch` (current named root) or `snapshot` (local committed integer ID). A returned
 `commit` or `committed` number identifies a local historical snapshot. A returned

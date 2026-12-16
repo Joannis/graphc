@@ -10,13 +10,21 @@ struct Test {
   NodeID subject;
   TestSuite suite;
   std::optional<Expr> predicate;
+  std::optional<Input> input{};
   bool sampled() const { return suite == TestSuite::Property || suite == TestSuite::Fuzz; }
 };
 
 Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
   Test test{NodeID::parse(payload.at("subject").string()), TestSuite::Unit, {}};
   const auto *label = payload.find("suite");
-  const auto &fields = payload.object();
+  if (auto *input = payload.find("input"))
+    test.input = Input::parse(*input);
+  if (sig && sig->effects.input != bool(test.input))
+    throw Error("effects",
+                sig->effects.input ? "missing test input snapshot"
+                                   : "pure function does not accept a test input",
+                id.str());
+  size_t fields = payload.object().size() - (test.input ? 1 : 0);
   if (label) {
     auto &name = label->string();
     if (name == "integration")
@@ -30,7 +38,7 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
   }
   if (test.sampled()) {
     bool property = test.suite == TestSuite::Property;
-    if (fields.size() != (property ? 5u : 4u))
+    if (fields != (property ? 5u : 4u))
       throw Error("test", "invalid fields for generated test", id.str());
     payload.at("seed").integer();
     auto count = payload.at("cases").integer();
@@ -42,7 +50,7 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
         test.predicate = checkPredicate(predicate, *sig, true);
     }
   } else {
-    if (fields.size() != (label ? 4u : 3u))
+    if (fields != (label ? 4u : 3u))
       throw Error("test", "expected subject, args, expected and optional suite", id.str());
     const auto &args = payload.at("args").array();
     if (args.size() > MaxParameters)
@@ -72,7 +80,8 @@ bool checkResults(const Test &test, const std::vector<Array> &inputs, const Arra
   for (size_t i = 0; i < inputs.size(); ++i) {
     std::string reason = "predicate";
     try {
-      if (detail::evaluateProperty(*test.predicate, inputs[i], results[i]))
+      if (detail::evaluateProperty(*test.predicate, inputs[i], results[i],
+                                   test.input ? test.input->bytes() : std::string_view{}))
         continue;
     } catch (const Error &error) {
       if (error.code != "predicate_division" && error.code != "predicate_bounds" &&
@@ -105,6 +114,8 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner) {
       throw Error("integration", "integration subject must call another function", id.str());
   }
   Object details;
+  if (test.input)
+    details["input"] = test.input->identity();
   std::vector<Array> cases;
   if (test.suite != TestSuite::Unit)
     details["suite"] = payload.at("suite");
@@ -122,7 +133,8 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner) {
   }
   Status status = Status::Failed;
   try {
-    auto results = runner.executeMany(ctx, subject, cases);
+    auto results =
+        runner.executeMany(ctx, subject, cases, test.input ? &*test.input : nullptr);
     ctx.event("jit_link");
     ctx.event("test_case", cases.size());
     status = checkResults(test, cases, results, details) ? Status::Passed : Status::Failed;
@@ -150,6 +162,8 @@ void checkTest(NodeID id, const Value &payload, const Signature &signature) {
 
 Node testNode(NodeID id, Value payload, Value metadata) {
   auto test = parseTest(id, payload, nullptr);
+  if (test.input)
+    std::get<Object>(payload.data)["input"] = test.input->value();
   if (test.suite == TestSuite::Unit)
     std::get<Object>(payload.data).erase("suite");
   return Node(id, NodeKind::Test, std::move(payload),
@@ -157,10 +171,12 @@ Node testNode(NodeID id, Value payload, Value metadata) {
 }
 
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metadata,
-              TestSuite kind) {
+              TestSuite kind, const Input *input) {
   Object fields{{"subject", subject.str()},
                 {"args", std::move(args)},
                 {"expected", std::move(expected)}};
+  if (input)
+    fields["input"] = input->value();
   if (kind == TestSuite::Integration)
     fields.emplace("suite", "integration");
   else if (kind != TestSuite::Unit)
@@ -169,21 +185,24 @@ Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metad
 }
 
 Node makePropertyTest(NodeID id, NodeID subject, int64_t seed, unsigned cases,
-                      Value predicate, Value metadata) {
-  return testNode(id,
-                  Object{{"subject", subject.str()},
-                         {"suite", "property"},
-                         {"seed", seed},
-                         {"cases", cases},
-                         {"predicate", std::move(predicate)}},
-                  std::move(metadata));
+                      Value predicate, Value metadata, const Input *input) {
+  Object fields{{"subject", subject.str()},
+                {"suite", "property"},
+                {"seed", seed},
+                {"cases", cases},
+                {"predicate", std::move(predicate)}};
+  if (input)
+    fields["input"] = input->value();
+  return testNode(id, std::move(fields), std::move(metadata));
 }
 
-Node makeFuzzTest(NodeID id, NodeID subject, int64_t seed, unsigned cases, Value metadata) {
-  return testNode(
-      id,
-      Object{{"subject", subject.str()}, {"suite", "fuzz"}, {"seed", seed}, {"cases", cases}},
-      std::move(metadata));
+Node makeFuzzTest(NodeID id, NodeID subject, int64_t seed, unsigned cases, Value metadata,
+                  const Input *input) {
+  Object fields{
+      {"subject", subject.str()}, {"suite", "fuzz"}, {"seed", seed}, {"cases", cases}};
+  if (input)
+    fields["input"] = input->value();
+  return testNode(id, std::move(fields), std::move(metadata));
 }
 
 void registerVerification(Engine &engine, const Target &target, const Runner &runner,

@@ -17,6 +17,8 @@ public:
       : function(fn), b(&context), loc(mlir::NameLoc::get(b.getStringAttr(fn.id.str()))),
         module(mlir::ModuleOp::create(loc)) {}
   mlir::ModuleOp build() {
+    if (function.sig.effects.input)
+      b.getContext()->loadDialect<mlir::LLVM::LLVMDialect>();
     b.setInsertionPointToStart(module->getBody());
     for (const auto &[id, sig] : function.callees)
       if (id != function.id)
@@ -24,6 +26,10 @@ public:
     impl = func::FuncOp::create(b, loc, symbol(function.id), signature(function.sig));
     b.setInsertionPointToStart(impl.addEntryBlock());
     depth = impl.getArgument(0);
+    if (function.sig.effects.input) {
+      data = impl.getArgument(1);
+      length = impl.getArgument(2);
+    }
     guard(compare(Predicate::sgt, depth, integer(0)), "depth");
     auto result = expression(function.body);
     func::ReturnOp::create(b, loc, result);
@@ -37,7 +43,7 @@ private:
   mlir::Location loc;
   mlir::OwningOpRef<mlir::ModuleOp> module;
   func::FuncOp impl;
-  V depth;
+  V depth, data, length;
   using Values = llvm::SmallVector<V, 4>;
   using Types = llvm::SmallVector<mlir::Type, 4>;
   std::vector<Values> locals;
@@ -51,6 +57,10 @@ private:
 
   mlir::FunctionType signature(const Signature &sig) {
     Types inputs{b.getI64Type()};
+    if (sig.effects.input) {
+      inputs.push_back(mlir::LLVM::LLVMPointerType::get(b.getContext()));
+      inputs.push_back(b.getI64Type());
+    }
     for (const auto &type : sig.parameters)
       inputs.append(types(type));
     return b.getFunctionType(inputs, types(sig.result));
@@ -74,20 +84,32 @@ private:
     return value;
   }
 
-  // The host allocates validated, fixed-size i64 frames. Only this bridge can
-  // form pointers. All offsets are constants derived from checked types.
+  // Frame offsets are constants derived from checked signatures. The optional
+  // input region is read-only and has no graph-visible addresses.
   void frameWrapper() {
     namespace L = mlir::LLVM;
     b.getContext()->loadDialect<L::LLVMDialect>();
     auto ptr = L::LLVMPointerType::get(b.getContext());
-    auto entry = func::FuncOp::create(b, loc, frameSymbol(function.id),
-                                      b.getFunctionType({ptr, ptr}, {}));
+    bool input = function.sig.effects.input;
+    auto name = input ? inputSymbol(function.id) : frameSymbol(function.id);
+    Types parameters{ptr, ptr};
+    if (input) {
+      parameters.push_back(ptr);
+      parameters.push_back(b.getI64Type());
+    }
+    auto entry = func::FuncOp::create(b, loc, name, b.getFunctionType(parameters, {}));
     b.setInsertionPointToStart(entry.addEntryBlock());
     auto address = [&](unsigned arg, int32_t index) -> V {
       return L::GEPOp::create(b, loc, ptr, b.getI64Type(), entry.getArgument(arg),
                               llvm::ArrayRef<L::GEPArg>{index});
     };
     Values args{integer(MaxCallDepth)};
+    if (input) {
+      V size = entry.getArgument(3);
+      guard(compare(Predicate::ule, size, integer(MaxInputBytes)), "bounds");
+      args.push_back(entry.getArgument(2));
+      args.push_back(size);
+    }
     int32_t index = 0;
     for (const auto &param : function.sig.parameters)
       for (auto slot : param.slots()) {
@@ -140,6 +162,25 @@ private:
     return write ? values : result;
   }
 
+  V byte(V index) {
+    // Negative signed indices compare above every valid unsigned length.
+    // The address and load are only materialized on the valid path. This
+    // remains safe for a null pointer paired with a zero-length region.
+    auto valid = compare(Predicate::ult, index, length);
+    auto branch = scf::IfOp::create(b, loc, mlir::TypeRange{b.getI64Type()}, valid, true);
+    mlir::OpBuilder::InsertionGuard restore(b);
+    b.setInsertionPointToStart(branch.thenBlock());
+    auto ptr = mlir::LLVM::GEPOp::create(b, loc, data.getType(), b.getI8Type(), data,
+                                         mlir::ValueRange{index});
+    auto word = mlir::LLVM::LoadOp::create(b, loc, b.getI8Type(), ptr, 1);
+    auto result = arith::ExtUIOp::create(b, loc, b.getI64Type(), word);
+    scf::YieldOp::create(b, loc, mlir::ValueRange{result});
+    b.setInsertionPointToStart(branch.elseBlock());
+    guard(valid, "bounds");
+    scf::YieldOp::create(b, loc, mlir::ValueRange{integer(0)});
+    return branch.getResult(0);
+  }
+
   Values expression(const Expr &expr) {
     auto operand = [&](size_t i) { return expression(expr.inputs.at(i)); };
     auto scalar = [&](size_t i) -> V { return operand(i).front(); };
@@ -148,8 +189,12 @@ private:
       return {integer(expr.number)};
     case Op::Boolean:
       return {integer(expr.number, 1)};
+    case Op::InputLength:
+      return {length};
+    case Op::Byte:
+      return {byte(scalar(0))};
     case Op::Argument: {
-      size_t start = 1;
+      size_t start = function.sig.effects.input ? 3 : 1;
       for (int64_t i = 0; i < expr.number; ++i)
         start += function.sig.parameters[i].width();
       auto range = impl.getArguments().slice(start, expr.type.width());
@@ -229,6 +274,10 @@ private:
     }
     case Op::Call: {
       Values args{arith::SubIOp::create(b, loc, depth, integer(1))};
+      if (function.callees.at(expr.target).effects.input) {
+        args.push_back(data);
+        args.push_back(length);
+      }
       for (const auto &arg : expr.inputs)
         args.append(expression(arg));
       auto call = func::CallOp::create(b, loc, symbol(expr.target), types(expr.type), args);

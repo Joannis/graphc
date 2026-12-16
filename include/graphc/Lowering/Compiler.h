@@ -16,6 +16,7 @@ struct Target {
 std::string symbol(NodeID id);
 std::string entrySymbol(NodeID id);
 std::string frameSymbol(NodeID id);
+std::string inputSymbol(NodeID id);
 
 // Registers type_check -> mlir -> llvm_ir -> compile. Compile returns native
 // relocatable bytes for one function, without importing callee implementations.

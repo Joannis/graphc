@@ -58,6 +58,7 @@ Value sample(const Type &type, int64_t seed, size_t i, size_t j) {
 struct Evaluation {
   const Array &args;
   const Value &result;
+  std::string_view input;
   std::vector<Value> locals{};
   size_t remaining = 65536;
 
@@ -73,6 +74,14 @@ struct Evaluation {
       return expr.number;
     case Op::Result:
       return result;
+    case Op::InputLength:
+      return input.size();
+    case Op::Byte: {
+      auto index = static_cast<uint64_t>(child(0).integer());
+      if (index >= input.size())
+        throw Error("predicate_bounds", "invalid byte index in property predicate");
+      return static_cast<unsigned char>(input[index]);
+    }
     case Op::Argument:
       return args.at(expr.number);
     case Op::Local:
@@ -232,7 +241,8 @@ std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count) {
   return inputs;
 }
 
-bool evaluateProperty(const Expr &predicate, const Array &args, const Value &result) {
-  return Evaluation{args, result}.evaluate(predicate).boolean();
+bool evaluateProperty(const Expr &predicate, const Array &args, const Value &result,
+                      std::string_view input) {
+  return Evaluation{args, result, input}.evaluate(predicate).boolean();
 }
 } // namespace graphc::detail

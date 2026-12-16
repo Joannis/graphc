@@ -10,4 +10,5 @@ std::string symbol(NodeID id) {
 std::string entrySymbol(NodeID id) { return "entry_" + symbol(id); }
 
 std::string frameSymbol(NodeID id) { return "frame_" + symbol(id); }
+std::string inputSymbol(NodeID id) { return "input_" + symbol(id); }
 } // namespace graphc

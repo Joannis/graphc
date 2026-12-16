@@ -117,9 +117,17 @@ Array execute() {
   if (cases.empty() || cases.size() > MaxCases || sizes.empty() || sizes.size() > MaxUnits)
     throw Error("protocol", "invalid worker header");
   const bool framed = request.at("framed").boolean();
+  const bool reads = !request.at("data").isNull();
+  std::string data;
+  if (reads) {
+    auto size = static_cast<uint64_t>(request.at("data").integer());
+    if (!framed || size > MaxInputBytes)
+      throw Error("protocol", "invalid input snapshot length");
+    data = receive(size);
+  }
   auto in = static_cast<uint64_t>(request.at("inputs").integer());
   auto out = static_cast<uint64_t>(request.at("outputs").integer());
-  if (request.object().size() != 8 || in > (framed ? MaxSlots : MaxParameters) || !out ||
+  if (request.object().size() != 9 || in > (framed ? MaxSlots : MaxParameters) || !out ||
       out > (framed ? MaxSlots : 1))
     throw Error("protocol", "invalid worker frame");
   for (const auto &row : cases) {
@@ -149,10 +157,13 @@ Array execute() {
     auto bytes = receive(size.integer());
     check(jit->addObjectFile(llvm::MemoryBuffer::getMemBufferCopy(bytes, "graphc-unit")));
   }
-  auto address = unwrap(jit->lookup(framed ? frameSymbol(entry) : entrySymbol(entry)));
+  auto address = unwrap(jit->lookup(reads    ? inputSymbol(entry)
+                                    : framed ? frameSymbol(entry)
+                                             : entrySymbol(entry)));
   using Entry =
       int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
   using Framed = void (*)(const int64_t *, int64_t *);
+  using WithInput = void (*)(const int64_t *, int64_t *, const uint8_t *, uint64_t);
   Array results;
   results.reserve(cases.size());
   for (currentCase = 0; currentCase < cases.size(); ++currentCase) {
@@ -162,7 +173,10 @@ Array execute() {
     auto &args = cases[currentCase].array();
     for (size_t i = 0; i < in; ++i)
       input[i] = args[i].integer();
-    if (framed)
+    if (reads)
+      address.toPtr<WithInput>()(input.data(), output.data(),
+                                 reinterpret_cast<const uint8_t *>(data.data()), data.size());
+    else if (framed)
       address.toPtr<Framed>()(input.data(), output.data());
     else {
       std::array<int64_t, MaxParameters> scalars{};

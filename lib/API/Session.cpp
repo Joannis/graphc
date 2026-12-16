@@ -58,6 +58,11 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     if (bool(args.find("args")) == bool(args.find("inputs")))
       throw Error("arguments", "supply exactly one of args or inputs", subject.str());
     Object result{{"id", subject.str()}};
+    std::optional<Input> input;
+    if (auto *data = args.find("input")) {
+      input = Input::parse(*data);
+      result["input"] = input->identity();
+    }
     if (auto *inputs = args.find("inputs")) {
       const auto &rows = inputs->array();
       if (rows.empty() || rows.size() > protocol::MaxCases)
@@ -66,9 +71,11 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
       cases.reserve(rows.size());
       for (auto &row : rows)
         cases.push_back(row.array());
-      result["results"] = options.runner.executeMany(engine, subject, cases);
+      result["results"] = options.runner.executeMany(engine, subject, cases, nullptr,
+                                                     input ? &*input : nullptr);
     } else {
-      result["result"] = options.runner.execute(engine, subject, args.at("args").array());
+      result["result"] = options.runner.execute(engine, subject, args.at("args").array(),
+                                                nullptr, input ? &*input : nullptr);
     }
     engine.event("jit_link");
     result["stats"] = statistics(engine, flag(args, "verbose"));

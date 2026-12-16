@@ -24,7 +24,8 @@ Value help(std::string_view command = {}) {
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build DB [--root UUID | --entry NAME] [--out NEW_DIR | --exe "
                 "NEW_FILE] [view] [options]"},
-      {"run", "graphc run DB [--root UUID | --entry NAME] [view] [options] [-- ARG ...]"},
+      {"run",
+       "graphc run DB [--root UUID | --entry NAME] [view] [options] [--stdin] [-- ARG ...]"},
       {"verify", "graphc verify DB [view] [options]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"call", "graphc call DB graph.METHOD [options] < args.json"},

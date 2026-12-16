@@ -2,11 +2,25 @@
 #include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Runtime/Executable.h"
+#include <iostream>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 
 namespace graphc {
 namespace {
+Input readInput() {
+  std::string bytes;
+  char chunk[16384];
+  while (std::cin.read(chunk, sizeof(chunk)) || std::cin.gcount()) {
+    bytes.append(chunk, static_cast<size_t>(std::cin.gcount()));
+    if (bytes.size() > MaxInputBytes)
+      throw Error("limit", "input exceeds 16 MiB");
+  }
+  if (std::cin.bad() || !std::cin.eof())
+    throw Error("input", "failed to read stdin");
+  return Input(std::move(bytes));
+}
+
 Digest objectSet(const Target &target, const std::vector<CompiledUnit> &units) {
   auto contents = encode(Array{1, target.identity()});
   for (const auto &unit : units) {
@@ -35,15 +49,19 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
     auto filename = unit.id.str() + ".o";
     writeExclusive(directory / filename, unit.object);
     const auto &interface = snapshot.at(unit.id).payload.at("interface");
-    auto signature = Signature::parse(interface);
+    auto signature = Signature::fromPayload(snapshot.at(unit.id).payload);
     Array parameters;
+    if (signature.effects.input)
+      parameters = Array{"const uint8_t *", "uint64_t"};
     for (const auto &param : signature.parameters)
       parameters.emplace_back(cType(param));
     manifest += json(Object{{"id", unit.id.str()},
                             {"file", filename},
                             {"interface", interface},
-                            {"entry", signature.framed() ? frameSymbol(unit.id)
-                                                         : entrySymbol(unit.id)},
+                            {"effects", signature.effects.value()},
+                            {"entry", signature.effects.input ? inputSymbol(unit.id)
+                                      : signature.framed()    ? frameSymbol(unit.id)
+                                                              : entrySymbol(unit.id)},
                             {"c_params", std::move(parameters)},
                             {"c_result", cType(signature.result)},
                             {"c_function", cFunction(unit.id)},
@@ -88,6 +106,8 @@ Value buildCommand(int argc, char **argv) {
   ReadOptions read;
   BuildSelection build;
   auto options = read.parse(argc, argv, 3, &build);
+  if (!run && build.standardInput)
+    throw Error("usage", "--stdin requires run");
   if (run && (build.output || build.executable))
     throw Error("usage", "output flags are available with build");
   if (!std::filesystem::is_regular_file(argv[2]))
@@ -110,7 +130,18 @@ Value buildCommand(int argc, char **argv) {
                       Digest::parse(entry.at("object").string()));
   }
   if (run) {
-    auto answer = options.runner.execute(engine, *build.root, arguments);
+    auto sig = Signature::fromPayload(engine.view().at(*build.root).payload);
+    if (sig.effects.input != build.standardInput)
+      throw Error("effects",
+                  sig.effects.input ? "use --stdin to supply the input snapshot"
+                                    : "pure functions do not accept --stdin",
+                  build.root->str());
+    sig.validate(arguments);
+    std::optional<Input> input;
+    if (build.standardInput)
+      input = readInput();
+    auto answer = options.runner.execute(engine, *build.root, arguments, nullptr,
+                                         input ? &*input : nullptr);
     engine.event("jit_link");
     Object result{{"ok", true},
                   {"entry", build.root->str()},
@@ -118,6 +149,8 @@ Value buildCommand(int argc, char **argv) {
                   {"snapshot", engine.view().digest().hex()},
                   {"commit", engine.view().id()},
                   {"stats", statistics(engine, read.verbose)}};
+    if (input)
+      result["input"] = input->identity();
     if (read.requirePolicy)
       result["verified_policy"] = name(options.policy);
     return result;

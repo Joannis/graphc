@@ -4,14 +4,15 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 43> Ops{
-    "integer", "boolean", "arg",         "result", "add",    "sub",  "mul",     "div",
-    "rem",     "eq",      "ne",          "lt",     "le",     "gt",   "ge",      "and",
-    "or",      "not",     "if",          "call",   "assert", "let",  "local",   "fold",
-    "bit_and", "bit_or",  "bit_xor",     "shl",    "lshr",   "ashr", "literal", "array",
-    "record",  "at",      "put",         "length", "field",  "with", "ok",      "error",
-    "is_ok",   "unwrap",  "unwrap_error"};
-static_assert(Ops.size() == static_cast<size_t>(Op::UnwrapError) + 1);
+constexpr std::array<std::string_view, 45> Ops{
+    "integer",      "boolean",      "arg",     "result",  "add",    "sub",     "mul",
+    "div",          "rem",          "eq",      "ne",      "lt",     "le",      "gt",
+    "ge",           "and",          "or",      "not",     "if",     "call",    "assert",
+    "let",          "local",        "fold",    "bit_and", "bit_or", "bit_xor", "shl",
+    "lshr",         "ashr",         "literal", "array",   "record", "at",      "put",
+    "length",       "field",        "with",    "ok",      "error",  "is_ok",   "unwrap",
+    "unwrap_error", "input_length", "byte"};
+static_assert(Ops.size() == static_cast<size_t>(Op::Byte) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);
@@ -55,6 +56,24 @@ std::string_view name(Op op) {
     throw Error("operation", "invalid op");
   return Ops[index];
 }
+Effects Effects::parse(const Value &v) {
+  const auto &effects = v.array();
+  if (effects.empty())
+    return {};
+  if (effects.size() == 1 && effects.front().string() == "input")
+    return {true};
+  throw Error("effects", "expected [] or [\"input\"]");
+}
+Value Effects::value() const { return input ? Array{"input"} : Array{}; }
+
+Object Signature::description() const {
+  return {{"interface", value()}, {"effects", effects.value()}};
+}
+Signature Signature::fromPayload(const Value &v) {
+  auto sig = parse(v.at("interface"));
+  sig.effects = Effects::parse(v.at("effects"));
+  return sig;
+}
 Value Signature::value() const {
   Array params;
   for (const auto &param : parameters)
@@ -83,8 +102,9 @@ void Signature::validate(const Array &arguments) const {
   }
 }
 bool Signature::framed() const {
-  return !result.scalar() || std::any_of(parameters.begin(), parameters.end(),
-                                         [](const Type &t) { return !t.scalar(); });
+  return effects.input || !result.scalar() ||
+         std::any_of(parameters.begin(), parameters.end(),
+                     [](const Type &t) { return !t.scalar(); });
 }
 size_t Signature::inputWidth() const {
   size_t width = 0;
@@ -130,20 +150,20 @@ Expr Expr::unpack(const Value &value) {
 std::string Function::serialize() const {
   Object calls;
   for (const auto &[callee, signature] : callees)
-    calls.emplace(callee.str(), signature.value());
+    calls.emplace(callee.str(), signature.description());
   return encode(Object{{"id", id.str()},
-                       {"signature", sig.value()},
+                       {"signature", sig.description()},
                        {"body", body.pack()},
                        {"calls", std::move(calls)}});
 }
 Function Function::deserialize(std::string_view bytes) {
   auto value = decode(bytes);
   Function function{NodeID::parse(value.at("id").string()),
-                    Signature::parse(value.at("signature")),
+                    Signature::fromPayload(value.at("signature")),
                     Expr::unpack(value.at("body")),
                     {}};
   for (const auto &[id, sig] : value.at("calls").object())
-    function.callees.emplace(NodeID::parse(id), Signature::parse(sig));
+    function.callees.emplace(NodeID::parse(id), Signature::fromPayload(sig));
   return function;
 }
 
@@ -161,8 +181,8 @@ Node functionNode(NodeID id, Value payload, Value metadata) {
               std::move(metadata));
 }
 Node makeFunction(NodeID id, const Signature &sig, Value body, Value metadata) {
-  return functionNode(
-      id, Object{{"interface", sig.value()}, {"effects", Array{}}, {"body", std::move(body)}},
-      std::move(metadata));
+  auto fields = sig.description();
+  fields["body"] = std::move(body);
+  return functionNode(id, std::move(fields), std::move(metadata));
 }
 } // namespace graphc

@@ -37,6 +37,7 @@ struct Selection {
 };
 
 struct BuildSelection {
+  bool standardInput = false;
   std::optional<NodeID> root;
   std::optional<std::string_view> entry;
   std::optional<std::filesystem::path> output;
@@ -54,7 +55,9 @@ struct ReadOptions {
       std::string_view flag(argv[i]);
       if (view.consume(i, argc, argv))
         continue;
-      if (build && flag == "--root" && i + 1 < argc && !build->root)
+      if (build && flag == "--stdin" && !build->standardInput)
+        build->standardInput = true;
+      else if (build && flag == "--root" && i + 1 < argc && !build->root)
         build->root = NodeID::parse(argv[++i]);
       else if (build && flag == "--entry" && i + 1 < argc && !build->entry && *argv[i + 1] &&
                *argv[i + 1] != '-')

@@ -13,5 +13,7 @@
   report a proof, scoped to a property and assumptions. Inconclusive states fail closed.
 - Specification changes require separate authority. Attaching or editing a test must
   never change the compiled semantics of its subject.
+- An input-reading call receives only the explicitly supplied, immutable bytes. Test
+  fixtures belong to the obligation identity. ABI changes include effect declarations.
 - Treat graph payloads and serialized inputs as untrusted. Keep native execution out of
   privileged authoring processes. Document the limits of any execution isolation.

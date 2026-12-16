@@ -130,16 +130,23 @@ struct Header {
     declare(sig.result);
     for (const auto &param : sig.parameters)
       declare(param);
-    if (sig.framed())
+    if (sig.effects.input)
+      out +=
+          "\nvoid " + inputSymbol(id) +
+          "(const int64_t *inputs, int64_t *outputs, const uint8_t *data, uint64_t size);\n";
+    else if (sig.framed())
       out += "\nvoid " + frameSymbol(id) + "(const int64_t *inputs, int64_t *outputs);\n";
     else
       out += "\nint64_t " + entrySymbol(id) +
              "(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t);\n";
     out += "static inline " + cType(sig.result) + " " + cFunction(id) + "(";
-    if (sig.parameters.empty())
+    if (sig.effects.input)
+      out += "const uint8_t *data, uint64_t size";
+    else if (sig.parameters.empty())
       out += "void";
     for (size_t i = 0; i < sig.parameters.size(); ++i)
-      out += (i ? ", " : "") + cType(sig.parameters[i]) + " a" + std::to_string(i);
+      out += (i || sig.effects.input ? ", " : "") + cType(sig.parameters[i]) + " a" +
+             std::to_string(i);
     if (!sig.framed()) {
       out += ") {\n  return " + entrySymbol(id) + "(";
       for (size_t i = 0; i < MaxParameters; ++i) {
@@ -156,8 +163,11 @@ struct Header {
       transfer(sig.parameters[i], "a" + std::to_string(i), start, true);
       start += sig.parameters[i].width();
     }
-    out +=
-        "  " + frameSymbol(id) + "(inputs, outputs);\n  " + cType(sig.result) + " result;\n";
+    if (sig.effects.input)
+      out += "  " + inputSymbol(id) + "(inputs, outputs, data, size);\n";
+    else
+      out += "  " + frameSymbol(id) + "(inputs, outputs);\n";
+    out += "  " + cType(sig.result) + " result;\n";
     transfer(sig.result, "result", 0, false);
     out += "  return result;\n}\n";
   }
@@ -171,8 +181,11 @@ std::string host::adapter(NodeID id, const Signature &signature) {
     for (const auto &param : signature.parameters)
       table += types.add(param) + ",";
     table += types.add(signature.result) + "};\n";
-    auto prefix = "#define GRAPHC_ENTRY " + frameSymbol(id) + "\n#define GRAPHC_COUNT " +
+    auto name = signature.effects.input ? inputSymbol(id) : frameSymbol(id);
+    auto prefix = "#define GRAPHC_ENTRY " + name + "\n#define GRAPHC_COUNT " +
                   std::to_string(signature.parameters.size()) + "\n";
+    if (signature.effects.input)
+      prefix += "#define GRAPHC_MAX_INPUT " + std::to_string(MaxInputBytes) + "\n";
     return prefix.append(Guard)
         .append(Frame)
         .append(types.source)
@@ -214,7 +227,7 @@ void graphc_fail(int64_t code, uint64_t high, uint64_t low);
     const auto &node = snapshot.at(unit.id);
     if (node.kind != NodeKind::Function)
       throw Error("type", "expected a function", unit.id.str());
-    header.function(unit.id, Signature::parse(node.payload.at("interface")));
+    header.function(unit.id, Signature::fromPayload(node.payload));
   }
   return header.out + "\n#ifdef __cplusplus\n}\n#endif\n";
 }

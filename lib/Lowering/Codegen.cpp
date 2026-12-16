@@ -58,7 +58,7 @@ Value Target::identity() const {
                 {"llvm", LLVM_VERSION_STRING},
                 {"mlir", LLVM_VERSION_STRING},
                 {"relocation", "pic"},
-                {"abi", 2},
+                {"abi", 3},
                 {"inline", false},
                 {"lto", false}};
 }
@@ -90,7 +90,7 @@ std::string emitObject(std::string_view text, NodeID id, const Target &target) {
 void registerCompiler(Engine &engine, const Target &target) {
   registerSemantics(engine);
   engine.define("mlir", GRAPHC_MLIR_VERSION,
-                Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 2}},
+                Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 3}},
                 [](Context &ctx, NodeID id, const Value &) {
                   return materialize(Function::deserialize(ctx.query("type_check", id)));
                 });

@@ -1,0 +1,36 @@
+{
+  "changes": [
+    {"op": "graph.create", "args": {
+      "id": "32000000-0000-4000-8000-000000000001",
+      "kind": "function",
+      "name": "adler32",
+      "payload": {
+        "interface": {"params": [], "result": "i64"},
+        "effects": ["input"],
+        "body": ["let",
+          ["fold", 16777216, ["input_length"], ["record", {"a": 1, "b": 0}],
+            ["let", ["rem", ["add", ["field", ["local", 0], "a"], ["byte", ["local", 1]]], 65521],
+              ["record", {
+                "a": ["local", 0],
+                "b": ["rem", ["add", ["field", ["local", 1], "b"], ["local", 0]], 65521]
+              }]]],
+          ["bit_or", ["shl", ["field", ["local", 0], "b"], 16], ["field", ["local", 0], "a"]]]
+      }
+    }},
+    {"op": "graph.add_test", "args": {
+      "id": "32000000-0000-4000-8000-000000000002",
+      "subject": "32000000-0000-4000-8000-000000000001",
+      "args": [], "input": "", "expected": 1
+    }},
+    {"op": "graph.add_test", "args": {
+      "id": "32000000-0000-4000-8000-000000000003",
+      "subject": "32000000-0000-4000-8000-000000000001",
+      "args": [], "input": "Wikipedia", "expected": 300286872
+    }},
+    {"op": "graph.add_test", "args": {
+      "id": "32000000-0000-4000-8000-000000000004",
+      "subject": "32000000-0000-4000-8000-000000000001",
+      "args": [], "input": {"hex": "ff00807f"}, "expected": 92209663
+    }}
+  ]
+}

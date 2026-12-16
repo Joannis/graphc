@@ -9,11 +9,6 @@ void expect(bool condition, std::string message) {
   if (!condition)
     throw Error("type", std::move(message));
 }
-void pure(const Value &effects) {
-  if (!effects.array().empty())
-    throw Error("effects", "only pure functions are executable");
-}
-
 struct Checker {
   const Signature &sig;
   Context *ctx;
@@ -54,6 +49,16 @@ struct Checker {
       expect(a.size() == n + 1, "invalid operand count for " + op);
     };
     using Kind = Type::Kind;
+    if (op == "input_length" || op == "byte") {
+      arity(op == "byte" ? 1 : 0);
+      if (!sig.effects.input)
+        throw Error("effects", op + " requires the input effect");
+      if (op == "input_length")
+        return {Op::InputLength, I64};
+      auto index = check(a[1], depth + 1);
+      expect(index.type == I64, "byte index must be i64");
+      return {Op::Byte, I64, 0, {}, {std::move(index)}};
+    }
     if (op == "literal") {
       arity(2);
       auto type = Type::parse(a[1]);
@@ -198,6 +203,8 @@ struct Checker {
         calls.emplace(target, std::move(signature));
       }
       const auto &callee = calls.at(target);
+      if (callee.effects.input && !sig.effects.input)
+        throw Error("effects", "call to " + target.str() + " requires the input effect");
       arity(1 + callee.parameters.size());
       Expr call{Op::Call, callee.result, 0, target};
       for (size_t i = 0; i < callee.parameters.size(); ++i) {
@@ -255,8 +262,7 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     auto node = ctx.read(id);
     expect(node.kind == NodeKind::Function, "expected a function");
     expect(node.payload.object().size() == 3, "expected interface, body and effects");
-    pure(node.payload.at("effects"));
-    auto sig = Signature::parse(node.payload.at("interface"));
+    auto sig = Signature::fromPayload(node.payload);
     Checker checker{sig, &ctx, false};
     auto body = checker.check(node.payload.at("body"));
     expect(body.type == sig.result, "return type mismatch");
@@ -277,8 +283,10 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
 Signature readSignature(Context &ctx, NodeID id) {
   if (ctx.kind(id) != NodeKind::Function)
     throw Error("type", "expected function", id.str());
-  pure(ctx.facet(id, DependencyKind::Effect).at("effects"));
-  return Signature::parse(ctx.facet(id, DependencyKind::ABI).at("interface"));
+  auto effects = Effects::parse(ctx.facet(id, DependencyKind::Effect).at("effects"));
+  auto sig = Signature::parse(ctx.facet(id, DependencyKind::ABI).at("interface"));
+  sig.effects = effects;
+  return sig;
 }
 
 Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResult) {

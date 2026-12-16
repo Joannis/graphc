@@ -127,7 +127,7 @@ Signature signature(const Snapshot &snapshot, NodeID id) {
   auto &node = snapshot.at(id);
   if (node.kind != NodeKind::Function)
     throw Error("type", "entry must be a function", id.str());
-  return Signature::parse(node.payload.at("interface"));
+  return Signature::fromPayload(node.payload);
 }
 
 } // namespace

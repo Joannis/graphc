@@ -22,7 +22,7 @@ std::string_view fieldType(std::string_view key) {
     return "integer";
   if (key == "verbose")
     return "boolean";
-  if (key == "body" || key == "expected" || key == "predicate")
+  if (key == "body" || key == "expected" || key == "predicate" || key == "input")
     return "";
   return "string";
 }
@@ -62,6 +62,17 @@ Object property(std::string_view key) {
                            "reproduce",  "run_test", "verify_contract", "verify_proof"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer", "array", "object", "string"};
+  if (key == "input") {
+    result["description"] = "Read-only byte snapshot for functions with the input effect. "
+                            "Supply UTF-8 text or {\"hex\":\"00ff\"}.";
+    result["oneOf"] = Array{
+        Object{{"type", "string"}},
+        Object{{"type", "object"},
+               {"required", Array{"hex"}},
+               {"additionalProperties", false},
+               {"properties", Object{{"hex", Object{{"type", "string"},
+                                                    {"pattern", "^([0-9a-fA-F]{2})*$"}}}}}}};
+  }
   if (key == "inputs") {
     result["minItems"] = 1;
     result["maxItems"] = 256;
@@ -112,7 +123,8 @@ const std::vector<Method> &methods() {
        {"id"},
        view({}, true)},
       {"graph.create",
-       "Stage a node. Function payload has interface {params,result}, effects [] and body. "
+       "Stage a node. Function payload has interface {params,result}, effects ([] or "
+       "[\"input\"]) and body. "
        "See graph.describe topic types. Omit id to generate one.",
        {"tx", "kind", "payload"},
        {"id", "name", "metadata", "dependencies"}},
@@ -127,9 +139,11 @@ const std::vector<Method> &methods() {
        {"if_revision"}},
       {"graph.add_test",
        "Unit (default) and integration tests take args and expected. Property and fuzz "
-       "tests take seed and cases. A property also requires a predicate.",
+       "tests take seed and cases. A property also requires a predicate. Include input for "
+       "the input effect.",
        {"tx", "subject"},
-       {"id", "name", "metadata", "suite", "args", "expected", "seed", "cases", "predicate"}},
+       {"id", "name", "metadata", "suite", "args", "expected", "seed", "cases", "predicate",
+        "input"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
        "entry.",
@@ -163,7 +177,7 @@ const std::vector<Method> &methods() {
       {"graph.execute",
        "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker.",
        {"id"},
-       view({"args", "inputs", "verbose"})},
+       view({"args", "inputs", "input", "verbose"})},
       {"graph.diff",
        "Compare a draft with its base or a view with a from snapshot. Probe cached evidence "
        "without executing work.",

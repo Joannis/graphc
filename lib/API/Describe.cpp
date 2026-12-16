@@ -78,13 +78,18 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"max_descriptor_cost", MaxDescriptorCost},
         {"max_iterations", MaxIterations},
         {"max_proof_iterations", MaxProofIterations},
-        {"effects", "Only the empty effect set is executable."},
+        {"effects", "Use [] for pure functions or [\"input\"] for one read-only byte "
+                    "snapshot. Callers must declare the effects of their callees."},
+        {"max_input_bytes", MaxInputBytes},
+        {"input", "With the input effect pass input as UTF-8 text or {\"hex\":\"00ff\"} to "
+                  "execute and add_test. Index bytes from zero, result 0..255."},
         {"expression",
          "Signed i64 or Boolean literal, or a prefix array. Index arguments from zero."},
         {"forms",
-         Array{Array{"arg", 0}, Array{"if", "condition", "yes", "no"},
-               Array{"assert", "condition", "value"}, Array{"let", "initializer", "body"},
-               Array{"local", 0}, Array{"fold", "static maximum", "count", "initial", "step"},
+         Array{Array{"arg", 0}, Array{"input_length"}, Array{"byte", "index"},
+               Array{"if", "condition", "yes", "no"}, Array{"assert", "condition", "value"},
+               Array{"let", "initializer", "body"}, Array{"local", 0},
+               Array{"fold", "static maximum", "count", "initial", "step"},
                Array{"call", "function UUID", "arguments..."}}},
         {"locals", "Index from the innermost binding. A fold step binds local 0 to the "
                    "accumulator and local 1 to the zero-based iteration index."},

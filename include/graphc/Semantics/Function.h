@@ -5,7 +5,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 3;
+inline constexpr int SemanticsVersion = 4;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionDepth = 48;
@@ -15,10 +15,23 @@ inline constexpr size_t MaxDescriptorCost = 4 * 1024 * 1024;
 inline constexpr int64_t MaxIterations = 16 * 1024 * 1024;
 inline constexpr int64_t MaxProofIterations = 64;
 
+inline constexpr size_t MaxInputBytes = 16 * 1024 * 1024;
+
+struct Effects {
+  bool input = false;
+  static Effects parse(const Value &);
+  Value value() const;
+  bool operator==(const Effects &) const = default;
+};
+
 struct Signature {
   std::vector<Type> parameters;
   Type result;
+  Effects effects{};
+  // value() describes the graph's "interface" field. description() includes effects.
   Value value() const;
+  Object description() const;
+  static Signature fromPayload(const Value &);
   static Signature parse(const Value &);
   void validate(const Array &arguments) const;
   bool framed() const;
@@ -70,7 +83,9 @@ enum class Op {
   Error,
   IsOk,
   Unwrap,
-  UnwrapError
+  UnwrapError,
+  InputLength,
+  Byte
 };
 std::string_view name(Op);
 
