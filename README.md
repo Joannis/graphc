@@ -121,6 +121,26 @@ MCP stdio and transaction permissions. Start the server with
 stores and real subprocesses. [Demo F](examples/agent.py) discovers, breaks, tests,
 fixes and publishes a function using MCP calls alone.
 
+## Turn a solver counterexample into a test
+
+The [capacity example](examples/capacity.py) builds two functions through MCP.
+One rounds a byte count up to 4 KiB pages. The other checks a page budget.
+The example proposes the common rewrite `(n + 4095) / 4096` for positive inputs.
+Both existing tests pass, but the addition wraps near the signed 64-bit limit.
+
+```sh
+work=$(mktemp -d)
+python3 examples/capacity.py --bin build/dev --db "$work/capacity.sqlite"
+build/dev/graphc verify "$work/capacity.sqlite" --policy critical --verbose
+```
+
+Z3 finds a concrete failing input. The example replays it in the native worker
+and attaches it as a regression test. The failed edit stays unpublished. A
+quotient-and-remainder rewrite satisfies the same rounding contract, so the
+budget proof is reusable. The example checks the corrected program against
+Python integer arithmetic on 56 boundary pairs after restarting the server.
+The optional `--db` argument keeps the graph and its history for inspection.
+
 ## Transfer a program and reuse trusted work
 
 On a dedicated producer, put the program and signed cache in a new transfer directory.

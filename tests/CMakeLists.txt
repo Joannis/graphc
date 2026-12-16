@@ -69,6 +69,9 @@ set_tests_properties(api.evidence PROPERTIES TIMEOUT 120)
 add_test(NAME verification.differential COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Verification/differential.py $<TARGET_FILE:graphc>)
 set_tests_properties(verification.differential PROPERTIES TIMEOUT 240)
+add_test(NAME verification.capacity COMMAND ${Python3_EXECUTABLE}
+  ${PROJECT_SOURCE_DIR}/examples/capacity.py --bin $<TARGET_FILE_DIR:graph-mcp>)
+set_tests_properties(verification.capacity PROPERTIES TIMEOUT 120)
 add_test(NAME invalidation.programs COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Invalidation/programs.py $<TARGET_FILE:graph-mcp>)
 set_tests_properties(invalidation.programs PROPERTIES TIMEOUT 240)
