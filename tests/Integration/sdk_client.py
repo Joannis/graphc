@@ -77,6 +77,10 @@ async def exercise(binary, database):
         assert (await call("search"))["total"] == 0
         await call("mutate", tx=tx, id=subject, body=["sub", ["arg", 0], -1])
         assert (await call("verify", tx=tx))["ok"]
+        claim = (await call("search", kind="contract", tx=tx))["items"][0]["id"]
+        exported = await call("smt", tx=tx, id=claim, part="violation")
+        assert exported["violation"]["required"] == "unsat" and "(check-sat)" in exported["text"]
+        assert exported["stats"]["solver_checks"] == 0
         committed = await call("commit", tx=tx)
         assert committed["stats"]["query_executions"] == 0
         assert (await call("search"))["total"] == len(changes)

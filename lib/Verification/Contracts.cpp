@@ -35,30 +35,57 @@ std::string outcome(NodeID subject, Status status, Object details) {
       {"status", name(status)}, {"subject", subject.str()}, {"details", std::move(details)}});
 }
 
+struct Claim {
+  Function fn;
+  Specification spec;
+  std::map<NodeID, Specification> callees;
+  std::vector<std::pair<NodeID, NodeID>> assumptions;
+};
+
+Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject) {
+  auto assumptions = references(node.payload);
+  if (edges(subject, assumptions) != node.dependencies ||
+      !std::is_sorted(assumptions.begin(), assumptions.end()))
+    throw Error("contract", "contract edges or assumption order mismatch", id.str());
+  auto fn = Function::deserialize(ctx.query("type_check", subject));
+  auto spec = predicates(node.payload.at("contract"), fn.sig);
+  Claim claim{std::move(fn), std::move(spec), {}, {}};
+  if (claim.fn.callees.size() != assumptions.size())
+    throw Error("unsupported", "supply one proved contract for each direct callee", id.str());
+  for (auto assumed : assumptions) {
+    if (assumed == id || ctx.kind(assumed) != NodeKind::Contract)
+      throw Error("unsupported", "invalid or recursive proof assumption", id.str());
+    auto projection = ctx.facet(assumed, DependencyKind::Contract);
+    auto callee = NodeID::parse(projection.at("subject").string());
+    if (callee == subject || !claim.fn.callees.contains(callee) ||
+        claim.callees.contains(callee))
+      throw Error("unsupported",
+                  "each assumption must describe a distinct non-recursive callee", id.str());
+    claim.callees.emplace(callee,
+                          predicates(projection.at("contract"), claim.fn.callees.at(callee)));
+    claim.assumptions.emplace_back(assumed, callee);
+  }
+  return claim;
+}
+
+std::string exportFormula(Context &ctx, NodeID id, const Value &) {
+  auto node = ctx.read(id);
+  if (node.kind != NodeKind::Contract)
+    throw Error("contract", "expected a contract", id.str());
+  auto claim = prepare(ctx, id, node, NodeID::parse(node.payload.at("subject").string()));
+  // Only formulas are exported here. Rendering does not endorse assumptions.
+  return encode(detail::renderSMT(claim.fn, claim.spec, claim.callees));
+}
+
 std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
   auto node = ctx.read(id);
   if (node.kind != NodeKind::Contract)
     throw Error("contract", "expected a contract", id.str());
   auto subject = NodeID::parse(node.payload.at("subject").string());
-  auto assumptions = references(node.payload);
-  if (edges(subject, assumptions) != node.dependencies ||
-      !std::is_sorted(assumptions.begin(), assumptions.end()))
-    throw Error("contract", "contract edges or assumption order mismatch", id.str());
   try {
-    auto fn = Function::deserialize(ctx.query("type_check", subject));
-    auto spec = predicates(node.payload.at("contract"), fn.sig);
-    std::map<NodeID, Specification> callees;
+    auto claim = prepare(ctx, id, node, subject);
     int64_t depth = 1;
-    if (fn.callees.size() != assumptions.size())
-      throw Error("unsupported", "supply one proved contract for each direct callee");
-    for (auto assumed : assumptions) {
-      if (assumed == id || ctx.kind(assumed) != NodeKind::Contract)
-        throw Error("unsupported", "invalid or recursive proof assumption");
-      auto projection = ctx.facet(assumed, DependencyKind::Contract);
-      auto callee = NodeID::parse(projection.at("subject").string());
-      if (callee == subject || !fn.callees.contains(callee) || callees.contains(callee))
-        throw Error("unsupported",
-                    "each assumption must describe a distinct non-recursive callee");
+    for (auto [assumed, callee] : claim.assumptions) {
       // The child's output is the checked guarantee, not its implementation or
       // proof transcript. It can only be reused after validating the child's trace.
       auto guarantee = decode(ctx.query("verify_contract", assumed));
@@ -70,11 +97,10 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
             {{"reason", "unestablished assumption"}, {"obligation", assumed.str()}});
       }
       depth = std::max(depth, 1 + guarantee.at("details").at("depth_bound").integer());
-      callees.emplace(callee, predicates(projection.at("contract"), fn.callees.at(callee)));
     }
     if (depth > MaxCallDepth)
       throw Error("unsupported", "static call depth exceeds the execution limit");
-    auto result = detail::prove(ctx, fn, spec, callees, options);
+    auto result = detail::prove(ctx, claim.fn, claim.spec, claim.callees, options);
     if (result.status == Status::Timeout || result.status == Status::Unknown)
       ctx.nonReusable();
     result.details.emplace("depth_bound", depth);
@@ -126,6 +152,7 @@ Node makeProof(NodeID id, NodeID contract, Value metadata) {
 }
 
 void detail::registerContracts(Engine &engine, SolverOptions options) {
+  engine.define("smt", GRAPHC_SMT_VERSION, smtIdentity(), exportFormula);
   auto environment = solverIdentity(options);
   engine.define("verify_contract", GRAPHC_CONTRACT_VERSION, environment,
                 [options](Context &ctx, NodeID id, const Value &) {

@@ -257,6 +257,25 @@ budget proof is reusable. The example checks the corrected program against
 Python integer arithmetic on 56 boundary pairs after restarting the server.
 The optional `--db` argument keeps the graph and its history for inspection.
 
+## Replay contract checks outside GraphC
+
+Export a [portable SMT-LIB bundle](docs/rfcs/0021-smt-replay.md) from a
+committed graph. The optional replay script uses the `z3` executable on
+`PATH` and regenerates the formulas with caching disabled.
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/program.sqlite" --policy release < examples/release.json
+build/dev/graphc smt "$work/program.sqlite" "$work/checks"
+python3 examples/replay.py --bin build/dev --db "$work/program.sqlite"
+```
+
+To use a second solver, run the replay script in a virtual environment with
+`cvc5==1.5.0` installed and add `--solver cvc5`. For each contract in dependency
+order, require a satisfiable domain and an unsatisfiable violation query.
+Replaying the translation does not write verification evidence. Both paths
+trust GraphC's symbolic semantics.
+
 ## Transfer a program and reuse trusted work
 
 On a dedicated producer, put the program and signed cache in a new transfer directory.

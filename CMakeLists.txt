@@ -92,7 +92,8 @@ add_dependencies(graphc_runtime graph-runner)
 add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Policy.cpp lib/Verification/Assertions.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
-  lib/Verification/Contracts.cpp lib/Verification/Solver.cpp)
+  lib/Verification/Contracts.cpp lib/Verification/Solver.cpp lib/Verification/SMT.cpp
+  lib/Verification/SMTPrinter.cpp)
 target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::Z3)
 
 add_executable(graph-opt tools/graph-opt/main.cpp)
@@ -107,7 +108,7 @@ target_link_libraries(graph-mcp PRIVATE graphc_api)
 target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
 add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
-  tools/graphc/Build.cpp tools/graphc/Snapshot.cpp)
+  tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp)
 target_link_libraries(graphc PRIVATE graphc_api graphc_exchange GraphC::LLVM SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 

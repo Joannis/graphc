@@ -11,6 +11,7 @@
 namespace graphc {
 Value cacheCommand(int argc, char **argv);
 Value snapshotCommand(int argc, char **argv);
+Value smtCommand(int argc, char **argv);
 Value oneShot(int argc, char **argv);
 int serveCLI(int argc, char **argv);
 } // namespace graphc
@@ -27,6 +28,7 @@ Value help(std::string_view command = {}) {
       {"run",
        "graphc run DB [--root UUID | --entry NAME] [view] [options] [--stdin] [-- ARG ...]"},
       {"verify", "graphc verify DB [view] [options]"},
+      {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"call", "graphc call DB graph.METHOD [options] < args.json"},
       {"apply", "graphc apply DB [options] < changes.json"},
@@ -50,7 +52,7 @@ Value help(std::string_view command = {}) {
   bool authoring = command == "session" || command == "call" || command == "apply";
   bool pinned = command == "build" || command == "run" || command == "verify" ||
                 command == "snapshot" || command == "cache";
-  if (pinned)
+  if (pinned || command == "smt")
     result["view"] = "--branch NAME | --branch=NAME | --snapshot N";
   if (authoring || pinned) {
     auto flags = launchFlags(authoring);
@@ -134,6 +136,8 @@ Value command(int argc, char **argv) {
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "build" || std::string_view(argv[1]) == "run"))
     return buildCommand(argc, argv);
+  if (argc >= 2 && std::string_view(argv[1]) == "smt")
+    return smtCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "snapshot")
     return snapshotCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "cache")
@@ -155,7 +159,7 @@ Value command(int argc, char **argv) {
     return oneShot(argc, argv);
   throw Error("usage", "graphc version | tools | demo DB | run DB | build DB | verify DB | "
                        "session DB | call DB "
-                       "METHOD | apply DB | snapshot | cache");
+                       "METHOD | apply DB | smt | snapshot | cache");
 }
 } // namespace
 

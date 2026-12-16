@@ -132,7 +132,7 @@ Value explain(Engine &engine, const Value &args) {
                                                    : "";
   auto query = text(args, "query", defaultQuery);
   if (query.empty() ||
-      (query != defaultQuery &&
+      (query != defaultQuery && !(kind == NodeKind::Contract && query == "smt") &&
        !(kind == NodeKind::Function && (query == "type_check" || query == "mlir" ||
                                         query == "llvm_ir" || query == "reproduce"))))
     throw Error("query", "no such built-in query for this node kind", target.str());

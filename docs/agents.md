@@ -130,6 +130,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.compile | Optional `id` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
 | graph.execute | `id` and one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. |
 | graph.verify | Check the snapshot or one `id`. An explicit `policy` applies only to a full snapshot. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
+| graph.smt | Render one contract or proof `id` without verification. Select `part` as `domain` or `violation` for script text and follow the returned `next` byte offset. |
 | graph.evidence | Read matching cached evidence for `id` without executing checks. Optional `verbose` includes details. Use `from` for a previous committed view. |
 | graph.explain | Inspect a query identity, cache status, origin and paginated dependency reads for `id`. Optional `query` and `verbose`. |
 | graph.counterexamples | Resolve and list failed observations and solver witnesses, optionally scoped to one `id`. |
@@ -209,6 +210,18 @@ dependencies. A scoped response identifies its `target` and omits the snapshot
 policy. The `verified` flag in scoped counterexample responses also applies only to
 the target. A successful scoped check does not authorize publication. `graph.commit`
 always checks the entire snapshot under the configured launch policy.
+
+### Inspect a contract formula
+
+Call `graph.smt` with a contract or proof `id` to get assumption UUIDs and
+the digest, byte length and required answer for each part. Set `part` to
+`domain` or `violation` to read up to 32 KiB of ASCII SMT-LIB. Pass `next` as
+`offset` to continue. Pin the snapshot or unchanged draft across calls.
+The response gives the contract's formulas under its assumptions. Rendering
+performs no solver checks. Resolve assumptions before interpreting a caller's
+result. A CLI [replay bundle](rfcs/0021-smt-replay.md) includes the closure
+and rejects recursive assumptions. Use `graph.explain` with the contract UUID
+and `query: "smt"` to inspect a cached translation.
 
 ### Explain a cache decision
 

@@ -30,6 +30,9 @@ graphc_query_version(graphc_compiler OBJECT 1 ${abi} lib/Lowering/Codegen.cpp)
 graphc_query_version(graphc_verification CONTRACT 1 ${graph} ${types} ${evidence}
   lib/Semantics/Check.cpp lib/Verification/Slots.h lib/Verification/Solver.h lib/Verification/Solver.cpp
   lib/Verification/Contracts.cpp)
+graphc_query_version(graphc_verification SMT 1 ${graph} ${types} ${evidence}
+  lib/Semantics/Check.cpp lib/Verification/Slots.h lib/Verification/Solver.h lib/Verification/Solver.cpp
+  lib/Verification/Contracts.cpp lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
   tools/graph-runner/Filter.h tools/graph-runner/Filter.cpp)
 foreach(target graph-runner graphc_runtime)

@@ -1,4 +1,5 @@
 #include "Solver.h"
+#include "SMTPrinter.h"
 #include "Slots.h"
 #include <chrono>
 #include <limits>
@@ -360,6 +361,44 @@ bool selectWitness(Context &ctx, z3::solver &solver, const Terms &args,
   return canonicalize(ctx, solver, bytes, model, options);
 }
 
+// The same symbolic execution builds both the native proof and the portable
+// queries. Keep the domain separate so an empty predicate cannot prove a claim.
+struct Problem {
+  z3::context z;
+  std::optional<SymbolicInput> input;
+  const char *logic;
+  Translation translation;
+  Terms args;
+  Term domain, returned;
+
+  Problem(const Function &fn, const Specification &spec,
+          const std::map<NodeID, Specification> &callees)
+      : input(fn.sig.effects.input ? std::optional<SymbolicInput>{std::in_place, z}
+                                   : std::nullopt),
+        logic(input ? "QF_AUFBV" : "QF_BV"),
+        translation(z, callees, input ? &*input : nullptr), domain(z.bool_val(true)),
+        returned(z.bool_val(false)) {
+    if (input)
+      domain = z3::ule(input->length, z.bv_val(static_cast<unsigned>(MaxInputBytes), 64));
+    for (const auto &type : fn.sig.parameters) {
+      args.push_back(translation.variable("arg_" + std::to_string(args.size()), type));
+      if (!type.scalar())
+        domain = domain && slots::valid(args.back(), type);
+    }
+    auto pre = translation.eval(spec.pre, args, nullptr, domain);
+    domain = domain && pre;
+  }
+
+  Term evaluate(const Function &fn, const Specification &spec) {
+    auto live = domain;
+    auto body = translation.eval(fn.body, args, nullptr, live);
+    returned = live;
+    auto post = translation.eval(spec.post, args, &body, live);
+    translation.require(live, post, "postcondition", true);
+    return body;
+  }
+};
+
 SolverResult inconclusive(z3::solver &solver) {
   auto reason = solver.reason_unknown();
   auto status =
@@ -367,6 +406,29 @@ SolverResult inconclusive(z3::solver &solver) {
   return {status, {{"solver", "unknown"}, {"reason", reason}}};
 }
 } // namespace
+
+Value smtIdentity() {
+  return Object{{"format", 1},
+                {"emitter", "graphc-smtlib2"},
+                {"version", Z3_get_full_version()},
+                {"semantics", SemanticsVersion},
+                {"max_input", MaxInputBytes},
+                {"max_loop", MaxProofIterations}};
+}
+
+Object renderSMT(const Function &fn, const Specification &spec,
+                 const std::map<NodeID, Specification> &callees) {
+  try {
+    Problem problem(fn, spec, callees);
+    auto domain = script(problem.domain, problem.logic);
+    problem.evaluate(fn, spec);
+    return Object{{"domain", std::move(domain)},
+                  {"logic", problem.logic},
+                  {"violation", script(problem.translation.violation(), problem.logic)}};
+  } catch (const z3::exception &error) {
+    throw Error("solver", error.msg(), fn.id.str());
+  }
+}
 
 Value solverIdentity(SolverOptions options) {
   if (!options.timeoutMs || options.timeoutMs > 60000 || !options.resourceLimit)
@@ -388,23 +450,11 @@ Value solverIdentity(SolverOptions options) {
 SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
                    const std::map<NodeID, Specification> &callees, SolverOptions options) {
   try {
-    z3::context z;
-    std::optional<SymbolicInput> input;
-    Term live = z.bool_val(true);
-    if (fn.sig.effects.input) {
-      input.emplace(z);
-      live = z3::ule(input->length, z.bv_val(static_cast<unsigned>(MaxInputBytes), 64));
-    }
-    const char *logic = input ? "QF_AUFBV" : "QF_BV";
-    Translation translation(z, callees, input ? &*input : nullptr);
-    Terms args;
-    for (const auto &type : fn.sig.parameters) {
-      args.push_back(translation.variable("arg_" + std::to_string(args.size()), type));
-      if (!type.scalar())
-        live = live && slots::valid(args.back(), type);
-    }
-    auto pre = translation.eval(spec.pre, args, nullptr, live);
-    live = live && pre;
+    Problem problem(fn, spec, callees);
+    auto &z = problem.z;
+    auto &args = problem.args;
+    auto &input = problem.input;
+    auto &translation = problem.translation;
     auto configure = [&](z3::solver &solver) {
       solver.set("timeout", options.timeoutMs);
       solver.set("rlimit", options.resourceLimit);
@@ -412,9 +462,9 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
     };
     // Empty domains should not silently discharge arbitrary properties.
     if (spec.pre.op != Op::Boolean || !spec.pre.number) {
-      z3::solver domain(z, logic);
+      z3::solver domain(z, problem.logic);
       configure(domain);
-      domain.add(live);
+      domain.add(problem.domain);
       ctx.event("solver_check");
       auto status = domain.check();
       if (status == z3::unknown)
@@ -423,11 +473,8 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
         return {Status::Unsupported,
                 {{"solver", "unsat"}, {"reason", "empty precondition domain"}}};
     }
-    auto body = translation.eval(fn.body, args, nullptr, live);
-    auto returned = live;
-    auto post = translation.eval(spec.post, args, &body, live);
-    translation.require(live, post, "postcondition", true);
-    z3::solver solver(z, logic);
+    auto body = problem.evaluate(fn, spec);
+    z3::solver solver(z, problem.logic);
     configure(solver);
     solver.add(translation.violation());
     ctx.event("solver_check");
@@ -452,7 +499,7 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
                    {"abstract", !callees.empty()}};
     if (input)
       input->describe(example, model);
-    if (model.eval(returned, true).is_true())
+    if (model.eval(problem.returned, true).is_true())
       example["actual"] = slots::concrete(model, body, fn.sig.result);
     // Arbitrary results allowed by a weak callee specification need not be
     // reachable in its implementation. Such a model is not a concrete refutation.

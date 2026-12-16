@@ -55,11 +55,14 @@ Object property(std::string_view key) {
     result["enum"] = Array{"unit", "integration", "property", "fuzz"};
   if (key == "predicate")
     result["description"] = "Boolean postcondition over [\"arg\",n] and [\"result\"].";
+  if (key == "part")
+    result["enum"] = Array{"domain", "violation"};
   if (key == "emit")
     result["enum"] = Array{"object", "mlir", "llvm_ir"};
   if (key == "query")
-    result["enum"] = Array{"type_check", "mlir",     "llvm_ir",         "compile",
-                           "reproduce",  "run_test", "verify_contract", "verify_proof"};
+    result["enum"] = Array{"type_check",      "mlir",         "llvm_ir",
+                           "compile",         "reproduce",    "run_test",
+                           "verify_contract", "verify_proof", "smt"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer", "array", "object", "string"};
   if (key == "input") {
@@ -182,6 +185,11 @@ const std::vector<Method> &methods() {
        "Use verbose to include successful results.",
        {},
        view({"id", "policy", "verbose"}, true)},
+      {"graph.smt",
+       "Render one contract or proof request as SMT-LIB. Select part domain or violation "
+       "and a byte offset for text. Rendering never verifies the contract or assumptions.",
+       {"id"},
+       view({"part", "offset", "verbose"})},
       {"graph.evidence",
        "Inspect cached evidence for a function or obligation without running checks. "
        "Compare with from or the draft base to see stale evidence.",

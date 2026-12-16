@@ -13,5 +13,8 @@ struct SolverResult {
 SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
                    const std::map<NodeID, Specification> &callees, SolverOptions options);
 Value solverIdentity(SolverOptions options);
+Value smtIdentity();
+Object renderSMT(const Function &fn, const Specification &spec,
+                 const std::map<NodeID, Specification> &callees);
 void registerContracts(Engine &engine, SolverOptions options);
 } // namespace graphc::detail

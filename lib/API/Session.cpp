@@ -1,5 +1,6 @@
 #include "Internal.h"
 #include "graphc/Runtime/Protocol.h"
+#include "graphc/Verification/SMT.h"
 #include <algorithm>
 
 namespace graphc {
@@ -53,6 +54,31 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
   registerVerification(engine, options.target, options.runner, options.solver);
   if (op == "graph.compile")
     return compile(engine, options, args);
+  if (op == "graph.smt") {
+    auto part = text(args, "part");
+    if (args.find("part") && part != "domain" && part != "violation")
+      throw Error("field", "select domain or violation");
+    if (part.empty() && args.find("offset"))
+      throw Error("field", "offset requires part");
+    auto item = smtObligation(engine, id(args));
+    auto result = item.summary();
+    result["snapshot"] = engine.view().digest().hex();
+    if (!part.empty()) {
+      // Only fixed ASCII identifiers enter the SMT scripts.
+      const auto &script = part == "domain" ? item.domain : item.violation;
+      auto start = args.find("offset") ? static_cast<size_t>(args.at("offset").integer()) : 0;
+      if (start > script.size())
+        throw Error("range", "offset past the end of the script");
+      auto size = std::min<size_t>(32768, script.size() - start);
+      result["part"] = part;
+      result["offset"] = start;
+      result["text"] = script.substr(start, size);
+      if (start + size < script.size())
+        result["next"] = start + size;
+    }
+    result["stats"] = statistics(engine, flag(args, "verbose"));
+    return result;
+  }
   if (op == "graph.execute") {
     auto subject = id(args);
     if (bool(args.find("args")) == bool(args.find("inputs")))
@@ -226,7 +252,7 @@ Value Session::call(std::string_view op, const Value &args) {
     return api::diff(store, options, base, snapshot, args);
   }
   if (op == "graph.compile" || op == "graph.execute" || op == "graph.verify" ||
-      op == "graph.counterexamples") {
+      op == "graph.counterexamples" || op == "graph.smt") {
     Engine engine(store, snapshot, options.cache);
     return api::run(engine, options, op, args);
   }

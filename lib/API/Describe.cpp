@@ -159,6 +159,9 @@ Value describe(const SessionOptions &options, const Value &args) {
     return Object{
         {"payload", makeContract(claim, fn, true, post).payload},
         {"proof_payload", makeProof(proof, claim).payload},
+        {"smt",
+         "Use graph.smt with the obligation id. Check every assumption first. Domain "
+         "requires sat and violation requires unsat. Rendering never records a proof."},
         {"predicate", "Boolean function expressions without calls or assertions. Only "
                       "ensures can use [\"result\"]."},
         {"assumptions", "One proven contract UUID per distinct direct callee. Recursion is "
