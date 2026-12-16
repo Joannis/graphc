@@ -26,6 +26,18 @@ in the parent process. The worker's memory is outside this count. File creation 
 SQLite synchronization are included in graph writes. Loading validates the graph.
 The process reopens the store between phases. OS page caches remain in place.
 
+The optional full million-node chain compiles 999,996 functions. Reserve ample
+space on the filesystem used for temporary files. The [measured
+run](RESULTS.md#one-million-nodes-through-the-compiler) at `67fea09` occupied
+19.71 GiB in the closed store alone and took about 98 minutes. SQLite may need
+extra space for its write-ahead log. Use the same revision's binaries to
+compare the shared-connection behavior.
+
+```sh
+python3 benchmarks/run.py --bin build/release --sizes 1000000 --shapes chain --jobs 4 > build/million-chain.jsonl
+python3 benchmarks/summarize.py build/million-chain.jsonl
+```
+
 ## Graphs and checks
 
 Sizes count all nodes. For a graph of size N, N−4 pure functions form a chain, binary

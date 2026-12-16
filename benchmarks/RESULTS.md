@@ -252,6 +252,35 @@ The warm runs executed zero queries and reused 499,990 persistent results
 across compilation and verification. Both function edits ran seven queries.
 The test edit ran one. All ten phase comparisons matched.
 
+## One million nodes through the compiler
+
+A separate run at `67fea09` compiled all 999,996 functions in a chain with two
+tests and two contracts. This revision predates the independent SQLite readers.
+Four workers used one connection for cache access. All five phases matched the
+independent results, including the native object digest of every function.
+Times are seconds. The warm row shares the cold snapshot's disabled comparison.
+
+| Phase | Write | Load | C | V | C+V | Disabled C+V | Executed | Reused |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold | 27.16 | 5.60 | 2,333.63 | 200.61 | 2,534.25 | 187.90 | 3,999,988 | 1,000,002 |
+| Warm | — | 12.68 | 260.49 | 223.29 | 483.79 | — | 0 | 4,999,990 |
+| Leaf | 27.34 | 6.11 | 437.80 | 378.43 | 816.23 | 187.36 | 7 | 4,999,983 |
+| Equivalent | 29.99 | 5.65 | 334.98 | 213.88 | 548.86 | 181.08 | 7 | 4,999,983 |
+| Test only | 28.20 | 5.60 | 214.46 | 137.62 | 352.09 | 182.71 | 1 | 4,999,989 |
+
+Both implementation edits changed a million transitive fingerprints, but each
+recompiled one unit, reran two tests and reproved one contract. The test edit
+changed one fingerprint and ran one test.
+
+**Validation alone took longer than fresh execution on this run.** The warm
+pass spent 483.79 seconds validating and retrieving 4,999,990 query results.
+The disabled pass on the same snapshot took 187.90 seconds. A separate
+lookup-only pass took 224.29 seconds for 999,996 type checks. The store
+finished at 19.71 GiB and peak parent RSS reached 6.07 GiB. Total elapsed
+time including comparisons and instrumentation was 5,878 seconds. These
+observations describe this single run with a shared connection. The paired
+reader trials above measure a different scale.
+
 ## Reproduction
 
 Build the release preset at the recorded revisions. Follow the [benchmark commands](README.md)

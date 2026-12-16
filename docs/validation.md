@@ -60,6 +60,19 @@ from the static GraphC build made with Apple Clang. A cache-disabled build
 matched the object-set digest. Both builds returned identical JSON for the
 page-count example, including the counterexample and its evidence.
 
+## MCP client interoperability
+
+The [official SDK exercise](../tests/Integration/sdk_client.py) exposed a
+missing `cacheScope` and `ttlMs` in the modern tool catalog. After the fix
+at `64a5a1b`, both Python SDK 1.30.0 (2025-11-25) and 2.3.0 (2026-07-28)
+accepted all 25 schemas. Each client caught a rejected commit, repaired the
+draft and executed the published function after restarting the server.
+The second process validated seven records and ran zero verification queries.
+The results preserved both signed 64-bit limits across stdio.
+See the [SDK commands](agents.md#official-python-sdk).
+
+## Sanitizer timing
+
 On the ARM64 Linux VM, two tests reached their 90-second limit in an earlier
 unoptimized sanitizer build. The same binaries passed individually in 69 and
 147 seconds. A small string-reading example reproduced the slowdown with
