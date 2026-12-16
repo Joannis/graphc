@@ -1,5 +1,6 @@
 #include "Solver.h"
 #include <bit>
+#include <chrono>
 #include <limits>
 #include <z3++.h>
 
@@ -147,6 +148,61 @@ Value concrete(const z3::model &model, const Term &symbol) {
   return std::bit_cast<int64_t>(value.get_numeral_uint64());
 }
 
+// Two builds of the same solver can select different satisfying assignments.
+// Only publish a concrete refutation after selecting the lexicographically
+// first argument tuple, with false before true and i64 ordered by unsigned bits.
+// A caller with abstract returns has no concrete refutation to canonicalize.
+bool canonicalize(Context &ctx, z3::solver &solver, const Terms &args, z3::model &model,
+                  SolverOptions options) {
+  using namespace std::chrono;
+  if (args.empty())
+    return true;
+  auto deadline = steady_clock::now() + milliseconds(options.timeoutMs);
+  auto &z = solver.ctx();
+  auto bits = [&](const Term &arg) {
+    return arg.is_bool() ? z3::ite(arg, z.bv_val(1, 1), z.bv_val(0, 1)) : arg;
+  };
+  Term tuple = bits(args.front());
+  for (size_t i = 1; i < args.size(); ++i)
+    tuple = z3::concat(tuple, bits(args[i]));
+  auto width = tuple.get_sort().bv_size();
+  if (model.eval(tuple == z.bv_val(0, width), true).is_true())
+    return true;
+
+  auto probe = [&](Term condition) {
+    auto remaining = ceil<milliseconds>(deadline - steady_clock::now()).count();
+    if (remaining <= 0)
+      return z3::unknown;
+    solver.set("timeout", static_cast<unsigned>(remaining));
+    ctx.event("solver_check");
+    auto status = solver.check(1, &condition);
+    if (status == z3::sat)
+      model = solver.get_model();
+    return status;
+  };
+  // Common case for exact preconditions. Discharge all bits in one check.
+  auto smaller = z3::ult(tuple, model.eval(tuple, true));
+  auto status = probe(smaller);
+  if (status != z3::sat)
+    return status == z3::unsat;
+  solver.add(smaller);
+
+  // Maintain a satisfying model for the chosen prefix. A zero in this
+  // model needs no probe. A one is permanent only after ruling out zero.
+  for (unsigned end = width; end > 0; --end) {
+    auto zero = tuple.extract(end - 1, end - 1) == z.bv_val(0, 1);
+    if (model.eval(zero, true).is_true()) {
+      solver.add(zero);
+      continue;
+    }
+    status = probe(zero);
+    if (status == z3::unknown)
+      return false;
+    solver.add(status == z3::sat ? zero : !zero);
+  }
+  return true;
+}
+
 SolverResult inconclusive(z3::solver &solver) {
   auto reason = solver.reason_unknown();
   auto status =
@@ -164,6 +220,7 @@ Value solverIdentity(SolverOptions options) {
                 {"timeout_ms", options.timeoutMs},
                 {"rlimit", options.resourceLimit},
                 {"seed", 0},
+                {"witness_order", "unsigned-lex-v1"},
                 {"semantics", 1},
                 {"max_depth", MaxCallDepth}};
 }
@@ -211,11 +268,17 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
     if (status == z3::unsat)
       return {Status::Proven, {{"solver", "unsat"}}};
     auto model = solver.get_model();
+    bool canonical = callees.empty() && canonicalize(ctx, solver, args, model, options);
+    // SAT already supplied a valid witness. Exhausting the additional
+    // selection budget must not put an arbitrary choice in the shared cache.
+    if (!canonical)
+      ctx.nonReusable();
     Array inputs;
     for (const auto &arg : args)
       inputs.push_back(concrete(model, arg));
     Object example{{"args", std::move(inputs)},
                    {"reason", translation.cause(model)},
+                   {"canonical", canonical},
                    {"abstract", !callees.empty()}};
     if (model.eval(returned, true).is_true())
       example["actual"] = concrete(model, body);

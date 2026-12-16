@@ -14,10 +14,16 @@ MAX_PAGES = (MAX_BYTES + PAGE - 1) // PAGE
 N, AVAILABLE, RESULT = ["arg", 0], ["arg", 1], ["result"]
 
 
+def identity(index):
+    # Keep both the graph and the rejected obligation comparable across machines.
+    return f"52000000-0000-4000-8000-{index:012d}"
+
+
 def seed(call):
     tx = call("begin")["tx"]
     initial = ["if", ["le", N, 0], 0, ["add", ["div", ["sub", N, 1], PAGE], 1]]
-    count = call("create", tx=tx, kind="function", name="page_count", payload=function(initial))
+    count = call("create", tx=tx, id=identity(1), kind="function", name="page_count",
+                 payload=function(initial))
 
     # Specify the position in the final page. Multiplying the *rounded* page
     # count by PAGE would itself wrap at the upper end of the input domain.
@@ -25,20 +31,21 @@ def seed(call):
     exact = ["if", ["le", N, 0], ["eq", RESULT, 0],
              ["and", ["and", ["ge", RESULT, 1], ["le", RESULT, MAX_PAGES]],
               ["and", ["lt", start, N], ["le", ["sub", N, start], PAGE]]]]
-    rounding = call("create", tx=tx, kind="contract", name="rounding",
+    rounding = call("create", tx=tx, id=identity(2), kind="contract", name="rounding",
                     payload=contract(count["id"], exact))["id"]
 
     # A negative request or a negative budget is invalid. Enough pages for
     # MAX_BYTES can accommodate every nonnegative representable request.
-    fits = call("create", tx=tx, kind="function", name="fits", payload={
+    fits = call("create", tx=tx, id=identity(3), kind="function", name="fits", payload={
         "interface": {"params": ["i64", "i64"], "result": "bool"}, "effects": [],
         "body": ["and", ["ge", N, 0], ["le", ["call", count["id"], N], AVAILABLE]]})["id"]
     capacity = ["and", ["ge", N, 0], ["and", ["ge", AVAILABLE, 0],
                 ["or", ["ge", AVAILABLE, MAX_PAGES], ["le", N, ["mul", AVAILABLE, PAGE]]]]]
-    budget = call("create", tx=tx, kind="contract", name="budget",
+    budget = call("create", tx=tx, id=identity(4), kind="contract", name="budget",
                   payload=contract(fits, ["eq", RESULT, capacity], [rounding]))["id"]
-    call("add_test", tx=tx, subject=count["id"], args=[8193], expected=3)
-    call("add_test", tx=tx, subject=fits, suite="integration", args=[8193, 2], expected=False)
+    call("add_test", tx=tx, id=identity(5), subject=count["id"], args=[8193], expected=3)
+    call("add_test", tx=tx, id=identity(6), subject=fits, suite="integration", args=[8193, 2],
+         expected=False)
     first = call("verify", tx=tx, verbose=True)
     caller_key = next(e["key"] for e in first["results"] if e["obligation"] == budget)
     call("commit", tx=tx)
@@ -68,11 +75,12 @@ def demonstrate(binary, database):
         n, = witness["args"]
         expected = (n + PAGE - 1) // PAGE  # Python arithmetic has no i64 overflow.
         actual = call("execute", tx=tx, id=subject, args=[n])["result"]
-        assert MAX_BYTES - PAGE + 1 < n <= MAX_BYTES
+        assert witness["canonical"] and results[rounding]["reusable"]
+        assert n == MAX_BYTES - PAGE + 2
         assert actual == witness["actual"] and actual != expected
         assert call("execute", id=subject, args=[n])["result"] == expected
-        regression = call("add_test", tx=tx, subject=subject, args=[n], expected=expected,
-                          name="last partial page")
+        regression = call("add_test", tx=tx, id=identity(7), subject=subject, args=[n],
+                          expected=expected, name="last partial page")
         replay = call("verify", tx=tx, id=regression["id"], error=True)
         assert replay["results"][0]["details"]["actual"] == actual
 
@@ -101,6 +109,8 @@ def demonstrate(binary, database):
 
     return {"ordinary_tests_passed": len(tests), "rejected_before_publication": True,
             "counterexample": witness, "correct_page_count": expected,
+            "witness_key": results[rounding]["key"], "witness_evidence": results[rounding]["evidence"],
+            "snapshot": committed["snapshot"],
             "regression_test": regression["id"], "committed": committed["committed"],
             "caller_proof_reused": True, "boundary_checks": len(pairs),
             "warm_verification": warm["stats"]}

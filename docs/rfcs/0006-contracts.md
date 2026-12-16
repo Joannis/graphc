@@ -33,6 +33,36 @@ never returns. Solver errors, resource exhaustion and timeout remain inconclusiv
 A nonzero timeout and resource limit apply per solver check. Expanded expression
 translation is capped at 65,536 operations. No independent proof certificates are emitted.
 
+## Reproducible counterexamples
+
+A satisfiable query can have many valid models. The same Z3 version on two
+architectures selected different inputs for the page rounding example. A
+model choice that varies across workers cannot be part of a reusable output.
+
+The `unsigned-lex-v1` selection rule orders arguments lexicographically in
+declaration order. It orders Booleans with false first and integers by their
+unsigned 64-bit patterns. The integer operations in the program retain their
+signed semantics. Prefer zero for unconstrained inputs. First check whether
+any smaller tuple exists. If one does, fix the bits from most to least
+significant. An existing zero is already feasible. Choose a one only after
+ruling out zero under the fixed prefix. With no abstract callees, the inputs
+determine both the value and the first violated condition.
+
+Selection uses [Z3 assumptions](https://z3prover.github.io/api/html/classz3_1_1solver.html)
+and at most one probe plus one per input bit. All the probes share one
+additional [timeout](https://microsoft.github.io/z3guide/programming/Parameters/)
+budget and each keeps the configured resource limit. Solver statistics include
+the probes. If selection runs out of budget or a probe is inconclusive, the
+original SAT finding still refutes the property. The returned concrete model
+has `canonical: false` and the observation is non-reusable. Abstract models are
+also noncanonical and remain unknown. Solver failures never establish a proof.
+
+The selection rule is part of the solver environment. The verifier source
+stamp also changed. Older cached refutations cannot satisfy the new key.
+The [capacity example](../../examples/capacity.py) fixes the program and
+obligation UUIDs so two installations can compare the witness, evidence
+digest and final snapshot even if they use different solver versions.
+
 ## Composition
 
 Require exactly one proved contract per direct callee. Check each call's precondition

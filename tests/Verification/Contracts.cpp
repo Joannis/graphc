@@ -27,6 +27,42 @@ Evidence establish(Value body, Value pre, Value post, Signature sig = unary,
   return report.evidence.at(0);
 }
 
+TEST(Contracts, ConcreteWitnessUsesUnsignedArgumentOrderAndSurvivesReplay) {
+  // There are many satisfying assignments. Prefer false in both Boolean
+  // positions, a small positive integer over a negative one, and then the
+  // first bit pattern among the remaining negative integers.
+  Store store(":memory:");
+  auto tx = store.begin();
+  Signature sig{{Type::Bool, Type::I64, Type::Bool, Type::I64}, Type::I64};
+  Value a = Array{"arg", 1}, flag = Array{"arg", 2}, b = Array{"arg", 3};
+  Value first = Array{"or", Array{"lt", a, 0}, Array{"ge", a, 3}};
+  Value last = Array{"and", Array{"lt", b, 0}, Array{"ne", b, INT64_MIN}};
+  Value pre = Array{"or", x, Array{"and", first, Array{"or", flag, last}}};
+  tx.put(makeFunction(F, sig, Array{"add", a, b}));
+  tx.put(makeContract(CF, F, pre, false));
+  auto snapshot = tx.commit();
+  auto target = Target::native();
+  auto check = [&](CacheMode mode, bool warm) {
+    Engine engine(store, snapshot, mode);
+    registerVerification(engine, target, runner);
+    auto report = verify(engine, Policy::Critical);
+    EXPECT_FALSE(report.ok());
+    auto evidence = report.evidence.at(0);
+    EXPECT_EQ(evidence.status, Status::Disproven);
+    EXPECT_TRUE(evidence.reusable);
+    const auto &example = evidence.details.at("counterexample");
+    EXPECT_TRUE(example.at("canonical").boolean());
+    EXPECT_EQ(example.at("args"), Value(Array{false, 3, false, INT64_MIN + 1}));
+    EXPECT_EQ(example.at("actual").integer(), INT64_MIN + 4);
+    EXPECT_EQ(engine.events("solver_check") == 0, warm);
+    EXPECT_EQ(runner.execute(engine, F, example.at("args").array()), example.at("actual"));
+    return evidence.value();
+  };
+  auto firstRun = check(CacheMode::Persistent, false);
+  EXPECT_EQ(check(CacheMode::Persistent, true), firstRun);
+  EXPECT_EQ(check(CacheMode::Disabled, false), firstRun);
+}
+
 TEST(Contracts, WrappingArithmeticAndSignedCounterexampleReplay) {
   Value plusOne = Array{"add", x, 1};
   Value grows = Array{"gt", result, x};
@@ -134,6 +170,7 @@ TEST(Contracts, VerifiedBoundaryReusesOnlyTheCallersProof) {
   auto &weak = lookup(abstract, CG);
   EXPECT_EQ(weak.status, Status::Unknown);
   EXPECT_TRUE(weak.details.at("counterexample").at("abstract").boolean());
+  EXPECT_FALSE(weak.details.at("counterexample").at("canonical").boolean());
   EXPECT_FALSE(weak.reusable);
 }
 
