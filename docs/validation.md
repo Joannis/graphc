@@ -1,7 +1,9 @@
 # GraphC validation record
 
-Unless specified, these observations use binaries built from `2e20268` on
-16 December 2026. The [demo driver](../examples/demos.py) checks explicit
+These runs were made on 16 December 2026. The compiler and solver sources
+in `2e20268` are unchanged in `e6d14d6`. The latter also includes the
+MCP catalog, cache-signing and command-line fixes described below.
+The [demo driver](../examples/demos.py) checks explicit
 object comparisons across processes. The
 [benchmark report](../benchmarks/RESULTS.md) identifies its own revisions.
 Run the [clean build](../README.md#build-from-a-clean-checkout) first.
@@ -14,7 +16,8 @@ python3 examples/demos.py --bin build/dev
 ```
 
 The driver creates temporary stores, performs the edits and checks actual
-query counters. It fails on unexpected recomputation.
+query counters. It fails on unexpected recomputation. All six demos also
+passed using the installed `e6d14d6` SDK.
 
 | Demo | Change | Observed result |
 | --- | --- | --- |
@@ -33,25 +36,32 @@ A subsequent warm verification of its test and contract validated six results
 with no JIT work. The release fixture additionally passes a host C link check
 using both exported objects. Native execution is confined to the worker.
 
+The [C++ example](../examples/native) built against a separate release
+installation. The first run executed five queries including one compilation
+and one test. On restart it reused all five and returned 42 with no JIT work.
+The installed tools also opened the release and page-count databases created
+with `2e20268`. They reused all 14 and 15 records, respectively. Both
+object sets matched independent cache-disabled builds.
+
 ## Platforms and tools
 
 The machines used upstream LLVM and MLIR 22.1.8. The macOS host was an Apple
 M4 Max. Ubuntu x86-64 ran under local emulation. The two Linux ARM64 guests
 ran on this same physical Mac. The two GitHub Actions workflows were checked
-with `actionlint`. These numbers describe local runs.
+with `actionlint`. These numbers describe local runs at `e6d14d6`.
 
 | Environment | Build | Compiler | SQLite | Z3 | Passing CTest tests |
 | --- | --- | --- | --- | --- | --- |
-| macOS 27.0.1 ARM64 | Debug and Release | Apple Clang 21 | 3.54.0 | 4.16.0 | 96 each |
-| macOS 27.0.1 ARM64 | Release, shared GraphC libraries | Homebrew Clang 22.1.8 | 3.54.0 | 4.16.0 | 96 |
-| Ubuntu 24.04.5 x86-64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 96 |
-| Ubuntu 24.04.5 ARM64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 96 |
+| macOS 27.0.1 ARM64 | Debug and Release | Apple Clang 21 | 3.54.0 | 4.16.0 | 98 each |
+| macOS 27.0.1 ARM64 | Release, shared GraphC libraries | Homebrew Clang 22.1.8 | 3.54.0 | 4.16.0 | 98 |
+| Ubuntu 24.04.5 x86-64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 98 |
+| Ubuntu 24.04.5 ARM64 | Release | GCC 13.3 | 3.45.1 | 4.8.12 | 98 |
 
 Fresh Git archives built using the documented presets on macOS and Ubuntu
 x86-64. The macOS source path contained spaces. The normal suite includes
 installation, relocation and a separate CMake client. It runs the dialect
 fixtures under lit on Ubuntu and directly with FileCheck on macOS.
-The ASan and UBSan preset passed 95 tests on each of the three platforms.
+The ASan and UBSan preset passed 97 tests on each of the three platforms.
 It omits the SDK relocation check. A separate macOS
 ThreadSanitizer build passed the 21 query and parallel tests five times.
 
@@ -65,11 +75,19 @@ page-count example, including the counterexample and its evidence.
 The [official SDK exercise](../tests/Integration/sdk_client.py) exposed a
 missing `cacheScope` and `ttlMs` in the modern tool catalog. After the fix
 at `64a5a1b`, both Python SDK 1.30.0 (2025-11-25) and 2.3.0 (2026-07-28)
-accepted all 25 schemas. Each client caught a rejected commit, repaired the
+accepted all 25 schemas. Both clients passed on macOS ARM64 and
+Linux x86-64 at `e6d14d6`. Each caught a rejected commit, repaired the
 draft and executed the published function after restarting the server.
 The second process validated seven records and ran zero verification queries.
-The results preserved both signed 64-bit limits across stdio.
+Both signed 64-bit limits survived the round trip, including wrapping
+`9223372036854775807 + 1` to `-9223372036854775808`.
 See the [SDK commands](agents.md#official-python-sdk).
+
+The [launcher test](../tests/Integration/arguments.py) runs discovery and
+malformed commands in an empty directory and checks for unexpected output
+files. It also checks that a branch named `--no-cache` cannot silently consume
+the cache control flag. Selecting that branch requires the explicit
+`--branch=--no-cache` form.
 
 ## Sanitizer timing
 
@@ -208,6 +226,31 @@ physical host. Transfer uses files or a mounted directory. A trusted worker
 can supply executable code and proof results. See [the trust
 model](rfcs/0008-cache-exchange.md) before importing results.
 
+### Signing a committed snapshot
+
+The [native signing tests](../tests/Unit/CacheTest.cpp) caught two cases
+that the CLI's snapshot selector had already excluded. A C++ caller could
+sign a preview. It could also pass a foreign snapshot with a matching number
+and a different digest. Both cases now fail before creating any cache files.
+A pinned historical snapshot still signs successfully.
+
+At `96f1cb9`, the two independently booted ARM64 guests repeated the handoff
+with the additional signing check. A Linux x86-64 producer also generated a
+bundle for the ARM64 consumer. The table shows first-import counts for both
+directions. The macOS consumer checked each producer separately. Every
+consumer executed `twice(40)` to 42 and matched the object set for its own
+target in the table above. The ARM64 pair used separate virtual machines.
+The x86-64 pair used separate builds and stores in the same Linux guest.
+
+| Producer | Consumer | Reused | Executed |
+| --- | --- | ---: | ---: |
+| Linux ARM64 | Linux ARM64 | 14 | 0 |
+| Linux x86-64 | Linux x86-64, prior CLI at `d6bf1f8` | 14 | 0 |
+| Linux ARM64 | Linux x86-64 | 6 | 8 |
+| Linux x86-64 | Linux ARM64 | 6 | 8 |
+| Linux ARM64 | macOS ARM64 | 4 | 10 |
+| Linux x86-64 | macOS ARM64 | 4 | 10 |
+
 ## Across compiler revisions
 
 The [compatibility driver](../tests/Integration/compatibility.py) takes paths
@@ -246,3 +289,6 @@ Comparing `7cc27b7` and `2e20268` in both directions exercised a verifier-only
 change. Only the two contract checks ran. Reuse covered the other 12 records,
 including tests and reproducibility checks. The matching option for this
 comparison is `--expect-reused type_check mlir llvm_ir compile run_test reproduce`.
+The installed `e6d14d6` SDK repeated the comparison with `7cc27b7` in
+both directions and gave the same 12 hits. The shared and static
+`e6d14d6` builds reused all 14 records.
