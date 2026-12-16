@@ -1,5 +1,7 @@
 # GraphC benchmarks
 
+See [measured results](RESULTS.md) for the hardware, revision IDs and workload limits.
+
 Build the release preset with tests enabled, or set `GRAPHC_BUILD_BENCHMARKS=ON`.
 Each size, topology and worker count uses a fresh process, a temporary SQLite
 file and deterministic logical IDs. The full pipeline run compiles every function

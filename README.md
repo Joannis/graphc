@@ -150,8 +150,9 @@ and transfers only the synthetic release example and its signed cache.
 
 Use `--jobs 4` with `graphc verify`, `graphc call`, `graphc apply`, `graphc session`
 or `graph-mcp` to allow four parallel workers. One worker is the default.
-See [benchmarks](benchmarks/README.md) for graph shapes, counters, cache-disabled
-comparisons, parallel scaling and optional MCP token measurements.
+See the [measured results](benchmarks/RESULTS.md) and [benchmark commands](benchmarks/README.md)
+for graph shapes, counters, cache-disabled comparisons, parallel scaling and MCP
+token measurements.
 
 ## Resolve release evidence and export native objects
 
