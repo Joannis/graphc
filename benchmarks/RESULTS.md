@@ -468,3 +468,48 @@ fresh checks took 1.235 and 1.130 seconds respectively. The stage versions
 changed between builds. Compare the graph identity across versions and
 the evidence within a version. The first run used the fixture benchmark
 before its measurement helper was moved to a shared module in `c8eea51`.
+
+## Reviewing a batch without resending the program
+
+The [reference benchmark](references.py) ran with the release server at
+`43d049f` on this Mac using `o200k_base` and structured responses only.
+Each batch built a chain of 16 functions and attached 16 tests. For each
+pair the client used short names first, then repeated the experiment
+with the same assigned UUIDs in a new store. The snapshots were identical
+within every pair. The last function returned 16 on input 0 in all 56
+sessions.
+
+```sh
+build/bench-venv/bin/python benchmarks/references.py --functions 16 --runs 7
+```
+
+Each column reports its own median over seven runs. Tokens are counted
+on the JSON-RPC wire, including message framing. The total is the median
+of the per-run sums. It can differ from the sum of the two medians.
+
+| Exchange | ID spelling | Request bytes | Reply bytes | Request tokens | Reply tokens | Total tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Batch with per-change rows | UUIDs | 6,332 | 4,875 | 2,652 | 2,362 | 5,012 |
+| Batch with per-change rows | Names | 4,276 | 6,304 | 1,410 | 3,212 | 4,622 |
+| Batch with summary | UUIDs | 6,352 | 401 | 2,661 | 135 | 2,798 |
+| Batch with summary | Names | 4,296 | 1,830 | 1,414 | 989 | 2,404 |
+| Preview and repeat | UUIDs | 12,755 | 6,018 | 5,369 | 2,782 | 8,153 |
+| Preview and repeat | Names | 10,072 | 8,876 | 3,731 | 4,505 | 8,236 |
+| Preview and stage by digest | UUIDs | 6,564 | 1,558 | 2,732 | 556 | 3,288 |
+| Preview and stage by digest | Names | 4,508 | 2,987 | 1,509 | 1,411 | 2,916 |
+
+A repeated named batch costs tokens on both legs because the server
+returns a UUID map and the client sends it back. Staging by digest
+avoids that repetition and omits the per-change rows. Both reviewed
+paths requested one row of impact. These counts exclude setup, client
+tool discovery, execution, verification, publication and teardown.
+
+For comparison, five runs of [Demo F](../examples/agent.py) on the same
+build included initialization and discovery of all 36 tools plus the
+agent's edits, failed commit, repair, verification, execution and
+publication. With structured results only, requests used 3,582 bytes
+(1,386–1,439 tokens) and responses 37,619 bytes (11,270–11,380 tokens).
+Including the text fallback gave 3,582 request bytes (1,373–1,428 tokens)
+and 53,788 response bytes (17,182–17,360 tokens). This excludes initial
+program creation and the independent final restart, as in the earlier
+whole-session measurements.
