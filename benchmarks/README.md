@@ -8,8 +8,13 @@ storage and enough time for native code generation on the larger graphs.
 
 ```sh
 python3 benchmarks/run.py --sizes 100 1000 10000 100000 --jobs 4 > build/matrix.jsonl
-python3 benchmarks/run.py --sizes 1000 --jobs 1 2 4 8 --shapes chain > build/scaling.jsonl
-build/release/graph-bench 1000000 chain 1 graph > build/million.jsonl
+for trial in 1 2 3 4 5; do
+  python3 benchmarks/run.py --sizes 1000 --jobs 1 2 4 8 16 --shapes chain
+done > build/scaling.jsonl
+python3 benchmarks/run.py --mode graph --sizes 1000000 --jobs 1 > build/million.jsonl
+python3 benchmarks/summarize.py build/matrix.jsonl
+python3 benchmarks/summarize.py --scaling build/scaling.jsonl
+python3 benchmarks/summarize.py build/million.jsonl
 ```
 
 The `graph` workload measures persistence, loading, reverse lookup and SCC resolution
@@ -60,6 +65,7 @@ python3 -m venv build/bench-venv
 build/bench-venv/bin/python -m pip install tiktoken==0.14.0
 build/bench-venv/bin/python examples/agent.py --bin build/release --tokens
 build/bench-venv/bin/python benchmarks/tokens.py --runs 7 > build/mcp.jsonl
+python3 benchmarks/summarize.py build/mcp.jsonl
 ```
 
 This counts `o200k_base` tokens per raw newline-delimited message for Demo F's active
@@ -75,7 +81,10 @@ on how a client formats and routes messages.
 ## Agent working set
 
 ```sh
-python3 benchmarks/run.py --mode authoring --sizes 1000 100000 --shapes fanout --jobs 1
+for trial in 1 2 3 4 5; do
+  python3 benchmarks/run.py --mode authoring --sizes 1000 100000 --shapes fanout --jobs 1
+done > build/authoring.jsonl
+python3 benchmarks/summarize.py build/authoring.jsonl
 ```
 
 This workload records native session latency for initial and repeated discovery,
@@ -83,3 +92,9 @@ five-item pages, reverse and transitive impact queries, opening a draft, staging
 one implementation edit, reading the draft twice and inspecting its diff. It aborts
 the draft and checks that the original revision remains visible. Transport time,
 fixture creation and process startup are outside the timed requests.
+
+The report tool consumes a single workload per JSON Lines file. Pipeline and graph
+trials must contain all five phases in order. It rejects mixed targets, reported
+comparison failures, warm executions and incomplete lookups. Groups with repeated
+trials report median elapsed times. Use one compiler configuration and machine per
+file. Keep the raw data locally to inspect variance and stage-specific counters.

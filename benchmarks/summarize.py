@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Check GraphC benchmark JSON Lines and render comparable groups as Markdown."""
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+from statistics import median
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def read(path):
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    require(rows and all(r["format"] == 1 for r in rows), "expected format 1 rows")
+    require(len({r.get("target") for r in rows}) == 1, "mixed targets")
+    require(len({r["workload"] for r in rows}) == 1, "mixed workloads")
+    return rows
+
+
+def table(title, header, rows):
+    print(f"## {title}\n")
+    print("| " + " | ".join(header) + " |")
+    print("|" + " --- |" * len(header))
+    for row in rows:
+        require(len(row) == len(header), "unexpected number of columns")
+        print("| " + " | ".join(map(str, row)) + " |")
+    print()
+
+
+def trials(rows):
+    groups = defaultdict(list)
+    require(len(rows) % 5 == 0, "incomplete trial")
+    for start in range(0, len(rows), 5):
+        trial = rows[start:start + 5]
+        cold, warm, *_ = trial
+        key = (cold["nodes"], cold["shape"], cold["jobs"])
+        edit = "high_fanout" if key[1] == "fanout" else "leaf"
+        phases = ["cold", "warm", edit, "contract_preserving", "test_only"]
+        require([r["phase"] for r in trial] == phases, "unexpected phase order")
+        require(cold["snapshot"] == warm["snapshot"], "warm snapshot changed")
+        for r in trial:
+            require((r["nodes"], r["shape"], r["jobs"]) == key, "mixed trial")
+            if r["workload"] == "pipeline":
+                require(r["matches_disabled"] is True, "cache-disabled mismatch")
+                if r["phase"] == "warm":
+                    require(count(r, "query_executions") == 0, "warm query executed")
+                    require(r["lookup_count"] == r["functions"], "missing lookups")
+                else:
+                    require(all(r["disabled"][stage]["query_reused"] == 0
+                                for stage in ("compile", "verify")), "disabled reuse")
+        groups[key].append(trial)
+    return dict(sorted(groups.items()))
+
+
+def count(row, key):
+    return sum(row["incremental"][stage][key] for stage in ("compile", "verify"))
+
+
+def elapsed(row, mode="incremental"):
+    return row[mode]["compile_ns"] + row[mode]["verify_ns"]
+
+
+def mid(runs, measure, divisor=1e6, digits=2):
+    return f"{median(measure(r) for r in runs) / divisor:,.{digits}f}"
+
+
+def sizes(runs):
+    return [mid(runs, lambda t: t[-1][field], 2**20, 1)
+            for field in ("store_bytes", "peak_rss_bytes")]
+
+
+def pipeline(groups, scaling):
+    builds, changes, counters = [], [], {}
+    for key, runs in groups.items():
+        phases = [mid(runs, lambda t: t[i]["incremental"][stage + "_ns"])
+                  for stage in ("compile", "verify") for i in (0, 1)]
+        lookup = mid(runs, lambda t: t[1]["lookup_ns"] / t[1]["lookup_count"], 1e3)
+        if scaling:
+            cold = [t[0]["incremental"]["compile_ns"] / 1e6 for t in runs]
+            builds.append([*key, len(runs), *phases, lookup,
+                           f"{min(cold):,.2f}–{max(cold):,.2f}"])
+            continue
+        builds.append([*key, *phases, mid(runs, lambda t: elapsed(t[0], "disabled")),
+                       lookup, *sizes(runs)])
+        edits = [mid(runs, lambda t: t[i]["write_ns"] + t[i]["load_ns"] + elapsed(t[i]))
+                 for i in (2, 3, 4)]
+        changes.append([*key, *edits, mid(runs, lambda t: t[2]["write_ns"]),
+                        mid(runs, lambda t: t[2]["load_ns"])])
+        for trial in runs:
+            counts = tuple((count(row, "query_executions"), count(row, "query_reused"))
+                           for row in trial)
+            require(counts == counters.setdefault(key[0], counts),
+                    "counts differ across equal sizes, inspect raw groups separately")
+    base = ["Nodes", "Shape", "Jobs"]
+    timings = ["Cold C ms", "Warm C ms", "Cold V ms", "Warm V ms"]
+    if scaling:
+        table("Parallel scaling", base + ["Runs"] + timings + ["Lookup µs", "Cold C range ms"],
+              builds)
+        return
+    table("Compilation and verification", base + timings +
+          ["Disabled C+V ms", "Lookup µs", "Store MiB", "Peak MiB"], builds)
+    table("Elapsed time after an edit", base +
+          ["Leaf ms", "Equivalent ms", "Test ms", "Leaf write ms", "Leaf load ms"], changes)
+    table("Executed / reused queries", ["Nodes", "Cold", "Warm", "Leaf", "Equivalent", "Test"],
+          [[n, *(f"{a:,} / {b:,}" for a, b in values)] for n, values in counters.items()])
+
+
+def structural(groups):
+    rows = []
+    for key, runs in groups.items():
+        timings = [mid(runs, lambda t: t[0][field], 1e9)
+                   for field in ("write_ns", "load_ns", "resolve_ns")]
+        rows.append([*key, *timings, mid(runs, lambda t: t[0]["reverse_ns"]),
+                     runs[0][0]["direct_dependents"], mid(runs, lambda t: t[2]["write_ns"], 1e9),
+                     *sizes(runs)])
+    table("Graph storage and resolution", ["Nodes", "Shape", "Jobs", "Write s", "Load s",
+          "SCC s", "Reverse ms", "Edges", "Leaf write s", "Store MiB", "Peak MiB"], rows)
+
+
+def authoring(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[(row["nodes"], row["shape"])].append(row["timings_ns"])
+    fields = ["open_search", "search", "repeat_query", "reverse", "impact", "mutation",
+              "repeat_draft", "diff"]
+    table("Authoring latency in milliseconds", ["Nodes", "Shape", "Runs", *fields],
+          [[*key, len(records), *(mid(records, lambda r: r[f], digits=4) for f in fields)]
+           for key, records in sorted(groups.items())])
+
+
+def tokens(rows):
+    require(all(r["tokens"]["encoding"] == "o200k_base" for r in rows), "unexpected encoding")
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["structured_only"]].append(row)
+    require(len(groups) == 2 and
+            sorted(r["run"] for r in groups[False]) == sorted(r["run"] for r in groups[True]),
+            "expected paired runs")
+    table("Demo F wire tokens", ["Mode", "Runs", "Request tokens", "Response tokens"],
+          [["Structured only" if compact else "Default", len(group),
+            *(median(r["tokens"][field] for r in group) for field in ("requests", "responses"))]
+           for compact, group in sorted(groups.items())])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path)
+    parser.add_argument("--scaling", action="store_true", help="show pipeline scaling ranges")
+    args = parser.parse_args()
+    data = read(args.input)
+    workload = data[0]["workload"]
+    if workload == "pipeline":
+        pipeline(trials(data), args.scaling)
+    elif workload == "graph":
+        structural(trials(data))
+    elif workload == "authoring":
+        authoring(data)
+    elif workload == "mcp":
+        tokens(data)
+    else:
+        parser.error("unrecognized workload")
