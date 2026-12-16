@@ -189,14 +189,16 @@ standard input. Build a standalone command or evaluate it in the bounded worker.
 
 ```sh
 work=$(mktemp -d)
-build/dev/graphc apply "$work/checksum.sqlite" --policy tested < examples/adler32.json
+build/dev/graphc apply "$work/checksum.sqlite" --policy critical < examples/adler32.json
 printf Wikipedia | build/dev/graphc run "$work/checksum.sqlite" --stdin
 build/dev/graphc build "$work/checksum.sqlite" -O2 --exe "$work/adler32"
 printf Wikipedia | "$work/adler32"
 "$work/adler32" < README.md
 ```
 
-The checksum of `Wikipedia` is `300286872`. The current [input effect](docs/rfcs/0017-input-snapshots.md)
+The checksum of `Wikipedia` is `300286872`. The contract proves input safety
+and bounds on the two result words. The tests compare the computed checksum
+with known values. The [input effect](docs/rfcs/0017-input-snapshots.md)
 supports arbitrary bytes up to 16 MiB per invocation. MCP takes explicit data
 in a tool call. It has no graph operation for opening a local file.
 

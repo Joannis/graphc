@@ -15,8 +15,9 @@ from agent import Client
 
 batch = json.loads((Path(examples) / "adler32.json").read_text())
 checksum = batch["changes"][0]["args"]["id"]
-size = "32000000-0000-4000-8000-000000000005"
-read = "32000000-0000-4000-8000-000000000006"
+claim = batch["changes"][-1]["args"]
+size = "32000000-0000-4000-8000-000000000006"
+read = "32000000-0000-4000-8000-000000000007"
 maximum = 16 * 1024**2
 rng = random.Random(7731)
 
@@ -41,7 +42,10 @@ with tempfile.TemporaryDirectory() as work:
         call = client.call
         tx = call("begin")["tx"]
         call("batch", tx=tx, **batch)
-        assert call("commit", tx=tx)["stats"]["test_executions"] == 3
+        committed = call("commit", tx=tx)
+        assert committed["stats"]["test_executions"] == 3
+        assert committed["stats"]["solver_checks"] == 1
+        assert call("verify", policy="critical")["stats"]["query_executions"] == 0
         assert call("execute", id=checksum, args=[], error=True)["error"] == "effects"
         for value in (None, {}, {"hex": "f"}, {"hex": "00", "path": "/tmp"}, {"file": "x"}):
             assert call("execute", id=checksum, args=[], input=value, error=True)["error"] in ("type", "input")
@@ -59,7 +63,31 @@ with tempfile.TemporaryDirectory() as work:
         assert call("commit", tx=tx)["stats"]["test_executions"] == 1
     later = graph("verify", db, "--policy", "tested", "--verbose")
     assert later["stats"]["query_executions"] == 0
-    assert {e["details"]["input"]["bytes"] for e in later["results"]} == {0, 4, 7, 9}
+    observed = [e for e in later["results"] if e["kind"] == "test"]
+    assert {e["details"]["input"]["bytes"] for e in observed} == {0, 4, 7, 9}
+    checked = next(e for e in later["results"] if e["obligation"] == claim["id"])
+    assert checked["status"] == "proven"
+    assert graph("verify", db, "--policy", "critical", "--no-cache")["ok"]
+    # A speculative change to the proof must not invalidate object or test
+    # queries. The proof must be rechecked even when its public claim is stable.
+    with Client(mcp, db, "--allow-spec-changes", "--structured-only") as client:
+        call = client.call
+        tx = call("begin")["tx"]
+        call("mutate", tx=tx, id=claim["id"], payload={**claim["payload"], "invariant": False})
+        diff = call("diff", tx=tx)["items"]
+        row = next(item for item in diff if item["id"] == claim["id"])
+        assert "invariant" in row["changes"] and row["possible_weakening"]
+        rejected = call("verify", tx=tx, error=True)
+        assert rejected["stats"]["compilation_executions"] == 0
+        assert rejected["stats"]["test_executions"] == 0
+        assert rejected["stats"]["solver_checks"] == 1
+        failure = rejected["results"][0]
+        assert failure["status"] == "unknown" and not failure["reusable"]
+        detail = failure["details"]["counterexample"]
+        assert detail["phase"] == "initial" and detail["location"]["field"] == "invariant"
+        assert not call("commit", tx=tx, error=True)["ok"]
+        call("abort", tx=tx)
+        assert call("verify")["stats"]["query_executions"] == 0
     for flags in ([], ["-O2"]):
         binary = root / ("adler" + "".join(flags))
         graph("build", db, "--exe", binary, *flags)

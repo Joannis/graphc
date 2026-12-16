@@ -70,8 +70,11 @@ use a symbolic unsigned length in range and one shared array from 64-bit
 indices to 8-bit values. Each read has a path-sensitive bounds obligation.
 Preconditions, body, postconditions and abstract callee specifications all see
 the same array. The scalar and structured value domains retain their existing
-semantics. The 64-iteration limit still applies to symbolic folds. Full-size
-checksum loops can be tested but cannot be certified by that unroller.
+semantics. The unroller handles at most 64 iterations. The
+[loop invariant](0026-loop-invariants.md) for Adler-32 establishes that both
+fields stay in `[0,65521)`. It proves byte access safety and bounds for the
+packed result at all supported lengths. [Integration tests](../../tests/Integration/input_bytes.py)
+separately check checksum values against zlib.
 
 For a concrete counterexample, minimize length before ordinary arguments.
 With that prefix fixed, minimize bytes in index order for lengths up to 256.

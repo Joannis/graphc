@@ -31,6 +31,24 @@
       "id": "32000000-0000-4000-8000-000000000004",
       "subject": "32000000-0000-4000-8000-000000000001",
       "args": [], "input": {"hex": "ff00807f"}, "expected": 92209663
+    }},
+    {"op": "graph.create", "args": {
+      "id": "32000000-0000-4000-8000-000000000005",
+      "kind": "contract",
+      "name": "checksum_words",
+      "payload": {
+        "subject": "32000000-0000-4000-8000-000000000001",
+        "contract": {
+          "requires": true,
+          "ensures": ["and",
+            ["and", ["ge", ["bit_and", ["result"], 65535], 0], ["lt", ["bit_and", ["result"], 65535], 65521]],
+            ["and", ["ge", ["lshr", ["result"], 16], 0], ["lt", ["lshr", ["result"], 16], 65521]]],
+          "assumptions": []
+        },
+        "invariant": ["and",
+          ["and", ["ge", ["field", ["local", 0], "a"], 0], ["lt", ["field", ["local", 0], "a"], 65521]],
+          ["and", ["ge", ["field", ["local", 0], "b"], 0], ["lt", ["field", ["local", 0], "b"], 65521]]]
+      }
     }}
   ]
 }
