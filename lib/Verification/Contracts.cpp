@@ -4,6 +4,7 @@
 namespace graphc {
 namespace {
 using detail::Specification;
+static_assert(MaxCallDepth + 2 <= Engine::MaxActiveQueries);
 
 std::vector<NodeID> references(const Value &payload) {
   const auto &contract = payload.at("contract");

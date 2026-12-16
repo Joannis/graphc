@@ -1,10 +1,44 @@
 #include "Parallel.h"
 #include <algorithm>
 #include <atomic>
-#include <thread>
+#include <pthread.h>
+#include <system_error>
 
 namespace graphc {
 namespace {
+// A query can follow an entire chain of contract assumptions. Default
+// pthread stacks on some hosts are too small even for a valid cold chain.
+// Keep the task at a stable address until the join, including on unwind.
+class WorkerThread {
+public:
+  explicit WorkerThread(std::function<void()> task) : task(std::move(task)) {
+    pthread_attr_t attributes;
+    check(pthread_attr_init(&attributes));
+    int error = pthread_attr_setstacksize(&attributes, 16 * 1024 * 1024);
+    if (!error)
+      error = pthread_create(&handle, &attributes, start, this);
+    pthread_attr_destroy(&attributes);
+    check(error);
+  }
+  WorkerThread(const WorkerThread &) = delete;
+  ~WorkerThread() {
+    if (pthread_join(handle, nullptr))
+      std::terminate();
+  }
+
+private:
+  static void check(int error) {
+    if (error)
+      throw Error("worker", "query thread: " + std::generic_category().message(error));
+  }
+  static void *start(void *argument) {
+    static_cast<WorkerThread *>(argument)->task();
+    return nullptr;
+  }
+  std::function<void()> task;
+  pthread_t handle{};
+};
+
 void merge(QueryStats &into, const QueryStats &from) {
   into.executions += from.executions;
   into.reused += from.reused;
@@ -158,9 +192,11 @@ std::vector<QueryOutcome> Engine::runMany(std::span<const QueryRequest> requests
     worker->batch = &state;
   }
   try {
-    std::vector<std::jthread> threads;
+    std::vector<std::unique_ptr<WorkerThread>> threads;
+    threads.reserve(workers.size());
     for (auto &worker : workers)
-      threads.emplace_back(evaluate, std::ref(*worker));
+      threads.push_back(
+          std::make_unique<WorkerThread>([&, engine = worker.get()] { evaluate(*engine); }));
   } catch (...) {
     // Thread creation failed. The remaining buffer has not been persisted.
     memo.clear();

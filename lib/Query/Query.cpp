@@ -58,7 +58,16 @@ Digest Context::resolved(NodeID id) {
 }
 std::string Context::query(std::string_view name, NodeID id, const Value &parameters) {
   try {
-    auto result = engine.run(name, id, parameters);
+    QueryResult result;
+    if (probe && probe->request.name == name && probe->request.id == id &&
+        probe->request.parameters == parameters) {
+      auto child = std::move(probe);
+      if (child->observation.failure)
+        std::rethrow_exception(child->observation.failure);
+      result = std::move(child->observation.result);
+    } else {
+      result = engine.run(name, id, parameters);
+    }
     trace.emplace_back(Array{"query", id.str(), name, parameters, result.output.hex()});
     reusable &= result.reusable;
     return std::move(result.bytes);
@@ -94,7 +103,7 @@ Digest Engine::resolved(NodeID id) {
   return groups->at(id);
 }
 
-bool Engine::validate(const Value &trace) {
+bool Engine::validate(const Value &trace, Context &context) {
   for (const auto &read : trace.array()) {
     const auto &fields = read.array();
     if (fields.size() < 3)
@@ -121,13 +130,25 @@ bool Engine::validate(const Value &trace) {
       // or environment forces the child to run before we can compare outputs.
       if (!definitions.contains(fields[2].string()))
         return false;
+      auto observe = [&](QueryOutcome observation) {
+        // Retrying a failed child at each level of a previously green
+        // chain doubles the work at each step. Forward this observation
+        // once to the body about to run, never to the shared memo.
+        if (mode == CacheMode::Persistent)
+          context.probe = std::make_unique<Context::Probe>(
+              QueryRequest{fields[2].string(), id, fields[3]}, std::move(observation));
+      };
       try {
         // A consumer observes an output fingerprint. Only a query body that
         // actually runs needs the child's bytes. Lookup-only export validates
         // and collects the complete transitive set of artifacts.
         auto child =
             evaluate(fields[2].string(), id, fields[3], mode == CacheMode::LookupOnly);
-        if (!child.reusable || child.output.hex() != fields[4].string())
+        if (!child.reusable) {
+          observe({std::move(child), {}});
+          return false;
+        }
+        if (child.output.hex() != fields[4].string())
           return false;
       } catch (const Error &error) {
         // A body may recover from a child failure. Re-evaluate the parent to
@@ -135,6 +156,12 @@ bool Engine::validate(const Value &trace) {
         if (error.code == "corrupt" || error.code == "database" ||
             error.code == "nondeterminism" || error.code == "missing_blob")
           throw;
+        observe({{}, std::current_exception()});
+        return false;
+      } catch (...) {
+        // Native clients may use their own exception types. Keep their
+        // recovery paths consistent with cache-disabled evaluation.
+        observe({{}, std::current_exception()});
         return false;
       }
     } else {
@@ -176,12 +203,13 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
   } else if (auto hit = memo.find(key); hit != memo.end()) {
     return reuse(hit->second);
   }
-  if (active.size() >= 128 || !active.insert(key).second)
+  if (active.size() >= MaxActiveQueries || !active.insert(key).second)
     throw Error("query_cycle", "cyclic or excessively deep query: " + std::string(name),
                 id.str());
   ActiveFrame frame{active, key};
   Cache cache(store);
   std::optional<Digest> previous;
+  Context context(*this);
   if (mode != CacheMode::Disabled) {
     // Older versions matter on branch changes and after reverting an edit.
     int64_t before = std::numeric_limits<int64_t>::max();
@@ -193,7 +221,7 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
         if (!previous)
           previous = candidate.output;
         ++stats.validations;
-        if (validate(decode(candidate.trace))) {
+        if (validate(decode(candidate.trace), context)) {
           QueryResult result{key, candidate.inputs, candidate.output, {}, true};
           if (needBytes) {
             result.bytes = store.blob(candidate.output);
@@ -205,9 +233,11 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
           remember(result, needBytes);
           return result;
         }
+        if (context.probe)
+          break;
       }
       before = candidates.back().seq;
-      if (candidates.size() < 16)
+      if (context.probe || candidates.size() < 16)
         break;
     }
   }
@@ -217,7 +247,6 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
   stats.executedNodes.push_back(id);
   auto start = Clock::now();
   try {
-    Context context(*this);
     auto bytes = definition.body(context, id, parameters);
     auto nanos =
         std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();

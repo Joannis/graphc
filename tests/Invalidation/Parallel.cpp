@@ -87,6 +87,62 @@ TEST(Parallel, NonReusableAndDisabledRequestsAlwaysExecute) {
   }
 }
 
+TEST(Parallel, DeepContractChainAgreesAcrossWorkersAndCacheModes) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto function = [](int i) { return NodeID::named("fn" + std::to_string(i)); };
+  auto contract = [](int i) { return NodeID::named("contract" + std::to_string(i)); };
+  auto proof = NodeID::named("proof");
+  for (int i = 0; i <= MaxCallDepth; ++i) {
+    bool leaf = i == MaxCallDepth;
+    Value value = leaf ? Value(1) : Value(Array{"call", function(i + 1).str()});
+    tx.put(makeFunction(function(i), {{}, Type::I64}, value));
+    std::vector<NodeID> assumptions;
+    if (!leaf)
+      assumptions.push_back(contract(i + 1));
+    tx.put(makeContract(contract(i), function(i), true, Array{"eq", Array{"result"}, 1},
+                        assumptions));
+  }
+  tx.put(makeProof(proof, contract(1)));
+  auto snapshot = tx.commit();
+  // Force a single worker to traverse the whole chain before any other
+  // worker can memoize a subchain. Exercise both execution and trace replay.
+  std::vector<QueryRequest> requests{{"verify_proof", proof}, {"type_check", function(0)}};
+  auto check = [&](CacheMode mode, unsigned jobs) {
+    Engine engine(store, snapshot, mode);
+    registerVerification(engine, Target::native(), Runner{GRAPHC_RUNNER});
+    auto outcomes = engine.runMany(requests, jobs);
+    const auto &result = outcomes.front().get();
+    auto guarantee = decode(result.bytes);
+    EXPECT_EQ(guarantee.at("status").string(), "proven");
+    EXPECT_EQ(guarantee.at("details").at("depth_bound").integer(), MaxCallDepth);
+    EXPECT_EQ(engine.events("solver_check"),
+              mode == CacheMode::LookupOnly ? 0u : static_cast<unsigned>(MaxCallDepth));
+    return result.output;
+  };
+  auto cold = check(CacheMode::Persistent, 2);
+  EXPECT_EQ(check(CacheMode::LookupOnly, 2), cold);
+  EXPECT_EQ(check(CacheMode::Disabled, 1), cold);
+  Engine beyond(store, snapshot);
+  registerVerification(beyond, Target::native(), Runner{GRAPHC_RUNNER});
+  auto rejected = beyond.run("verify_contract", contract(0));
+  EXPECT_EQ(decode(rejected.bytes).at("status").string(), "unsupported");
+  EXPECT_FALSE(rejected.reusable);
+  EXPECT_EQ(beyond.events("solver_check"), 0u);
+
+  auto cycle = store.begin();
+  cycle.put(makeFunction(function(MaxCallDepth), {{}, Type::I64},
+                         Array{"call", function(1).str()}));
+  cycle.put(makeContract(contract(MaxCallDepth), function(MaxCallDepth), true, true,
+                         {contract(1)}));
+  Engine recursive(store, cycle.preview());
+  registerVerification(recursive, Target::native(), Runner{GRAPHC_RUNNER});
+  auto result = recursive.runMany(requests, 2).front().get();
+  EXPECT_EQ(decode(result.bytes).at("status").string(), "unsupported");
+  EXPECT_FALSE(result.reusable);
+  EXPECT_EQ(recursive.events("solver_check"), 0u);
+}
+
 TEST(Parallel, CompilerTestsAndProofsShareWorkAndAgreeWithFreshExecution) {
   Store store(":memory:");
   auto tx = store.begin();

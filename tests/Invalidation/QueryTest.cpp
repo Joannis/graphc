@@ -191,6 +191,54 @@ TEST(Query, RecoveringFromAMissingReadOrFailedChildCannotHideDependencies) {
   EXPECT_EQ(fallback.bytes, "missing");
   EXPECT_EQ(fallback.output, fresh.run("recover", B, true).output);
   EXPECT_FALSE(fallback.reusable);
+  EXPECT_EQ(changed.stats("parity").executions, 1u);
+}
+
+TEST(Query, FailedProbesAreConsumedOncePerCallAndNeverMemoized) {
+  Store store(":memory:");
+  int attempts = 0;
+  auto configure = [&](Engine &engine) {
+    engine.define("step", "1", {}, [&](Context &ctx, NodeID id, const Value &level) {
+      if (level.integer() > 0)
+        return ctx.query("step", id, level.integer() - 1);
+      auto flags = ctx.read(id).payload.at("value").integer();
+      if (flags == 1)
+        return std::string("stable");
+      ++attempts;
+      if (flags == 3)
+        throw std::logic_error("failed input");
+      ctx.nonReusable();
+      return std::to_string(attempts);
+    });
+    engine.define("pair", "1", {}, [](Context &ctx, NodeID id, const Value &) {
+      try {
+        auto first = ctx.query("step", id, 15);
+        return first + ":" + ctx.query("step", id, 15);
+      } catch (const std::logic_error &e) {
+        return std::string(e.what());
+      }
+    });
+  };
+  Engine initial(store, setup(store));
+  configure(initial);
+  EXPECT_EQ(initial.run("pair", B).bytes, "stable:stable");
+  auto edit = store.begin();
+  edit.put(constant(B, 2));
+  Engine unstable(store, edit.preview());
+  configure(unstable);
+  auto first = unstable.run("pair", B);
+  EXPECT_FALSE(first.reusable);
+  EXPECT_EQ(first.bytes, "1:2");
+  EXPECT_EQ(unstable.stats("step").executions, 32u);
+  EXPECT_EQ(unstable.run("pair", B).bytes, "3:4");
+  edit.put(constant(B, 3));
+  Engine failing(store, edit.preview());
+  configure(failing);
+  auto fallback = failing.run("pair", B);
+  EXPECT_FALSE(fallback.reusable);
+  EXPECT_EQ(fallback.bytes, "failed input");
+  EXPECT_EQ(failing.stats("step").executions, 16u);
+  EXPECT_EQ(attempts, 5);
 }
 
 TEST(Query, NeverPersistCyclesFailuresOrUncontrolledEffects) {

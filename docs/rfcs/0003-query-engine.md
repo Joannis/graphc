@@ -28,8 +28,9 @@ does not authenticate a worker. SQLite files must come from a trusted local stor
    downstream consumers valid across changes that produce the same result.
 4. On a miss run the body, compare output digests, and record its actual reads and blob
    atomically. Refuse differing outputs for identical inputs detected in a concurrent write.
-5. Reject recursion between active queries or nesting beyond 128. Graph recursion uses
-   `resolved()` or explicit group analysis. Query recursion has no implicit fixed point.
+5. Reject recursion between active queries or nesting beyond 264. The limit leaves
+   room for a proof, the full 256-contract call path and type checking. Graph recursion
+   uses `resolved()` or explicit group analysis. Query recursion has no implicit fixed point.
 
 Use a separate engine per snapshot. Disabled mode bypasses both reads and writes of
 query results, including within a single call tree. Statistics distinguish executions,
@@ -41,8 +42,11 @@ validations. There is no global cross-engine single-flight guarantee.
 
 `Engine::runMany` accepts ordered requests and 1–16 workers. A synchronous batch returns
 one outcome per input in that order. Accessing a failed outcome rethrows its own exception.
-Use one driver per caller. Each worker uses a private stack, statistics and a copy of the
-frozen definitions. Query authors must synchronize mutable captures. GraphC's built-in
+Use one driver per caller. Parallel workers request a 16 MiB stack from pthreads to
+handle the maximum built-in call path even in instrumented builds. Single requests
+and serial batches run on the calling thread. Native embedders should give it a
+comparable stack. Each worker uses private statistics and a copy of the frozen
+definitions. Query authors must synchronize mutable captures. GraphC's built-in
 queries use isolated compiler and solver contexts and separate execution processes.
 
 The batch shares its driver's memo table. One worker owns a missing query identity until
@@ -52,9 +56,13 @@ under the same lock detects cross-thread cycles before waiting. A disabled cache
 coalescing, including for duplicate requests. A batch cannot nest inside a query.
 Statistics merge after joining the worker threads. Execution order is not a semantic input.
 
-A child error during validation can change its parent's control flow. Re-evaluate the
-parent to let it handle the failure, marking a recovered result non-reusable. Always
-surface store corruption and conflicting outputs.
+A child error during validation can change its parent's control flow. On an exception
+or a non-reusable observation, stop probing historical candidates and re-evaluate the
+parent. Forward the observation once, to the first matching request in that invocation
+of the body. This avoids doubling failed work at every level of a formerly valid
+chain. The observation never enters a shared memo or persistent store. Consuming it
+marks the parent non-reusable. Further requests to the same child re-evaluate it.
+Always surface store corruption and conflicting outputs.
 
 For a synchronous batch, buffer completed reusable observations in dependency order.
 Flush after 128 records or when accumulated encoded data reaches 4 MiB. A single record

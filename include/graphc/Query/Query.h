@@ -3,6 +3,7 @@
 #include "graphc/Graph/Store.h"
 #include <exception>
 #include <functional>
+#include <memory>
 #include <set>
 #include <span>
 
@@ -75,6 +76,13 @@ private:
   friend class Engine;
   explicit Context(Engine &engine) : engine(engine) {}
   const Node &require(NodeID);
+  // An unsuccessful dependency probe may be consumed only by this
+  // invocation of the caller, on its first matching child request.
+  struct Probe {
+    QueryRequest request;
+    QueryOutcome observation;
+  };
+  std::unique_ptr<Probe> probe;
   Engine &engine;
   Array trace;
   bool reusable = true;
@@ -94,6 +102,8 @@ public:
   // Synchronous batch. Inputs and outputs have the same order. Concurrent
   // bodies must use immutable captures or synchronize their own state.
   static constexpr unsigned MaxJobs = 16;
+  // Allows a proof, one contract per live function and a type check.
+  static constexpr unsigned MaxActiveQueries = 264;
   std::vector<QueryOutcome> runMany(std::span<const QueryRequest> requests, unsigned jobs);
   const QueryStats &stats(std::string_view name) const;
   const auto &statistics() const { return counters; }
@@ -134,7 +144,7 @@ private:
   QueryResult evaluate(std::string_view name, NodeID id, const Value &parameters,
                        bool needBytes);
   Digest resolved(NodeID id);
-  bool validate(const Value &trace);
+  bool validate(const Value &trace, Context &context);
 };
 
 } // namespace graphc
