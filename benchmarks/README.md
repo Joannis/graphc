@@ -58,6 +58,29 @@ digest. The warm phase compares against the cold phase's independent results. Di
 verification includes the compiler and solver work that nested requests repeat.
 Missing results, changed outputs or unexpected execution counts fail the process.
 
+## Verification on every function
+
+```sh
+python3 benchmarks/run.py --mode evidence --sizes 96 768 3072 12288 --jobs 4 > build/evidence.jsonl
+python3 benchmarks/summarize.py build/evidence.jsonl
+```
+
+In this workload a third of the nodes are functions, a third are tests and a
+third are contracts. Each function has one of each obligation. Choose a multiple
+of six so the same number of functions can be arranged in two ways. With
+`pairs`, each caller uses a different leaf. With `fanout`, every caller uses
+the same leaf. Each caller proof relies on the guarantee of its own callee.
+The same five phases and cache-disabled comparisons apply under the `critical`
+policy. Each test links one or two objects in its own bounded worker.
+
+Both implementation edits must recompile one function and check exactly one
+contract. Two tests must run for the last pair, or every test for a change to
+the shared leaf. A test edit must rerun just that test in both arrangements.
+The driver checks those counts and the identity of the recompiled and reproved
+unit. The report's times cover the verification stage alone. The counters cover
+both compilation and verification. Each distinct snapshot also executes all
+the tests independently. Large trials start many worker processes.
+
 ## MCP tokens
 
 The optional tokenizer is outside the compiler and CI dependency set. Run it locally.

@@ -43,7 +43,7 @@ def trials(rows):
         require(cold["snapshot"] == warm["snapshot"], "warm snapshot changed")
         for r in trial:
             require((r["nodes"], r["shape"], r["jobs"]) == key, "mixed trial")
-            if r["workload"] == "pipeline":
+            if r["workload"] in ("pipeline", "evidence"):
                 require(r["matches_disabled"] is True, "cache-disabled mismatch")
                 if r["phase"] == "warm":
                     require(count(r, "query_executions") == 0, "warm query executed")
@@ -108,6 +108,36 @@ def pipeline(groups, scaling):
           [[n, *(f"{a:,} / {b:,}" for a, b in values)] for n, values in counters.items()])
 
 
+def evidence(groups):
+    latency, work = [], []
+    for (n, shape, jobs), runs in groups.items():
+        require(n % 6 == 0 and n >= 12 and shape in ("pairs", "fanout"),
+                "unexpected evidence fixture")
+        units = n // 3
+        affected = units if shape == "fanout" else 2
+        expected = [(units, units), (0, 0), (affected, 1), (affected, 1), (1, 0)]
+        for trial in runs:
+            for row, (tests, proofs) in zip(trial, expected):
+                require(row["functions"] == units and row["obligations"] == 2 * units,
+                        "missing subjects or obligations")
+                require(row["incremental"]["proofs_executed"] == proofs and
+                        count(row, "test_executions") == tests, "wrong verification work")
+        label = [units, shape, jobs]
+        latency.append([*label, len(runs),
+                        *(mid(runs, lambda t: t[i]["incremental"]["verify_ns"]) for i in range(5)),
+                        mid(runs, lambda t: t[0]["disabled"]["verify_ns"]), *sizes(runs)])
+        counts = [[(count(r, "query_executions"), count(r, "query_reused")) for r in t]
+                  for t in runs]
+        require(all(c == counts[0] for c in counts), "inconsistent query counts")
+        work.append([*label, affected, *(f"{a:,} / {b:,}" for a, b in counts[0])])
+    base = ["Functions", "Shape", "Jobs"]
+    table("Verification with a test and contract per function", base +
+          ["Runs", "Cold ms", "Warm ms", "Leaf ms", "Equivalent ms", "Test ms",
+           "Disabled ms", "Store MiB", "Peak MiB"], latency)
+    table("Affected tests and executed / reused queries", base +
+          ["Leaf tests", "Cold", "Warm", "Leaf", "Equivalent", "Test"], work)
+
+
 def structural(groups):
     rows = []
     for key, runs in groups.items():
@@ -154,6 +184,8 @@ if __name__ == "__main__":
     workload = data[0]["workload"]
     if workload == "pipeline":
         pipeline(trials(data), args.scaling)
+    elif workload == "evidence":
+        evidence(trials(data))
     elif workload == "graph":
         structural(trials(data))
     elif workload == "authoring":

@@ -4,18 +4,20 @@
 
 namespace graphc::benchmark {
 
-// Four obligations exercise a leaf and its direct caller. Keeping these
-// fixtures bounded lets us compile graphs larger than the runner's link cap.
+// The main pipeline attaches four obligations to a leaf and its caller.
+// The evidence workload exercises every function in shallow call graphs.
 struct Program {
-  explicit Program(size_t size, std::string shape);
+  explicit Program(size_t size, std::string shape, bool perFunction = false);
 
   std::string shape;
+  bool perFunction;
   std::vector<NodeID> functions;
   NodeID leaf, caller;
   const NodeID unit = NodeID::named("unit"), integration = NodeID::named("integration");
   const NodeID guarantee = NodeID::named("guarantee"),
                downstream = NodeID::named("downstream");
-  size_t size() const { return functions.size() + 4; }
+  size_t subjects() const { return perFunction ? functions.size() : 2; }
+  size_t size() const { return functions.size() + subjects() * 2; }
   void create(Transaction &tx) const;
   void mutate(Transaction &tx, std::string_view phase) const;
   std::vector<QueryRequest> requests(std::string_view name) const;

@@ -34,3 +34,18 @@ with tempfile.TemporaryDirectory() as work:
     failed["matches_disabled"] = False
     file.write_text("\n".join([json.dumps(failed), *lines[1:]]))
     report(file, succeeds=False)
+
+    with file.open("w") as out:
+        subprocess.run([sys.executable, bench / "run.py", "--bin", binary, "--sizes", "12",
+                        "--mode", "evidence", "--jobs", "2"], check=True, stdout=out, timeout=90)
+    summary = report(file)
+    assert "pairs" in summary and "fanout" in summary and "0 / 40" in summary
+    data = [json.loads(line) for line in file.read_text().splitlines()]
+    for row in data:
+        if row["phase"] in ("leaf", "high_fanout", "contract_preserving"):
+            assert row["incremental"]["proofs_executed"] == 1
+            expected = 2 if row["shape"] == "pairs" else 4
+            assert row["incremental"]["verify"]["test_executions"] == expected
+    data[2]["incremental"]["proofs_executed"] = 2
+    file.write_text("\n".join(json.dumps(row) for row in data))
+    report(file, succeeds=False)

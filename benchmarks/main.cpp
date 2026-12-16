@@ -78,14 +78,22 @@ struct Measurement {
     require(objects == fresh.objects, "native objects differ from fresh recomputation");
     require(evidence == fresh.evidence, "verification differs from fresh recomputation");
   }
-  void checkCounts(std::string_view phase, size_t functions) const {
+  void checkCounts(std::string_view phase, const Program &program) const {
     bool cold = phase == "cold", warm = phase == "warm", test = phase == "test_only";
     auto compiled = compilation.at("compilation_executions").integer();
     auto tests = verification.at("test_executions").integer();
-    require(compiled == (cold ? static_cast<int64_t>(functions) : (warm || test ? 0 : 1)),
+    auto functions = static_cast<int64_t>(program.functions.size());
+    auto subjects = static_cast<int64_t>(program.subjects());
+    auto affected = program.shape == "fanout" ? subjects : 2;
+    require(compiled == (cold ? functions : (warm || test ? 0 : 1)),
             "unexpected number of compiled units");
-    require(tests == (warm ? 0 : (test ? 1 : 2)), "unexpected affected tests");
-    require(proofs == (cold ? 2 : (warm || test ? 0 : 1)), "unexpected affected proofs");
+    require(tests == (cold   ? subjects
+                      : warm ? 0
+                      : test ? 1
+                             : affected),
+            "unexpected affected tests");
+    require(proofs == (cold ? subjects : (warm || test ? 0 : 1)),
+            "unexpected affected proofs");
     if (warm)
       require(!compilation.at("query_executions").integer() &&
                   !verification.at("query_executions").integer(),
@@ -122,6 +130,9 @@ struct Trial {
       for (const auto &outcome : objects)
         m.objects.push_back(outcome.get().output);
       m.compilation = statistics(engine);
+      auto &compiled = engine.stats("compile").executedNodes;
+      if (mode == CacheMode::Persistent && compiled.size() == 1)
+        require(compiled.front() == program.leaf, "unrelated unit was recompiled");
     }
     {
       // A fresh engine validates the disk cache. This is the first evaluation
@@ -129,11 +140,13 @@ struct Trial {
       Engine engine(store, snapshot, mode);
       registerVerification(engine, target, runner);
       Timer timer;
-      auto report = verify(engine, Policy::Default, jobs);
+      auto report =
+          verify(engine, program.perFunction ? Policy::Critical : Policy::Default, jobs);
       m.verifyNs = timer.nanos();
       if (!report.ok())
         throw Error("benchmark", json(report.value(engine)));
-      require(report.checked == program.functions.size() && report.evidence.size() == 4,
+      require(report.checked == program.functions.size() &&
+                  report.evidence.size() == 2 * program.subjects(),
               "verification skipped a function or obligation");
       for (const auto &entry : report.evidence)
         m.evidence.push_back(entry.value());
@@ -142,6 +155,11 @@ struct Trial {
       if (mode == CacheMode::Persistent && m.proofs == 1)
         require(engine.stats("verify_contract").executedNodes.front() == program.guarantee,
                 "dependent proof unexpectedly recomputed");
+      auto &tests = engine.stats("run_test").executedNodes;
+      if (mode == CacheMode::Persistent && tests.size() <= 2)
+        for (auto id : tests)
+          require(id == program.unit || (tests.size() == 2 && id == program.integration),
+                  "unrelated test was run");
     }
     return m;
   }
@@ -149,7 +167,7 @@ struct Trial {
   void queryMeasurements(Object &row, std::string_view phase, Store &store,
                          Snapshot snapshot) {
     auto actual = measure(store, snapshot, CacheMode::Persistent);
-    actual.checkCounts(phase, program.functions.size());
+    actual.checkCounts(phase, program);
     row["incremental"] = actual.metrics();
     // A cold and a warm trial use the identical snapshot. Retain the former's
     // independent check, including every object digest and every evidence key.
@@ -182,7 +200,11 @@ struct Trial {
                {"shape", program.shape},
                {"jobs", jobs},
                {"target", target.triple},
-               {"workload", structural ? "graph" : "pipeline"}};
+               {"workload", structural            ? "graph"
+                            : program.perFunction ? "evidence"
+                                                  : "pipeline"}};
+    if (program.perFunction)
+      row["obligations"] = 2 * program.subjects();
     if (name != "warm") {
       Timer timer;
       {
@@ -284,10 +306,11 @@ struct Trial {
 
 int run(int argc, char **argv) {
   if (argc != 5)
-    throw Error("usage", "graph-bench N SHAPE JOBS graph|pipeline|authoring");
+    throw Error("usage", "graph-bench N SHAPE JOBS graph|pipeline|authoring|evidence");
   std::string_view mode(argv[4]);
-  require(mode == "graph" || mode == "pipeline" || mode == "authoring", "unknown workload");
-  Program program(number(argv[1]), argv[2]);
+  require(mode == "graph" || mode == "pipeline" || mode == "authoring" || mode == "evidence",
+          "unknown workload");
+  Program program(number(argv[1]), argv[2], mode == "evidence");
   Trial trial(program, number(argv[3]), argv[0], mode == "graph");
   if (mode == "authoring") {
     trial.authoring();
