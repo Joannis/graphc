@@ -55,3 +55,5 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0031 — Preview and pin an edit batch](rfcs/0031-batch-review.md)
 - [0032 — Typed graph constants](rfcs/0032-typed-constants.md)
 - [0033 — Checking every position in a sequence](rfcs/0033-proof-index.md)
+- [0034 — Local names in a batch](rfcs/0034-batch-references.md)
+- [0035 — Stage a review in the same session](rfcs/0035-staging-a-review.md)

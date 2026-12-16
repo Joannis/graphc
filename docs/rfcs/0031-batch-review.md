@@ -58,7 +58,9 @@ with tempfile.TemporaryDirectory() as work:
    another page or submitting the edits. The index starts at zero.
    When using [local names](0034-batch-references.md), also pass back
    the complete `refs` object on subsequent requests.
-4. Send the original operations with resolved IDs and `if_review` set to
+4. In the same session, [stage the latest preview](0035-staging-a-review.md)
+   with `graph.stage_review`. Otherwise, send the original operations
+   with resolved IDs and `if_review` set to
    the digest. A new preview checks the same precondition. To stage the
    batch, use `graph.batch` in the reviewed draft, or begin a transaction
    on the reviewed branch. For the CLI use `graphc apply DB`. A stale

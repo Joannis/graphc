@@ -128,9 +128,9 @@ def demo(binary, database, tokenizer=None, structured_only=False):
         assert not preview["staged"] and preview["impact"]["compile_candidates"] == 1
         assert preview["impact"]["evidence_invalidated"]["contract"] == 1
         test = preview["generated"][0]
-        edits[test["index"]]["args"]["id"] = test["id"]
         tx = call("begin")["tx"]
-        staged = call("batch", tx=tx, changes=edits, if_review=preview["review"])
+        staged = call("stage_review", tx=tx, review=preview["review"])
+        assert staged["staged"] and staged["change_count"] == len(edits)
         assert staged["snapshot"] == preview["snapshot"]
         failed = call("verify", tx=tx, error=True)
         assert {e["status"] for e in failed["results"]} == {"failed", "disproven"}

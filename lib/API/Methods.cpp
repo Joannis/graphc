@@ -21,7 +21,7 @@ std::string_view fieldType(std::string_view key) {
       key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
       key == "site" || key == "bytes" || key == "if_base")
     return "integer";
-  if (key == "verbose" || key == "preview")
+  if (key == "verbose" || key == "preview" || key == "summary_only")
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
       key == "expected_output" || key == "data")
@@ -53,13 +53,16 @@ Object property(std::string_view key) {
     result["maximum"] = MaxInputBytes;
   }
   if (key == "digest" || key == "expect_digest" || key == "input_digest" ||
-      key == "output_digest" || key == "if_review")
+      key == "output_digest" || key == "if_review" || key == "review")
     result["pattern"] = "^[a-f0-9]{64}$";
   if (key == "if_source" || key == "if_base")
     result["minimum"] = 1;
   if (key == "if_review")
     result["description"] =
         "Review digest from graph.preview. Reuse its refs and generated IDs.";
+  if (key == "summary_only")
+    result["description"] =
+        "Return change_count and assigned IDs without per-change revisions.";
   if (key == "refs") {
     result["description"] =
         "Batch names mapped to UUIDs. Use $name in a change. See graph.describe topic batch.";
@@ -245,15 +248,20 @@ const std::vector<Method> &methods() {
         "input", "expected_output"}},
       {"graph.preview",
        "Check a batch against a draft or branch without staging it. Returns a semantic diff, "
-       "compilation candidates and changes to known evidence. Use the review digest as "
-       "if_review with the same changes in graph.batch.",
+       "compilation candidates and changes to known evidence. Use graph.stage_review or "
+       "send the changes again with if_review in graph.batch.",
        {"changes"},
        {"tx", "branch", "if_base", "if_review", "refs", "limit", "offset"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
        "entry. A create or add_test ID $name declares a batch reference.",
        {"tx", "changes"},
-       {"if_review", "refs"}},
+       {"if_review", "refs", "summary_only"}},
+      {"graph.stage_review",
+       "Stage the latest preview in this session using its review digest. Requires a "
+       "matching draft. Rechecks the batch. Returns a summary. Commit separately.",
+       {"tx", "review"},
+       {}},
       {"graph.verify",
        "Resolve a policy on the whole view or on one module. Use id to check a single "
        "function or obligation. "

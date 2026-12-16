@@ -79,7 +79,10 @@ async def exercise(binary, database):
         assert not review["staged"] and review["impact"]["compile_candidates"] == 1
         assert (await call("search"))["total"] == 0
         tx = (await call("begin"))["tx"]
-        staged = await call("batch", tx=tx, changes=changes, if_review=review["review"])
+        staged = await call("stage_review", tx=tx, review=review["review"])
+        assert staged["staged"] and staged["change_count"] == len(changes)
+        assert "changes" not in staged
+        await call("stage_review", tx=tx, review=review["review"], error=True)
         assert staged["snapshot"] == review["snapshot"]
         subject = (await call("search", kind="function", tx=tx))["items"][0]["id"]
         assert (await call("search", tx=tx, text="increment", match="name"))["total"] == 1

@@ -104,7 +104,9 @@ For embedding, `build --out NEW_DIR` emits an object set, a manifest, typed
 To create the same program in a separate store with fresh logical IDs,
 use [batch-local names](docs/rfcs/0034-batch-references.md). A function
 may declare `"id":"$inc"` and its test can refer to `"subject":"$inc"`.
-The response includes the assigned UUIDs in `refs`.
+The response includes the assigned UUIDs in `refs`. In a persistent session,
+an agent can [preview and stage](docs/rfcs/0035-staging-a-review.md) this
+batch without sending it twice.
 
 ```sh
 build/dev/graphc apply "$work/named.sqlite" --policy release < examples/references.json

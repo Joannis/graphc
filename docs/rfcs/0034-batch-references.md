@@ -64,7 +64,8 @@ directly. The [named batch](../../examples/references.json) and its
 [explicit equivalent](../../examples/release.json) produce identical
 revisions and snapshots when assigned the same IDs.
 
-To replay a preview, send its `refs` back along with the same changes and
+Within one session use [graph.stage_review](0035-staging-a-review.md).
+To replay across sessions, send `refs` back with the same changes and
 `if_review`. For anonymous additions, also insert the returned
 `generated` UUIDs by index as in [RFC 0031](0031-batch-review.md).
 The version 1 review digest is computed from the resolved operations.

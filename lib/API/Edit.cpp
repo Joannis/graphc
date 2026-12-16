@@ -188,8 +188,30 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
 }
 } // namespace
 
+Value Session::stageReview(const Value &args) {
+  auto &token = args.at("tx").string();
+  auto pin = Digest::parse(args.at("review").string());
+  if (!lastReview || lastReview->digest != pin ||
+      (!lastReview->sourceTransaction.empty() && lastReview->sourceTransaction != token))
+    throw Error("review", "no matching preview for this session and transaction");
+  // Replay the operations against the current draft on a new fork. Never
+  // substitute the preview snapshot or use the digest as authorization.
+  Object request{{"tx", token},
+                 {"changes", lastReview->changes},
+                 {"refs", lastReview->refs},
+                 {"if_review", pin.hex()},
+                 {"summary_only", true}};
+  auto result = call("graph.batch", std::move(request));
+  lastReview.reset();
+  auto &fields = std::get<Object>(result.data);
+  fields.erase("refs"); // Already returned with the preview.
+  fields["staged"] = true;
+  return result;
+}
+
 Value Session::edit(std::string_view op, const Value &args) {
   const bool previewBatch = op == "graph.preview";
+  const bool summaryOnly = api::flag(args, "summary_only");
   const auto *expected = args.find("if_review");
   std::unique_ptr<Transaction> transient;
   if (previewBatch && !args.find("tx"))
@@ -199,11 +221,13 @@ Value Session::edit(std::string_view op, const Value &args) {
     throw Error("conflict", "branch base changed");
   auto next = std::make_unique<Transaction>(current->fork());
   std::set<NodeID> changed;
-  Array results, operations, generated;
+  Array results, operations, generated, replay;
   Object refs;
   auto apply = [&](std::string_view action, const Value &values) {
     auto uuid = applyOne(*next, action, values);
     changed.insert(uuid);
+    if (previewBatch || summaryOnly)
+      return uuid;
     if (auto *node = next->find(uuid))
       results.push_back(api::summary(*node));
     else
@@ -239,7 +263,8 @@ Value Session::edit(std::string_view op, const Value &args) {
     if (changes.empty() || changes.size() > 256)
       throw Error("limit", "expected 1..256 batch changes");
     refs = api::bindReferences(args);
-    for (const auto &change : changes) {
+    for (size_t index = 0; index < changes.size(); ++index) {
+      const auto &change = changes[index];
       const auto &action = change.at("op").string();
       if (change.object().size() != 2 ||
           (action != "graph.create" && action != "graph.mutate" && action != "graph.remove" &&
@@ -254,16 +279,17 @@ Value Session::edit(std::string_view op, const Value &args) {
       api::validate(action, values);
       api::resolveReferences(refs, *next, action, values);
       auto uuid = apply(action, values);
+      if ((previewBatch || summaryOnly || expected) && !values.find("id")) {
+        if (expected)
+          throw Error("review", "supply the generated IDs from graph.preview");
+        generated.emplace_back(Object{{"index", index}, {"id", uuid.str()}});
+        std::get<Object>(values.data).emplace("id", uuid.str());
+      }
       if (previewBatch || expected) {
-        auto &normalized = std::get<Object>(values.data);
-        normalized.erase("tx");
-        if (normalized.emplace("id", uuid.str()).second) {
-          if (expected)
-            throw Error("review", "supply the generated IDs from graph.preview");
-          generated.emplace_back(Object{{"index", operations.size()}, {"id", uuid.str()}});
-        }
-        operations.emplace_back(
-            hash("edit-operation", encode(Array{action, std::move(values)})).hex());
+        std::get<Object>(values.data).erase("tx");
+        operations.emplace_back(hash("edit-operation", encode(Array{action, values})).hex());
+        if (previewBatch)
+          replay.emplace_back(Object{{"op", action}, {"args", std::move(values)}});
       }
     }
   } else {
@@ -289,11 +315,13 @@ Value Session::edit(std::string_view op, const Value &args) {
       report["review"] = review.hex();
       report["staged"] = false;
       if (!refs.empty())
-        report["refs"] = std::move(refs);
+        report["refs"] = refs;
       if (!generated.empty())
         report["generated"] = std::move(generated);
       report["staging_stats"] = std::move(stats);
       options.policy.identify(report);
+      lastReview.emplace(ReviewedBatch{review, api::text(args, "tx", ""), std::move(replay),
+                                       std::move(refs)});
       return report;
     }
   }
@@ -311,9 +339,14 @@ Value Session::edit(std::string_view op, const Value &args) {
   }
   current = std::move(next);
   if (op == "graph.batch") {
-    Object result{{"changes", std::move(results)},
-                  {"snapshot", snapshot.digest().hex()},
-                  {"staging_stats", std::move(stats)}};
+    Object result{{"snapshot", snapshot.digest().hex()}, {"staging_stats", std::move(stats)}};
+    if (summaryOnly) {
+      result["change_count"] = args.at("changes").array().size();
+      if (!generated.empty())
+        result["generated"] = std::move(generated);
+    } else {
+      result["changes"] = std::move(results);
+    }
     if (!refs.empty())
       result["refs"] = std::move(refs);
     return result;
@@ -379,7 +412,7 @@ Value Session::publish(const Value &args) {
     return result;
   }
   auto committed = current->commit();
-  drafts.erase(args.at("tx").string());
+  closeDraft(args.at("tx").string());
   result["committed"] = committed.id();
   return result;
 }

@@ -30,7 +30,8 @@ use `--branch=-draft`. Structured graph operations accept that name directly.
   For additions, reuse any returned `refs` and [generated IDs](rfcs/0031-batch-review.md).
 - `graphc apply DB < changes.json` opens a transaction, stages the `changes` array
   and verifies before committing. Supply optional `branch`, `refs`, `if_review` and `if_base` (local
-  snapshot number). On failure no draft survives the process. See the
+  snapshot number). Set `summary_only: true` to replace per-change rows with a count
+  and keep assigned IDs. On failure no draft survives the process. See the
   [complete example](../examples/increment.json).
 - `graphc verify DB --policy tested --verbose` verifies an existing main branch.
 - `graphc run DB --entry NAME -- 42 true` invokes a named function in the
@@ -107,10 +108,10 @@ the executable prefix grammar. Query `graph.describe` with `topic: "function"` o
 to discover it from an agent.
 
 To create related nodes without spelling out UUIDs, use `graph.describe`
-with topic `batch`. Try sending its `changes` to `graph.preview`. Pass
-the same changes, the returned `refs`, the review digest as `if_review`
-and a transaction handle to `graph.batch`. Use `refs.inc` to call the
-new increment function by UUID. [Batch names](rfcs/0034-batch-references.md)
+with topic `batch`. Try sending its `changes` to `graph.preview`. Inspect
+the impact and pass the returned `review` and a transaction handle to
+[`graph.stage_review`](rfcs/0035-staging-a-review.md) in the same session.
+Use `refs.inc` from the preview to call the new increment function by UUID. [Batch names](rfcs/0034-batch-references.md)
 exist only within one request. Supply `refs` again to refer to existing
 nodes or to choose reproducible logical IDs.
 
@@ -164,7 +165,8 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.preview | Check `changes` with optional `refs` against an optional `tx` or `branch`. Supply `if_base` to require a local commit. Returns a [review digest and impact summary](rfcs/0031-batch-review.md) with paginated diff rows. Use `if_review` for later pages. |
-| graph.batch | `tx`, optional `refs` and `if_review`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
+| graph.stage_review | Recheck and stage the latest preview with `review` and `tx` in the same session. A draft preview requires the same handle. Call `graph.commit` separately. |
+| graph.batch | `tx`, optional `refs`, `summary_only` and `if_review`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. |
 | graph.input | Start with total `bytes` and `data` up to 256 KiB. Continue with `upload`, `offset` and `data`. Or pass `output_digest` to copy a previous output. Optionally pin `expect_digest` at the start. |
 | graph.fixture | Stage the completed upload by `tx` and `input_digest`. Optional root `id`, `name`, `metadata`. Returns a durable `reference` with fixture UUID and byte digest. |

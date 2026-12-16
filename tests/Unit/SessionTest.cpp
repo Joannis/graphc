@@ -159,6 +159,84 @@ TEST(Session, InvalidBatchReferencesNeverPartiallyStage) {
   EXPECT_EQ(api.call("graph.search", Object{{"tx", tx}}).at("total"), 0);
 }
 
+TEST(Session, StageReviewBindsDraftAndReplaysEveryGeneratedUUID) {
+  Store store(":memory:");
+  Session api(store, {runner}), other(store, {runner});
+  auto start = [&](Session &session) { return session.call("graph.begin").at("tx"); };
+  auto tx = start(api), second = start(api);
+  Array items{
+      create("$inc", Array{"add", x, 1}),
+      Object{{"op", "graph.add_test"},
+             {"args", Object{{"subject", "$inc"}, {"args", Array{41}}, {"expected", 42}}}}};
+  auto plan = api.call("graph.preview", Object{{"tx", tx}, {"changes", items}});
+  auto review = plan.at("review");
+  auto stage = [&](Session &session, Value token) {
+    return session.call("graph.stage_review", Object{{"tx", token}, {"review", review}});
+  };
+  EXPECT_THROW(stage(api, second), Error);
+  EXPECT_THROW(stage(other, start(other)), Error);
+  auto staged = stage(api, tx);
+  EXPECT_TRUE(staged.at("staged").boolean());
+  EXPECT_EQ(staged.at("snapshot"), plan.at("snapshot"));
+  EXPECT_EQ(staged.at("change_count"), 2);
+  EXPECT_EQ(staged.at("staging_stats").at("query_executions"), 0);
+  EXPECT_FALSE(staged.find("refs") || staged.find("generated") || staged.find("changes"));
+  EXPECT_THROW(stage(api, tx), Error);
+  auto test = plan.at("generated").array().front().at("id");
+  auto row = api.call("graph.query", Object{{"id", test}, {"tx", tx}});
+  EXPECT_EQ(row.at("payload").at("subject"), plan.at("refs").at("inc"));
+  EXPECT_EQ(api.call("graph.search", Object{{"tx", second}}).at("total"), 0);
+  EXPECT_TRUE(store.head().nodes().empty());
+  EXPECT_TRUE(api.call("graph.commit", Object{{"tx", tx}}).at("ok").boolean());
+}
+
+TEST(Session, StageReviewCannotOverwriteNewWorkOrApplySupersededEdits) {
+  Store store(":memory:");
+  Session api(store, {runner});
+  auto tx = api.call("graph.begin").at("tx");
+  auto stage = [&](Value pin) {
+    return api.call("graph.stage_review", Object{{"tx", tx}, {"review", pin}});
+  };
+  auto preview = [&](Value body) {
+    return api.call("graph.preview", Object{{"changes", Array{create(a, body)}}})
+        .at("review");
+  };
+  auto first = preview(x);
+  auto current = preview(42);
+  EXPECT_THROW(stage(first), Error);
+  EXPECT_THROW(stage(hash("forged", "").hex()), Error);
+  EXPECT_EQ(api.call("graph.diff", Object{{"tx", tx}}).at("total"), 0);
+  api.call("graph.batch", Object{{"tx", tx}, {"changes", Array{create(b, x)}}});
+  EXPECT_THROW(stage(current), Error);
+  EXPECT_EQ(api.call("graph.search", Object{{"tx", tx}}).at("items").array().front().at("id"),
+            b);
+  auto good = api.call("graph.preview", Object{{"changes", Array{create(a, x)}}, {"tx", tx}});
+  Value pin = good.at("review");
+  api.call("graph.abort", Object{{"tx", tx}});
+  tx = api.call("graph.begin").at("tx");
+  EXPECT_THROW(stage(pin), Error);
+  EXPECT_TRUE(store.head().nodes().empty());
+}
+
+TEST(Session, StageReviewRejectsChangedMetadataEvenWithTheSameSemanticDigest) {
+  Store store(":memory:");
+  Session api(store, {runner});
+  auto tx = api.call("graph.begin").at("tx");
+  api.call("graph.batch", Object{{"tx", tx}, {"changes", Array{create(a, x)}}});
+  auto rename =
+      Object{{"op", "graph.mutate"}, {"args", Object{{"id", a}, {"name", "chosen"}}}};
+  auto plan = api.call("graph.preview", Object{{"tx", tx}, {"changes", Array{rename}}});
+  EXPECT_EQ(plan.at("before"), plan.at("snapshot"));
+  api.call("graph.mutate", Object{{"tx", tx}, {"id", a}, {"name", "different"}});
+  try {
+    api.call("graph.stage_review", Object{{"tx", tx}, {"review", plan.at("review")}});
+    FAIL();
+  } catch (const Error &error) {
+    EXPECT_EQ(error.code, "conflict");
+  }
+  EXPECT_EQ(api.call("graph.query", Object{{"tx", tx}, {"id", a}}).at("name"), "different");
+}
+
 TEST(Session, PreviewPinsBranchDraftAndOrderedBatchWithoutStagingAnything) {
   Store store(":memory:");
   Session api(store, {runner});

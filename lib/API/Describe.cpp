@@ -41,8 +41,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"edge_kinds", std::move(edges)},
         {"workflow", Array{"graph.begin", "graph.batch", "graph.verify", "graph.commit"}},
         {"draft", "Pass tx to every draft operation in the same process."},
-        {"review", "Send changes to graph.preview before graph.batch. Supply the returned "
-                   "review as if_review and reuse any refs and generated IDs."},
+        {"review", "Inspect graph.preview, then send tx and review to graph.stage_review "
+                   "in the same session. Use graph.batch with if_review across sessions."},
         {"example", "Use the example topic's changes with graph.batch on an empty store."}};
   }
   if (topic == "constant") {
@@ -276,8 +276,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                        "references are allowed. Names are local to the batch."},
         {"refs", "Optional name to UUID map without the $ prefix. Supply existing or "
                  "predetermined IDs. Missing declarations receive fresh UUIDs."},
-        {"review", "Send the changes to graph.preview. Pass the same changes, returned refs "
-                   "and review as if_review to graph.batch with tx."}};
+        {"review",
+         "Send changes to graph.preview. Use its review and tx with graph.stage_review. "
+         "Across sessions, repeat the changes with refs and if_review in graph.batch."}};
   }
   if (topic == "example") {
     return Object{{"changes", Array{create(makeFunction(fn, sig, body), "increment"),

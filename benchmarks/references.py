@@ -56,7 +56,7 @@ def measure(agent, start):
     return {k: v - start[k] for k, v in counters(agent).items()}
 
 
-def trial(binary, encoding, count, reviewed, bindings=None):
+def trial(binary, encoding, count, mode, bindings=None):
     with (
         tempfile.TemporaryDirectory() as work,
         Client(
@@ -69,16 +69,26 @@ def trial(binary, encoding, count, reviewed, bindings=None):
         tx = agent.call("begin")["tx"]
         start = counters(agent)
         request = {"changes": program(count, bindings)}
-        if reviewed:
+        plan = None
+        if mode in ("repeat", "stage_review"):
             plan = agent.call("preview", tx=tx, limit=1, **request)
-            request["if_review"] = plan["review"]
-            if "refs" in plan:
-                request["refs"] = plan["refs"]
-        assembled = agent.call("batch", tx=tx, **request)
+        if mode == "stage_review":
+            assembled = agent.call("stage_review", tx=tx, review=plan["review"])
+            ids = plan.get("refs", bindings)
+        else:
+            if plan:
+                request["if_review"] = plan["review"]
+                if "refs" in plan:
+                    request["refs"] = plan["refs"]
+            if mode == "summary":
+                request["summary_only"] = True
+            assembled = agent.call("batch", tx=tx, **request)
+            ids = assembled.get("refs", bindings)
         data = measure(agent, start)
-        if reviewed:
+        if plan:
             assert assembled["snapshot"] == plan["snapshot"]
-        ids = assembled.get("refs", bindings)
+        if mode in ("summary", "stage_review"):
+            assert assembled["change_count"] == 2 * count and "changes" not in assembled
         # Exclude execution and transaction setup/teardown from the measurement.
         result = agent.call("execute", tx=tx, id=ids[f"f{count - 1}"], args=[0])
         assert result["result"] == count
@@ -96,19 +106,19 @@ def main():
     encoding = tiktoken.get_encoding("o200k_base")
     binary = options.bin / "graph-mcp"
     for i in range(options.runs):
-        for reviewed in (False, True):
-            settings = (binary, encoding, options.functions, reviewed)
+        for mode in ("batch", "summary", "repeat", "stage_review"):
+            settings = (binary, encoding, options.functions, mode)
             bindings, snapshot, named = trial(*settings)
             _, explicit, direct = trial(*settings, bindings)
             assert snapshot == explicit
             print(
                 json.dumps(
                     {
-                        "format": 1,
+                        "format": 2,
                         "workload": "references",
                         "run": i + 1,
                         "functions": options.functions,
-                        "reviewed": reviewed,
+                        "mode": mode,
                         "snapshot": snapshot,
                         "names": named,
                         "explicit": direct,

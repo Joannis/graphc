@@ -60,6 +60,11 @@ def command_line(root):
     assert resolved["snapshot"] == old["snapshot"]
     assert resolved["changes"][::-1] == old["changes"]
     assert "refs" not in old
+    brief = run(
+        "apply", root / "summary.sqlite", {"changes": named, "refs": fixed, "summary_only": True}
+    )
+    assert brief["snapshot"] == old["snapshot"] and brief["refs"] == fixed
+    assert brief["change_count"] == len(named) and "changes" not in brief
     return db, refs
 
 
@@ -136,6 +141,31 @@ def exports(db, refs):
         call("commit", tx=tx)
 
 
+def brief_batch(db):
+    with Client(mcp, db) as agent:
+        call = agent.call
+        tx = call("begin")["tx"]
+        group = call("describe", topic="batch")["changes"]
+        del group[1]["args"]["id"]
+        brief = call("batch", tx=tx, changes=group, summary_only=True)
+        assert brief["change_count"] == 2 and "changes" not in brief
+        (allocation,) = brief["generated"]
+        assert allocation["index"] == 1
+        test = call("query", tx=tx, id=allocation["id"])
+        assert test["payload"]["subject"] == brief["refs"]["inc"]
+        call("abort", tx=tx)
+        preview = call("preview", changes=group)
+        tx = call("begin")["tx"]
+        staged = call("stage_review", tx=tx, review=preview["review"])
+        assert staged["staged"] and staged["snapshot"] == preview["snapshot"]
+        assert not {"refs", "changes", "generated"} & staged.keys()
+        assert call("commit", tx=tx)["ok"]
+    with Client(mcp, db) as agent:
+        tx = agent.call("begin")["tx"]
+        expired = agent.call("stage_review", tx=tx, review=preview["review"], error=True)
+        assert expired["error"] == "review"
+
+
 def data_positions(db):
     with Client(mcp, db, "--structured-only") as agent:
         call = agent.call
@@ -210,4 +240,5 @@ with tempfile.TemporaryDirectory() as work:
     db, ids = command_line(root)
     mutations(db, ids)
     exports(db, ids)
+    brief_batch(root / "summary-tests.sqlite")
     data_positions(root / "data.sqlite")

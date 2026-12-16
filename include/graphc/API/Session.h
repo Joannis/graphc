@@ -29,6 +29,15 @@ private:
   SessionOptions options;
   std::map<std::string, std::unique_ptr<Transaction>, std::less<>> drafts;
   std::map<Digest, Output> outputs;
+  struct ReviewedBatch {
+    Digest digest;
+    std::string sourceTransaction;
+    Array changes;
+    Object refs;
+  };
+  std::optional<ReviewedBatch> lastReview;
+  void closeDraft(const std::string &token);
+  Value stageReview(const Value &args);
   struct Upload {
     NodeID handle;
     size_t size;

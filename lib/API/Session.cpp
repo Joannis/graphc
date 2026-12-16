@@ -120,6 +120,12 @@ std::unique_ptr<Transaction> &Session::draft(const Value &args) {
   return it->second;
 }
 
+void Session::closeDraft(const std::string &token) {
+  drafts.erase(token);
+  if (lastReview && lastReview->sourceTransaction == token)
+    lastReview.reset();
+}
+
 Snapshot Session::view(const Value &args) {
   if (args.find("tx"))
     return draft(args)->preview();
@@ -177,13 +183,15 @@ Value Session::call(std::string_view op, const Value &args) {
   }
   if (op == "graph.abort") {
     draft(args);
-    drafts.erase(args.at("tx").string());
+    closeDraft(args.at("tx").string());
     return Object{{"aborted", true}};
   }
   if (op == "graph.create" || op == "graph.mutate" || op == "graph.add_test" ||
       op == "graph.remove" || op == "graph.batch" || op == "graph.extract" ||
       op == "graph.fixture" || op == "graph.preview")
     return edit(op, args);
+  if (op == "graph.stage_review")
+    return stageReview(args);
   if (op == "graph.commit")
     return publish(args);
   if (op == "graph.merge")

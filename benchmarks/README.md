@@ -177,6 +177,30 @@ The tokenizer can download its vocabulary on first use. No program is sent to a 
 Random UUIDs make the exact token count vary between runs. Actual billing depends
 on how a client formats and routes messages.
 
+### Batch names and review
+
+```sh
+build/bench-venv/bin/python benchmarks/references.py --functions 16 --runs 7 > build/refs.jsonl
+```
+
+This driver creates a chain of unary functions with a direct test at
+each level. It pairs each batch using short names with the same program
+using the assigned UUIDs. The two snapshots must match and their final
+functions must execute correctly. Each row gives request and response
+bytes and `o200k_base` tokens from one pair, using structured results only.
+
+- `batch` uses one full `graph.batch` exchange.
+- `summary` asks the server to omit the per-change rows.
+- `repeat` previews one row of impact and sends the changes again with
+  the returned review digest and any name bindings.
+- `stage_review` uses the same preview followed by the digest alone
+  with the transaction handle.
+
+Only these exchanges count. Initialization, discovery, opening the
+transaction and the execution cross-check are outside the measurement.
+Run with 1–128 functions. These rows have a separate format from the
+whole-session measurements above.
+
 ## Agent working set
 
 ```sh
