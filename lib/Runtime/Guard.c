@@ -1,0 +1,17 @@
+// Standalone failure handler for GraphC's public C ABI.
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+_Noreturn void graphc_fail(int64_t code, uint64_t high, uint64_t low) {
+  const char *reason = code == 1   ? "division"
+                       : code == 2 ? "assertion"
+                       : code == 3 ? "depth"
+                                   : "guard";
+  fprintf(stderr,
+          "{\"error\":\"%s\",\"node\":\"%08" PRIx64 "-%04" PRIx64 "-%04" PRIx64 "-%04" PRIx64
+          "-%012" PRIx64 "\"}\n",
+          reason, high >> 32, (high >> 16) & UINT64_C(0xffff), high & UINT64_C(0xffff),
+          low >> 48, low & UINT64_C(0xffffffffffff));
+  exit(2);
+}

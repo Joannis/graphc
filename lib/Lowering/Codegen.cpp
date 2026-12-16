@@ -39,6 +39,13 @@ Target Target::native(unsigned optimization) {
   if (optimization != 0 && optimization != 2)
     throw Error("options", "machine code optimization must be 0 or 2");
   Target target{llvm::sys::getDefaultTargetTriple(), "generic", "", "", optimization};
+#ifdef __APPLE__
+  // Pin the deployment platform explicitly. Translating a host Darwin
+  // version with LLVM's OS tables can yield a newer target than the SDK.
+  llvm::Triple apple(target.triple);
+  apple.setOSName("macosx14.0.0");
+  target.triple = apple.str();
+#endif
   target.layout = machine(target)->createDataLayout().getStringRepresentation();
   return target;
 }

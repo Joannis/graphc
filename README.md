@@ -72,6 +72,31 @@ and Python's SQLite module with SQLite 3.37+. When the toolchain supplies
 [lit](https://llvm.org/docs/CommandGuide/lit.html), CTest uses it to run the dialect
 fixtures. Otherwise a Python driver runs the same inputs and FileCheck assertions.
 
+## Build your first native program
+
+The following graph defines two functions, two tests and two contracts. The
+entry `twice` calls `increment` twice. Start in the repository root.
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/program.sqlite" --policy release < examples/release.json
+build/dev/graphc run "$work/program.sqlite" --entry twice -- 40
+build/dev/graphc build "$work/program.sqlite" --entry twice --policy release --exe "$work/twice"
+"$work/twice" 40
+```
+
+The last command prints `42`. The executable needs only the host system runtime.
+You can move it away from the build tree and database. Linking requires the
+system C compiler at `/usr/bin/cc` and creates a new file. Use `graphc run`
+for isolated evaluation of untrusted graph edits. A standalone executable runs
+with its caller's privileges.
+
+Use `--root UUID` for stable entry selection across renames. Without an explicit
+entry, `run` and `build --exe` choose a unique `main` or the sole function.
+For embedding, `build --out NEW_DIR` emits an object set, a manifest, typed
+`graphc.h` calls and an optional C failure handler. See
+[native applications and C callers](docs/rfcs/0014-native-applications.md).
+
 ## Compile and execute a graph
 
 Use a fresh database. These commands start three separate processes.

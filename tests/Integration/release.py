@@ -49,7 +49,8 @@ with tempfile.TemporaryDirectory() as work:
     assert verified["commit"] == original["commit"]
     run("call", producer, "graph.branch", payload=json.dumps({"name": "candidate"}))
     baseline = files(root / "a")
-    assert set(baseline) == {"manifest.jsonl", first + ".o", second + ".o"}
+    assert set(baseline) == {"manifest.jsonl", "graphc.h", "graphc_guards.c",
+                             first + ".o", second + ".o"}
     header, *rows = map(json.loads, baseline["manifest.jsonl"].splitlines())
     assert header["digest"] == original["artifact"] and header["units"] == 2
     assert [entry["id"] for entry in rows] == [first, second]

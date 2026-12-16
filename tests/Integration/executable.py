@@ -1,0 +1,168 @@
+"""Compile independently linkable programs, exercise their CLI and consume C headers."""
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from native_program import native
+
+cli, examples, cc, cxx = sys.argv[1:]
+release = json.loads((Path(examples) / "release.json").read_text())
+increment, twice = [change["args"]["id"] for change in release["changes"][:2]]
+minimum, maximum = -(2**63), 2**63 - 1
+
+
+def graph(*args, payload=None, status=0, env=None):
+    raw = json.dumps(payload) if payload else ""
+    r = subprocess.run([cli, *args], input=raw, text=True, capture_output=True, env=env, timeout=60)
+    assert r.returncode == status, (r.returncode, r.args, r.stdout, r.stderr)
+    assert not (r.stdout if status == 1 else r.stderr), r
+    return json.loads(r.stderr if status == 1 else r.stdout)
+
+
+def function(n, name, params, result, body):
+    return {"op": "graph.create", "args": {"id": f"21000000-0000-4000-8000-{n:012d}",
+            "kind": "function", "name": name, "payload": {"effects": [], "body": body,
+            "interface": {"params": params, "result": result}}}}
+
+
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work) / "Graph C's (native) $tests"
+    root.mkdir()
+    db = root / "example.sqlite"
+    program = root / "twice; touch should_never_exist"
+    release_report = graph("apply", db, "--policy", "release", payload=release)
+    assert graph("run", db, "--", status=1)["error"] == "missing_entry"
+    assert graph("run", db, "--entry", "absent", status=1)["error"] == "missing_entry"
+    assert graph("run", db, "--entry", "twice", "--", "40")["result"] == 42
+    assert graph("run", db, "--root", twice, "--", "-42")["result"] == -40
+    assert graph("run", db, "--entry", "twice", "--", "true", status=1)["error"] == "type"
+    assert graph("run", db, "--entry", "twice", status=1)["error"] == "arity"
+    assert graph("build", db, "--exe", program, status=1)["error"] == "missing_entry"
+    for extra in [["--out", root / "out", "--exe", program],
+                  ["--entry", "twice", "--root", increment], ["--entry", ""],
+                  ["--exe", program, "--exe", root / "other"]]:
+        assert graph("build", db, *extra, status=1)["error"] == "usage"
+    for flag in ["--exe", "--out"]:
+        assert graph("run", db, flag, program, status=1)["error"] == "usage"
+
+    # No compiler flags, environment, paths or source come from the graph.
+    # A hostile cc on PATH and bogus include flags should have no effect.
+    fake = root / "cc"
+    fake.write_text("#!/bin/sh\nexit 111\n")
+    fake.chmod(0o700)
+    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+               CFLAGS="-invalid", CPATH=str(root))
+    (root / "stdint.h").write_text("#error ambient header\n")
+    linked = graph("build", db, "--entry", "twice", "--exe", program, "--policy", "release", env=env)
+    assert linked["entry"] == twice and linked["verified_policy"] == "release"
+    assert linked["link_executions"] == 1 and linked["stats"]["query_executions"] == 0
+    assert linked["bytes"] == program.stat().st_size and os.access(program, os.X_OK)
+    if sys.platform == "darwin":
+        assert linked["target"].endswith("-apple-macosx14.0.0"), linked
+        image = subprocess.check_output(["otool", "-l", program], text=True)
+        assert "minos 14.0" in image, image
+        libs = subprocess.check_output(["otool", "-L", program], text=True)
+    else:
+        libs = subprocess.check_output(["readelf", "-d", program], text=True)
+    for lib in ("libgraphc", "libLLVM", "libMLIR", "libsqlite", "libz3"):
+        assert lib not in libs, libs
+    assert native(program, 40) == "42"
+    assert native(program, maximum) == str(minimum + 1)
+    assert native(program, minimum) == str(minimum + 2)
+    assert json.loads(native(program, status=1)) == {"error": "arity", "expected": 1}
+    for invalid in [maximum + 1, minimum - 1, "", "1.0", "12x", "+1", "01", " 12", "true"]:
+        assert json.loads(native(program, invalid, status=1)) == {
+            "error": "argument", "index": 0, "expected": "i64"}
+    assert graph("build", db, "--root", twice, "--exe", program, status=1)["error"] == "file"
+    duplicate = root / "same"
+    other = graph("build", db, "--root", twice, "--exe", duplicate, "--no-cache")
+    assert linked["artifact"] == other["artifact"]
+    assert other["stats"]["compilation_executions"] == 2
+    assert other["executable"] == linked["executable"]
+    assert program.read_bytes() == duplicate.read_bytes()
+
+    target = root / "same destination"
+    def race(n):
+        return subprocess.run([cli, "build", db, "--root", twice, "--exe", target],
+                              capture_output=True, text=True, timeout=45)
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        a, b = list(pool.map(race, range(2)))
+        assert sorted([a.returncode, b.returncode]) == [0, 1]
+    assert target.read_bytes() == program.read_bytes() and not list(root.glob(".graphc-link-*"))
+    link = root / "symlink"
+    link.symlink_to(root / "absent")
+    assert graph("build", db, "--root", twice, "--exe", link, status=1)["error"] == "file"
+    assert not (root / "absent").exists()
+
+    # Build a C and C++ consumer from only the exported directory.
+    export = root / "export"
+    graph("build", db, "--out", export)
+    header, *units = map(json.loads, (export / "manifest.jsonl").read_text().splitlines())
+    objects = [export / row["file"] for row in units]
+    guards = root / "guards.o"
+    subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-c",
+                    export / header["guards"], "-o", guards], check=True)
+    for compiler, std, ext in [(cc, "c11", "c"), (cxx, "c++20", "cpp")]:
+        adapter = export / f"host.{ext}"
+        adapter.write_text(f'''#include "{header["header"]}"
+#include <stdio.h>
+int main(void) {{
+  printf("%lld\\n", (long long){units[1]["c_function"]}(40));
+  return 0;
+}}
+''')
+        host = root / f"host-{ext}"
+        subprocess.run([compiler, "-std=" + std, "-Wall", "-Wextra", "-Werror", adapter,
+                        guards, *objects, "-o", host], check=True)
+        assert native(host) == "42"
+
+    # Commit a new version while retaining the historical native and ORC view.
+    graph("apply", db, payload={"changes": [{"op": "graph.mutate",
+          "args": {"id": twice, "name": "increment"}}]})
+    assert graph("run", db, "--entry", "increment", "--", "41", status=1)["error"] == "ambiguous_entry"
+    assert graph("run", db, "--entry", "twice", "--snapshot", str(release_report["committed"]),
+                 "--", "40")["result"] == 42
+    db.rename(root / "moved.sqlite")
+    executable = Path(work) / "relocated"
+    program.rename(executable)
+    assert native(executable, 40) == "42"
+
+    a, b = ["arg", 0], ["arg", 1]
+    sample = root / "types.sqlite"
+    function_list = [
+        function(1, "main", ["bool", "i64"], "bool", ["and", a, ["lt", b, 0]]),
+        function(2, "divide", ["i64", "i64"], "i64", ["div", a, b]),
+        function(3, "positive", ["i64"], "i64", ["assert", ["gt", a, 0], a]),
+        function(4, "answer", [], "i64", 42),
+        function(5, "tail", ["i64"] * 8, "i64", ["arg", 7]),
+        function(6, "recursive", [], "i64", ["call", "21000000-0000-4000-8000-000000000006"]),
+    ]
+    graph("apply", sample, payload={"changes": function_list})
+    rejected = graph("build", sample, "--policy", "critical", "--exe", root / "bad", status=2)
+    assert not rejected["ok"] and not (root / "bad").exists()
+    assert graph("run", sample, "--", "true", "-1")["result"] is True
+    program = root / "main"
+    graph("build", sample, "--exe", program, "-O2")
+    assert native(program, "true", -1) == "true"
+    assert native(program, "false", -42) == "false"
+    assert json.loads(native(program, 0, -42, status=1))["expected"] == "bool"
+    for i, fn in enumerate(function_list[1:], 2):
+        name = fn["args"]["name"]
+        exe = root / name
+        graph("build", sample, "--entry", name, "--exe", exe, "-O2")
+        if name == "answer":
+            assert native(exe) == "42"
+        elif name == "tail":
+            assert native(exe, *range(8)) == "7"
+        else:
+            inputs, error = {"divide": ([minimum, -1], "division"),
+                             "positive": ([0], "assertion"),
+                             "recursive": ([], "depth")}[name]
+            failure = json.loads(native(exe, *inputs, status=2))
+            assert failure == {"error": error, "node": fn["args"]["id"]}, failure
+            orc = graph("run", sample, "--entry", name, "--", *map(str, inputs), status=1)
+            assert orc["node"] == failure["node"] and orc["error"] == error, orc

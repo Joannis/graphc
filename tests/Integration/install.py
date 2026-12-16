@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from native_program import native
 
 cmake, build, source, config, compiler, cxx = sys.argv[1:]
 with tempfile.TemporaryDirectory() as tmp:
@@ -29,3 +30,6 @@ with tempfile.TemporaryDirectory() as tmp:
         for key in ("compilation_executions", "test_executions", "verification_executions"):
             assert report["stats"][key] == count, report
     assert run(sdk / "bin/graphc", "demo", root / "demo.sqlite")["result"] == 42
+    app = root / "double"
+    run(sdk / "bin/graphc", "build", root / "demo.sqlite", "--exe", app)
+    assert native(app, 21) == "42"

@@ -38,7 +38,9 @@ struct Selection {
 
 struct BuildSelection {
   std::optional<NodeID> root;
+  std::optional<std::string_view> entry;
   std::optional<std::filesystem::path> output;
+  std::optional<std::filesystem::path> executable;
 };
 
 struct ReadOptions {
@@ -54,6 +56,11 @@ struct ReadOptions {
         continue;
       if (build && flag == "--root" && i + 1 < argc && !build->root)
         build->root = NodeID::parse(argv[++i]);
+      else if (build && flag == "--entry" && i + 1 < argc && !build->entry && *argv[i + 1] &&
+               *argv[i + 1] != '-')
+        build->entry = argv[++i];
+      else if (build && flag == "--exe" && i + 1 < argc && !build->executable)
+        build->executable = pathArgument(argv[++i]);
       else if (build && flag == "--out" && i + 1 < argc && !build->output)
         build->output = pathArgument(argv[++i]);
       else {
@@ -61,6 +68,8 @@ struct ReadOptions {
         collectOption(common, i, argc, argv);
       }
     }
+    if (build && ((build->root && build->entry) || (build->output && build->executable)))
+      throw Error("usage", "choose one entry and one output mode");
     return launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);
   }
 };

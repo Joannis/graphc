@@ -1,0 +1,26 @@
+#pragma once
+#include "graphc/Lowering/Compiler.h"
+#include <filesystem>
+
+namespace graphc {
+
+// A name is a local convenience for choosing one UUID in a pinned snapshot.
+// Implicit selection prefers a unique main, then a single function.
+NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root = {},
+                   std::optional<std::string_view> name = {});
+
+// These filesystem and host toolchain operations belong to the trusted caller.
+// Pass the object closure produced by compileUnits for the selected entry.
+struct NativeExecutable {
+  Digest digest;
+  uint64_t bytes;
+};
+NativeExecutable linkExecutable(const Snapshot &, NodeID entry,
+                                std::span<const CompiledUnit> units,
+                                const std::filesystem::path &destination);
+
+// The optional failure handler can be replaced by a host-specific noreturn handler.
+std::string cHeader(const Snapshot &, std::span<const CompiledUnit> units);
+std::string_view cFailureHandler();
+std::string cFunction(NodeID id);
+} // namespace graphc

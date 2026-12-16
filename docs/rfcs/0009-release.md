@@ -50,8 +50,9 @@ Write `manifest.jsonl` last. Its first record gives the format, target, unit cou
 digest. Each subsequent record supplies the UUID, filename, interface, entry and
 implementation symbols, byte count and content digest. Validate the full manifest and
 objects before use. An interrupted write can leave a partial directory. Objects need
-the [v1 failure handler and ABI](0004-executable-semantics.md). There is no automatic
-publication, linking into an application or execution during ordinary artifact export.
+the [v1 failure handler and ABI](0004-executable-semantics.md).
+[RFC 0014](0014-native-applications.md) adds C support files and a separate,
+explicit executable link mode. Ordinary artifact export never executes the program.
 The [release test](../../tests/Integration/release.py) also uses the host C compiler
 to link a [minimal adapter](../../tests/Integration/link.c) and both objects from the
 release example. The adapter references the caller through its manifest entry point

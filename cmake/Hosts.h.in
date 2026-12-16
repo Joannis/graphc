@@ -1,0 +1,7 @@
+#pragma once
+#include <string_view>
+
+namespace graphc::host {
+inline constexpr std::string_view Guard = R"grc(@GRAPHC_GUARD_C@)grc";
+inline constexpr std::string_view Command = R"grc(@GRAPHC_COMMAND_C@)grc";
+} // namespace graphc::host

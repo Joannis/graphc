@@ -55,6 +55,10 @@ add_test(NAME policy.release COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/release.py $<TARGET_FILE:graphc>
   ${PROJECT_SOURCE_DIR}/examples/release.json ${CMAKE_C_COMPILER})
 set_tests_properties(policy.release PROPERTIES TIMEOUT 120)
+add_test(NAME cli.executable COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/executable.py $<TARGET_FILE:graphc>
+  ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
+set_tests_properties(cli.executable PROPERTIES TIMEOUT 180)
 if(NOT GRAPHC_SANITIZE)
   add_test(NAME sdk.install COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/install.py ${CMAKE_COMMAND}

@@ -54,7 +54,13 @@ add_library(graphc_compiler lib/Lowering/Materialize.cpp lib/Lowering/Lower.cpp
 target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE graphc_dialect)
 add_dependencies(graphc_compiler GraphCSemIncGen)
 
-add_library(graphc_runtime lib/Runtime/Runner.cpp)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  lib/Runtime/Guard.c lib/Runtime/Command.c)
+file(READ lib/Runtime/Guard.c GRAPHC_GUARD_C)
+file(READ lib/Runtime/Command.c GRAPHC_COMMAND_C)
+configure_file(cmake/Hosts.h.in generated/Hosts.h @ONLY)
+add_library(graphc_runtime lib/Runtime/Runner.cpp lib/Runtime/Executable.cpp)
+target_include_directories(graphc_runtime PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE GraphC::LLVM)
 add_executable(graph-runner tools/graph-runner/main.cpp)
 target_link_libraries(graph-runner PRIVATE graphc_abi GraphC::LLVM)

@@ -22,7 +22,9 @@ Value help(std::string_view command = {}) {
       {"version", "graphc version"},
       {"tools", "graphc tools [graph.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
-      {"build", "graphc build DB [--root UUID] [--out NEW_DIR] [view] [options]"},
+      {"build", "graphc build DB [--root UUID | --entry NAME] [--out NEW_DIR | --exe "
+                "NEW_FILE] [view] [options]"},
+      {"run", "graphc run DB [--root UUID | --entry NAME] [view] [options] [-- ARG ...]"},
       {"verify", "graphc verify DB [view] [options]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"call", "graphc call DB graph.METHOD [options] < args.json"},
@@ -45,8 +47,8 @@ Value help(std::string_view command = {}) {
     throw Error("usage", "unknown command");
   Object result{{"usage", std::move(selected->second)}};
   bool authoring = command == "session" || command == "call" || command == "apply";
-  bool pinned = command == "build" || command == "verify" || command == "snapshot" ||
-                command == "cache";
+  bool pinned = command == "build" || command == "run" || command == "verify" ||
+                command == "snapshot" || command == "cache";
   if (pinned)
     result["view"] = "--branch NAME | --branch=NAME | --snapshot N";
   if (authoring || pinned) {
@@ -127,7 +129,8 @@ Value command(int argc, char **argv) {
                   {"llvm", LLVM_VERSION_STRING},
                   {"sqlite", sqlite3_libversion()},
                   {"protocol", 1}};
-  if (argc >= 3 && std::string_view(argv[1]) == "build")
+  if (argc >= 3 &&
+      (std::string_view(argv[1]) == "build" || std::string_view(argv[1]) == "run"))
     return buildCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "snapshot")
     return snapshotCommand(argc, argv);
@@ -148,10 +151,9 @@ Value command(int argc, char **argv) {
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply"))
     return oneShot(argc, argv);
-  throw Error(
-      "usage",
-      "graphc version | tools | demo DB | build DB | verify DB | session DB | call DB "
-      "METHOD | apply DB | snapshot | cache");
+  throw Error("usage", "graphc version | tools | demo DB | run DB | build DB | verify DB | "
+                       "session DB | call DB "
+                       "METHOD | apply DB | snapshot | cache");
 }
 } // namespace
 

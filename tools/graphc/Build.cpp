@@ -1,6 +1,7 @@
 #include "Build.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Runtime/Executable.h"
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
 
@@ -25,6 +26,8 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
   std::string manifest = json(Object{{"format", 1},
                                      {"kind", "graphc-object-set"},
                                      {"digest", digest.hex()},
+                                     {"header", "graphc.h"},
+                                     {"guards", "graphc_guards.c"},
                                      {"target", target.identity()},
                                      {"units", units.size()}}) +
                          "\n";
@@ -35,11 +38,14 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
                             {"file", filename},
                             {"interface", snapshot.at(unit.id).payload.at("interface")},
                             {"entry", entrySymbol(unit.id)},
+                            {"c_function", cFunction(unit.id)},
                             {"symbol", symbol(unit.id)},
                             {"object", unit.digest.hex()},
                             {"size", unit.object.size()}}) +
                 "\n";
   }
+  writeExclusive(directory / "graphc.h", cHeader(snapshot, units));
+  writeExclusive(directory / "graphc_guards.c", cFailureHandler());
   // An interrupted export does not have a complete manifest.
   writeExclusive(directory / "manifest.jsonl", manifest);
 }
@@ -59,14 +65,30 @@ void writeExclusive(const std::filesystem::path &path, std::string_view bytes) {
 }
 
 Value buildCommand(int argc, char **argv) {
+  bool run = std::string_view(argv[1]) == "run";
+  Array arguments;
+  if (run) {
+    for (int i = 3; i < argc; ++i) {
+      if (std::string_view(argv[i]) != "--")
+        continue;
+      for (int j = i + 1; j < argc; ++j)
+        arguments.push_back(parseJSON(argv[j]));
+      argc = i;
+      break;
+    }
+  }
   ReadOptions read;
   BuildSelection build;
   auto options = read.parse(argc, argv, 3, &build);
+  if (run && (build.output || build.executable))
+    throw Error("usage", "output flags are available with build");
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "building requires an existing store");
   Store store(argv[2]);
   Engine engine(store, read.view.select(store), options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
+  if (run || build.entry || build.executable)
+    build.root = selectEntry(engine.view(), build.root, build.entry);
   std::map<NodeID, Digest> checked;
   if (read.requirePolicy) {
     auto report = verify(engine, options.policy, options.jobs);
@@ -79,8 +101,22 @@ Value buildCommand(int argc, char **argv) {
       checked.emplace(NodeID::parse(entry.at("subject").string()),
                       Digest::parse(entry.at("object").string()));
   }
+  if (run) {
+    auto answer = options.runner.execute(engine, *build.root, arguments);
+    engine.event("jit_link");
+    Object result{{"ok", true},
+                  {"entry", build.root->str()},
+                  {"result", std::move(answer)},
+                  {"snapshot", engine.view().digest().hex()},
+                  {"commit", engine.view().id()},
+                  {"stats", statistics(engine, read.verbose)}};
+    if (read.requirePolicy)
+      result["verified_policy"] = name(options.policy);
+    return result;
+  }
+  bool materialize = build.output || build.executable;
   auto units = compileUnits(engine, build.root, options.jobs,
-                            build.output ? UnitOutput::Object : UnitOutput::DigestOnly);
+                            materialize ? UnitOutput::Object : UnitOutput::DigestOnly);
   if (units.empty())
     throw Error("empty", "no functions to build");
   if (read.requirePolicy && options.policy == Policy::Release)
@@ -96,10 +132,18 @@ Value buildCommand(int argc, char **argv) {
                 {"target", options.target.triple},
                 {"snapshot", engine.view().digest().hex()},
                 {"commit", engine.view().id()},
-                {"materialized", build.output.has_value()},
+                {"materialized", materialize},
                 {"stats", statistics(engine, read.verbose)}};
   if (read.requirePolicy)
     result["verified_policy"] = name(options.policy);
+  if (build.root)
+    result["entry"] = build.root->str();
+  if (build.executable) {
+    auto executable = linkExecutable(engine.view(), *build.root, units, *build.executable);
+    result["executable"] = executable.digest.hex();
+    result["bytes"] = executable.bytes;
+    result["link_executions"] = 1;
+  }
   return result;
 }
 } // namespace graphc
