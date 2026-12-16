@@ -60,5 +60,10 @@ Value statistics(const Engine &engine, bool verbose = false);
 Value diagnostic(const Error &error);
 
 // Enforce specification ownership independently of success or failure.
+struct AssertionChanges {
+  size_t added = 0;
+  size_t removed = 0;
+};
+AssertionChanges assertionChanges(const Value &oldBody, const Value &newBody);
 void authorize(const Snapshot &base, const Snapshot &candidate, Access access);
 } // namespace graphc

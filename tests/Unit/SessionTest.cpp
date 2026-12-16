@@ -25,6 +25,11 @@ TEST(Wire, StrictIntegerJSONAndBoundedFrames) {
   auto value = parseJSON(R"({"int":-9223372036854775808,"z":[true,null,"Δ","\u03b1"]})");
   EXPECT_EQ(value.at("int").integer(), INT64_MIN);
   EXPECT_EQ(value.at("z").array().at(3).string(), "α");
+  EXPECT_EQ(parseJSON(R"("\ud83d\ude00")").string(), "😀");
+  EXPECT_EQ(parseJSON(R"("\\uD800")").string(), "\\uD800");
+  for (auto input : {R"("\ud800")", R"("\ud800\uD800")", R"("\uDC00")", R"("\uDBFF\u1234")",
+                     R"({"\udfff":false})", R"("\uD80")"})
+    EXPECT_THROW(parseJSON(input), Error) << input;
   EXPECT_EQ(parseJSON(json(value)), value);
   for (auto input :
        {"", "1.0", "-9223372036854775809", "9223372036854775808", "01", "[1,]",
@@ -116,6 +121,40 @@ TEST(Session, ConcurrencyAndThreeWayMerge) {
   EXPECT_FALSE(conflict.at("ok").boolean());
   EXPECT_EQ(conflict.at("conflicts"), Value(Array{b}));
   EXPECT_EQ(left.call("graph.diff", Object{{"tx", draft}}).at("total").integer(), 0);
+}
+
+TEST(Session, ExistingAssertionPredicateAndBranchAreProtected) {
+  Store store(":memory:");
+  auto positive = Array{"gt", x, 0};
+  auto check = Array{"assert", Array{"lt", x, 10}, x};
+  auto original = Array{"if", positive, check, 0};
+  Session api(store, {runner});
+  auto tx = api.call("graph.begin").at("tx");
+  api.call("graph.batch", Object{{"tx", tx}, {"changes", Array{create(a, original)}}});
+  ASSERT_TRUE(api.call("graph.commit", Object{{"tx", tx}}).at("ok").boolean());
+  tx = api.call("graph.begin").at("tx");
+  auto edit = [&](const Value &body) {
+    return api.call("graph.mutate", Object{{"tx", tx}, {"id", a}, {"body", body}});
+  };
+  EXPECT_THROW(edit(x), Error);
+  EXPECT_THROW(edit(Array{"if", positive, Array{"assert", true, x}, 0}), Error);
+  EXPECT_THROW(edit(Array{"if", false, check, 0}), Error);
+  EXPECT_THROW(edit(Array{"if", positive, 0, check}), Error);
+  auto updated =
+      Array{"if", positive, Array{"assert", Array{"lt", x, 10}, Array{"add", x, 1}}, 0};
+  EXPECT_NO_THROW(edit(updated));
+  EXPECT_TRUE(api.call("graph.commit", Object{{"tx", tx}}).at("ok").boolean());
+  SessionOptions options{runner};
+  options.access = Access::Specification;
+  Session reviewer(store, options);
+  auto allowed = reviewer.call("graph.begin").at("tx");
+  reviewer.call("graph.mutate", Object{{"tx", allowed}, {"id", a}, {"body", x}});
+  auto diff = reviewer.call("graph.diff", Object{{"tx", allowed}});
+  ASSERT_EQ(diff.at("items").array().size(), 1u);
+  const auto &row = diff.at("items").array().front();
+  EXPECT_TRUE(row.at("possible_weakening").boolean());
+  EXPECT_EQ(row.at("assertions_removed").integer(), 1);
+  EXPECT_EQ(row.at("assertions_added").integer(), 0);
 }
 
 TEST(Session, ReadOnlyProbeAndPermissionBoundary) {

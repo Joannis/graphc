@@ -184,8 +184,16 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
         if (isObligation)
           changes.emplace_back("obligation_changed");
         if (old->kind == NodeKind::Function &&
-            old->payload.at("body") != now->payload.at("body"))
+            old->payload.at("body") != now->payload.at("body")) {
           changes.emplace_back("implementation");
+          auto delta = assertionChanges(old->payload.at("body"), now->payload.at("body"));
+          if (delta.removed || delta.added) {
+            changes.emplace_back("assertions");
+            row["assertions_removed"] = delta.removed;
+            row["assertions_added"] = delta.added;
+            review |= delta.removed > 0;
+          }
+        }
         for (auto facet : Facets) {
           if (facet == DependencyKind::Implementation ||
               old->fingerprint(facet) == now->fingerprint(facet))

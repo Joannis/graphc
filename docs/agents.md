@@ -89,3 +89,8 @@ It applies to multi-unit compilation and to verification, including the publicat
 gate. For example, run `graphc verify DB --jobs 4 --verbose`. This setting has no
 effect on program semantics. Control it in the parent process to bound concurrency.
 The server continues to read requests serially.
+
+Unpaired UTF-16 surrogates in JSON escapes are rejected, including in keys.
+Access to change a protected specification also controls removing, rewriting or moving
+existing inline assertions. A diff flags the retired predicate and control context
+even when an edit adds another assertion.

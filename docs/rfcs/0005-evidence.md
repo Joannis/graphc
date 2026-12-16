@@ -40,3 +40,11 @@ Statistics count type/effect and formal queries as verification executions. Test
 and compilation callbacks are counted separately. JIT links count completed links
 observed through successful calls and runtime guard failures. Traversing the snapshot,
 resolving policy requirements and validating cached inputs still incur work.
+
+Existing inline assertions are protected at edit and publication. Compare the encoded
+predicate, operand path and surrounding conditional or assertion guards. A changed
+predicate, moved guard or modified branch condition requires specification authority.
+The semantic diff reports added and retired guard counts and flags possible weakening.
+An edit to the guarded value can preserve the original guard. This is a conservative
+syntactic test. It does not show that a path is reachable or that a callee used in a
+predicate still has the same behavior. Use contracts to constrain those dependencies.

@@ -41,6 +41,17 @@ private:
     ++pos;
     return true;
   }
+  unsigned codeUnit() {
+    if (text.size() - pos < 4)
+      fail("truncated Unicode escape");
+    unsigned unit = 0;
+    auto end = text.data() + pos + 4;
+    auto result = std::from_chars(text.data() + pos, end, unit, 16);
+    if (result.ec != std::errc{} || result.ptr != end)
+      fail("invalid Unicode escape");
+    pos += 4;
+    return unit;
+  }
   std::string string() {
     if (!take('"'))
       fail("expected string");
@@ -57,8 +68,21 @@ private:
       }
       if (static_cast<unsigned char>(ch) < 32)
         fail("unescaped control character");
-      if (ch == '\\' && pos < text.size())
-        ++pos;
+      if (ch == '\\' && pos < text.size() && text[pos++] == 'u') {
+        // The LLVM string decoder repairs unmatched surrogates. Reject them
+        // here to avoid silently changing a semantic string or map key.
+        auto unit = codeUnit();
+        if (unit >= 0xd800 && unit <= 0xdbff) {
+          if (text.substr(pos, 2) != "\\u")
+            fail("unpaired high surrogate");
+          pos += 2;
+          auto low = codeUnit();
+          if (low < 0xdc00 || low > 0xdfff)
+            fail("invalid surrogate pair");
+        } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+          fail("unpaired low surrogate");
+        }
+      }
     }
     fail("unterminated string");
   }

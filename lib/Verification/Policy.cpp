@@ -224,6 +224,8 @@ void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {
       rejectChange(id, "removal");
     if (old->kind != NodeKind::Function || node->kind != NodeKind::Function)
       rejectChange(id, "specification change");
+    if (assertionChanges(old->payload.at("body"), node->payload.at("body")).removed)
+      rejectChange(id, "assertion removal, change or relocation");
     for (auto facet : {DependencyKind::Interface, DependencyKind::Contract,
                        DependencyKind::Effect, DependencyKind::Layout, DependencyKind::ABI,
                        DependencyKind::Resource, DependencyKind::Environment})
