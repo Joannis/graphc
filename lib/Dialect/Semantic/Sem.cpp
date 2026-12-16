@@ -19,7 +19,8 @@ void SemDialect::initialize() {
 
 mlir::LogicalResult GuardOp::verify() {
   if (getReason() != "division" && getReason() != "assertion" && getReason() != "depth" &&
-      getReason() != "bounds" && getReason() != "variant")
+      getReason() != "bounds" && getReason() != "variant" && getReason() != "byte_range" &&
+      getReason() != "output_limit")
     return emitOpError("unknown guard reason");
   if (static_cast<uint64_t>(getSite()) > MaxExpressionOperations ||
       (getReason() == "depth" && getSite() != 0))

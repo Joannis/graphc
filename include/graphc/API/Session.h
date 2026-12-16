@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphc/Runtime/Output.h"
 #include "graphc/Verification/Verification.h"
 
 namespace graphc {
@@ -27,6 +28,8 @@ private:
   Store &store;
   SessionOptions options;
   std::map<std::string, std::unique_ptr<Transaction>, std::less<>> drafts;
+  std::map<Digest, Output> outputs;
+  Value execute(const Value &args);
   std::unique_ptr<Transaction> &draft(const Value &args);
   Snapshot view(const Value &args);
   Value edit(std::string_view operation, const Value &args);

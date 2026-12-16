@@ -5,7 +5,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 4;
+inline constexpr int SemanticsVersion = 5;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionDepth = 48;
@@ -16,9 +16,11 @@ inline constexpr int64_t MaxIterations = 16 * 1024 * 1024;
 inline constexpr int64_t MaxProofIterations = 64;
 
 inline constexpr size_t MaxInputBytes = 16 * 1024 * 1024;
+inline constexpr size_t MaxOutputBytes = 16 * 1024 * 1024;
 
 struct Effects {
   bool input = false;
+  bool output = false;
   static Effects parse(const Value &);
   Value value() const;
   bool operator==(const Effects &) const = default;
@@ -85,7 +87,10 @@ enum class Op {
   Unwrap,
   UnwrapError,
   InputLength,
-  Byte
+  Byte,
+  Emit,
+  OutputLength,
+  OutputByte
 };
 std::string_view name(Op);
 

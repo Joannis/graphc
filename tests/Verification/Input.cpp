@@ -25,8 +25,8 @@ TEST(Input, CanonicalBytesAndStrictCapabilityDeclarations) {
              Object{{"hex", "gh"}}, Object{{"hex", "00"}, {"path", "name"}}})
     EXPECT_THROW(Input::parse(value), Error);
   EXPECT_THROW(Input(std::string(MaxInputBytes + 1, 'z')), Error);
-  for (auto &effects : Array{true, Array{"time"}, Array{"output"}, Array{"input", "input"},
-                             Array{"input", "network"}})
+  for (auto &effects : Array{true, Array{"time"}, Array{"output", "input"},
+                             Array{"input", "input"}, Array{"input", "network"}})
     EXPECT_THROW(Effects::parse(effects), Error);
   Store store(":memory:");
   auto tx = store.begin();

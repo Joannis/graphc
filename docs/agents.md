@@ -99,11 +99,18 @@ The [scalar operation table](rfcs/0004-executable-semantics.md) and
 the executable prefix grammar. Query `graph.describe` with `topic: "function"` or `topic: "types"`
 to discover it from an agent.
 
-For a function with `"effects":["input"]`, supply a read-only snapshot with
+For a function declaring the `input` effect, supply a read-only snapshot with
 `"input":"text"` or `"input":{"hex":"ff00"}` in `graph.execute` and
 `graph.add_test`. Use `["input_length"]` and `["byte",i]` to access it.
 The `input` field is shared by all cases in `inputs`. Never pass paths or
 open files to the server. See [input snapshots](rfcs/0017-input-snapshots.md).
+
+For a byte writer declare `"effects":["output"]`, or
+`"effects":["input","output"]` for a transform. `["emit",x]` appends one
+byte and returns its i64 value. Set `expected_output` in unit and integration
+tests, even for an empty byte string. Properties and postconditions can
+check `["output_length"]` and `["output_byte",i]`. Read the
+[output semantics](rfcs/0023-output.md) before relying on call contracts.
 
 Omit a selector to read the main branch. Otherwise choose **one** of `tx` (draft),
 `branch` (current named root) or `snapshot` (local committed integer ID). A returned
@@ -116,7 +123,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | --- | --- |
 | graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
 | graph.search | Optional case-sensitive name substring or UUID prefix in `text`, optional `kind`. Returns stable IDs and local revisions. |
-| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `input`, `dependencies` or `fingerprints` as needed. |
+| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `input`, `expected_output`, `dependencies` or `fingerprints` as needed. |
 | graph.expressions | Page through the typed expressions of function `id`. Filter on `operation` or call `target`, or focus on a `path` with relative `depth`. Set `verbose` for the selected body, scope and full type. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
 | graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
@@ -128,7 +135,8 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
-| graph.execute | `id` and one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. |
+| graph.execute | `id` and one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
+| graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
 | graph.verify | Check the snapshot or one `id`. An explicit `policy` applies only to a full snapshot. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.smt | Render one contract or proof `id` without verification. Select `part` as `domain` or `violation` for script text and follow the returned `next` byte offset. |
 | graph.evidence | Read matching cached evidence for `id` without executing checks. Optional `verbose` includes details. Use `from` for a previous committed view. |

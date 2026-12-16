@@ -23,7 +23,8 @@ std::string_view fieldType(std::string_view key) {
     return "integer";
   if (key == "verbose" || key == "preview")
     return "boolean";
-  if (key == "body" || key == "expected" || key == "predicate" || key == "input")
+  if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
+      key == "expected_output")
     return "";
   return "string";
 }
@@ -66,9 +67,11 @@ Object property(std::string_view key) {
                            "verify_contract", "verify_proof", "smt"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer", "array", "object", "string"};
-  if (key == "input") {
-    result["description"] = "Read-only byte snapshot for functions with the input effect. "
-                            "Supply UTF-8 text or {\"hex\":\"00ff\"}.";
+  if (key == "input" || key == "expected_output") {
+    result["description"] = key == "input"
+                                ? "Read-only byte snapshot, UTF-8 text or {\"hex\":\"00ff\"}."
+                                : "Exact output bytes for unit and integration tests of "
+                                  "writers. Use UTF-8 or hex.";
     result["oneOf"] = Array{
         Object{{"type", "string"}},
         Object{{"type", "object"},
@@ -177,10 +180,10 @@ const std::vector<Method> &methods() {
       {"graph.add_test",
        "Unit (default) and integration tests take args and expected. Property and fuzz "
        "tests take seed and cases. A property also requires a predicate. Include input for "
-       "the input effect.",
+       "the input effect. For a writer, unit and integration tests require expected_output.",
        {"tx", "subject"},
        {"id", "name", "metadata", "suite", "args", "expected", "seed", "cases", "predicate",
-        "input"}},
+        "input", "expected_output"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
        "entry.",
@@ -217,9 +220,15 @@ const std::vector<Method> &methods() {
        {},
        view({"id", "emit", "verbose"}, true)},
       {"graph.execute",
-       "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker.",
+       "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker. "
+       "Writers include output or outputs. Use graph.output for further bytes.",
        {"id"},
        view({"args", "inputs", "input", "verbose"})},
+      {"graph.output",
+       "Retrieve up to 32768 bytes at an offset by digest from the last graph.execute in "
+       "this session. Data is UTF-8 or a hex object.",
+       {"digest"},
+       {"offset"}},
       {"graph.diff",
        "Compare a draft with its base or a view with a from snapshot. Probe cached evidence "
        "without executing work.",

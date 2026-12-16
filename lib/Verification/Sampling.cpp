@@ -59,7 +59,7 @@ Value sample(const Type &type, int64_t seed, size_t i, size_t j) {
 struct Evaluation {
   const Array &args;
   const Value &result;
-  std::string_view input;
+  std::string_view input, output;
   std::vector<Value> locals{};
   size_t remaining = 65536;
 
@@ -77,13 +77,17 @@ struct Evaluation {
       return expr.number;
     case Op::Result:
       return result;
+    case Op::OutputLength:
+      return output.size();
     case Op::InputLength:
       return input.size();
+    case Op::OutputByte:
     case Op::Byte: {
       auto index = static_cast<uint64_t>(child(0).integer());
-      if (index >= input.size())
+      auto data = expr.op == Op::Byte ? input : output;
+      if (index >= data.size())
         throw Error("predicate_bounds", "invalid byte index in property predicate");
-      return static_cast<unsigned char>(input[index]);
+      return static_cast<unsigned char>(data[index]);
     }
     case Op::Argument:
       return args.at(expr.number);
@@ -249,8 +253,8 @@ std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count) {
 }
 
 bool evaluateProperty(const Expr &predicate, const Value &source, const Array &args,
-                      const Value &result, std::string_view input) {
-  Evaluation evaluation{args, result, input};
+                      const Value &result, std::string_view input, std::string_view output) {
+  Evaluation evaluation{args, result, input, output};
   try {
     return evaluation.evaluate(predicate).boolean();
   } catch (Error &error) {

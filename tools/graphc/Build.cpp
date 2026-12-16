@@ -2,6 +2,7 @@
 #include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Runtime/Executable.h"
+#include "graphc/Runtime/Output.h"
 #include <iostream>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/raw_ostream.h>
@@ -53,22 +54,23 @@ void emit(const std::filesystem::path &directory, const std::vector<CompiledUnit
     Array parameters;
     if (signature.effects.input)
       parameters = Array{"const uint8_t *", "uint64_t"};
+    if (signature.effects.output)
+      parameters.insert(parameters.end(), {"uint8_t *", "uint64_t", "uint64_t *"});
     for (const auto &param : signature.parameters)
       parameters.emplace_back(cType(param));
-    manifest += json(Object{{"id", unit.id.str()},
-                            {"file", filename},
-                            {"interface", interface},
-                            {"effects", signature.effects.value()},
-                            {"entry", signature.effects.input ? inputSymbol(unit.id)
-                                      : signature.framed()    ? frameSymbol(unit.id)
-                                                              : entrySymbol(unit.id)},
-                            {"c_params", std::move(parameters)},
-                            {"c_result", cType(signature.result)},
-                            {"c_function", cFunction(unit.id)},
-                            {"symbol", symbol(unit.id)},
-                            {"object", unit.digest.hex()},
-                            {"size", unit.object.size()}}) +
-                "\n";
+    manifest +=
+        json(Object{{"id", unit.id.str()},
+                    {"file", filename},
+                    {"interface", interface},
+                    {"effects", signature.effects.value()},
+                    {"entry", hostSymbol(unit.id, signature.framed(), signature.effects)},
+                    {"c_params", std::move(parameters)},
+                    {"c_result", cType(signature.result)},
+                    {"c_function", cFunction(unit.id)},
+                    {"symbol", symbol(unit.id)},
+                    {"object", unit.digest.hex()},
+                    {"size", unit.object.size()}}) +
+        "\n";
   }
   writeExclusive(directory / "graphc.h", cHeader(snapshot, units));
   writeExclusive(directory / "graphc_guards.c", cFailureHandler());
@@ -90,7 +92,7 @@ void writeExclusive(const std::filesystem::path &path, std::string_view bytes) {
   }
 }
 
-Value buildCommand(int argc, char **argv) {
+Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   bool run = std::string_view(argv[1]) == "run";
   Array arguments;
   if (run) {
@@ -106,8 +108,10 @@ Value buildCommand(int argc, char **argv) {
   ReadOptions read;
   BuildSelection build;
   auto options = read.parse(argc, argv, 3, &build);
-  if (!run && build.standardInput)
-    throw Error("usage", "--stdin requires run");
+  if (!run && (build.standardInput || build.standardOutput))
+    throw Error("usage", "--stdin and --stdout require run");
+  if (build.standardOutput)
+    raw.emplace();
   if (run && (build.output || build.executable))
     throw Error("usage", "output flags are available with build");
   if (!std::filesystem::is_regular_file(argv[2]))
@@ -134,14 +138,18 @@ Value buildCommand(int argc, char **argv) {
     if (sig.effects.input != build.standardInput)
       throw Error("effects",
                   sig.effects.input ? "use --stdin to supply the input snapshot"
-                                    : "pure functions do not accept --stdin",
+                                    : "this function does not accept --stdin",
                   build.root->str());
+    if (build.standardOutput && !sig.effects.output)
+      throw Error("effects", "--stdout requires the output effect", build.root->str());
     sig.validate(arguments);
     std::optional<Input> input;
     if (build.standardInput)
       input = readInput();
+    std::string output;
     auto answer = options.runner.execute(engine, *build.root, arguments, nullptr,
-                                         input ? &*input : nullptr);
+                                         input ? &*input : nullptr,
+                                         sig.effects.output ? &output : nullptr);
     engine.event("jit_link");
     Object result{{"ok", true},
                   {"entry", build.root->str()},
@@ -151,6 +159,10 @@ Value buildCommand(int argc, char **argv) {
                   {"stats", statistics(engine, read.verbose)}};
     if (input)
       result["input"] = input->identity();
+    if (raw)
+      *raw = std::move(output);
+    else if (sig.effects.output)
+      result["output"] = Output(std::move(output)).page();
     if (read.requirePolicy)
       result["verified_policy"] = name(options.policy);
     return result;

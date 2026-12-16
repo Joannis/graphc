@@ -98,6 +98,10 @@ bool variable(std::string_view name) {
     return true;
   if (name.starts_with("arg_"))
     name.remove_prefix(4);
+  else if (name.starts_with("bytes_"))
+    name.remove_prefix(6);
+  else if (name.starts_with("size_"))
+    name.remove_prefix(5);
   else if (name.starts_with("return_"))
     name.remove_prefix(7);
   else

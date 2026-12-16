@@ -16,11 +16,14 @@ def limits():
         resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
 
 
-def native(executable, *args, status=0, data=""):
+def native(executable, *args, status=0, data="", raw=False):
     path = Path(executable).resolve()
     result = subprocess.run([path, *map(str, args)], input=data, text=isinstance(data, str), env={},
                             cwd=path.parent, capture_output=True, timeout=8, preexec_fn=limits)
     assert result.returncode == status, (result.args, result.returncode, result.stderr)
     assert not (result.stdout if status else result.stderr), result
     output = result.stderr if status else result.stdout
+    if raw:
+        assert isinstance(output, bytes)
+        return output
     return (output if isinstance(output, str) else output.decode()).rstrip("\n")

@@ -15,5 +15,8 @@
   never change the compiled semantics of its subject.
 - An input-reading call receives only the explicitly supplied, immutable bytes. Test
   fixtures belong to the obligation identity. ABI changes include effect declarations.
+- A writer appends only within its declared output capability. Commit no partial
+  output to the worker channel on failure. Charge caller capacity for every callee
+  slice. A fresh verification context must never assume arbitrary space remains.
 - Treat graph payloads and serialized inputs as untrusted. Keep native execution out of
   privileged authoring processes. Document the limits of any execution isolation.

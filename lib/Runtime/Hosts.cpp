@@ -130,22 +130,32 @@ struct Header {
     declare(sig.result);
     for (const auto &param : sig.parameters)
       declare(param);
+    auto entry = hostSymbol(id, sig.framed(), sig.effects);
+    std::string capabilities, pass;
+    auto add = [&](std::string declaration, std::string names) {
+      if (!capabilities.empty())
+        capabilities += ", ";
+      capabilities += declaration;
+      pass += ", " + names;
+    };
     if (sig.effects.input)
-      out +=
-          "\nvoid " + inputSymbol(id) +
-          "(const int64_t *inputs, int64_t *outputs, const uint8_t *data, uint64_t size);\n";
-    else if (sig.framed())
-      out += "\nvoid " + frameSymbol(id) + "(const int64_t *inputs, int64_t *outputs);\n";
-    else
-      out += "\nint64_t " + entrySymbol(id) +
+      add("const uint8_t *data, uint64_t size", "data, size");
+    if (sig.effects.output)
+      add("uint8_t *sink, uint64_t capacity, uint64_t *written", "sink, capacity, written");
+    if (sig.framed()) {
+      out += "\nvoid " + entry + "(const int64_t *inputs, int64_t *outputs";
+      if (!capabilities.empty())
+        out += ", " + capabilities;
+      out += ");\n";
+    } else {
+      out += "\nint64_t " + entry +
              "(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t);\n";
-    out += "static inline " + cType(sig.result) + " " + cFunction(id) + "(";
-    if (sig.effects.input)
-      out += "const uint8_t *data, uint64_t size";
-    else if (sig.parameters.empty())
+    }
+    out += "static inline " + cType(sig.result) + " " + cFunction(id) + "(" + capabilities;
+    if (capabilities.empty() && sig.parameters.empty())
       out += "void";
     for (size_t i = 0; i < sig.parameters.size(); ++i)
-      out += (i || sig.effects.input ? ", " : "") + cType(sig.parameters[i]) + " a" +
+      out += (i || !capabilities.empty() ? ", " : "") + cType(sig.parameters[i]) + " a" +
              std::to_string(i);
     if (!sig.framed()) {
       out += ") {\n  return " + entrySymbol(id) + "(";
@@ -163,10 +173,7 @@ struct Header {
       transfer(sig.parameters[i], "a" + std::to_string(i), start, true);
       start += sig.parameters[i].width();
     }
-    if (sig.effects.input)
-      out += "  " + inputSymbol(id) + "(inputs, outputs, data, size);\n";
-    else
-      out += "  " + frameSymbol(id) + "(inputs, outputs);\n";
+    out += "  " + entry + "(inputs, outputs" + pass + ");\n";
     out += "  " + cType(sig.result) + " result;\n";
     transfer(sig.result, "result", 0, false);
     out += "  return result;\n}\n";
@@ -181,11 +188,13 @@ std::string host::adapter(NodeID id, const Signature &signature) {
     for (const auto &param : signature.parameters)
       table += types.add(param) + ",";
     table += types.add(signature.result) + "};\n";
-    auto name = signature.effects.input ? inputSymbol(id) : frameSymbol(id);
+    auto name = hostSymbol(id, true, signature.effects);
     auto prefix = "#define GRAPHC_ENTRY " + name + "\n#define GRAPHC_COUNT " +
                   std::to_string(signature.parameters.size()) + "\n";
     if (signature.effects.input)
       prefix += "#define GRAPHC_MAX_INPUT " + std::to_string(MaxInputBytes) + "\n";
+    if (signature.effects.output)
+      prefix += "#define GRAPHC_MAX_OUTPUT " + std::to_string(MaxOutputBytes) + "\n";
     return prefix.append(Guard)
         .append(Frame)
         .append(types.source)

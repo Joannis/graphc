@@ -19,7 +19,7 @@ public:
       : function(fn), b(&context), loc(mlir::NameLoc::get(b.getStringAttr(fn.id.str()))),
         module(mlir::ModuleOp::create(loc)) {}
   mlir::ModuleOp build() {
-    if (function.sig.effects.input)
+    if (function.sig.effects.input || function.sig.effects.output)
       b.getContext()->loadDialect<mlir::LLVM::LLVMDialect>();
     b.setInsertionPointToStart(module->getBody());
     for (const auto &[id, sig] : function.callees)
@@ -29,8 +29,13 @@ public:
     b.setInsertionPointToStart(impl.addEntryBlock());
     depth = impl.getArgument(0);
     if (function.sig.effects.input) {
-      data = impl.getArgument(1);
-      length = impl.getArgument(2);
+      data = impl.getArgument(firstParameter++);
+      length = impl.getArgument(firstParameter++);
+    }
+    if (function.sig.effects.output) {
+      sink = impl.getArgument(firstParameter++);
+      capacity = impl.getArgument(firstParameter++);
+      written = impl.getArgument(firstParameter++);
     }
     guard(compare(Predicate::sgt, depth, integer(0)), "depth");
     auto result = expression(function.body);
@@ -45,7 +50,8 @@ private:
   mlir::Location loc;
   mlir::OwningOpRef<mlir::ModuleOp> module;
   func::FuncOp impl;
-  V depth, data, length;
+  V depth, data, length, sink, capacity, written;
+  size_t firstParameter = 1;
   using Values = llvm::SmallVector<V, 4>;
   using Types = llvm::SmallVector<mlir::Type, 4>;
   std::vector<Values> locals;
@@ -58,12 +64,20 @@ private:
     return result;
   }
 
-  mlir::FunctionType signature(const Signature &sig) {
-    Types inputs{b.getI64Type()};
-    if (sig.effects.input) {
+  void appendEffects(Types &inputs, Effects effects) {
+    if (effects.input) {
       inputs.push_back(mlir::LLVM::LLVMPointerType::get(b.getContext()));
       inputs.push_back(b.getI64Type());
     }
+    if (effects.output) {
+      auto ptr = mlir::LLVM::LLVMPointerType::get(b.getContext());
+      inputs.append({ptr, b.getI64Type(), ptr});
+    }
+  }
+
+  mlir::FunctionType signature(const Signature &sig) {
+    Types inputs{b.getI64Type()};
+    appendEffects(inputs, sig.effects);
     for (const auto &type : sig.parameters)
       inputs.append(types(type));
     return b.getFunctionType(inputs, types(sig.result));
@@ -104,12 +118,9 @@ private:
     b.getContext()->loadDialect<L::LLVMDialect>();
     auto ptr = L::LLVMPointerType::get(b.getContext());
     bool input = function.sig.effects.input;
-    auto name = input ? inputSymbol(function.id) : frameSymbol(function.id);
+    auto name = hostSymbol(function.id, true, function.sig.effects);
     Types parameters{ptr, ptr};
-    if (input) {
-      parameters.push_back(ptr);
-      parameters.push_back(b.getI64Type());
-    }
+    appendEffects(parameters, function.sig.effects);
     auto entry = func::FuncOp::create(b, loc, name, b.getFunctionType(parameters, {}));
     b.setInsertionPointToStart(entry.addEntryBlock());
     auto address = [&](unsigned arg, int32_t index) -> V {
@@ -122,6 +133,14 @@ private:
       guard(compare(Predicate::ule, size, integer(MaxInputBytes)), "bounds");
       args.push_back(entry.getArgument(2));
       args.push_back(size);
+    }
+    if (function.sig.effects.output) {
+      auto first = input ? 4 : 2;
+      V limit = entry.getArgument(first + 1);
+      V position = entry.getArgument(first + 2);
+      guard(compare(Predicate::ule, limit, integer(MaxOutputBytes)), "bounds");
+      L::StoreOp::create(b, loc, integer(0), position);
+      args.append({entry.getArgument(first), limit, position});
     }
     int32_t index = 0;
     for (const auto &param : function.sig.parameters)
@@ -194,6 +213,29 @@ private:
     return branch.getResult(0);
   }
 
+  // The host initializes one cursor per invocation. All contributing calls
+  // share it. No graph operation can inspect or replace either address.
+  V emit(V value, const Expr &expr) {
+    namespace L = mlir::LLVM;
+    auto position = L::LoadOp::create(b, loc, b.getI64Type(), written);
+    auto valid = compare(Predicate::ule, value, integer(255));
+    auto space = compare(Predicate::ult, position, capacity);
+    auto ok = arith::AndIOp::create(b, loc, valid, space);
+    auto branch = scf::IfOp::create(b, loc, ok, true);
+    mlir::OpBuilder::InsertionGuard restore(b);
+    b.setInsertionPointToStart(branch.thenBlock());
+    auto ptr = L::GEPOp::create(b, loc, sink.getType(), b.getI8Type(), sink,
+                                mlir::ValueRange{position});
+    auto byte = arith::TruncIOp::create(b, loc, b.getI8Type(), value);
+    L::StoreOp::create(b, loc, byte, ptr, 1);
+    auto next = arith::AddIOp::create(b, loc, position, integer(1));
+    L::StoreOp::create(b, loc, next, written);
+    b.setInsertionPointToStart(branch.elseBlock());
+    guard(valid, "byte_range", &expr);
+    guard(space, "output_limit", &expr);
+    return value;
+  }
+
   Values expression(const Expr &expr) {
     auto operand = [&](size_t i) { return expression(expr.inputs.at(i)); };
     auto scalar = [&](size_t i) -> V { return operand(i).front(); };
@@ -206,8 +248,10 @@ private:
       return {length};
     case Op::Byte:
       return {byte(scalar(0), expr)};
+    case Op::Emit:
+      return {emit(scalar(0), expr)};
     case Op::Argument: {
-      size_t start = function.sig.effects.input ? 3 : 1;
+      size_t start = firstParameter;
       for (int64_t i = 0; i < expr.number; ++i)
         start += function.sig.parameters[i].width();
       auto range = impl.getArguments().slice(start, expr.type.width());
@@ -288,10 +332,11 @@ private:
     }
     case Op::Call: {
       Values args{arith::SubIOp::create(b, loc, depth, integer(1))};
-      if (function.callees.at(expr.target).effects.input) {
-        args.push_back(data);
-        args.push_back(length);
-      }
+      auto effects = function.callees.at(expr.target).effects;
+      if (effects.input)
+        args.append({data, length});
+      if (effects.output)
+        args.append({sink, capacity, written});
       for (const auto &arg : expr.inputs)
         args.append(expression(arg));
       auto call = func::CallOp::create(b, loc, symbol(expr.target), types(expr.type), args);

@@ -71,5 +71,32 @@ TEST(WorkerReply, GuardOriginAndIndexAreBoundedAndDisjointFromValues) {
   packet[prefix.size()] = 6;
   EXPECT_THROW(parse(packet, 256), Error);
 }
+TEST(WorkerReply, CapturedOutputIsBoundedAndPublishedOnlyWithACompleteReply) {
+  auto word = [](char byte) { return std::string(7, '\0') + byte; };
+  auto header = prefix + std::string("\x00\x01\x01", 3);
+  auto data = std::string("\0\xffZ", 3);
+  auto packet = header + word(1) + word(3) + data + word(2) + word(0);
+  std::vector<std::string> bytes{"previous"};
+  auto capture = [&](std::string_view reply) {
+    return parseReply(reply, "stamp", 2, 1, &bytes);
+  };
+  for (size_t n = 0; n < packet.size(); ++n)
+    EXPECT_THROW(capture(std::string_view(packet).substr(0, n)), Error);
+  EXPECT_THROW(capture(packet + "x"), Error);
+  EXPECT_THROW(capture(header + word(1) + std::string(8, '\xff') + word(2) + word(0)), Error);
+  EXPECT_THROW(parse(packet), Error);
+  auto tooMuch = prefix + static_cast<char>(BatchOutputLimit);
+  EXPECT_THROW(parse(tooMuch), Error);
+  EXPECT_THROW(capture(tooMuch + "x"), Error);
+  try {
+    capture(tooMuch);
+    FAIL();
+  } catch (const Error &error) {
+    EXPECT_EQ(error.code, "limit");
+  }
+  EXPECT_EQ(bytes, std::vector<std::string>{"previous"});
+  EXPECT_EQ(capture(packet), (Array{Array{1}, Array{2}}));
+  EXPECT_EQ(bytes, (std::vector<std::string>{data, ""}));
+}
 } // namespace
 } // namespace graphc::protocol

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphc/Runtime/Output.h"
 #include "graphc/Runtime/Runner.h"
 
 namespace graphc {
@@ -47,7 +48,7 @@ struct Report {
 
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected,
               Value metadata = Object{}, TestSuite suite = TestSuite::Unit,
-              const Input *input = nullptr);
+              const Input *input = nullptr, const Output *expectedOutput = nullptr);
 Node makePropertyTest(NodeID id, NodeID subject, int64_t seed, unsigned cases,
                       Value predicate, Value metadata = Object{},
                       const Input *input = nullptr);

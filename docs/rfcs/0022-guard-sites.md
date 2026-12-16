@@ -1,7 +1,8 @@
 # 0022 — Expression locations in failure reports
 
 Accepted. Native ABI 4 and worker protocol 6. Graph encoding and program
-semantics are unchanged.
+semantics are unchanged. [ABI 5 and protocol 7](0023-output.md) retain
+guard sites for byte writers.
 
 ## Revision-local sites
 

@@ -5,6 +5,7 @@ namespace graphc::detail {
 struct Specification {
   Expr pre;
   Expr post;
+  bool output = false;
 };
 struct SolverResult {
   Status status;

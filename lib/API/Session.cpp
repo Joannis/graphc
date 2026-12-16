@@ -1,5 +1,4 @@
 #include "Internal.h"
-#include "graphc/Runtime/Protocol.h"
 #include "graphc/Verification/SMT.h"
 #include <algorithm>
 
@@ -79,34 +78,6 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     result["stats"] = statistics(engine, flag(args, "verbose"));
     return result;
   }
-  if (op == "graph.execute") {
-    auto subject = id(args);
-    if (bool(args.find("args")) == bool(args.find("inputs")))
-      throw Error("arguments", "supply exactly one of args or inputs", subject.str());
-    Object result{{"id", subject.str()}};
-    std::optional<Input> input;
-    if (auto *data = args.find("input")) {
-      input = Input::parse(*data);
-      result["input"] = input->identity();
-    }
-    if (auto *inputs = args.find("inputs")) {
-      const auto &rows = inputs->array();
-      if (rows.empty() || rows.size() > protocol::MaxCases)
-        throw Error("limit", "expected 1..256 input arrays", subject.str());
-      std::vector<Array> cases;
-      cases.reserve(rows.size());
-      for (auto &row : rows)
-        cases.push_back(row.array());
-      result["results"] = options.runner.executeMany(engine, subject, cases, nullptr,
-                                                     input ? &*input : nullptr);
-    } else {
-      result["result"] = options.runner.execute(engine, subject, args.at("args").array(),
-                                                nullptr, input ? &*input : nullptr);
-    }
-    engine.event("jit_link");
-    result["stats"] = statistics(engine, flag(args, "verbose"));
-    return result;
-  }
   auto filter = args.find("id") ? std::optional<NodeID>(id(args)) : std::nullopt;
   if (filter && args.find("policy"))
     throw Error("policy", "a snapshot policy cannot be checked on a single target");
@@ -147,6 +118,14 @@ Snapshot Session::view(const Value &args) {
 
 Value Session::call(std::string_view op, const Value &args) {
   api::validate(op, args);
+  if (op == "graph.execute")
+    return execute(args);
+  if (op == "graph.output") {
+    auto output = outputs.find(Digest::parse(args.at("digest").string()));
+    if (output == outputs.end())
+      throw Error("output", "digest not present in the last execution of this session");
+    return output->second.page(args.find("offset") ? args.at("offset").integer() : 0);
+  }
   if (op == "graph.describe")
     return api::describe(options, args);
   if (op == "graph.begin") {
@@ -251,8 +230,8 @@ Value Session::call(std::string_view op, const Value &args) {
         args.find("from") ? store.snapshot(args.at("from").integer()) : draft(args)->base();
     return api::diff(store, options, base, snapshot, args);
   }
-  if (op == "graph.compile" || op == "graph.execute" || op == "graph.verify" ||
-      op == "graph.counterexamples" || op == "graph.smt") {
+  if (op == "graph.compile" || op == "graph.verify" || op == "graph.counterexamples" ||
+      op == "graph.smt") {
     Engine engine(store, snapshot, options.cache);
     return api::run(engine, options, op, args);
   }

@@ -80,18 +80,23 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"max_descriptor_cost", MaxDescriptorCost},
         {"max_iterations", MaxIterations},
         {"max_proof_iterations", MaxProofIterations},
-        {"effects", "Use [] for pure functions or [\"input\"] for one read-only byte "
-                    "snapshot. Callers must declare the effects of their callees."},
+        {"effects", "Use a sorted subset of [\"input\",\"output\"]. Use [] for pure "
+                    "functions. Callers must declare the effects of their callees."},
         {"max_input_bytes", MaxInputBytes},
+        {"max_output_bytes", MaxOutputBytes},
+        {"output",
+         "[\"emit\",byte] appends one unsigned byte 0..255 and returns that i64. "
+         "Execution returns output or outputs with digest, bytes, data and optional next. "
+         "Read the rest with graph.output before executing again."},
         {"input", "With the input effect pass input as UTF-8 text or {\"hex\":\"00ff\"} to "
                   "execute and add_test. Index bytes from zero, result 0..255."},
         {"expression",
          "Signed i64 or Boolean literal, or a prefix array. Index arguments from zero."},
         {"forms",
          Array{Array{"arg", 0}, Array{"input_length"}, Array{"byte", "index"},
-               Array{"if", "condition", "yes", "no"}, Array{"assert", "condition", "value"},
-               Array{"let", "initializer", "body"}, Array{"local", 0},
-               Array{"fold", "static maximum", "count", "initial", "step"},
+               Array{"emit", "byte"}, Array{"if", "condition", "yes", "no"},
+               Array{"assert", "condition", "value"}, Array{"let", "initializer", "body"},
+               Array{"local", 0}, Array{"fold", "static maximum", "count", "initial", "step"},
                Array{"call", "function UUID", "arguments..."}}},
         {"locals", "Index from the innermost binding. A fold step binds local 0 to the "
                    "accumulator and local 1 to the zero-based iteration index."},
@@ -166,6 +171,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "requires sat and violation requires unsat. Rendering never records a proof."},
         {"predicate", "Boolean function expressions without calls or assertions. Only "
                       "ensures can use [\"result\"]."},
+        {"output", "Writers may use [\"output_length\"] and [\"output_byte\",index] "
+                   "in ensures. Each contract observes only that call's bytes. Omit emit "
+                   "from predicates."},
         {"assumptions", "One proven contract UUID per distinct direct callee. Recursion is "
                         "unsupported for proofs."},
         {"scope",
@@ -178,6 +186,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Unit fields plus suite integration on a function calling another function."},
         {"property", makePropertyTest(test, fn, 42, 64, post).payload},
         {"fuzz", makeFuzzTest(test, fn, 42, 64).payload},
+        {"output", "Writers require expected_output in unit and integration tests. "
+                   "Use UTF-8 or a hex object. Property predicates can inspect output_length "
+                   "and output_byte."},
         {"max_cases", protocol::MaxCases},
         {"scope", "Examples and generated inputs provide empirical evidence. Fuzz checks for "
                   "guard failures."}};

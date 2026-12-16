@@ -41,11 +41,13 @@ void lowerGuards(mlir::ModuleOp module) {
   for (auto op : guards) {
     auto loc = op.getLoc();
     auto id = NodeID::parse(op.getNode());
-    int64_t code = op.getReason() == "division"    ? 1
-                   : op.getReason() == "assertion" ? 2
-                   : op.getReason() == "depth"     ? 3
-                   : op.getReason() == "bounds"    ? 4
-                                                   : 5;
+    int64_t code = op.getReason() == "division"     ? 1
+                   : op.getReason() == "assertion"  ? 2
+                   : op.getReason() == "depth"      ? 3
+                   : op.getReason() == "bounds"     ? 4
+                   : op.getReason() == "variant"    ? 5
+                   : op.getReason() == "byte_range" ? 6
+                                                    : 7;
     b.setInsertionPoint(op);
     auto one = mlir::arith::ConstantIntOp::create(b, loc, 1, 1);
     auto failed = mlir::arith::XOrIOp::create(b, loc, op.getCondition(), one);

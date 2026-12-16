@@ -5,5 +5,5 @@ namespace graphc::protocol {
 // Parse only a bounded, completed child response. The expected shape and
 // implementation come from the parent, never from the returned bytes.
 Array parseReply(std::string_view bytes, std::string_view implementation, size_t count,
-                 size_t width);
+                 size_t width, std::vector<std::string> *outputs = nullptr);
 } // namespace graphc::protocol

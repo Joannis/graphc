@@ -59,6 +59,9 @@ Extraction outline(const Snapshot &snapshot, const Function &fn,
     } else if (expr.op == Op::Call) {
       calls.insert(expr.target);
       sig.effects.input |= fn.callees.at(expr.target).effects.input;
+      sig.effects.output |= fn.callees.at(expr.target).effects.output;
+    } else if (expr.op == Op::Emit) {
+      sig.effects.output = true;
     } else if (expr.op == Op::Byte || expr.op == Op::InputLength) {
       sig.effects.input = true;
     }

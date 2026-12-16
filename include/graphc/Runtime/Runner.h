@@ -23,15 +23,20 @@ struct Runner {
   Value identity() const;
   // Only accept graph functions. There is deliberately no public raw-object
   // execution entry point on the agent-facing API.
+  // A writer requires explicit capture. Publish bytes only after every
+  // result has been validated. Pure functions and input readers emit none.
   Value execute(Engine &engine, NodeID subject, const Array &arguments,
-                std::string *entryObject = nullptr, const Input *input = nullptr) const;
+                std::string *entryObject = nullptr, const Input *input = nullptr,
+                std::string *output = nullptr) const;
   Value execute(Context &context, NodeID subject, const Array &arguments,
-                const Input *input = nullptr) const;
+                const Input *input = nullptr, std::string *output = nullptr) const;
   // One link and one cumulative resource budget. Guard failures identify
   // the failing case by its zero-based index in the input span.
   Array executeMany(Engine &engine, NodeID subject, std::span<const Array> cases,
-                    std::string *entryObject = nullptr, const Input *input = nullptr) const;
+                    std::string *entryObject = nullptr, const Input *input = nullptr,
+                    std::vector<std::string> *outputs = nullptr) const;
   Array executeMany(Context &context, NodeID subject, std::span<const Array> cases,
-                    const Input *input = nullptr) const;
+                    const Input *input = nullptr,
+                    std::vector<std::string> *outputs = nullptr) const;
 };
 } // namespace graphc

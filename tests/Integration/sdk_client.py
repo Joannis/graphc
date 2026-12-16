@@ -96,6 +96,21 @@ async def exercise(binary, database):
         assert executed["results"] == [42, -(2**63), 1 - 2**63]
         assert executed["stats"]["compilation_executions"] == 0
         assert (await call("commit", tx=tx, error=True))["error"] == "transaction"
+        draft = (await call("begin"))["tx"]
+        writer = await call("create", tx=draft, kind="function", payload={
+            "interface": {"params": [], "result": "i64"}, "effects": ["output"],
+            "body": ["fold", 18, 18, 0, ["emit", 65]]})
+        await call("create", tx=draft, kind="contract", payload={"subject": writer["id"],
+                   "contract": {"requires": True, "ensures": ["eq", ["output_length"], 18],
+                                "assumptions": []}})
+        await call("add_test", tx=draft, subject=writer["id"], args=[], expected=65,
+                   expected_output="A" * 18)
+        assert (await call("verify", tx=draft))["ok"]
+        buffer = (await call("execute", tx=draft, id=writer["id"], inputs=[[]] * 256))["outputs"][0]
+        assert buffer["next"] == 16 and buffer["data"] == "A" * 16
+        rest = await call("output", digest=buffer["digest"], offset=buffer["next"])
+        assert rest["data"] == "AA" and "next" not in rest
+        await call("abort", tx=draft)
         print(json.dumps({"sdk": version("mcp"), "protocol": protocol, "tools": count,
                           "results": executed["results"], "warm": warm["stats"]}))
 

@@ -77,6 +77,20 @@ struct Checker {
       expect(index.type == I64, "byte index must be i64");
       return {Op::Byte, I64, 0, {}, {std::move(index)}};
     }
+    if (op == "emit" || op == "output_length" || op == "output_byte") {
+      arity(op == "output_length" ? 0 : 1);
+      if (!sig.effects.output)
+        throw Error("effects", op + " requires the output effect");
+      if (op == "emit")
+        expect(ctx != nullptr, "emit is only valid in a function body");
+      else
+        expect(!ctx && allowResult, op + " is only valid in an output postcondition");
+      if (op == "output_length")
+        return {Op::OutputLength, I64};
+      auto argument = check(a[1], depth + 1);
+      expect(argument.type == I64, op + " requires i64");
+      return {op == "emit" ? Op::Emit : Op::OutputByte, I64, 0, {}, {std::move(argument)}};
+    }
     if (op == "literal") {
       arity(2);
       auto type = Type::parse(a[1]);
@@ -223,6 +237,8 @@ struct Checker {
       const auto &callee = calls.at(target);
       if (callee.effects.input && !sig.effects.input)
         throw Error("effects", "call to " + target.str() + " requires the input effect");
+      if (callee.effects.output && !sig.effects.output)
+        throw Error("effects", "call to " + target.str() + " requires the output effect");
       arity(1 + callee.parameters.size());
       Expr call{Op::Call, callee.result, 0, target};
       for (size_t i = 0; i < callee.parameters.size(); ++i) {

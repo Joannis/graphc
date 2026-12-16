@@ -8,6 +8,7 @@
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/TargetSelect.h>
+#include <memory>
 #include <sys/resource.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -19,7 +20,7 @@ using namespace graphc;
 using namespace graphc::protocol;
 
 [[noreturn]] void sendReply(std::string_view remaining) noexcept {
-  if (remaining.size() > MaxResponse)
+  if (remaining.size() > MaxResponse + MaxOutputBytes)
     std::_Exit(2);
   while (!remaining.empty()) {
     auto n = write(STDOUT_FILENO, remaining.data(), remaining.size());
@@ -36,9 +37,9 @@ using namespace graphc::protocol;
 // buffer and bypass JIT and allocator teardown.
 constexpr std::string_view implementation = GRAPHC_WORKER_VERSION;
 constexpr size_t tag = ReplyMagic.size() + implementation.size();
-static_assert(tag + 3 + MaxCases * MaxSlots * 8 <= MaxResponse);
+static_assert(tag + 3 + MaxCases * (MaxSlots + 1) * 8 <= MaxResponse);
 static_assert(MaxCases <= 256 && tag + 20 <= MaxResponse && MaxExpressionOperations < 65536);
-char response[MaxResponse];
+char response[MaxResponse + MaxOutputBytes];
 size_t currentCase = 0;
 
 void word(char *out, uint64_t bits) noexcept {
@@ -48,7 +49,7 @@ void word(char *out, uint64_t bits) noexcept {
 
 extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo,
                                          uint64_t site) noexcept {
-  if (code < 1 || code > 5 || site > MaxExpressionOperations)
+  if (code < 1 || code > 7 || site > MaxExpressionOperations)
     std::_Exit(2);
   response[tag] = static_cast<char>(code);
   response[tag + 1] = static_cast<char>(currentCase);
@@ -131,6 +132,7 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     throw Error("protocol", "invalid worker header");
   const bool framed = request.at("framed").boolean();
   const bool reads = !request.at("data").isNull();
+  const bool writes = request.at("writes").boolean();
   std::string data;
   if (reads) {
     auto size = static_cast<uint64_t>(request.at("data").integer());
@@ -140,8 +142,8 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   }
   auto in = static_cast<uint64_t>(request.at("inputs").integer());
   auto out = static_cast<uint64_t>(request.at("outputs").integer());
-  if (request.object().size() != 9 || in > (framed ? MaxSlots : MaxParameters) || !out ||
-      out > (framed ? MaxSlots : 1))
+  if (request.object().size() != 10 || (writes && !framed) ||
+      in > (framed ? MaxSlots : MaxParameters) || !out || out > (framed ? MaxSlots : 1))
     throw Error("protocol", "invalid worker frame");
   for (const auto &row : cases) {
     if (row.array().size() != in)
@@ -170,13 +172,20 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     auto bytes = receive(size.integer());
     check(jit->addObjectFile(llvm::MemoryBuffer::getMemBufferCopy(bytes, "graphc-unit")));
   }
-  auto address = unwrap(jit->lookup(reads    ? inputSymbol(entry)
-                                    : framed ? frameSymbol(entry)
-                                             : entrySymbol(entry)));
+  auto address = unwrap(jit->lookup(hostSymbol(entry, framed, {reads, writes})));
   using Entry =
       int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
   using Framed = void (*)(const int64_t *, int64_t *);
   using WithInput = void (*)(const int64_t *, int64_t *, const uint8_t *, uint64_t);
+  using WithOutput = void (*)(const int64_t *, int64_t *, uint8_t *, uint64_t, uint64_t *);
+  using WithIO = void (*)(const int64_t *, int64_t *, const uint8_t *, uint64_t, uint8_t *,
+                          uint64_t, uint64_t *);
+  // No bytes are sent to the supervisor before the entire batch succeeds.
+  // Give every case the full semantic capacity even near the batch limit.
+  std::unique_ptr<uint8_t[]> buffer;
+  if (writes)
+    buffer = std::make_unique<uint8_t[]>(MaxOutputBytes);
+  size_t available = MaxOutputBytes;
   std::copy(ReplyMagic.begin(), ReplyMagic.end(), response);
   std::copy(implementation.begin(), implementation.end(), response + ReplyMagic.size());
   response[tag] = 0;
@@ -194,7 +203,15 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     // Full frames keep a mismatched request width within the allocation.
     const auto &input = inputs[currentCase];
     std::array<int64_t, MaxSlots> output{};
-    if (reads)
+    uint64_t written = 0;
+    if (reads && writes)
+      address.toPtr<WithIO>()(input.data(), output.data(),
+                              reinterpret_cast<const uint8_t *>(data.data()), data.size(),
+                              buffer.get(), MaxOutputBytes, &written);
+    else if (writes)
+      address.toPtr<WithOutput>()(input.data(), output.data(), buffer.get(), MaxOutputBytes,
+                                  &written);
+    else if (reads)
       address.toPtr<WithInput>()(input.data(), output.data(),
                                  reinterpret_cast<const uint8_t *>(data.data()), data.size());
     else if (framed)
@@ -207,6 +224,18 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     for (size_t j = 0; j < out; ++j) {
       word(cursor, static_cast<uint64_t>(output[j]));
       cursor += 8;
+    }
+    if (writes) {
+      if (written > MaxOutputBytes)
+        std::_Exit(2);
+      if (written > available) {
+        response[tag] = static_cast<char>(BatchOutputLimit);
+        sendReply({response, tag + 1});
+      }
+      available -= written;
+      word(cursor, written);
+      cursor += 8;
+      cursor = std::copy_n(buffer.get(), written, cursor);
     }
   }
   sendReply({response, static_cast<size_t>(cursor - response)});

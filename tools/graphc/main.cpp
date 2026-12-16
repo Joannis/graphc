@@ -25,8 +25,8 @@ Value help(std::string_view command = {}) {
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build DB [--root UUID | --entry NAME] [--out NEW_DIR | --exe "
                 "NEW_FILE] [view] [options]"},
-      {"run",
-       "graphc run DB [--root UUID | --entry NAME] [view] [options] [--stdin] [-- ARG ...]"},
+      {"run", "graphc run DB [--root UUID | --entry NAME] [view] [options] [--stdin] "
+              "[--stdout] [-- ARG ...]"},
       {"verify", "graphc verify DB [view] [options]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
@@ -125,7 +125,7 @@ Value verifyStore(int argc, char **argv) {
   return report;
 }
 
-Value command(int argc, char **argv) {
+Value command(int argc, char **argv, std::optional<std::string> &raw) {
   if (argc == 2 &&
       (std::string_view(argv[1]) == "version" || std::string_view(argv[1]) == "--version"))
     return Object{{"graphc", GRAPHC_VERSION},
@@ -135,7 +135,7 @@ Value command(int argc, char **argv) {
                   {"protocol", 1}};
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "build" || std::string_view(argv[1]) == "run"))
-    return buildCommand(argc, argv);
+    return buildCommand(argc, argv, raw);
   if (argc >= 2 && std::string_view(argv[1]) == "smt")
     return smtCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "snapshot")
@@ -179,9 +179,21 @@ int main(int argc, char **argv) {
       if (op == "session")
         return graphc::serveCLI(argc, argv);
     }
-    auto result = command(argc, argv);
-    llvm::outs() << graphc::json(result) << '\n';
-    return result.find("ok") && !result.at("ok").boolean() ? 2 : 0;
+    std::optional<std::string> raw;
+    auto result = command(argc, argv, raw);
+    bool denied = result.find("ok") && !result.at("ok").boolean();
+    if (raw && !denied) {
+      auto &stream = llvm::outs();
+      stream.write(raw->data(), raw->size());
+      stream.flush();
+      if (stream.has_error()) {
+        stream.clear_error();
+        throw graphc::Error("output", "failed to write stdout");
+      }
+    } else {
+      (raw ? llvm::errs() : llvm::outs()) << graphc::json(result) << '\n';
+    }
+    return denied ? 2 : 0;
   } catch (const graphc::Error &error) {
     llvm::errs() << graphc::json(graphc::diagnostic(error)) << '\n';
   } catch (const std::exception &error) {

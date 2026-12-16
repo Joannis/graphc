@@ -2,6 +2,7 @@
 #include "../Semantics/Sites.h"
 #include "SMTPrinter.h"
 #include "Slots.h"
+#include "SymbolicOutput.h"
 #include <chrono>
 #include <limits>
 #include <z3++.h>
@@ -46,7 +47,8 @@ class Translation {
 public:
   Translation(z3::context &context, const std::map<NodeID, Specification> &callees,
               const SymbolicInput *input)
-      : z(context), callees(callees), input(input), assumptions(z.bool_val(true)) {}
+      : z(context), callees(callees), input(input), assumptions(z.bool_val(true)),
+        emitted(z) {}
   Term variable(std::string name, const Type &type) {
     return type == Type::Bool ? z.bool_const(name.c_str())
                               : z.bv_const(name.c_str(), 64 * type.width());
@@ -70,6 +72,19 @@ public:
       return z.bv_val(expr.number, 64);
     case Op::Boolean:
       return z.bool_val(expr.number != 0);
+    case Op::Emit: {
+      auto value = child(0);
+      require(live, z3::ule(value, z.bv_val(255, 64)), "byte_range", record, expr);
+      append(live, z.bv_val(1, 64), value.extract(7, 0), expr);
+      return value;
+    }
+    case Op::OutputLength:
+      return observed->length;
+    case Op::OutputByte: {
+      auto index = child(0);
+      require(live, z3::ult(index, observed->length), "bounds", record, expr);
+      return observed->at(index, budget);
+    }
     case Op::InputLength:
     case Op::Byte: {
       if (!input)
@@ -200,12 +215,24 @@ public:
       auto pre = eval(spec.pre, actuals, nullptr, live);
       application = nullptr;
       require(live, pre, "callee_precondition", true, expr);
-      auto fresh = variable("return_" + std::to_string(calls++), expr.type);
+      auto suffix = std::to_string(calls++);
+      auto fresh = variable("return_" + suffix, expr.type);
       // The callee has already established safety and its postcondition on
       // every input satisfying its precondition. Do not constrain other paths.
       auto defined = slots::valid(fresh, expr.type);
+      std::optional<SymbolicOutput> chunk;
+      if (spec.output) {
+        chunk.emplace(z, suffix);
+        defined = defined && z3::ule(chunk->length, chunk->maximum());
+        observed = &*chunk;
+      }
       auto post = eval(spec.post, actuals, &fresh, defined, false);
+      observed = &emitted;
       assumptions = assumptions && z3::implies(live, defined && post);
+      // The callee's guarantee holds for a fresh buffer. At this call site
+      // we must also prove enough room remains after every preceding write.
+      if (chunk)
+        append(live, chunk->length, chunk->segments.front().bytes, expr);
       return fresh;
     }
     default:
@@ -267,6 +294,14 @@ public:
       failures.push_back({live && !condition, reason, application ? application : &origin});
     live = live && condition;
   }
+  void append(Term &live, const Term &count, const Term &bytes, const Expr &origin) {
+    require(live, z3::ule(count, emitted.maximum() - emitted.length), "output_limit", true,
+            origin);
+    emitted.append(live, count, bytes);
+  }
+  void describeOutput(Object &witness, const z3::model &model) const {
+    emitted.describe(witness, model);
+  }
   Term violation() const {
     Term any = z.bool_val(false);
     for (const auto &failure : failures)
@@ -285,6 +320,8 @@ private:
   const std::map<NodeID, Specification> &callees;
   const SymbolicInput *input;
   Term assumptions;
+  SymbolicOutput emitted;
+  const SymbolicOutput *observed = &emitted;
   Terms locals;
   std::vector<Failure> failures;
   const Expr *application = nullptr;
@@ -383,7 +420,7 @@ struct Problem {
           const std::map<NodeID, Specification> &callees)
       : input(fn.sig.effects.input ? std::optional<SymbolicInput>{std::in_place, z}
                                    : std::nullopt),
-        logic(input ? "QF_AUFBV" : "QF_BV"),
+        logic(input || fn.sig.effects.output ? "QF_AUFBV" : "QF_BV"),
         translation(z, callees, input ? &*input : nullptr), domain(z.bool_val(true)),
         returned(z.bool_val(false)) {
     if (input)
@@ -439,6 +476,7 @@ Value smtIdentity() {
                 {"version", Z3_get_full_version()},
                 {"semantics", SemanticsVersion},
                 {"max_input", MaxInputBytes},
+                {"max_output", MaxOutputBytes},
                 {"max_loop", MaxProofIterations}};
 }
 
@@ -464,6 +502,7 @@ Value solverIdentity(SolverOptions options) {
                 {"logic", "QF_BV"},
                 {"input_logic", "QF_AUFBV"},
                 {"max_input", MaxInputBytes},
+                {"max_output", MaxOutputBytes},
                 {"timeout_ms", options.timeoutMs},
                 {"rlimit", options.resourceLimit},
                 {"seed", 0},
@@ -528,8 +567,11 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
     locateWitness(example, *failure.origin, ctx, obligation, fn, spec);
     if (input)
       input->describe(example, model);
-    if (model.eval(problem.returned, true).is_true())
+    if (model.eval(problem.returned, true).is_true()) {
       example["actual"] = slots::concrete(model, body, fn.sig.result);
+      if (fn.sig.effects.output)
+        translation.describeOutput(example, model);
+    }
     // Arbitrary results allowed by a weak callee specification need not be
     // reachable in its implementation. Such a model is not a concrete refutation.
     return {callees.empty() ? Status::Disproven : Status::Unknown,

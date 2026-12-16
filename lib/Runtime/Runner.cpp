@@ -119,7 +119,8 @@ void waitFor(int fd, short events, Clock::time_point deadline, [[maybe_unused]] 
   }
 }
 
-Array invoke(const Runner &runner, std::string_view input, size_t count, size_t width) {
+Array invoke(const Runner &runner, std::string_view input, size_t count, size_t width,
+             std::vector<std::string> *outputs) {
   if (!runner.binary.is_absolute() || runner.timeout.count() < 1 ||
       runner.timeout > minutes(1))
     throw Error("worker", "expected an absolute worker path and a timeout of 1..60000 ms");
@@ -174,23 +175,27 @@ Array invoke(const Runner &runner, std::string_view input, size_t count, size_t 
       check(errno);
     }
     response.append(buffer, static_cast<size_t>(n));
-    if (response.size() > MaxResponse)
+    if (response.size() > MaxResponse + (outputs ? MaxOutputBytes : 0))
       throw Error("worker", "oversized worker response");
   }
   child.reap(deadline);
-  return parseReply(response, GRAPHC_WORKER_VERSION, count, width);
+  return parseReply(response, GRAPHC_WORKER_VERSION, count, width, outputs);
 }
 
 template <class Read, class Compile>
 Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array> cases,
-                     const Input *input, Read read, Compile compile) {
+                     const Input *input, std::vector<std::string> *outputs, Read read,
+                     Compile compile) {
   if (cases.empty() || cases.size() > MaxCases)
     throw Error("limit", "worker requires 1..256 cases", subject.str());
   auto sig = Signature::fromPayload(read(subject).payload);
+  if (sig.effects.output && !outputs)
+    throw Error("effects", "missing output capture", subject.str());
   if (sig.effects.input != (input != nullptr))
     throw Error("effects",
-                sig.effects.input ? "missing input snapshot"
-                                  : "unexpected input for a pure function",
+                sig.effects.input
+                    ? "missing input snapshot"
+                    : "unexpected input for a function without the input effect",
                 subject.str());
   Array inputs;
   for (const auto &args : cases) {
@@ -217,6 +222,7 @@ Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array
                               {"worker", GRAPHC_WORKER_VERSION},
                               {"entry", subject.str()},
                               {"framed", sig.framed()},
+                              {"writes", sig.effects.output},
                               {"data", input ? Value(input->bytes().size()) : Value{}},
                               {"inputs", sig.inputWidth()},
                               {"outputs", sig.result.width()},
@@ -232,8 +238,10 @@ Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array
     packet += input->bytes();
   packet += objects;
   Array results;
+  std::vector<std::string> captured;
   try {
-    results = invoke(runner, packet, cases.size(), sig.result.width());
+    results = invoke(runner, packet, cases.size(), sig.result.width(),
+                     sig.effects.output ? &captured : nullptr);
   } catch (GuardFailure &failure) {
     auto origin = NodeID::parse(failure.node);
     if (!visited.contains(origin))
@@ -258,6 +266,8 @@ Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array
       throw Error("worker", e.what(), subject.str());
     }
   }
+  if (outputs)
+    *outputs = std::move(captured);
   return results;
 }
 } // namespace
@@ -282,6 +292,7 @@ Value Runner::identity() const {
                 {"isolation", isolation()},
                 {"max_cases", protocol::MaxCases},
                 {"max_data", MaxInputBytes},
+                {"max_output", MaxOutputBytes},
 #ifdef GRAPHC_SANITIZED
                 {"sanitized", true},
 #else
@@ -293,16 +304,28 @@ Value Runner::identity() const {
 }
 
 Value Runner::execute(Engine &e, NodeID id, const Array &args, std::string *entryObject,
-                      const Input *input) const {
-  return executeMany(e, id, std::span(&args, 1), entryObject, input).front();
+                      const Input *input, std::string *output) const {
+  std::vector<std::string> bytes;
+  auto results =
+      executeMany(e, id, std::span(&args, 1), entryObject, input, output ? &bytes : nullptr);
+  if (output)
+    *output = bytes.empty() ? std::string{} : std::move(bytes.front());
+  return std::move(results.front());
 }
-Value Runner::execute(Context &ctx, NodeID id, const Array &args, const Input *input) const {
-  return executeMany(ctx, id, std::span(&args, 1), input).front();
+Value Runner::execute(Context &ctx, NodeID id, const Array &args, const Input *input,
+                      std::string *output) const {
+  std::vector<std::string> bytes;
+  auto results = executeMany(ctx, id, std::span(&args, 1), input, output ? &bytes : nullptr);
+  if (output)
+    *output = bytes.empty() ? std::string{} : std::move(bytes.front());
+  return std::move(results.front());
 }
 Array Runner::executeMany(Engine &e, NodeID id, std::span<const Array> cases,
-                          std::string *entryObject, const Input *input) const {
+                          std::string *entryObject, const Input *input,
+                          std::vector<std::string> *outputs) const {
   return executeClosure(
-      *this, id, cases, input, [&](NodeID n) -> const Node & { return e.view().at(n); },
+      *this, id, cases, input, outputs,
+      [&](NodeID n) -> const Node & { return e.view().at(n); },
       [&](NodeID n) {
         auto bytes = e.run("compile", n).bytes;
         if (entryObject && id == n)
@@ -311,9 +334,9 @@ Array Runner::executeMany(Engine &e, NodeID id, std::span<const Array> cases,
       });
 }
 Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases,
-                          const Input *input) const {
+                          const Input *input, std::vector<std::string> *outputs) const {
   return executeClosure(
-      *this, id, cases, input, [&](NodeID n) { return ctx.read(n); },
+      *this, id, cases, input, outputs, [&](NodeID n) { return ctx.read(n); },
       [&](NodeID n) { return ctx.query("compile", n); });
 }
 } // namespace graphc

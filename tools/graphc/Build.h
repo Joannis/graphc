@@ -4,5 +4,5 @@
 
 namespace graphc {
 void writeExclusive(const std::filesystem::path &path, std::string_view bytes);
-Value buildCommand(int argc, char **argv);
+Value buildCommand(int argc, char **argv, std::optional<std::string> &raw);
 } // namespace graphc

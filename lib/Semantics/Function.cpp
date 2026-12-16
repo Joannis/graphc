@@ -5,15 +5,55 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 45> Ops{
-    "integer",      "boolean",      "arg",     "result",  "add",    "sub",     "mul",
-    "div",          "rem",          "eq",      "ne",      "lt",     "le",      "gt",
-    "ge",           "and",          "or",      "not",     "if",     "call",    "assert",
-    "let",          "local",        "fold",    "bit_and", "bit_or", "bit_xor", "shl",
-    "lshr",         "ashr",         "literal", "array",   "record", "at",      "put",
-    "length",       "field",        "with",    "ok",      "error",  "is_ok",   "unwrap",
-    "unwrap_error", "input_length", "byte"};
-static_assert(Ops.size() == static_cast<size_t>(Op::Byte) + 1);
+constexpr std::array<std::string_view, 48> Ops{"integer",
+                                               "boolean",
+                                               "arg",
+                                               "result",
+                                               "add",
+                                               "sub",
+                                               "mul",
+                                               "div",
+                                               "rem",
+                                               "eq",
+                                               "ne",
+                                               "lt",
+                                               "le",
+                                               "gt",
+                                               "ge",
+                                               "and",
+                                               "or",
+                                               "not",
+                                               "if",
+                                               "call",
+                                               "assert",
+                                               "let",
+                                               "local",
+                                               "fold",
+                                               "bit_and",
+                                               "bit_or",
+                                               "bit_xor",
+                                               "shl",
+                                               "lshr",
+                                               "ashr",
+                                               "literal",
+                                               "array",
+                                               "record",
+                                               "at",
+                                               "put",
+                                               "length",
+                                               "field",
+                                               "with",
+                                               "ok",
+                                               "error",
+                                               "is_ok",
+                                               "unwrap",
+                                               "unwrap_error",
+                                               "input_length",
+                                               "byte",
+                                               "emit",
+                                               "output_length",
+                                               "output_byte"};
+static_assert(Ops.size() == static_cast<size_t>(Op::OutputByte) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);
@@ -106,10 +146,22 @@ Effects Effects::parse(const Value &v) {
   if (effects.empty())
     return {};
   if (effects.size() == 1 && effects.front().string() == "input")
-    return {true};
-  throw Error("effects", "expected [] or [\"input\"]");
+    return {true, false};
+  if (effects.size() == 1 && effects.front().string() == "output")
+    return {false, true};
+  if (effects.size() == 2 && effects[0].string() == "input" &&
+      effects[1].string() == "output")
+    return {true, true};
+  throw Error("effects", "expected a sorted subset of [\"input\", \"output\"]");
 }
-Value Effects::value() const { return input ? Array{"input"} : Array{}; }
+Value Effects::value() const {
+  Array names;
+  if (input)
+    names.emplace_back("input");
+  if (output)
+    names.emplace_back("output");
+  return names;
+}
 
 Object Signature::description() const {
   return {{"interface", value()}, {"effects", effects.value()}};
@@ -147,7 +199,7 @@ void Signature::validate(const Array &arguments) const {
   }
 }
 bool Signature::framed() const {
-  return effects.input || !result.scalar() ||
+  return effects.input || effects.output || !result.scalar() ||
          std::any_of(parameters.begin(), parameters.end(),
                      [](const Type &t) { return !t.scalar(); });
 }

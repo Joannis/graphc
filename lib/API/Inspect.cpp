@@ -57,7 +57,8 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
       response[key] = text(node.payload, "suite", "unit");
     } else if (key == "body" || key == "effects" || key == "interface" || key == "contract" ||
                key == "subject" || key == "expected" || key == "args" || key == "predicate" ||
-               key == "seed" || key == "cases" || key == "input") {
+               key == "seed" || key == "cases" || key == "input" ||
+               key == "expected_output") {
       response[key] = node.payload.at(key);
     } else if (key != "id" && key != "name" && key != "kind" && key != "revision") {
       throw Error("field", "unknown selected field '" + key + "'");

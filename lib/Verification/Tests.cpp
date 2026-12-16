@@ -12,6 +12,7 @@ struct Test {
   TestSuite suite;
   std::optional<Expr> predicate;
   std::optional<Input> input{};
+  std::optional<Output> expectedOutput{};
   bool sampled() const { return suite == TestSuite::Property || suite == TestSuite::Fuzz; }
 };
 
@@ -23,7 +24,7 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
   if (sig && sig->effects.input != bool(test.input))
     throw Error("effects",
                 sig->effects.input ? "missing test input snapshot"
-                                   : "pure function does not accept a test input",
+                                   : "function does not declare the input effect",
                 id.str());
   size_t fields = payload.object().size() - (test.input ? 1 : 0);
   if (label) {
@@ -51,6 +52,15 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
         test.predicate = checkPredicate(predicate, *sig, true);
     }
   } else {
+    if (auto *output = payload.find("expected_output")) {
+      test.expectedOutput = Output::parse(*output);
+      --fields;
+    }
+    if (sig && sig->effects.output != bool(test.expectedOutput))
+      throw Error("effects",
+                  sig->effects.output ? "missing expected_output"
+                                      : "function does not declare the output effect",
+                  id.str());
     if (fields != (label ? 4u : 3u))
       throw Error("test", "expected subject, args, expected and optional suite", id.str());
     const auto &args = payload.at("args").array();
@@ -69,13 +79,38 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
   return test;
 }
 
+bool compareOutput(const Output &expected, const Output &actual, Object &details) {
+  details["output"] = actual.identity();
+  auto a = expected.bytes(), b = actual.bytes();
+  if (a == b)
+    return true;
+  auto offset = static_cast<size_t>(
+      std::mismatch(a.begin(), a.end(), b.begin(), b.end()).first - a.begin());
+  auto at = [offset](std::string_view bytes) -> Value {
+    if (offset >= bytes.size())
+      return {};
+    return static_cast<unsigned char>(bytes[offset]);
+  };
+  details["output_mismatch"] =
+      Object{{"offset", offset}, {"expected", at(a)}, {"actual", at(b)}};
+  return false;
+}
+
 bool checkResults(const Test &test, const Value &payload, const std::vector<Array> &inputs,
-                  const Array &results, Object &details) {
+                  const Array &results, const std::vector<Output> &outputs, Object &details) {
   if (!test.sampled()) {
     details["actual"] = results.front();
+    if (test.expectedOutput && !compareOutput(*test.expectedOutput, outputs.at(0), details))
+      return false;
     return results.front() == details.at("expected");
   }
   details["outputs"] = hash("test-outputs", encode(results)).hex();
+  if (!outputs.empty()) {
+    Array identities;
+    for (const auto &output : outputs)
+      identities.emplace_back(output.identity());
+    details["emissions"] = hash("test-emissions", encode(identities)).hex();
+  }
   if (!test.predicate)
     return true;
   for (size_t i = 0; i < inputs.size(); ++i) {
@@ -84,7 +119,9 @@ bool checkResults(const Test &test, const Value &payload, const std::vector<Arra
     std::optional<DiagnosticLocation> location;
     try {
       if (detail::evaluateProperty(*test.predicate, source, inputs[i], results[i],
-                                   test.input ? test.input->bytes() : std::string_view{}))
+                                   test.input ? test.input->bytes() : std::string_view{},
+                                   outputs.empty() ? std::string_view{}
+                                                   : outputs.at(i).bytes()))
         continue;
     } catch (const Error &error) {
       if (error.code != "predicate_division" && error.code != "predicate_bounds" &&
@@ -95,6 +132,8 @@ bool checkResults(const Test &test, const Value &payload, const std::vector<Arra
     }
     if (!location)
       location = detail::sourceLocation("predicate", source, 1);
+    if (!outputs.empty())
+      details["output"] = outputs.at(i).page(0, 256);
     details["counterexample"] = Object{{"case", i},
                                        {"args", inputs[i]},
                                        {"actual", results[i]},
@@ -125,6 +164,8 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner) {
   Object details;
   if (test.input)
     details["input"] = test.input->identity();
+  if (test.expectedOutput)
+    details["expected_output"] = test.expectedOutput->identity();
   std::vector<Array> cases;
   if (test.suite != TestSuite::Unit)
     details["suite"] = payload.at("suite");
@@ -142,12 +183,16 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner) {
   }
   Status status = Status::Failed;
   try {
-    auto results =
-        runner.executeMany(ctx, subject, cases, test.input ? &*test.input : nullptr);
+    std::vector<std::string> captured;
+    auto results = runner.executeMany(ctx, subject, cases,
+                                      test.input ? &*test.input : nullptr, &captured);
+    std::vector<Output> outputs;
+    for (auto &row : captured)
+      outputs.emplace_back(std::move(row));
     ctx.event("jit_link");
     ctx.event("test_case", cases.size());
-    status = checkResults(test, payload, cases, results, details) ? Status::Passed
-                                                                  : Status::Failed;
+    status = checkResults(test, payload, cases, results, outputs, details) ? Status::Passed
+                                                                           : Status::Failed;
   } catch (const GuardFailure &failure) {
     ctx.event("jit_link");
     ctx.event("test_case", failure.index + 1);
@@ -174,6 +219,8 @@ Node testNode(NodeID id, Value payload, Value metadata) {
   auto test = parseTest(id, payload, nullptr);
   if (test.input)
     std::get<Object>(payload.data)["input"] = test.input->value();
+  if (test.expectedOutput)
+    std::get<Object>(payload.data)["expected_output"] = test.expectedOutput->value();
   if (test.suite == TestSuite::Unit)
     std::get<Object>(payload.data).erase("suite");
   return Node(id, NodeKind::Test, std::move(payload),
@@ -181,12 +228,14 @@ Node testNode(NodeID id, Value payload, Value metadata) {
 }
 
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metadata,
-              TestSuite kind, const Input *input) {
+              TestSuite kind, const Input *input, const Output *expectedOutput) {
   Object fields{{"subject", subject.str()},
                 {"args", std::move(args)},
                 {"expected", std::move(expected)}};
   if (input)
     fields["input"] = input->value();
+  if (expectedOutput)
+    fields["expected_output"] = expectedOutput->value();
   if (kind == TestSuite::Integration)
     fields.emplace("suite", "integration");
   else if (kind != TestSuite::Unit)

@@ -70,7 +70,8 @@ NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
   auto meta = metadata(args, old);
   if (op == "graph.add_test") {
     Object payload{{"subject", id(args, "subject").str()}};
-    for (auto key : {"suite", "args", "expected", "seed", "cases", "predicate", "input"})
+    for (auto key : {"suite", "args", "expected", "seed", "cases", "predicate", "input",
+                     "expected_output"})
       if (auto *value = args.find(key))
         payload.emplace(key, *value);
     tx.put(testNode(uuid, std::move(payload), std::move(meta)));

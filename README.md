@@ -196,6 +196,10 @@ exits 0 on success, 2 on unmet policy and 1 on a command error. See the
 
 Functions support wrapping signed 64-bit arithmetic, Booleans, comparisons, lazy
 conditionals, assertions, calls, [local values, bounded iteration and bit operations](docs/rfcs/0015-local-values-and-folds.md).
+[Structural types](docs/rfcs/0016-structural-values.md) include arrays, records,
+enumerations and results. A function can declare [input](docs/rfcs/0017-input-snapshots.md)
+and [output](docs/rfcs/0023-output.md) byte capabilities. A worker failure or
+counterexample can identify the [exact expression](docs/rfcs/0022-guard-sites.md).
 Try [population count](examples/popcount.json) with `graphc apply` and
 `graphc run DB -- -1`. See [semantics and worker limits](docs/rfcs/0004-executable-semantics.md).
 Run the CLI alongside its matching `graph-runner`. Use a trusted local store.

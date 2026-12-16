@@ -1,8 +1,5 @@
 #ifdef GRAPHC_MAX_INPUT
-extern void GRAPHC_ENTRY(const int64_t *inputs, int64_t *outputs, const uint8_t *data,
-                         uint64_t size);
-
-static int run_with_input(const int64_t *inputs, int64_t *outputs) {
+static int read_snapshot(uint8_t **bytes, uint64_t *length) {
   size_t capacity = 8192, size = 0;
   uint8_t *data = NULL;
   for (;;) {
@@ -30,12 +27,26 @@ static int run_with_input(const int64_t *inputs, int64_t *outputs) {
     if (capacity > GRAPHC_MAX_INPUT)
       capacity = GRAPHC_MAX_INPUT + 1;
   }
-  GRAPHC_ENTRY(inputs, outputs, data, size);
-  free(data);
+  *bytes = data;
+  *length = size;
   return 0;
 }
+#endif
+
+// The caller owns all buffers. No partial output reaches stdout on a guard failure.
+#ifdef GRAPHC_MAX_OUTPUT
+static uint8_t sink[GRAPHC_MAX_OUTPUT];
+#endif
+
+#if defined(GRAPHC_MAX_INPUT) && defined(GRAPHC_MAX_OUTPUT)
+extern void GRAPHC_ENTRY(const int64_t *, int64_t *, const uint8_t *, uint64_t, uint8_t *,
+                         uint64_t, uint64_t *);
+#elif defined(GRAPHC_MAX_OUTPUT)
+extern void GRAPHC_ENTRY(const int64_t *, int64_t *, uint8_t *, uint64_t, uint64_t *);
+#elif defined(GRAPHC_MAX_INPUT)
+extern void GRAPHC_ENTRY(const int64_t *, int64_t *, const uint8_t *, uint64_t);
 #else
-extern void GRAPHC_ENTRY(const int64_t *inputs, int64_t *outputs);
+extern void GRAPHC_ENTRY(const int64_t *, int64_t *);
 #endif
 
 int main(int argc, char **argv) {
@@ -58,14 +69,32 @@ int main(int argc, char **argv) {
     at += param->width;
   }
 #ifdef GRAPHC_MAX_INPUT
-  int error = run_with_input(inputs, outputs);
+  uint8_t *data;
+  uint64_t size;
+  int error = read_snapshot(&data, &size);
   if (error)
     return error;
+#endif
+#ifdef GRAPHC_MAX_OUTPUT
+  uint64_t written = 0;
+#ifdef GRAPHC_MAX_INPUT
+  GRAPHC_ENTRY(inputs, outputs, data, size, sink, sizeof(sink), &written);
+  free(data);
+#else
+  GRAPHC_ENTRY(inputs, outputs, sink, sizeof(sink), &written);
+#endif
+  if (written > sizeof(sink) || fwrite(sink, 1, written, stdout) != written)
+    return 3;
+#else
+#ifdef GRAPHC_MAX_INPUT
+  GRAPHC_ENTRY(inputs, outputs, data, size);
+  free(data);
 #else
   GRAPHC_ENTRY(inputs, outputs);
 #endif
   if (!write_item(signature[GRAPHC_COUNT], outputs))
     return 3;
   putchar('\n');
+#endif
   return fflush(stdout) == EOF || ferror(stdout) ? 3 : 0;
 }
