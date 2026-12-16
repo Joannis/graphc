@@ -1,0 +1,31 @@
+"""Build a C++ consumer from a relocated installation, then exercise both frontends."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+cmake, build, source, config, compiler, cxx = sys.argv[1:]
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    first, sdk = root / "initial prefix", root / "relocated GraphC"
+    subprocess.run([cmake, "--install", build, "--config", config, "--prefix", first], check=True)
+    first.rename(sdk)
+    for filename in ("Sem.td", "Sem.h.inc", "SemDialect.h.inc"):
+        assert (sdk / "include/graphc/Dialect/Semantic" / filename).is_file()
+    for path in sdk.rglob("GraphC*.cmake"):
+        text = path.read_text()
+        assert str(first) not in text and str(build) not in text, path
+    consumer = root / "consumer"
+    subprocess.run([cmake, "-G", "Ninja", "-S", source, "-B", consumer,
+                    f"-DCMAKE_PREFIX_PATH={sdk}", f"-DCMAKE_C_COMPILER={compiler}",
+                    f"-DCMAKE_CXX_COMPILER={cxx}"], check=True)
+    subprocess.run([cmake, "--build", consumer], check=True)
+    def run(*cmd):
+        return json.loads(subprocess.check_output(cmd))
+    for count in (1, 0):
+        report = run(consumer / "increment", root / "increment.sqlite")
+        assert report["result"] == 42
+        for key in ("compilation_executions", "test_executions", "verification_executions"):
+            assert report["stats"][key] == count, report
+    assert run(sdk / "bin/graphc", "demo", root / "demo.sqlite")["result"] == 42

@@ -6,11 +6,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 option(GRAPHC_SANITIZE "Instrument GraphC with ASan and UBSan" OFF)
 include(CTest)
+include(GNUInstallDirs)
 include(cmake/Dependencies.cmake)
 
 add_library(graphc_options INTERFACE)
-target_include_directories(graphc_options INTERFACE include)
-target_compile_options(graphc_options INTERFACE -Wall -Wextra -Wpedantic -Werror=return-type)
+target_compile_features(graphc_options INTERFACE cxx_std_20)
+target_include_directories(graphc_options INTERFACE
+  "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_compile_options(graphc_options INTERFACE
+  "$<BUILD_INTERFACE:-Wall;-Wextra;-Wpedantic;-Werror=return-type>")
 if(GRAPHC_SANITIZE)
   target_compile_options(graphc_options INTERFACE -fno-omit-frame-pointer -fsanitize=address,undefined)
   target_link_options(graphc_options INTERFACE -fsanitize=address,undefined)
@@ -22,14 +27,14 @@ add_library(graphc_graph
   lib/Graph/Store.cpp
   lib/Graph/Identity.cpp
   lib/Graph/Value.cpp)
-target_link_libraries(graphc_graph PUBLIC graphc_options PRIVATE graphc_llvm SQLite::SQLite3)
+target_link_libraries(graphc_graph PUBLIC graphc_options PRIVATE GraphC::LLVM SQLite::SQLite3)
 
 find_package(Threads REQUIRED)
 add_library(graphc_query lib/Query/Query.cpp lib/Query/Cache.cpp lib/Query/Parallel.cpp)
 target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3 Threads::Threads)
 
 add_library(graphc_exchange lib/Cache/Exchange.cpp lib/Cache/Directory.cpp lib/Cache/Signing.cpp)
-target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 graphc_sodium)
+target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 GraphC::Sodium)
 
 add_library(graphc_semantics lib/Semantics/Function.cpp lib/Semantics/Check.cpp)
 target_link_libraries(graphc_semantics PUBLIC graphc_query)
@@ -37,8 +42,8 @@ target_link_libraries(graphc_semantics PUBLIC graphc_query)
 add_subdirectory(include/graphc/Dialect/Semantic)
 add_library(graphc_dialect lib/Dialect/Semantic/Sem.cpp)
 add_dependencies(graphc_dialect GraphCSemIncGen)
-target_include_directories(graphc_dialect SYSTEM PUBLIC "${CMAKE_BINARY_DIR}/include")
-target_link_libraries(graphc_dialect PUBLIC graphc_mlir graphc_graph)
+target_include_directories(graphc_dialect SYSTEM PUBLIC "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>")
+target_link_libraries(graphc_dialect PUBLIC GraphC::MLIR graphc_graph)
 
 add_library(graphc_abi lib/Lowering/ABI.cpp)
 target_link_libraries(graphc_abi PUBLIC graphc_graph)
@@ -48,9 +53,9 @@ target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE
 add_dependencies(graphc_compiler GraphCSemIncGen)
 
 add_library(graphc_runtime lib/Runtime/Runner.cpp)
-target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE graphc_llvm)
+target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE GraphC::LLVM)
 add_executable(graph-runner tools/graph-runner/main.cpp)
-target_link_libraries(graph-runner PRIVATE graphc_abi graphc_llvm)
+target_link_libraries(graph-runner PRIVATE graphc_abi GraphC::LLVM)
 if(GRAPHC_SANITIZE)
   target_compile_definitions(graph-runner PRIVATE GRAPHC_SANITIZED)
   target_compile_definitions(graphc_runtime PRIVATE GRAPHC_SANITIZED)
@@ -59,14 +64,14 @@ add_dependencies(graphc_runtime graph-runner)
 
 add_library(graphc_verification lib/Verification/Policy.cpp lib/Verification/Assertions.cpp lib/Verification/Tests.cpp
   lib/Verification/Contracts.cpp lib/Verification/Solver.cpp)
-target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE graphc_z3)
+target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::Z3)
 
 add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
 add_library(graphc_api lib/API/JSON.cpp lib/API/Parse.cpp lib/API/Methods.cpp
   lib/API/Session.cpp lib/API/Inspect.cpp lib/API/Edit.cpp)
-target_link_libraries(graphc_api PUBLIC graphc_verification PRIVATE graphc_llvm)
+target_link_libraries(graphc_api PUBLIC graphc_verification PRIVATE GraphC::LLVM)
 
 add_executable(graph-mcp tools/graph-mcp/main.cpp)
 target_link_libraries(graph-mcp PRIVATE graphc_api)
@@ -74,10 +79,11 @@ target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}"
 
 add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
   tools/graphc/Build.cpp)
-target_link_libraries(graphc PRIVATE graphc_api graphc_exchange graphc_llvm SQLite::SQLite3)
+target_link_libraries(graphc PRIVATE graphc_api graphc_exchange GraphC::LLVM SQLite::SQLite3)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
 include(cmake/QueryVersions.cmake)
+include(cmake/Install.cmake)
 
 if(BUILD_TESTING)
   add_subdirectory(tests)

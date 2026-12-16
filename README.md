@@ -147,3 +147,25 @@ object reproduction for both functions. The warm commands validate cached eviden
 Omit `--out` to populate the local cache only. Omit `--policy` to compile without
 resolving test and proof obligations. The output contains relocatable objects and
 `manifest.jsonl`. See [the policy and object format](docs/rfcs/0009-release.md).
+
+## Embed GraphC in a C++ application
+
+Install into a private directory and build [the standalone example](examples/native).
+The installed CMake package resolves the same LLVM, MLIR, Z3, libsodium and SQLite
+development dependencies as the compiler build. Use a compatible compiler and C++
+standard library. Run the application twice to observe cross-process reuse.
+
+```sh
+work=$(mktemp -d)
+cmake --install build/dev --prefix "$work/sdk"
+cmake -S examples/native -B "$work/app" -G Ninja -DCMAKE_PREFIX_PATH="$work/sdk"
+cmake --build "$work/app"
+"$work/app/increment" "$work/program.sqlite"
+"$work/app/increment" "$work/program.sqlite"
+```
+
+Link `GraphC::API` for the whole authoring and verification stack or a smaller
+component such as `GraphC::Graph` for storage alone. The example uses the trusted
+native transaction API. Use `graphc::Session` at an agent boundary to enforce
+publication policy. The exported `GraphC::runner` target locates the worker when
+configuring the consumer. Reconfigure that application if you move the SDK.

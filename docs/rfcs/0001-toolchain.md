@@ -14,3 +14,13 @@ Never serialize MLIR objects or depend on the ordering of an LLVM hash map for i
 
 Use GoogleTest for library invariants, CTest for discovery and Python standard library
 drivers for process boundaries. Use FileCheck for textual compiler diagnostics where useful.
+
+## Local installation
+
+The CMake install tree exports component libraries, the four tools, public headers and
+generated dialect declarations. It contains no copy of LLVM, MLIR, SQLite, libsodium
+or Z3. A consuming CMake project resolves its own compatible system dependencies.
+GraphC 0.1 supports compiling a client against the matching installed headers and
+libraries. The C++ ABI is provisional. The installed client must use the matching
+execution worker. CTest moves the entire prefix and builds a standalone application
+to check discovery and execution on each release platform.

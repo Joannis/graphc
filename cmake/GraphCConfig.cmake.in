@@ -1,0 +1,9 @@
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+find_dependency(LLVM @GRAPHC_LLVM_VERSION@ EXACT CONFIG HINTS /opt/homebrew/opt/llvm@22 /usr/lib/llvm-22)
+find_dependency(MLIR @GRAPHC_LLVM_VERSION@ EXACT CONFIG HINTS /opt/homebrew/opt/llvm@22 /usr/lib/llvm-22)
+find_dependency(SQLite3 3.37)
+find_dependency(Threads)
+include("${CMAKE_CURRENT_LIST_DIR}/GraphCToolchain.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/GraphCTargets.cmake")
+check_required_components(GraphC)
