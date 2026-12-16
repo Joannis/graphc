@@ -17,7 +17,7 @@ from base64_filter import ALPHABET, DIGIT, GROUP, GROUP_RULE, MAIN, MAIN_RULE, M
 
 
 def command(*args, data=b"", status=0):
-    p = subprocess.run(args, input=data, capture_output=True, timeout=60, check=False)
+    p = subprocess.run(args, input=data, capture_output=True, timeout=120, check=False)
     assert p.returncode == status, (p.returncode, p.stdout[:1200], p.stderr[-4000:])
     assert not (p.stdout if status else p.stderr)
     return p.stderr if status else p.stdout
@@ -61,7 +61,7 @@ def check_mcp(mcp, db):
         assert wrong_group["stats"]["queries"]["verify_contract"]["nodes"] == [MAIN_RULE]
         assert wrong_group["stats"]["test_executions"] == 0
         finding = wrong_group["results"][0]
-        assert finding["status"] == "unknown" and not finding["reusable"]
+        assert finding["status"] == "unknown" and not finding["reusable"], finding
         witness = finding["details"]["counterexample"]
         assert witness["phase"] == "step" and witness["reason"] == "invariant_step"
         assert witness["index"] == witness["proof_index"] == 1

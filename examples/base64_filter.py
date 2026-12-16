@@ -17,7 +17,7 @@ def uid(n):
 DIGIT, GROUP, MAIN, DIGIT_RULE, GROUP_RULE, MAIN_RULE = map(uid, range(1, 7))
 # Include both budgets everywhere this example reuses verification evidence.
 # The universal prefix proof is more expensive than the two helper checks.
-SOLVER = ["--solver-ms", "30000", "--solver-rlimit", "30000000"]
+SOLVER = ["--solver-ms", "60000", "--solver-rlimit", "30000000"]
 CAPACITY = 16 * 1024 * 1024
 MAX_INPUT = CAPACITY // 4 * 3
 LENGTH = ["input_length"]

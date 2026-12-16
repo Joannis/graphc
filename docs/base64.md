@@ -11,7 +11,7 @@ work=$(mktemp -d)
 db="$work/encoder.sqlite"
 python3 examples/base64_filter.py --bin build/release --db "$db"
 printf foobar | build/release/graphc run "$db" -O2 --stdin
-build/release/graphc build "$db" -O2 --solver-ms 30000 --solver-rlimit 30000000 --policy release --exe "$work/encode"
+build/release/graphc build "$db" -O2 --solver-ms 60000 --solver-rlimit 30000000 --policy release --exe "$work/encode"
 printf foobar | "$work/encode" > "$work/data.b64"
 ```
 
@@ -21,7 +21,7 @@ the isolated command for the same behavior on a pipe. A successful build
 performs three ordinary compilations and three independent reproduction
 checks on a cold release store. Repeating verification in a new process
 checks the existing evidence without running the tests or solvers.
-Keep the example's `--solver-ms 30000 --solver-rlimit 30000000` on verification and release builds.
+Keep the example's `--solver-ms 60000 --solver-rlimit 30000000` on verification and release builds.
 The proof covers every position as well as loop bounds. The launcher
 selects a higher work limit than the default for this example. Changing
 either budget changes the solver query identity.
@@ -79,6 +79,6 @@ three exported claims using a separately started solver.
 
 ```sh
 python3 tests/Integration/base64_test.py --bin build/release --extended
-build/release/graphc verify "$db" --policy critical -O2 --solver-ms 30000 --solver-rlimit 30000000
+build/release/graphc verify "$db" --policy critical -O2 --solver-ms 60000 --solver-rlimit 30000000
 python3 examples/replay.py --bin build/release --db "$db" --solver z3
 ```

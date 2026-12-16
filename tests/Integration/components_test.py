@@ -161,17 +161,17 @@ def check_outputs(binary, root, extended):
     sizes = [0, 1, 2, 3, 55, 56, 57, 58, 59, 112, 113, 114, 115, 4096, 65537]
     if extended:
         sizes.extend([app.MAX_INPUT - 1, app.MAX_INPUT])
+    # The worker budget includes startup, object linking and the complete byte transfer.
+    invoke = [cli, "run", db, "-O2", "--stdin", "--stdout", "--timeout-ms", "20000"]
     rng = random.Random(7411)
     for n in sizes:
         data = rng.randbytes(n)
         expected = base64.encodebytes(data).replace(b"\n", b"\r\n")
-        actual = run(cli, "run", db, "-O2", "--stdin", "--stdout", data=data)
+        actual = run(*invoke, data=data)
         assert actual == expected and native(executable, data=data, raw=True) == expected, n
     if extended:
         too_large = bytes(app.MAX_INPUT + 1)
-        problem = json.loads(
-            run(cli, "run", db, "-O2", "--stdin", "--stdout", data=too_large, status=1)
-        )
+        problem = json.loads(run(*invoke, data=too_large, status=1))
         assert problem["error"] == "assertion" and problem["node"] == app.MAIN
         assert json.loads(native(executable, data=too_large, status=2))["error"] == "assertion"
     return len(sizes) * 2
