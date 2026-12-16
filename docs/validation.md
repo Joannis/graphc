@@ -1,5 +1,32 @@
 # GraphC validation record
 
+## Mixed edits across branches
+
+At `206b323` on macOS ARM64, four [differential runs](../tests/Invalidation/structured.py)
+made 560 drafts. Each run created a second branch and alternated edits
+against independent heads. Edits switched between concrete descriptors and
+references to type and constant nodes, changed shared values and shapes,
+altered tests and reverted earlier changes. The compiler rejected the
+92 drafts with deliberately unsatisfied obligations. A persistent server
+and a separate cache-disabled server produced identical object sets,
+release reports and first pages of the violation formulas. Both matched
+an independent Python implementation on 15,680 cases.
+
+A second check predicted affected functions directly from each edit. All
+1,084 compilation candidates reported by preview matched those predictions.
+The ordinary cached build compiled 368 units, all from that set. Counts
+exclude release reproduction checks and the cache-disabled pass. The same
+sequence on the earlier release build at `01212c9` gave identical counts.
+
+```sh
+driver=tests/Invalidation/structured.py
+server=build/release/graph-mcp
+python3 "$driver" "$server" --rounds 128 --seed 171207
+python3 "$driver" "$server" --rounds 128 --seed 171207 --optimized
+python3 "$driver" "$server" --rounds 128 --seed 171207 --paged
+python3 "$driver" "$server" --rounds 128 --seed 171207 --paged --optimized
+```
+
 ## Structured programs and shared snapshot pages
 
 The [mixed-edit test](../tests/Invalidation/structured.py) exercised the

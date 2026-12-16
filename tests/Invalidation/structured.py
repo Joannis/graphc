@@ -20,6 +20,7 @@ def uuid(n):
 NORM, MAIN, SENTINEL, NORM_SPEC, MAIN_SPEC, UNIT, INTEGRATION, PROPERTY, CONTROL, PROOF = map(
     uuid, range(10)
 )
+LABEL, ROW, BIAS = map(uuid, (10, 11, 12))
 I = "i64"
 MIN, MAX = -(1 << 63), (1 << 63) - 1
 LIMITS = [MIN, -1, 0, 1, 2, MAX - 1, MAX]
@@ -52,6 +53,7 @@ class Program:
     data: str = "ff00"
     seed: int = 99
     reject: bool = False
+    indirect: bool = True
 
     def arguments(self, i):
         rows = [
@@ -91,10 +93,24 @@ class Program:
     def nodes(self):
         names = ["bad", "skip", "good"]
         label = {"enum": names[::-1] if self.reverse else names}
-        outcome = {"ok": I, "error": label}
         raw = {"record": {"enabled": "bool", "reading": I}}
         if self.extra:
             raw["record"]["calibrated"] = "bool"
+        # Direct and indirect descriptions have the same behavior. Keep the
+        # shared definitions around even when no function reads them.
+        yield LABEL, "type", {"format": "graphc.type/1", "layout": label}
+        yield ROW, "type", {"format": "graphc.type/1", "layout": raw}
+        yield (
+            BIAS,
+            "constant",
+            {
+                "format": "graphc.constant/1",
+                "resources": {"type": I, "value": self.bias},
+            },
+        )
+        if self.indirect:
+            label, raw = {"ref": LABEL}, {"ref": ROW}
+        outcome = {"ok": I, "error": label}
         rows = {"array": raw, "length": self.width}
         state = {
             "record": {
@@ -112,7 +128,8 @@ class Program:
             "last": {"error": "skip"},
             "events": ["skip"] * self.width,
         }
-        adjusted = ["sub", ARG, -self.bias] if self.subtract else ["add", ARG, self.bias]
+        bias = ["const", BIAS] if self.indirect else self.bias
+        adjusted = ["sub", ARG, ["sub", 0, bias]] if self.subtract else ["add", ARG, bias]
         if self.reads:
             delta = ["if", ["gt", ["input_length"], 0], ["byte", 0], 0]
             adjusted = ["add", adjusted, delta]
@@ -230,14 +247,18 @@ def variants(rng, rounds):
     yield replace(base, subtract=True)
     yield replace(base, data="00ff")
     yield replace(base, seed=-1)
-    yield replace(base, reads=False)
-    yield replace(base, reverse=True)
+    yield replace(base, bias=MIN)
+    yield base
     yield replace(base, extra=True)
+    yield replace(base, reverse=True)
+    yield replace(base, indirect=False)
+    yield replace(base, reads=False)
     yield replace(base, reject=True)
     for _ in range(rounds):
         yield Program(
             width=rng.randint(1, 5),
-            bias=rng.choice(LIMITS[1:]),
+            bias=rng.choice(LIMITS),
+            indirect=rng.choice([True, False]),
             reverse=rng.choice([True, False]),
             reads=rng.choice([True, False]),
             extra=rng.choice([True, False]),
@@ -249,10 +270,33 @@ def variants(rng, rounds):
     yield base
 
 
-def compare(cached, fresh, p, turn, changes):
-    tx, other = (client("begin")["tx"] for client in (cached, fresh))
-    a, b = [client("batch", tx=t, changes=changes) for client, t in ((cached, tx), (fresh, other))]
-    assert a["snapshot"] == b["snapshot"] and a["changes"] == b["changes"]
+def candidates(old, new):
+    # Independent knowledge of this program. Shared enum and effect changes
+    # affect both sides of the call. A bias has no impact on the call ABI.
+    if old is None:
+        return {NORM, MAIN, SENTINEL}
+    if (old.indirect, old.reverse, old.reads) != (new.indirect, new.reverse, new.reads):
+        return {NORM, MAIN}
+    result = set()
+    if (old.width, old.extra) != (new.width, new.extra):
+        result.add(MAIN)
+    if (old.bias, old.subtract) != (new.bias, new.subtract):
+        result.add(NORM)
+    return result
+
+
+def compare(cached, fresh, old, p, turn, changes, branch):
+    tx, other = (client("begin", branch=branch)["tx"] for client in (cached, fresh))
+    plan = cached("preview", tx=tx, changes=changes, limit=100)
+    expected_work = candidates(old, p)
+    units = {row["id"]: row["compile"] for row in plan["items"] if "compile" in row}
+    assert units.keys() == expected_work, (units, expected_work, old, p)
+    assert plan["impact"]["compile_candidates"] == len(expected_work)
+    assert not plan["staged"] and plan["impact"]["cache_checked"]
+    current = {key for key, unit in units.items() if unit["cache_status"] == "current"}
+    a = cached("batch", tx=tx, changes=changes, if_review=plan["review"])
+    b = fresh("batch", tx=other, changes=changes)
+    assert a["snapshot"] == b["snapshot"] == plan["snapshot"] and a["changes"] == b["changes"]
     results = {}
     for operation, opts in (
         ("compile", {"verbose": True}),
@@ -267,15 +311,23 @@ def compare(cached, fresh, p, turn, changes):
         assert recomputed["query_executions"] and recomputed["query_reused"] == 0
         if operation == "compile":
             assert warm.pop("persisted") and not cold.pop("persisted")
-            assert SENTINEL not in stats["queries"]["compile"]["nodes"] or turn == 0
+            executed = set(stats["queries"]["compile"]["nodes"])
+            assert executed <= expected_work - current, (executed, units, old, p)
+            assert SENTINEL not in executed or turn == 0
         assert warm == cold, (operation, warm, cold)
         results[operation] = stats
     tests = results["verify"]["queries"]["run_test"]["nodes"]
     assert not turn or CONTROL not in tests
-    if turn == 1:
+    if turn in (1, 4):
         assert results["compile"]["queries"]["compile"]["nodes"] == [NORM]
         assert results["verify"]["queries"]["verify_contract"]["nodes"] == [NORM_SPEC]
         assert results["smt"]["query_executions"] == 0
+    if turn == 6:
+        assert results["compile"]["queries"]["compile"]["nodes"] == [MAIN]
+        assert set(tests) == {INTEGRATION, PROPERTY}
+    if turn == 7:
+        assert set(results["compile"]["queries"]["compile"]["nodes"]) == {NORM, MAIN}
+        assert set(tests) == {UNIT, INTEGRATION, PROPERTY}
     if turn in (2, 3):
         assert results["compile"]["query_executions"] == 0
         assert results["verify"]["solver_checks"] == results["smt"]["query_executions"] == 0
@@ -295,8 +347,8 @@ def compare(cached, fresh, p, turn, changes):
         cached("abort", tx=tx)
     else:
         assert committed["stats"]["query_executions"] == 0
-        assert fresh("history")["head"] == committed["committed"]
-    return len(samples)
+        assert fresh("history", branch=branch)["head"] == committed["committed"]
+    return len(samples), len(expected_work), len(executed)
 
 
 def main():
@@ -320,10 +372,22 @@ def main():
             if args.paged:
                 pad(cached.call)
             programs = list(variants(rng, args.rounds))
-            cases = 0
+            cases = predicted = compiled = 0
+            heads = {"main": None}
             for turn, p in enumerate(programs):
                 try:
-                    cases += compare(cached.call, fresh.call, p, turn, edits(p, turn, rng))
+                    if turn == 8:
+                        cached.call("branch", name="alternate")
+                        heads["alternate"] = heads["main"]
+                    branch = "alternate" if turn >= 8 and turn % 2 == 0 else "main"
+                    observed = compare(
+                        cached.call, fresh.call, heads[branch], p, turn, edits(p, turn, rng), branch
+                    )
+                    cases += observed[0]
+                    predicted += observed[1]
+                    compiled += observed[2]
+                    if not p.reject:
+                        heads[branch] = p
                 except Exception:
                     print(f"seed {args.seed} turn {turn}: {p}", file=sys.stderr)
                     raise
@@ -336,6 +400,8 @@ def main():
                 "paged": args.paged,
                 "optimized": args.optimized,
                 "oracle_cases": cases,
+                "compile_candidates": predicted,
+                "objects_compiled": compiled,
             }
         )
     )
