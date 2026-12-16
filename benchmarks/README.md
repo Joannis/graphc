@@ -35,8 +35,14 @@ compare the shared-connection behavior.
 
 ```sh
 python3 benchmarks/run.py --bin build/release --sizes 1000000 --shapes chain --jobs 4 > build/million-chain.jsonl
-python3 benchmarks/summarize.py build/million-chain.jsonl
+python3 benchmarks/summarize.py --phases build/million-chain.jsonl
 ```
+
+The `--phases` view shows graph write, load, compilation, verification and
+fresh comparison times in seconds. Use it for longer pipeline runs. Each
+column uses the median across repeats. C+V uses the combined time of each
+trial before taking the median. The warm row has no write or separate fresh
+run. It uses the cold snapshot's independent result.
 
 ## Graphs and checks
 
@@ -130,8 +136,11 @@ one implementation edit, reading the draft twice and inspecting its diff. It abo
 the draft and checks that the original revision remains visible. Transport time,
 fixture creation and process startup are outside the timed requests.
 
-The report tool consumes a single workload per JSON Lines file. Pipeline and graph
-trials must contain all five phases in order. It rejects mixed targets, reported
-comparison failures, warm executions and incomplete lookups. Groups with repeated
-trials report median elapsed times. Use one compiler configuration and machine per
-file. Keep the raw data locally to inspect variance and stage-specific counters.
+The report tool consumes a single workload per JSON Lines file. Pipeline, graph
+and evidence trials must contain all five phases in order. Trials with the same
+size and topology must use the same five snapshot digests, including across worker
+counts. The tool rejects mixed targets, reported comparison failures, warm
+executions, incomplete lookups and evidence of any reuse in a disabled pass.
+Repeated trials report median elapsed times. Use one compiler configuration and
+machine per file. Keep the raw data locally to inspect variance and stage-specific
+counters.

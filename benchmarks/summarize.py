@@ -32,6 +32,7 @@ def table(title, header, rows):
 
 def trials(rows):
     groups = defaultdict(list)
+    snapshots = {}
     require(len(rows) % 5 == 0, "incomplete trial")
     for start in range(0, len(rows), 5):
         trial = rows[start:start + 5]
@@ -41,16 +42,25 @@ def trials(rows):
         phases = ["cold", "warm", edit, "contract_preserving", "test_only"]
         require([r["phase"] for r in trial] == phases, "unexpected phase order")
         require(cold["snapshot"] == warm["snapshot"], "warm snapshot changed")
+        # The program for a given size and topology must be stable across
+        # repetitions and worker counts, including the edited snapshots.
+        views = [r["snapshot"] for r in trial]
+        require(snapshots.setdefault(key[:2], views) == views, "mixed snapshots")
         for r in trial:
             require((r["nodes"], r["shape"], r["jobs"]) == key, "mixed trial")
             if r["workload"] in ("pipeline", "evidence"):
                 require(r["matches_disabled"] is True, "cache-disabled mismatch")
                 if r["phase"] == "warm":
-                    require(count(r, "query_executions") == 0, "warm query executed")
+                    require(all(count(r, field) == 0 for field in
+                                ("query_executions", "compilation_executions", "test_executions",
+                                 "verification_executions", "solver_checks", "jit_links")),
+                            "warm pass executed work")
                     require(r["lookup_count"] == r["functions"], "missing lookups")
                 else:
-                    require(all(r["disabled"][stage]["query_reused"] == 0
-                                for stage in ("compile", "verify")), "disabled reuse")
+                    require(all(r["disabled"][stage][field] == 0
+                                for stage in ("compile", "verify")
+                                for field in ("query_reused", "memory_hits", "cache_validations")),
+                            "disabled reuse")
         groups[key].append(trial)
     return dict(sorted(groups.items()))
 
@@ -70,6 +80,30 @@ def mid(runs, measure, divisor=1e6, digits=2):
 def sizes(runs):
     return [mid(runs, lambda t: t[-1][field], 2**20, 1)
             for field in ("store_bytes", "peak_rss_bytes")]
+
+
+def phases(groups):
+    labels = {"cold": "Cold", "warm": "Warm", "leaf": "Leaf", "high_fanout": "High fan-out",
+              "contract_preserving": "Equivalent", "test_only": "Test only"}
+    for (n, shape, jobs), runs in groups.items():
+        rows = []
+        for records in zip(*runs, strict=True):
+            phase = records[0]["phase"]
+            warm = phase == "warm"
+            work = {(count(r, "query_executions"), count(r, "query_reused")) for r in records}
+            require(len(work) == 1, "counts differ across repeated trials")
+            executed, reused = work.pop()
+            rows.append([labels[phase],
+                         "—" if warm else mid(records, lambda r: r["write_ns"], 1e9),
+                         mid(records, lambda r: r["load_ns"], 1e9),
+                         mid(records, lambda r: r["incremental"]["compile_ns"], 1e9),
+                         mid(records, lambda r: r["incremental"]["verify_ns"], 1e9),
+                         mid(records, elapsed, 1e9),
+                         "—" if warm else mid(records, lambda r: elapsed(r, "disabled"), 1e9),
+                         f"{executed:,}", f"{reused:,}"])
+        table(f"{shape}, {n:,} nodes, {jobs} jobs, seconds (n={len(runs)})",
+              ["Phase", "Write", "Load", "C", "V", "C+V", "Disabled C+V", "Executed", "Reused"],
+              rows)
 
 
 def pipeline(groups, scaling):
@@ -178,11 +212,17 @@ def tokens(rows):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
-    parser.add_argument("--scaling", action="store_true", help="show pipeline scaling ranges")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--scaling", action="store_true", help="show pipeline scaling ranges")
+    mode.add_argument("--phases", action="store_true", help="show per-phase pipeline times in seconds")
     args = parser.parse_args()
     data = read(args.input)
     workload = data[0]["workload"]
-    if workload == "pipeline":
+    if workload != "pipeline" and (args.scaling or args.phases):
+        parser.error("--scaling and --phases require pipeline measurements")
+    if args.phases:
+        phases(trials(data))
+    elif workload == "pipeline":
         pipeline(trials(data), args.scaling)
     elif workload == "evidence":
         evidence(trials(data))

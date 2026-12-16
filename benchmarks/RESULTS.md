@@ -261,7 +261,7 @@ independent results, including the native object digest of every function.
 Times are seconds. The warm row shares the cold snapshot's disabled comparison.
 
 | Phase | Write | Load | C | V | C+V | Disabled C+V | Executed | Reused |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Cold | 27.16 | 5.60 | 2,333.63 | 200.61 | 2,534.25 | 187.90 | 3,999,988 | 1,000,002 |
 | Warm | — | 12.68 | 260.49 | 223.29 | 483.79 | — | 0 | 4,999,990 |
 | Leaf | 27.34 | 6.11 | 437.80 | 378.43 | 816.23 | 187.36 | 7 | 4,999,983 |

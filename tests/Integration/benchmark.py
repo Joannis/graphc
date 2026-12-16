@@ -28,6 +28,28 @@ with tempfile.TemporaryDirectory() as work:
     assert "0 / 40" in summary and "7 / 33" in summary and "1 / 39" in summary
     assert "Parallel scaling" in report(file, "--scaling")
     lines = file.read_text().splitlines()
+    detailed = report(file, "--phases")
+    assert detailed.count("Disabled C+V") == 5 and "High fan-out" in detailed
+    assert detailed.count(" | 0 | 40 |") == 5
+    report(file, "--phases", "--scaling", succeeds=False)
+    # Keep one of the original trials and feed in a second observation of it.
+    # Different CPU counts must be compared on exactly the same program.
+    other = [json.loads(row) for row in lines[:5]]
+    for r in other:
+        r["jobs"] = 1
+    def check_other(ok):
+        file.write_text("\n".join([*lines[:5], *(json.dumps(row) for row in other)]))
+        report(file, "--scaling", succeeds=ok)
+
+    check_other(True)
+    other[0]["disabled"]["compile"]["memory_hits"] = 1
+    check_other(False)
+    other[0]["disabled"]["compile"]["memory_hits"] = 0
+    other[1]["incremental"]["verify"]["solver_checks"] = 1
+    check_other(False)
+    other[1]["incremental"]["verify"]["solver_checks"] = 0
+    other[2]["snapshot"] = other[0]["snapshot"]
+    check_other(False)
     file.write_text("\n".join(lines[:-1]))
     report(file, succeeds=False)
     failed = json.loads(lines[0])
@@ -40,6 +62,7 @@ with tempfile.TemporaryDirectory() as work:
                         "--mode", "evidence", "--jobs", "2"], check=True, stdout=out, timeout=90)
     summary = report(file)
     assert "pairs" in summary and "fanout" in summary and "0 / 40" in summary
+    report(file, "--phases", succeeds=False)
     data = [json.loads(line) for line in file.read_text().splitlines()]
     for row in data:
         if row["phase"] in ("leaf", "high_fanout", "contract_preserving"):
