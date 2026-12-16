@@ -15,10 +15,10 @@ std::string_view fieldType(std::string_view key) {
   if (key == "payload" || key == "metadata")
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
-      key == "fields")
+      key == "fields" || key == "edits")
     return "array";
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
-      key == "seed" || key == "cases" || key == "if_source")
+      key == "seed" || key == "cases" || key == "if_source" || key == "depth")
     return "integer";
   if (key == "verbose")
     return "boolean";
@@ -37,7 +37,7 @@ Object property(std::string_view key) {
   Object result;
   if (!fieldType(key).empty())
     result["type"] = fieldType(key);
-  if (key == "id" || key == "subject")
+  if (key == "id" || key == "subject" || key == "target")
     result["format"] = "uuid";
   if (key == "limit" || key == "cases") {
     result["minimum"] = 1;
@@ -78,6 +78,22 @@ Object property(std::string_view key) {
     result["maxItems"] = 256;
     result["items"] = Object{{"type", "array"}, {"maxItems", MaxParameters}};
   }
+  if (key == "path")
+    result["description"] = "Expression path relative to the body, e.g. /1/2 or empty for "
+                            "root. Use paths from graph.expressions.";
+  if (key == "depth") {
+    result["minimum"] = 0;
+    result["maximum"] = MaxExpressionDepth;
+  }
+  if (key == "edits") {
+    result["minItems"] = 1;
+    result["maxItems"] = 256;
+    result["items"] = Object{
+        {"type", "object"},
+        {"required", Array{"path", "body"}},
+        {"additionalProperties", false},
+        {"properties", Object{{"path", property("path")}, {"body", property("body")}}}};
+  }
   if (key == "body")
     result["description"] =
         "Integer, Boolean or prefix operation such as [\"add\",[\"arg\",0],1].";
@@ -109,6 +125,12 @@ const std::vector<Method> &methods() {
        "dependencies, obligations, metadata and fingerprints.",
        {"id"},
        view({"fields"})},
+      {"graph.expressions",
+       "Page through a function's typed expression paths. Filter by operation or call "
+       "target. "
+       "Use path and depth for a subtree, verbose for its body and scope.",
+       {"id"},
+       view({"operation", "target", "path", "depth", "verbose"}, true)},
       {"graph.search",
        "Find node names or UUIDs, optionally filtered by kind.",
        {},
@@ -129,10 +151,10 @@ const std::vector<Method> &methods() {
        {"tx", "kind", "payload"},
        {"id", "name", "metadata", "dependencies"}},
       {"graph.mutate",
-       "Stage a replacement body, payload or metadata. if_revision guards against stale "
-       "reads.",
+       "Replace body, payload or metadata. For local changes supply if_revision and edits "
+       "[{path,body}] from graph.expressions.",
        {"tx", "id"},
-       {"if_revision", "body", "payload", "metadata", "name", "dependencies"}},
+       {"if_revision", "body", "payload", "metadata", "name", "dependencies", "edits"}},
       {"graph.remove",
        "Stage removal. Protected specifications require server permission.",
        {"tx", "id"},

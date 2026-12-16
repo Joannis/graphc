@@ -11,13 +11,16 @@ void require(bool valid, std::string message) {
     throw Error("type", std::move(message));
 }
 
-bool label(std::string_view s) {
+} // namespace
+
+bool Type::validLabel(std::string_view s) {
   auto letter = [](char c) { return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z'); };
   return !s.empty() && s.size() <= 63 && letter(s.front()) &&
          std::all_of(s.begin(), s.end(),
                      [&](char c) { return letter(c) || c == '_' || ('0' <= c && c <= '9'); });
 }
 
+namespace {
 Type parseType(const Value &v, size_t depth) {
   if (depth > MaxTypeDepth)
     throw Error("limit", "structural type nesting exceeds 8");
@@ -71,7 +74,7 @@ Type::Type(Kind k, Shape layout) : tag(k) {
   // A conservative bound on a materialized descriptor. Arrays describe their
   // homogeneous element once. Repeating an enum expands all its labels.
   for (const auto &key : layout.labels) {
-    require(label(key), "field and case labels must match [A-Za-z][A-Za-z0-9_]{0,62}");
+    require(validLabel(key), "field and case labels must match [A-Za-z][A-Za-z0-9_]{0,62}");
     layout.cost += 8 + key.size();
   }
   for (const auto &part : layout.parts)

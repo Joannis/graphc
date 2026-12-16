@@ -115,12 +115,13 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | --- | --- |
 | graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
 | graph.search | Optional case-sensitive name substring or UUID prefix in `text`, optional `kind`. Returns stable IDs and local revisions. |
-| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `dependencies` or `fingerprints` as needed. |
+| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `effects`, `contract`, `input`, `dependencies` or `fingerprints` as needed. |
+| graph.expressions | Page through the typed expressions of function `id`. Filter on `operation` or call `target`, or focus on a `path` with relative `depth`. Set `verbose` for the selected body, scope and full type. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
 | graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
 | graph.begin, graph.abort | Begin on optional `branch`. Abort takes `tx`. |
 | graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable and obligation edges are derived. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
-| graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. |
+| graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. Local `edits` require `if_revision`. |
 | graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
@@ -141,6 +142,27 @@ Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A co
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
 The last field lists callee contract UUIDs. A proof request has just a `contract` UUID.
 Examples and a reference to every tool are available without retrieving a whole program.
+
+### Edit one expression
+
+With a transaction open, call `graph.expressions` with `tx`, the function `id`
+and an `operation` such as `"add"`. Inspect one matching `path` with
+`"depth":0,"verbose":true`. For an addition `["add",["arg",0],1]` at the root,
+use the returned revision and this request to replace the constant.
+
+```json
+{"op":"graph.mutate","args":{
+  "tx":"<handle>","id":"<function UUID>","if_revision":"<revision>",
+  "edits":[{"path":"/2","body":2}]
+}}
+```
+
+A path starts at the function body. `""` selects the whole body. Only expression
+sites can be changed. Up to 256 disjoint replacements apply atomically.
+A diagnostic can include the failing `location.field`, `location.path` and
+`location.operation` in the candidate. A type error in an edit leaves the previous
+draft intact. Use `graph.describe` with `"topic":"expressions"` for a compact
+example. See [the path rules](rfcs/0018-expression-paths.md).
 
 ### Find the previous revision
 

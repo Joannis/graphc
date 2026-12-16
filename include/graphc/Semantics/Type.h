@@ -17,6 +17,7 @@ public:
   static constexpr Scalar Bool = Scalar::Bool;
 
   Type(Scalar s = I64) : tag(s == I64 ? Kind::Integer : Kind::Boolean) {}
+  static bool validLabel(std::string_view);
   static Type parse(const Value &);
   static Type array(Type item, size_t count);
   static Type record(std::map<std::string, Type> fields);

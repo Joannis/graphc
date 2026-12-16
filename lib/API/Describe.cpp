@@ -20,7 +20,8 @@ Value create(const Node &node, std::string label) {
 } // namespace
 
 Array topics() {
-  return {"overview", "function", "types", "contract", "test", "policy", "example"};
+  return {"overview", "function", "types",  "expressions",
+          "contract", "test",     "policy", "example"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -132,6 +133,23 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"semantics",
          "Updates produce new values. Record operands evaluate in field name order. "
          "Out-of-bounds indices and incorrect unwraps fail. Equality is structural."}};
+  }
+  if (topic == "expressions") {
+    return Object{
+        {"inspect", "Use graph.expressions with id, optionally filtered by operation or call "
+                    "target UUID."},
+        {"paths", "Relative to the function body. Empty string selects the root. /1/2 "
+                  "selects the second operand of the first operand in a binary tree. Only "
+                  "expressions are selectable."},
+        {"scope",
+         "Set path and verbose to retrieve a subtree, full type, parameters, effects and "
+         "locals from innermost to outermost. depth limits rows relative to path."},
+        {"example_body", body},
+        {"edits", Array{Object{{"path", "/2"}, {"body", 2}}}},
+        {"mutate", "Pass tx, id, if_revision from graph.expressions and 1..256 disjoint "
+                   "edits to graph.mutate. Paths address the unmodified body."},
+        {"diagnostics", "location gives the field, path and operation of an invalid "
+                        "expression when available."}};
   }
   if (topic == "contract") {
     return Object{

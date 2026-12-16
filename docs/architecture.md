@@ -38,3 +38,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0015 — Local values, bounded iteration and bit operations](rfcs/0015-local-values-and-folds.md)
 - [0016 — Structural values](rfcs/0016-structural-values.md)
 - [0017 — A read-only input effect](rfcs/0017-input-snapshots.md)
+- [0018 — Addressing expressions within a revision](rfcs/0018-expression-paths.md)

@@ -64,7 +64,11 @@ async def exercise(binary, database):
         tx = (await call("begin"))["tx"]
         await call("batch", tx=tx, changes=changes)
         subject = (await call("search", kind="function", tx=tx))["items"][0]["id"]
-        await call("mutate", tx=tx, id=subject, body=0)
+        selected = await call("expressions", tx=tx, id=subject, operation="integer")
+        literal = selected["items"][0]
+        assert literal["path"] == "/2" and literal["value"] == 1
+        await call("mutate", tx=tx, id=subject, if_revision=selected["revision"],
+                   edits=[{"path": literal["path"], "body": 0}])
         rejected = await call("commit", tx=tx, error=True)
         assert not rejected["ok"] and "committed" not in rejected
         assert (await call("search"))["total"] == 0

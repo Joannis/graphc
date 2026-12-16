@@ -249,8 +249,7 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
       } else if (node.kind == NodeKind::Contract)
         unproven.erase(report.evidence.back().subject);
     } catch (const Error &e) {
-      report.diagnostics.push_back(
-          diagnostic(Error(e.code, e.what(), e.node.empty() ? id.str() : e.node)));
+      report.diagnostics.push_back(diagnostic(e.atNode(id.str())));
     }
   }
   if (required == Policy::Tested)

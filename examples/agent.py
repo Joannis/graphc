@@ -47,7 +47,7 @@ class Client:
         assert "error" not in reply, reply
         return reply["result"]
 
-    def call(self, operation, *, error=False, **arguments):
+    def call(self, operation, /, *, error=False, **arguments):
         reply = self.rpc("tools/call", {"name": "graph." + operation, "arguments": arguments})
         data = reply["structuredContent"]
         if self.structured_only:

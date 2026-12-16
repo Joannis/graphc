@@ -21,6 +21,10 @@ std::string_view name(Status status) { return StatusNames.at(static_cast<size_t>
 
 Value diagnostic(const Error &e) {
   Object fields{{"error", e.code}, {"message", e.what()}, {"node", e.node}};
+  if (e.location)
+    fields["location"] = Object{{"field", e.location->field},
+                                {"path", e.location->path},
+                                {"operation", e.location->operation}};
   if (auto *failure = dynamic_cast<const GuardFailure *>(&e))
     fields.emplace("case", failure->index);
   return fields;

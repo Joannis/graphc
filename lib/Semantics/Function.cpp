@@ -1,4 +1,5 @@
 #include "graphc/Semantics/Function.h"
+#include "Body.h"
 #include <algorithm>
 #include <array>
 
@@ -21,34 +22,74 @@ Op parseOp(std::string_view op) {
   return static_cast<Op>(it - Ops.begin());
 }
 
-void collect(const Value &value, std::set<NodeID> &calls, size_t depth) {
+void collect(const Value &root, const Value &value, std::set<NodeID> &calls,
+             size_t depth) try {
   if (depth > MaxExpressionDepth)
     throw Error("limit", "expression nesting exceeds 48");
   auto *args = std::get_if<Array>(&value.data);
   if (!args)
     return;
-  // An argument index and a callee UUID are part of the opcode. Only
-  // operand expressions contribute to nesting, exactly as in the checker.
-  size_t first = 1;
-  if (args->size() >= 2) {
-    const auto &op = args->front().string();
-    if (op == "literal")
-      return;
-    if (op == "record") {
-      for (const auto &[field, expr] : (*args)[1].object())
-        collect(expr, calls, depth + 1);
-      return;
-    }
-    if (op == "call")
-      calls.insert(NodeID::parse((*args)[1].string()));
-    if (op == "arg" || op == "call" || op == "local" || op == "fold" || op == "ok" ||
-        op == "error")
-      first = 2;
+  if (args->size() >= 2 && args->front().string() == "call")
+    calls.insert(NodeID::parse((*args)[1].string()));
+  detail::eachOperand(value, [&](const Value &child, size_t, std::string_view) {
+    collect(root, child, calls, depth + 1);
+  });
+} catch (const Error &e) {
+  if (e.location)
+    throw;
+  throw detail::located(e, "body", root, value);
+}
+
+// Find a path only on the error path. Comparing references distinguishes
+// repeated equal expressions. No pointer becomes part of a persistent key.
+bool locate(const Value &source, const Value &target, std::string &path, size_t depth) {
+  if (&source == &target)
+    return true;
+  if (depth > 2 * MaxExpressionDepth + 2)
+    return false;
+  if (const auto *array = std::get_if<Array>(&source.data)) {
+    for (size_t i = 0; i < array->size(); ++i)
+      if (locate((*array)[i], target, path, depth + 1)) {
+        path = "/" + std::to_string(i) + path;
+        return true;
+      }
+  } else if (const auto *fields = std::get_if<Object>(&source.data)) {
+    for (const auto &[key, child] : *fields)
+      if (locate(child, target, path, depth + 1)) {
+        std::string escaped;
+        for (auto c : key)
+          if (c == '~')
+            escaped += "~0";
+          else if (c == '/')
+            escaped += "~1";
+          else
+            escaped += c;
+        path = "/" + escaped + path;
+        return true;
+      }
   }
-  for (size_t i = first; i < args->size(); ++i)
-    collect((*args)[i], calls, depth + 1);
+  return false;
 }
 } // namespace
+
+Error detail::located(const Error &error, std::string_view field, const Value &root,
+                      const Value &site) {
+  if (error.location)
+    return error;
+  auto result = error;
+  std::string path, op = "invalid";
+  if (!locate(root, site, path, 0))
+    return result;
+  if (auto *args = std::get_if<Array>(&site.data); args && !args->empty()) {
+    if (auto *s = std::get_if<std::string>(&args->front().data); s && s->size() <= 64)
+      op = *s;
+  } else if (std::holds_alternative<int64_t>(site.data))
+    op = "integer";
+  else if (std::holds_alternative<bool>(site.data))
+    op = "boolean";
+  result.location = DiagnosticLocation{std::string(field), std::move(path), std::move(op)};
+  return result;
+}
 
 std::string_view name(Op op) {
   auto index = static_cast<size_t>(op);
@@ -170,9 +211,10 @@ Function Function::deserialize(std::string_view bytes) {
 Node functionNode(NodeID id, Value payload, Value metadata) {
   std::set<NodeID> calls;
   try {
-    collect(payload.at("body"), calls, 0);
+    const auto &root = payload.at("body");
+    collect(root, root, calls, 0);
   } catch (const Error &e) {
-    throw Error(e.code, e.what(), id.str());
+    throw e.atNode(id.str());
   }
   std::vector<Dependency> edges;
   for (auto callee : calls)

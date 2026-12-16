@@ -200,6 +200,11 @@ Value Session::call(std::string_view op, const Value &args) {
     return Object{
         {"branch", branch}, {"commit", snapshot.id()}, {"snapshot", snapshot.digest().hex()}};
   }
+  if (op == "graph.expressions") {
+    Engine engine(store, snapshot, options.cache);
+    registerSemantics(engine);
+    return api::expressions(engine, args);
+  }
   if (op == "graph.explain") {
     Engine engine(store, snapshot, CacheMode::LookupOnly);
     registerVerification(engine, options.target, options.runner, options.solver);

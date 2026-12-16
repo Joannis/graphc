@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -12,9 +13,20 @@
 
 namespace graphc {
 
+struct DiagnosticLocation {
+  std::string field, path, operation;
+};
+
 struct Error : std::runtime_error {
   std::string code;
   std::string node;
+  std::optional<DiagnosticLocation> location;
+  Error atNode(std::string id) const {
+    auto copy = *this;
+    if (copy.node.empty())
+      copy.node = std::move(id);
+    return copy;
+  }
   Error(std::string code, std::string message, std::string node = {})
       : std::runtime_error(std::move(message)), code(std::move(code)), node(std::move(node)) {
   }

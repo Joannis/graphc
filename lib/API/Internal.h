@@ -45,6 +45,8 @@ private:
   size_t offset, limit, total = 0;
   Array items;
 };
+Value expressions(Engine &engine, const Value &args);
+void patchBody(Value &body, const Array &edits, NodeID subject);
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args);
 Value explain(Engine &engine, const Value &args);
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,

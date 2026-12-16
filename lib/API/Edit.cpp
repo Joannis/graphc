@@ -78,6 +78,15 @@ NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
   }
   auto kind = create ? nodeKind(args.at("kind").string()) : old->kind;
   Value payload = args.find("payload") ? args.at("payload") : old->payload;
+  if (auto *edits = args.find("edits")) {
+    if (kind != NodeKind::Function || args.find("body") || args.find("payload") ||
+        !args.find("if_revision"))
+      throw Error("field",
+                  "edits require a function and if_revision, excluding body and payload",
+                  uuid.str());
+    (void)payload.at("body");
+    api::patchBody(std::get<Object>(payload.data).at("body"), edits->array(), uuid);
+  }
   if (auto *body = args.find("body")) {
     if (args.find("payload") || kind != NodeKind::Function)
       throw Error("field", "body is exclusive to a function edit without payload",
@@ -109,15 +118,15 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
           checkTest(uuid, node->payload, sig);
         } else {
           const auto &contract = node->payload.at("contract");
-          checkPredicate(contract.at("requires"), sig, false);
-          checkPredicate(contract.at("ensures"), sig, true);
+          checkPredicate(contract.at("requires"), sig, false, "contract.requires");
+          checkPredicate(contract.at("ensures"), sig, true, "contract.ensures");
         }
       }
       if (node->kind == NodeKind::Proof &&
           candidate.at(id(node->payload, "contract")).kind != NodeKind::Contract)
         throw Error("proof", "proof requires a contract");
     } catch (const Error &e) {
-      throw Error(e.code, e.what(), e.node.empty() ? uuid.str() : e.node);
+      throw e.atNode(uuid.str());
     }
   }
   return statistics(engine);

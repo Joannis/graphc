@@ -67,6 +67,10 @@ add_test(NAME api.input COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/input_bytes.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER})
 set_tests_properties(api.input PROPERTIES TIMEOUT 180)
+add_test(NAME api.expressions COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/expressions.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
+  ${PROJECT_SOURCE_DIR}/examples)
+set_tests_properties(api.expressions PROPERTIES TIMEOUT 120)
 add_test(NAME api.values COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/structures.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})

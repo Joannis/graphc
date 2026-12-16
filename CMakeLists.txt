@@ -83,7 +83,7 @@ add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
 add_library(graphc_api lib/API/JSON.cpp lib/API/Parse.cpp lib/API/Methods.cpp lib/API/Describe.cpp
-  lib/API/Session.cpp lib/API/Inspect.cpp lib/API/Edit.cpp)
+  lib/API/Session.cpp lib/API/Inspect.cpp lib/API/Edit.cpp lib/API/Expressions.cpp)
 target_link_libraries(graphc_api PUBLIC graphc_verification PRIVATE GraphC::LLVM)
 
 add_executable(graph-mcp tools/graph-mcp/main.cpp)

@@ -1,4 +1,5 @@
 #include "../Query/Index.h"
+#include "Body.h"
 #include "graphc/Semantics/Function.h"
 #include <algorithm>
 
@@ -24,13 +25,30 @@ struct Checker {
     descriptors -= type.descriptorCost();
   }
 
-  Expr check(const Value &v, size_t depth = 0) {
+  const Value *failed = nullptr;
+
+  Expr root(const Value &v, const Type &type, std::string_view field) {
+    try {
+      auto expr = check(v, 0);
+      expect(expr.type == type,
+             field == "body" ? "return type mismatch" : "predicate must be boolean");
+      return expr;
+    } catch (const Error &error) {
+      throw detail::located(error, field, v, failed ? *failed : v);
+    }
+  }
+
+  Expr check(const Value &v, size_t depth) try {
     auto expr = infer(v, depth);
     if (expr.type.width() > slots)
       throw Error("limit", "expression exceeds 32768 scalar slots");
     slots -= expr.type.width();
     charge(expr.type);
     return expr;
+  } catch (const Error &) {
+    if (!failed)
+      failed = &v;
+    throw;
   }
 
   Expr infer(const Value &v, size_t depth) {
@@ -264,8 +282,7 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     expect(node.payload.object().size() == 3, "expected interface, body and effects");
     auto sig = Signature::fromPayload(node.payload);
     Checker checker{sig, &ctx, false};
-    auto body = checker.check(node.payload.at("body"));
-    expect(body.type == sig.result, "return type mismatch");
+    auto body = checker.root(node.payload.at("body"), sig.result, "body");
     std::vector<Dependency> expected;
     for (const auto &[callee, unused] : checker.calls)
       expected.push_back({callee, DependencyKind::Implementation});
@@ -273,9 +290,11 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     return Function{id, std::move(sig), std::move(body), std::move(checker.calls)}
         .serialize();
   } catch (const Error &e) {
-    if (!e.node.empty())
-      throw;
-    throw Error(e.code, e.what(), id.str());
+    if (!e.location)
+      throw e.atNode(id.str());
+    auto error = e;
+    error.node = id.str();
+    throw error;
   }
 }
 } // namespace
@@ -289,11 +308,10 @@ Signature readSignature(Context &ctx, NodeID id) {
   return sig;
 }
 
-Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResult) {
+Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResult,
+                    std::string_view field) {
   Checker checker{sig, nullptr, allowResult};
-  auto expr = checker.check(predicate);
-  expect(expr.type == Bool, "predicate must be boolean");
-  return expr;
+  return checker.root(predicate, Bool, field);
 }
 void registerSemantics(Engine &engine) {
   engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}},

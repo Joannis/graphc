@@ -111,7 +111,8 @@ struct Function {
 Node makeFunction(NodeID id, const Signature &signature, Value body,
                   Value metadata = Object{});
 Node functionNode(NodeID id, Value payload, Value metadata = Object{});
-Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResult);
+Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResult,
+                    std::string_view field = "predicate");
 Signature readSignature(Context &ctx, NodeID id);
 void registerSemantics(Engine &engine);
 
