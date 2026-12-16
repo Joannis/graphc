@@ -1,0 +1,91 @@
+# Upgrading a 0.1 workspace
+
+GraphC 0.2.0 is a development build. Keep the 0.1 installation and an
+untouched backup until you have checked your applications.
+
+## Move a store
+
+1. Close old authoring sessions and stop writers. Create a separate working
+   copy with SQLite's backup API. The example below opens the source read-only
+   and creates a new file in a private directory. It includes committed WAL data.
+2. Open the copy with the new compiler. This upgrades recognized GraphC
+   schemas 1 through 4 to schema 5 automatically. A command that only inspects
+   the program can still upgrade the database on open. The older compiler
+   cannot open the migrated file.
+3. Compare the selected branch and snapshot digest with the old program.
+   Resolve the same policy with the new compiler. Rebuild, repeat, then
+   compare the aggregate object digest with a cache-disabled build.
+4. Switch clients to the new store only after your application checks pass.
+   To go back, use the original compiler with the original backup. Keep
+   changes made after migration separately.
+
+```sh
+# Set old to the path of a trusted GraphC store first.
+work=$(mktemp -d)
+db="$work/copy.sqlite"
+python3 - "$old" "$db" <<'PY'
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+import sys
+
+source, dest = map(Path, sys.argv[1:])
+dest.touch(mode=0o600, exist_ok=False)
+with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as src:
+    with closing(sqlite3.connect(dest)) as dst:
+        src.backup(dst)
+PY
+cli=build/release/graphc
+"$cli" version
+"$cli" call "$db" graph.history --args '{}'
+# The example assumes a program that satisfies the release policy.
+"$cli" build "$db" --policy release
+"$cli" build "$db" --policy release
+"$cli" build "$db" --policy release --no-cache
+```
+
+A [portable snapshot](rfcs/0011-portable-snapshot.md) remains an alternative
+for moving a single committed program. It contains neither full branch history
+nor the local query cache. Use an independently trusted archive digest and
+recheck your chosen policy at import. Treat stores, including caches, as
+trusted local data. Graph histories and test fixtures can contain sensitive
+information.
+
+## Install matched tools together
+
+Run `graphc version` to see the build's compatibility settings.
+
+| Field | 0.2.0 value | Meaning |
+| --- | --- | --- |
+| `llvm`, `mlir` | 22.1.8 | Exact upstream toolchain |
+| `store_schema` | 5 | SQLite schema after migration |
+| `semantics` | 8 | Typed operation and effect semantics |
+| `object_abi` | 5 | Generated code calling conventions |
+| `worker_protocol` | 7 | Compiler to execution worker messages |
+| `protocol` | 1 | CLI protocol |
+
+The output also lists the runtime SQLite, libsodium and Z3 versions, native
+and supported targets, and configured worker isolation. These numbers alone
+do not establish query compatibility. The [query engine](rfcs/0003-query-engine.md)
+checks query implementation stamps, observed dependencies and environments.
+Expect new queries for changed compiler or verifier stages, even if a snapshot
+digest is unchanged. The cache keeps old records for their original identities.
+
+Install the CLI, MCP server, worker and libraries from the same build.
+Rebuild native clients against `find_package(GraphC 0.2 CONFIG REQUIRED)`
+and the matching headers. The C++ ABI is provisional. Regenerate C headers,
+guard implementations, objects and executables together. Do not mix
+different worker protocols or object ABIs.
+
+## Compatibility checks
+
+On macOS ARM64 we migrated copies of the release and capacity stores produced
+by commit `2e20268` with schema 3. Both kept every stored branch head,
+snapshot, dense binding, revision and edge. The first release build performed
+two object compilations and two independent reproductions per store. The
+next process issued zero query executions, and the cache-disabled build
+produced the same object-set digest. The worker returned `42` for `twice(40)`
+and `2251799813685248` for a page count of `9223372036854771713` bytes.
+The six-node archive imported with its old digest and exported to identical
+bytes. These examples cover the scalar graphs tested. Additional node
+formats and application policies require their own checks.

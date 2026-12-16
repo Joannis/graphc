@@ -20,7 +20,7 @@ drivers for process boundaries. Use FileCheck for textual compiler diagnostics w
 The CMake install tree exports component libraries, the four tools, public headers and
 generated dialect declarations. It contains no copy of LLVM, MLIR, SQLite, libsodium
 or Z3. A consuming CMake project resolves its own compatible system dependencies.
-GraphC 0.1 supports compiling a client against the matching installed headers and
+GraphC 0.2 supports compiling a client against the matching installed headers and
 libraries. The C++ ABI is provisional. The installed client must use the matching
-execution worker. CTest moves the entire prefix and builds a standalone application
+execution worker. [Rebuild 0.1 clients](../upgrade.md) before upgrading. CTest moves the entire prefix and builds a standalone application
 to check discovery and execution on each release platform.

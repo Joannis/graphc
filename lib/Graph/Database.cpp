@@ -1,10 +1,10 @@
 #include "Database.h"
 #include "graphc/Graph/Identity.h"
+#include "graphc/Graph/Store.h"
 
 namespace graphc::detail {
 namespace {
 constexpr int Application = 0x47524331; // GRC1
-constexpr int Schema = 5;
 
 void createSchema(Database &db) {
   db.execute(R"sql(
@@ -99,7 +99,7 @@ Database::Database(const std::string &path, Mode mode) {
     // The coordinator already owns a fully initialized store. Readers
     // must never create a file, run migrations or change journal mode.
     if (scalar(*this, "PRAGMA application_id") != Application ||
-        scalar(*this, "PRAGMA user_version") != Schema)
+        scalar(*this, "PRAGMA user_version") != Store::SchemaVersion)
       throw Error("schema", "unexpected cache reader database");
     execute("PRAGMA cache_size=-4096; PRAGMA query_only=ON");
     return;
@@ -140,7 +140,7 @@ Database::Database(const std::string &path, Mode mode) {
               ") STRICT, WITHOUT ROWID; PRAGMA user_version=5");
     write.commit();
   }
-  if (scalar(*this, "PRAGMA user_version") != Schema)
+  if (scalar(*this, "PRAGMA user_version") != Store::SchemaVersion)
     throw Error("schema", "not a supported GraphC store");
   // Keep hot index pages across batched cache writes. These are connection
   // settings. They do not relax durable commits or change the store format.

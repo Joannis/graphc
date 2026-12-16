@@ -2,11 +2,13 @@
 #include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
+#include "graphc/Runtime/Protocol.h"
 #include "graphc/Verification/Verification.h"
-#include <llvm/Config/llvm-config.h>
 #include <llvm/Support/raw_ostream.h>
+#include <sodium.h>
 #include <sqlite3.h>
 #include <string_view>
+#include <z3.h>
 
 namespace graphc {
 Value cacheCommand(int argc, char **argv);
@@ -137,14 +139,24 @@ Value verifyStore(int argc, char **argv) {
 
 Value command(int argc, char **argv, std::optional<std::string> &raw) {
   if (argc == 2 &&
-      (std::string_view(argv[1]) == "version" || std::string_view(argv[1]) == "--version"))
+      (std::string_view(argv[1]) == "version" || std::string_view(argv[1]) == "--version")) {
+    auto target = Target::native();
+    auto identity = target.identity();
     return Object{{"graphc", GRAPHC_VERSION},
-                  {"llvm", LLVM_VERSION_STRING},
-                  {"target", Target::native().triple},
+                  {"llvm", identity.at("llvm")},
+                  {"mlir", identity.at("mlir")},
+                  {"object_abi", identity.at("abi")},
+                  {"semantics", SemanticsVersion},
+                  {"store_schema", Store::SchemaVersion},
+                  {"worker_protocol", protocol::Version},
+                  {"z3", Z3_get_full_version()},
+                  {"libsodium", sodium_version_string()},
+                  {"target", target.triple},
                   {"targets", Target::triples()},
                   {"sqlite", sqlite3_libversion()},
                   {"worker_isolation", Runner::isolation()},
                   {"protocol", 1}};
+  }
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "build" || std::string_view(argv[1]) == "run"))
     return buildCommand(argc, argv, raw);

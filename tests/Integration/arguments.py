@@ -29,8 +29,13 @@ with tempfile.TemporaryDirectory() as work:
         "call", "snapshot", "cache", "smt"}
     for cmd in catalog["commands"]:
         assert run(cli, cmd, "--help")["usage"] == catalog["commands"][cmd]
-    assert run(cli, "--version") == run(cli, "version")
-    assert run(mcp, "--version")["version"] == run(cli, "version")["graphc"]
+    version = run(cli, "version")
+    assert run(cli, "--version") == version
+    assert run(mcp, "--version")["version"] == version["graphc"] == "0.2.0"
+    assert version["llvm"] == version["mlir"] == "22.1.8"
+    assert version["semantics"] == 8 and version["object_abi"] == 5
+    assert version["store_schema"] == 5 and version["worker_protocol"] == 7
+    assert version["z3"] and version["libsodium"] and version["sqlite"]
     assert "--structured-only" in run(mcp, "--help")["options"]
     assert "--emit-llvm" in run(opt, "--help")
 

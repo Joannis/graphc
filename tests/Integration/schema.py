@@ -16,10 +16,13 @@ def command(*args, payload=None, success=True):
     return json.loads(p.stdout if success else p.stderr)
 
 
+formats = command("version")
+
+
 def bindings(db):
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("PRAGMA application_id").fetchone()[0] == 0x47524331
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == formats["store_schema"] == 5
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
         return conn.execute("SELECT snapshot, node, revision, metadata FROM bindings "
@@ -32,6 +35,8 @@ with tempfile.TemporaryDirectory() as work:
     branch = command("call", db, "graph.branch", payload='{"name":"old"}')
     assert branch["commit"] == program["committed"]
     saved = bindings(db)
+    # The six-node release snapshot from the original schema-3 compiler.
+    assert program["snapshot"] == "2b766e7ccec428d85c2e9598bb1ca94089b1f16ad4fe2675bb1986aa1b52650a"
     # Schema 1 predates the query table. Program and opaque blobs must survive.
     with closing(sqlite3.connect(db)) as conn:
         conn.executescript("DROP TABLE result_index; DROP TABLE query_results; DROP TABLE origins; "

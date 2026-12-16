@@ -4,6 +4,10 @@ GraphC is an out-of-tree C++20 compiler infrastructure for persistent, typed sem
 Agents edit logical nodes in transactions. LLVM and MLIR handle compilation. A local
 SQLite store holds immutable program revisions and the evidence behind reusable work.
 
+This tree builds the **0.2.0 development version**. See [upgrading a 0.1 store](docs/upgrade.md)
+before opening one. `graphc version` reports the pinned compiler, runtime libraries,
+targets, semantic format and compatibility versions.
+
 See the [six acceptance demos and validation record](docs/validation.md), the
 [agent API](docs/agents.md) and [measured incremental costs](benchmarks/RESULTS.md).
 

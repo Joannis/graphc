@@ -22,6 +22,7 @@ jobs:
         run: brew install llvm@22 ninja googletest z3 libsodium
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }} --parallel 2
+      - run: build/${{ matrix.preset }}/graphc version
       - run: ctest --preset ${{ matrix.preset }}
         env:
           UBSAN_OPTIONS: halt_on_error=1
@@ -31,6 +32,8 @@ jobs:
           python3 tests/Integration/upload.py --bin build/release --extended
           python3 tests/Integration/fixtures.py --bin build/release --extended
           python3 tests/Integration/crc32_test.py --bin build/release --extended
+          python3 tests/Integration/base64_test.py --bin build/release --extended
+          python3 tests/Integration/components_test.py --bin build/release --extended
       - name: Resolve release evidence for the example
         if: matrix.preset == 'release'
         run: |
