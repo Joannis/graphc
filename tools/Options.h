@@ -1,6 +1,9 @@
 #pragma once
+#include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
 #include <charconv>
+#include <filesystem>
+#include <fstream>
 
 namespace graphc {
 inline bool helpFlag(std::string_view flag) { return flag == "-h" || flag == "--help"; }
@@ -13,12 +16,28 @@ inline const char *pathArgument(const char *arg) {
 
 inline Array launchFlags(bool authoring) {
   return {"--policy default|tested|critical|release",
+          "--policy-file FILE",
           "--jobs 1..16",
           "--timeout-ms 1..60000",
           "--solver-ms 1..60000",
           "-O2",
           "--no-cache",
           authoring ? "--allow-spec-changes" : "--verbose"};
+}
+
+inline EvidencePolicy readPolicy(const char *file) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(pathArgument(file), ec))
+    throw Error("policy", "expected a regular policy file");
+  std::ifstream input(file, std::ios::binary);
+  if (!input)
+    throw Error("policy", "cannot open policy file");
+  std::string bytes(1024 * 1024 + 1, '\0');
+  input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  if (input.bad() || !input.eof())
+    throw Error("policy", "failed to read policy file or exceeded 1 MiB");
+  bytes.resize(static_cast<size_t>(input.gcount()));
+  return EvidencePolicy::parse(parseJSON(bytes));
 }
 
 inline bool numericOption(std::string_view flag) {
@@ -30,7 +49,8 @@ inline bool numericOption(std::string_view flag) {
 inline void collectOption(std::vector<char *> &common, int &index, int argc, char **argv) {
   std::string_view flag(argv[index]);
   common.push_back(argv[index]);
-  if ((flag == "--policy" || numericOption(flag)) && index + 1 < argc)
+  if ((flag == "--policy" || flag == "--policy-file" || numericOption(flag)) &&
+      index + 1 < argc)
     common.push_back(argv[++index]);
 }
 
@@ -48,10 +68,12 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       options.access = Access::Specification;
     else if (flag == "--no-cache")
       options.cache = CacheMode::Disabled;
-    else if (flag == "--policy" && i + 1 < argc) {
+    else if ((flag == "--policy" || flag == "--policy-file") && i + 1 < argc) {
       if (std::exchange(selectedPolicy, true))
         throw Error("usage", "select only one policy");
-      options.policy = policy(argv[++i]);
+      auto argument = argv[++i];
+      options.policy =
+          flag == "--policy-file" ? readPolicy(argument) : EvidencePolicy(policy(argument));
     } else if (flag == "-O2")
       options.target = Target::native(2);
     else if (numericOption(flag) && i + 1 < argc) {

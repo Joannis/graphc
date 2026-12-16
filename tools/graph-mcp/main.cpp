@@ -166,9 +166,8 @@ int main(int argc, char **argv) {
     }
     int index = argc > 1 && std::string_view(argv[1]) == "--db" ? 2 : 1;
     if (argc <= index)
-      throw Error(
-          "usage",
-          "graph-mcp --db DB [--policy POLICY] [--allow-spec-changes] [--structured-only]");
+      throw Error("usage", "graph-mcp --db DB [--policy POLICY | --policy-file FILE] "
+                           "[--allow-spec-changes] [--structured-only]");
     bool structuredOnly = false;
     auto options = launchOptions(argc, argv, index + 1, nullptr, &structuredOnly);
     Store store(pathArgument(argv[index]));

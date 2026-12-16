@@ -137,7 +137,9 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     build.root = !build.root && !exports.names.empty()
                      ? exports.resolve(build.entry)
                      : selectEntry(engine.view(), build.root, build.entry);
-  std::map<NodeID, Digest> checked;
+  Runner::ObjectPins checked;
+  bool requireObjects =
+      read.requirePolicy && options.policy.global().contains(Requirement::Reproduce);
   if (read.requirePolicy) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
@@ -163,9 +165,9 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     if (build.standardInput)
       input = readInput();
     std::string output;
-    auto answer = options.runner.execute(engine, *build.root, arguments, nullptr,
-                                         input ? &*input : nullptr,
-                                         sig.effects.output ? &output : nullptr);
+    auto answer = options.runner.execute(
+        engine, *build.root, arguments, nullptr, input ? &*input : nullptr,
+        sig.effects.output ? &output : nullptr, requireObjects ? &checked : nullptr);
     engine.event("jit_link");
     Object result{{"ok", true},
                   {"entry", build.root->str()},
@@ -182,7 +184,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     else if (sig.effects.output)
       result["output"] = Output(std::move(output)).page();
     if (read.requirePolicy)
-      result["verified_policy"] = name(options.policy);
+      options.policy.identify(result, "verified_policy");
     return result;
   }
   bool materialize = build.output || build.executable;
@@ -190,7 +192,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                             materialize ? UnitOutput::Object : UnitOutput::DigestOnly);
   if (units.empty())
     throw Error("empty", "no functions to build");
-  if (read.requirePolicy && options.policy == Policy::Release)
+  if (requireObjects)
     for (auto &unit : units)
       if (!checked.contains(unit.id) || checked.at(unit.id) != unit.digest)
         throw Error("nonreproducible", "object differs from release evidence", unit.id.str());
@@ -205,7 +207,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                 {"materialized", materialize},
                 {"stats", statistics(engine, read.verbose)}};
   if (read.requirePolicy)
-    result["verified_policy"] = name(options.policy);
+    options.policy.identify(result, "verified_policy");
   read.view.describe(result, source);
   if (!exports.names.empty())
     result["public_interface"] = exports.digest.hex();

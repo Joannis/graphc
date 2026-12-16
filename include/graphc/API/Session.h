@@ -9,7 +9,7 @@ struct SessionOptions {
   Runner runner;
   Target target = Target::native();
   CacheMode cache = CacheMode::Persistent;
-  Policy policy = Policy::Default;
+  EvidencePolicy policy{};
   Access access = Access::Implementation;
   SolverOptions solver{};
   unsigned jobs = 1;

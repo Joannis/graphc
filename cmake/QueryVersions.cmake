@@ -21,7 +21,8 @@ set(sites lib/Semantics/Sites.h)
 set(abi include/graphc/Lowering/Compiler.h lib/Lowering/ABI.cpp)
 set(dialect include/graphc/Dialect/Semantic/Sem.h include/graphc/Dialect/Semantic/Sem.td
   lib/Dialect/Semantic/Sem.cpp lib/Lowering/MLIR.h)
-set(evidence include/graphc/Verification/Verification.h lib/Verification/Observation.cpp
+set(evidence include/graphc/Verification/Verification.h include/graphc/Verification/Policy.h
+  lib/Verification/Observation.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
 graphc_query_version(graphc_semantics TYPE 1 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h

@@ -80,9 +80,12 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     return result;
   }
   auto filter = args.find("id") ? std::optional<NodeID>(id(args)) : std::nullopt;
+  if (options.policy.digest() && args.find("policy"))
+    throw Error("policy", "a custom launch policy cannot be overridden by a request");
   if (filter && args.find("policy"))
     throw Error("policy", "a snapshot policy cannot be checked on a single target");
-  auto required = args.find("policy") ? policy(args.at("policy").string()) : options.policy;
+  auto required = args.find("policy") ? EvidencePolicy(policy(args.at("policy").string()))
+                                      : options.policy;
   auto report = filter ? verifyTarget(engine, *filter, options.jobs)
                        : verify(engine, required, options.jobs);
   if (op == "graph.verify") {
@@ -129,6 +132,25 @@ Value Session::call(std::string_view op, const Value &args) {
   }
   if (op == "graph.describe")
     return api::describe(options, args);
+  if (op == "graph.requirements") {
+    const auto &policy = options.policy;
+    Object header{{"format", EvidencePolicy::Format},
+                  {"require", describeRequirements(policy.global())}};
+    policy.identify(header);
+    if (auto digest = policy.publicInterface())
+      header["public_interface"] = digest->hex();
+    auto filter = args.find("id") ? std::optional<NodeID>(api::id(args)) : std::nullopt;
+    api::Page page(args);
+    for (const auto &[id, checks] : policy.subjects())
+      if (!filter || *filter == id)
+        page.append([&] {
+          return Object{{"id", id.str()}, {"require", describeRequirements(checks)}};
+        });
+    for (const auto &[id, pin] : policy.pins())
+      if (!filter || *filter == id)
+        page.append([&] { return Object{{"id", id.str()}, {"revision", pin.hex()}}; });
+    return std::move(page).finish(std::move(header));
+  }
   if (op == "graph.begin") {
     if (drafts.size() >= 16)
       throw Error("limit", "at most 16 open transactions");
@@ -138,8 +160,8 @@ Value Session::call(std::string_view op, const Value &args) {
     Object result{{"tx", token},
                   {"branch", branch},
                   {"base", tx->base().id()},
-                  {"snapshot", tx->base().digest().hex()},
-                  {"policy", name(options.policy)}};
+                  {"snapshot", tx->base().digest().hex()}};
+    options.policy.identify(result);
     drafts.emplace(token, std::move(tx));
     return result;
   }

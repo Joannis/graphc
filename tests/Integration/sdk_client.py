@@ -61,6 +61,9 @@ async def exercise(binary, database):
     async with connect(binary, database, False) as (client, protocol):
         call, count = await tools(client, False)
         assert (await call("search"))["total"] == 0
+        rules = await call("requirements", limit=1)
+        assert rules["policy"] == "critical" and rules["total"] == 0
+        assert "contracts_verified" in rules["require"]
         changes = (await call("describe", topic="example"))["changes"]
         tx = (await call("begin"))["tx"]
         await call("batch", tx=tx, changes=changes)

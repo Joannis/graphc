@@ -22,6 +22,26 @@ template <class Call> void expectFailure(std::string code, Call call, NodeID nod
   }
 }
 
+TEST(Runner, ReproductionPinsApplyToEveryLinkedObjectBeforeWorkerStart) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(F, unary, Array{"call", G.str(), x}));
+  tx.put(makeFunction(G, unary, Array{"add", x, 1}));
+  auto snapshot = tx.commit();
+  Engine e(store, snapshot, CacheMode::Disabled);
+  registerCompiler(e, Target::native());
+  Runner::ObjectPins pins{{F, e.run("compile", F).output}};
+  Runner absent{"/graphc-tests/no-worker"};
+  auto rejected = [&] { absent.execute(e, F, {41}, nullptr, nullptr, nullptr, &pins); };
+  expectFailure("nonreproducible", rejected, G);
+  pins[G] = pins[F];
+  expectFailure("nonreproducible", rejected, G);
+  pins[G] = e.run("compile", G).output;
+  EXPECT_EQ(runner.execute(e, F, {41}, nullptr, nullptr, nullptr, &pins), Value(42));
+  pins.erase(F);
+  expectFailure("nonreproducible", rejected, F);
+}
+
 TEST(Runner, ArgumentAndCalleeReferencesAtMaximumExpressionDepth) {
   Store store(":memory:");
   auto tx = store.begin();

@@ -304,10 +304,11 @@ Value Runner::identity() const {
 }
 
 Value Runner::execute(Engine &e, NodeID id, const Array &args, std::string *entryObject,
-                      const Input *input, std::string *output) const {
+                      const Input *input, std::string *output,
+                      const ObjectPins *verified) const {
   std::vector<std::string> bytes;
-  auto results =
-      executeMany(e, id, std::span(&args, 1), entryObject, input, output ? &bytes : nullptr);
+  auto results = executeMany(e, id, std::span(&args, 1), entryObject, input,
+                             output ? &bytes : nullptr, verified);
   if (output)
     *output = bytes.empty() ? std::string{} : std::move(bytes.front());
   return std::move(results.front());
@@ -322,15 +323,22 @@ Value Runner::execute(Context &ctx, NodeID id, const Array &args, const Input *i
 }
 Array Runner::executeMany(Engine &e, NodeID id, std::span<const Array> cases,
                           std::string *entryObject, const Input *input,
-                          std::vector<std::string> *outputs) const {
+                          std::vector<std::string> *outputs,
+                          const ObjectPins *verified) const {
   return executeClosure(
       *this, id, cases, input, outputs,
       [&](NodeID n) -> const Node & { return e.view().at(n); },
       [&](NodeID n) {
-        auto bytes = e.run("compile", n).bytes;
+        auto object = e.run("compile", n);
+        if (verified) {
+          auto pin = verified->find(n);
+          if (pin == verified->end() || pin->second != object.output)
+            throw Error("nonreproducible", "worker object differs from release evidence",
+                        n.str());
+        }
         if (entryObject && id == n)
-          *entryObject = bytes;
-        return bytes;
+          *entryObject = object.bytes;
+        return std::move(object.bytes);
       });
 }
 Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases,

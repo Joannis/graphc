@@ -44,8 +44,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"example", "Use the example topic's changes with graph.batch on an empty store."}};
   }
   if (topic == "policy") {
-    return Object{
-        {"publication", name(options.policy)},
+    Object result{
         {"access",
          options.access == Access::Specification ? "specification" : "implementation"},
         {"protected", "Existing obligations, signatures, effects, assertions, export modules "
@@ -61,6 +60,13 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"target", options.target.triple},
         {"optimization", options.target.optimization},
         {"cache", options.cache == CacheMode::Persistent}};
+    options.policy.identify(result, "publication");
+    result["require"] = describeRequirements(options.policy.global());
+    result["subjects"] = options.policy.subjects().size();
+    result["pins"] = options.policy.pins().size();
+    if (auto digest = options.policy.publicInterface())
+      result["public_interface"] = digest->hex();
+    return result;
   }
   const auto fn = NodeID::named("graphc.api.example.increment");
   const auto claim = NodeID::named("graphc.api.example.contract");

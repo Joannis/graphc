@@ -116,6 +116,24 @@ The default is now `twice`. Use `--expect-interface DIGEST` with the reported
 header provides `graphc_export_inc` and `graphc_export_twice` aliases.
 See [protected public exports](docs/rfcs/0024-public-exports.md).
 
+### Require reviewed evidence in CI
+
+The [policy file](examples/release-policy.json) for the example above
+requires contracts on both functions, a unit test on `increment`, an
+integration test on `twice` and reproducible objects. It also pins the
+reviewed interface and four exact test and contract revisions.
+
+```sh
+policy=examples/release-policy.json
+build/dev/graphc verify "$work/program.sqlite" --policy-file "$policy"
+build/dev/graphc call "$work/program.sqlite" graph.requirements --policy-file "$policy" < /dev/null
+build/dev/graphc build "$work/program.sqlite" --policy-file "$policy" --out "$work/reviewed"
+```
+
+Start `graph-mcp --db DB --policy-file FILE` to enforce the same checks
+at commit. The operator controls the file. See the [format, trust boundary
+and coverage rules](docs/rfcs/0027-evidence-policies.md).
+
 ## Build a data processing application through MCP
 
 [The telemetry example](docs/telemetry.md) creates a parser, a four-channel
@@ -406,7 +424,7 @@ build/dev/graphc build "$work/program.sqlite" --policy release --out "$work/obje
 The example checks two contracts, one unit test, one integration test and independent
 object reproduction for both functions. The warm commands validate cached evidence.
 `build` also accepts `--branch NAME`, `--root UUID`, `-O2`, `--jobs N` and `--no-cache`.
-Omit `--out` to populate the local cache only. Omit `--policy` to compile without
+Omit `--out` to populate the local cache only. Omit both policy options to compile without
 resolving test and proof obligations. The output contains relocatable objects and
 `manifest.jsonl`. See [the policy and object format](docs/rfcs/0009-release.md).
 

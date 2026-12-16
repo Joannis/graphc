@@ -139,18 +139,19 @@ Value Report::value(const Engine &engine, bool verbose) const {
   if (verbose)
     observations.insert(observations.end(), artifacts.begin(), artifacts.end());
   Object result{{"ok", ok()},
-                {"policy", name(required)},
                 {"checked", checked},
                 {"obligations", evidence.size() + artifacts.size()},
                 {"results", std::move(observations)},
                 {"diagnostics", diagnostics},
                 {"stats", statistics(engine, verbose)},
                 {"snapshot", engine.view().digest().hex()}};
-  if (target) {
-    result.erase("policy");
+  if (target)
     result["target"] = target->str();
-  } else if (required == Policy::Release)
-    result["reproducible_artifacts"] = artifacts.size();
+  else {
+    required.identify(result);
+    if (required.global().contains(Requirement::Reproduce))
+      result["reproducible_artifacts"] = artifacts.size();
+  }
   return result;
 }
 
@@ -191,10 +192,42 @@ std::vector<NodeID> obligationsFor(const Snapshot &snapshot, NodeID target) {
 }
 
 namespace {
-Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<NodeID> target) {
+// Check externally reviewed identities on the exact view before launching any
+// test or reproducing an artifact. A revision pin on a proof request would
+// only pin the referenced UUID, so pin the statement itself instead.
+void checkPins(Report &report, const Snapshot &snapshot, const ExportTable &exports) {
+  const auto &policy = report.required;
+  if (auto expected = policy.publicInterface();
+      expected && (exports.names.empty() || *expected != exports.digest))
+    report.diagnostics.push_back(diagnostic(
+        Error("interface_mismatch", "public interface differs from publication policy")));
+  for (const auto &[id, revision] : policy.pins()) {
+    const auto *node = snapshot.find(id);
+    if (!node || (node->kind != NodeKind::Test && node->kind != NodeKind::Contract) ||
+        node->revision != revision) {
+      auto info = diagnostic(Error("pin_mismatch",
+                                   "required test or contract revision missing", id.str()))
+                      .object();
+      info["expected"] = revision.hex();
+      if (node)
+        info["actual"] = node->revision.hex();
+      report.diagnostics.push_back(std::move(info));
+    }
+  }
+  for (const auto &[id, checks] : policy.subjects()) {
+    const auto *node = snapshot.find(id);
+    if (!node || node->kind != NodeKind::Function)
+      report.diagnostics.push_back(
+          diagnostic(Error("missing_subject", "policy requires this function", id.str())));
+  }
+}
+
+Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
+               std::optional<NodeID> target) {
   Report report{required, 0, {}, {}, {}, target};
   bool hasIntegration = false;
-  std::set<NodeID> untested, unproven;
+  const auto &global = required.global();
+  std::set<NodeID> untested, unproven, integration;
   std::vector<QueryRequest> functions, obligations;
   std::optional<detail::FunctionPlan> plan;
   const auto &snapshot = engine.view();
@@ -205,10 +238,14 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
       obligations.push_back({obligationQuery(snapshot.at(id).kind), id});
   } else {
     try {
-      (void)publicExports(engine);
+      auto exports = publicExports(engine);
+      if (required.digest())
+        checkPins(report, snapshot, exports);
     } catch (const Error &e) {
       report.diagnostics.push_back(diagnostic(e));
     }
+    if (required.digest() && !report.diagnostics.empty())
+      return report;
     plan.emplace(engine, "types");
     if (plan->previous && *plan->previous != "checked")
       throw Error("corrupt", "invalid type check summary");
@@ -216,10 +253,24 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
     engine.event("type_checks_carried", plan->carried());
     for (auto id : plan->work)
       functions.push_back({"type_check", id});
-    if (required == Policy::Tested || required == Policy::Critical) {
-      auto &missing = required == Policy::Tested ? untested : unproven;
+    if (global.contains(Requirement::Unit) || global.contains(Requirement::Contract) ||
+        (required.digest() && global.contains(Requirement::Reproduce))) {
       auto ids = snapshot.select({NodeKind::Function});
-      missing.insert(ids.begin(), ids.end());
+      if (required.digest() && ids.empty())
+        report.diagnostics.push_back(
+            diagnostic(Error("missing_subject", "policy requires functions")));
+      if (global.contains(Requirement::Unit))
+        untested.insert(ids.begin(), ids.end());
+      if (global.contains(Requirement::Contract))
+        unproven.insert(ids.begin(), ids.end());
+    }
+    for (const auto &[id, checks] : required.subjects()) {
+      if (checks.contains(Requirement::Unit))
+        untested.insert(id);
+      if (checks.contains(Requirement::Contract))
+        unproven.insert(id);
+      if (checks.contains(Requirement::Integration))
+        integration.insert(id);
     }
     for (auto id : snapshot.select({NodeKind::Test, NodeKind::Contract, NodeKind::Proof}))
       obligations.push_back({obligationQuery(snapshot.at(id).kind), id});
@@ -234,6 +285,7 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
       } catch (const Error &e) {
         untested.erase(functions[i].id);
         unproven.erase(functions[i].id);
+        integration.erase(functions[i].id);
         report.diagnostics.push_back(diagnostic(e));
       }
     }
@@ -248,9 +300,10 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
       report.evidence.push_back(evaluate(observations[i].get(), node));
       if (node.kind == NodeKind::Test) {
         const auto *suite = node.payload.find("suite");
-        if (suite && suite->string() == "integration")
+        if (suite && suite->string() == "integration") {
           hasIntegration = true;
-        else if (!suite || suite->string() == "unit")
+          integration.erase(report.evidence.back().subject);
+        } else if (!suite || suite->string() == "unit")
           untested.erase(report.evidence.back().subject);
       } else if (node.kind == NodeKind::Contract)
         unproven.erase(report.evidence.back().subject);
@@ -258,40 +311,39 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
       report.diagnostics.push_back(diagnostic(e.atNode(id.str())));
     }
   }
-  if (required == Policy::Tested)
-    for (auto id : untested)
-      report.diagnostics.push_back(
-          diagnostic(Error("missing_test", "function requires a test", id.str())));
-  if (required == Policy::Critical)
-    for (auto id : unproven)
-      report.diagnostics.push_back(diagnostic(
-          Error("missing_contract", "function requires a verified contract", id.str())));
-  if (required == Policy::Release) {
-    if (!hasIntegration)
-      report.diagnostics.push_back(
-          diagnostic(Error("missing_integration", "release requires an integration test")));
-    if (report.ok()) {
-      functions.clear();
-      for (auto id : snapshot.select({NodeKind::Function}))
-        functions.push_back({"reproduce", id});
-      auto checks = engine.runMany(functions, jobs);
-      for (size_t i = 0; i < functions.size(); ++i) {
-        try {
-          const auto &result = checks[i].get();
-          auto observation = decode(result.bytes);
-          if (observation.at("status").string() != "passed")
-            throw Error("nonreproducible", "artifact check failed", functions[i].id.str());
-          auto object = Digest::parse(observation.at("object").string());
-          auto key = hash("verification", result.identity.hex() + result.inputs.hex());
-          report.artifacts.emplace_back(Object{{"kind", "reproducible_artifact"},
-                                               {"subject", functions[i].id.str()},
-                                               {"status", "passed"},
-                                               {"object", object.hex()},
-                                               {"key", key.hex()},
-                                               {"evidence", result.output.hex()}});
-        } catch (const Error &e) {
-          report.diagnostics.push_back(diagnostic(e));
-        }
+  for (auto id : untested)
+    report.diagnostics.push_back(
+        diagnostic(Error("missing_test", "function requires a test", id.str())));
+  for (auto id : unproven)
+    report.diagnostics.push_back(diagnostic(
+        Error("missing_contract", "function requires a verified contract", id.str())));
+  for (auto id : integration)
+    report.diagnostics.push_back(diagnostic(
+        Error("missing_integration", "function requires an integration test", id.str())));
+  if (global.contains(Requirement::Integration) && !hasIntegration)
+    report.diagnostics.push_back(
+        diagnostic(Error("missing_integration", "policy requires an integration test")));
+  if (global.contains(Requirement::Reproduce) && report.ok()) {
+    functions.clear();
+    for (auto id : snapshot.select({NodeKind::Function}))
+      functions.push_back({"reproduce", id});
+    auto checks = engine.runMany(functions, jobs);
+    for (size_t i = 0; i < functions.size(); ++i) {
+      try {
+        const auto &result = checks[i].get();
+        auto observation = decode(result.bytes);
+        if (observation.at("status").string() != "passed")
+          throw Error("nonreproducible", "artifact check failed", functions[i].id.str());
+        auto object = Digest::parse(observation.at("object").string());
+        auto key = hash("verification", result.identity.hex() + result.inputs.hex());
+        report.artifacts.emplace_back(Object{{"kind", "reproducible_artifact"},
+                                             {"subject", functions[i].id.str()},
+                                             {"status", "passed"},
+                                             {"object", object.hex()},
+                                             {"key", key.hex()},
+                                             {"evidence", result.output.hex()}});
+      } catch (const Error &e) {
+        report.diagnostics.push_back(diagnostic(e));
       }
     }
   }
@@ -299,7 +351,7 @@ Report resolve(Engine &engine, Policy required, unsigned jobs, std::optional<Nod
 }
 } // namespace
 
-Report verify(Engine &engine, Policy required, unsigned jobs) {
+Report verify(Engine &engine, const EvidencePolicy &required, unsigned jobs) {
   return resolve(engine, required, jobs, {});
 }
 

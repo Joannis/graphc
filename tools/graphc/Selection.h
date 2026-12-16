@@ -98,7 +98,7 @@ struct ReadOptions {
       else if (build && flag == "--out" && i + 1 < argc && !build->output)
         build->output = pathArgument(argv[++i]);
       else {
-        requirePolicy |= flag == "--policy";
+        requirePolicy |= flag == "--policy" || flag == "--policy-file";
         collectOption(common, i, argc, argv);
       }
     }

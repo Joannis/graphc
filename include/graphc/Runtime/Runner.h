@@ -4,6 +4,7 @@
 #include "graphc/Runtime/Input.h"
 #include <chrono>
 #include <filesystem>
+#include <map>
 
 namespace graphc {
 struct GuardFailure : Error {
@@ -25,16 +26,20 @@ struct Runner {
   // execution entry point on the agent-facing API.
   // A writer requires explicit capture. Publish bytes only after every
   // result has been validated. Pure functions and input readers emit none.
+  // When supplied, require a matching digest for every object in the
+  // implementation closure before sending the request to the worker.
+  using ObjectPins = std::map<NodeID, Digest>;
   Value execute(Engine &engine, NodeID subject, const Array &arguments,
                 std::string *entryObject = nullptr, const Input *input = nullptr,
-                std::string *output = nullptr) const;
+                std::string *output = nullptr, const ObjectPins *verified = nullptr) const;
   Value execute(Context &context, NodeID subject, const Array &arguments,
                 const Input *input = nullptr, std::string *output = nullptr) const;
   // One link and one cumulative resource budget. Guard failures identify
   // the failing case by its zero-based index in the input span.
   Array executeMany(Engine &engine, NodeID subject, std::span<const Array> cases,
                     std::string *entryObject = nullptr, const Input *input = nullptr,
-                    std::vector<std::string> *outputs = nullptr) const;
+                    std::vector<std::string> *outputs = nullptr,
+                    const ObjectPins *verified = nullptr) const;
   Array executeMany(Context &context, NodeID subject, std::span<const Array> cases,
                     const Input *input = nullptr,
                     std::vector<std::string> *outputs = nullptr) const;

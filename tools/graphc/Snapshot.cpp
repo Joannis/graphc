@@ -6,7 +6,7 @@ namespace {
 constexpr auto Usage =
     "graphc snapshot export DB FILE [--branch NAME | --snapshot N] [--module UUID] or "
     "graphc snapshot import DB FILE [--expect DIGEST] [--branch NAME] "
-    "[--compose] [--policy POLICY] [--allow-spec-changes]";
+    "[--compose] [--policy POLICY | --policy-file FILE] [--allow-spec-changes]";
 
 Value exportSnapshot(int argc, char **argv) {
   if (!std::filesystem::is_regular_file(argv[3]))

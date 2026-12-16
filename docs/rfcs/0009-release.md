@@ -10,7 +10,9 @@ a unit test per function and `critical` requires a verified contract per functio
 The `release` policy requires at least one passing integration test and byte-for-byte
 reproduction of every function's native object. It does not impose a new contract
 requirement. Operator-selected policy governs publication even when a client probes
-a different policy on its draft.
+a different policy on its draft. [Custom policies](0027-evidence-policies.md)
+can combine these checks and pin exact obligation revisions. Requests
+cannot override a custom launch policy.
 
 A test may declare `"suite":"integration"`. The default `unit` is omitted from the
 canonical payload. An integration subject must have a call edge to another function.

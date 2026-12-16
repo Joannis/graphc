@@ -47,3 +47,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0024 — Protected public exports](rfcs/0024-public-exports.md)
 - [0025 — Moving a closed library between graph stores](rfcs/0025-components.md)
 - [0026 — Inductive verification of a bounded fold](rfcs/0026-loop-invariants.md)
+- [0027 — Declarative publication policies](rfcs/0027-evidence-policies.md)

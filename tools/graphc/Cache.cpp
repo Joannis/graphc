@@ -63,7 +63,7 @@ Value publish(int argc, char **argv) {
   read.view.describe(result, source);
   if (read.requirePolicy) {
     result["ok"] = true;
-    result["verified_policy"] = name(options.policy);
+    options.policy.identify(result, "verified_policy");
   }
   if (read.verbose || read.requirePolicy)
     result["stats"] = statistics(engine, read.verbose);

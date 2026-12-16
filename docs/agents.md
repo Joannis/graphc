@@ -33,7 +33,7 @@ use `--branch=-draft`. Structured graph operations accept that name directly.
   See [native commands](rfcs/0014-native-applications.md).
 
 Common launch options for call, session, apply and graph-mcp are `--policy`
-(default, tested, critical, release), `--no-cache`, `-O2`, `--jobs N` for 1–16
+(default, tested, critical, release) or `--policy-file FILE`, `--no-cache`, `-O2`, `--jobs N` for 1–16
 parallel workers, `--timeout-ms N` for the worker,
 `--solver-ms N` per solver check and `--allow-spec-changes` for a trusted specification
 editor. `graph.describe` with `topic: "policy"` reports the configured
@@ -122,6 +122,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | Operation | Arguments and behavior |
 | --- | --- |
 | graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
+| graph.requirements | Inspect the launch policy. Lists subject rules and pinned test or contract revisions. Optional `id` filters that list. Global rules always apply. |
 | graph.search | Optional `text` matches a case-sensitive display name substring or canonical UUID prefix. Set `match` to `name` for exact display names or `id` for UUID prefixes only. Filter by `kind`. Returns stable IDs and local revisions. |
 | graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects and pinned contract revisions. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
@@ -259,6 +260,13 @@ dependencies. A scoped response identifies its `target` and omits the snapshot
 policy. The `verified` flag in scoped counterexample responses also applies only to
 the target. A successful scoped check does not authorize publication. `graph.commit`
 always checks the entire snapshot under the configured launch policy.
+
+A [declarative policy](rfcs/0027-evidence-policies.md) is read once by the
+trusted launcher. Inspect `graph.requirements` and compare `policy_digest` with
+the one returned by `graph.begin` and `graph.commit`. A tool request cannot
+load a policy file or override a custom launch policy. If a `pin_mismatch`
+occurs, use the diagnostic UUID and `expected` revision to locate the
+reviewed test or contract. A new passing example cannot replace it.
 
 Use `graph.component` with a `module` UUID to preview the
 [closed projection](rfcs/0025-components.md). Pass the same `module` to

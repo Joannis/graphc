@@ -31,5 +31,7 @@ jobs:
           cli=build/release/graphc
           db="$RUNNER_TEMP/program.sqlite"
           "$cli" apply "$db" --policy release --jobs 2 < examples/release.json
-          "$cli" build "$db" --policy release --out "$RUNNER_TEMP/objects" |
-            python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and r["units"] == 2 and r["stats"]["query_executions"] == 0'
+          policy=examples/release-policy.json
+          "$cli" apply "$db" --policy-file "$policy" --allow-spec-changes < examples/release-api.json
+          "$cli" build "$db" --policy-file "$policy" --out "$RUNNER_TEMP/objects" |
+            python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and r["verified_policy"] == "custom" and r["units"] == 2 and r["stats"]["query_executions"] == 0'

@@ -136,6 +136,11 @@ const std::vector<Method> &methods() {
        "Discover node payloads, expression grammar, policy or a ready-to-stage example.",
        {},
        {"topic"}},
+      {"graph.requirements",
+       "Read the trusted publication policy and page through subject requirements and "
+       "pinned obligations. Use id for the rules on a single UUID.",
+       {},
+       {"id", "limit", "offset"}},
       {"graph.begin",
        "Open an isolated transaction. Use its tx until commit, abort or server exit.",
        {},

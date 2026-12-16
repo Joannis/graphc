@@ -2,6 +2,7 @@
 
 #include "graphc/Runtime/Output.h"
 #include "graphc/Runtime/Runner.h"
+#include "graphc/Verification/Policy.h"
 
 namespace graphc {
 enum class Status {
@@ -15,13 +16,10 @@ enum class Status {
   Unsupported,
   Stale
 };
-enum class Policy { Default, Tested, Critical, Release };
 enum class TestSuite { Unit, Integration, Property, Fuzz };
 enum class Access { Implementation, Specification };
 std::string_view name(Status status);
 Status parseStatus(std::string_view value);
-std::string_view name(Policy policy);
-Policy policy(std::string_view name);
 
 struct Evidence {
   NodeID obligation;
@@ -36,7 +34,7 @@ struct Evidence {
 };
 
 struct Report {
-  Policy required;
+  EvidencePolicy required;
   size_t checked = 0;
   std::vector<Evidence> evidence;
   Array diagnostics;
@@ -67,7 +65,8 @@ struct SolverOptions {
 };
 void registerVerification(Engine &engine, const Target &target, const Runner &runner,
                           SolverOptions solver = {});
-Report verify(Engine &engine, Policy required = Policy::Default, unsigned jobs = 1);
+Report verify(Engine &engine, const EvidencePolicy &required = Policy::Default,
+              unsigned jobs = 1);
 // Scoped checks never discharge a snapshot-wide policy.
 std::vector<NodeID> obligationsFor(const Snapshot &snapshot, NodeID target);
 Report verifyTarget(Engine &engine, NodeID target, unsigned jobs = 1);
