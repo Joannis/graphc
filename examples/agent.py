@@ -119,9 +119,19 @@ def demo(binary, database, tokenizer=None, structured_only=False):
         assert spec["ensures"] == ["eq", RESULT, ["add", ARG, 1]]
         impact = call("impact", id=subject)
         assert [row["id"] for row in impact["items"]] == [spec_id]
+        edits = [
+            {"op": "graph.mutate", "args": {"id": subject, "if_revision": found["revision"],
+                                            "body": ["add", ARG, 2]}},
+            {"op": "graph.add_test", "args": {"subject": subject, "args": [41], "expected": 42}},
+        ]
+        preview = call("preview", changes=edits)
+        assert not preview["staged"] and preview["impact"]["compile_candidates"] == 1
+        assert preview["impact"]["evidence_invalidated"]["contract"] == 1
+        test = preview["generated"][0]
+        edits[test["index"]]["args"]["id"] = test["id"]
         tx = call("begin")["tx"]
-        call("mutate", tx=tx, id=subject, if_revision=found["revision"], body=["add", ARG, 2])
-        test = call("add_test", tx=tx, subject=subject, args=[41], expected=42)
+        staged = call("batch", tx=tx, changes=edits, if_review=preview["review"])
+        assert staged["snapshot"] == preview["snapshot"]
         failed = call("verify", tx=tx, error=True)
         assert {e["status"] for e in failed["results"]} == {"failed", "disproven"}
         cases = call("counterexamples", tx=tx, id=subject)
@@ -156,7 +166,7 @@ def demo(binary, database, tokenizer=None, structured_only=False):
         assert actual["result"] == 42 and actual["stats"]["compilation_executions"] == 0
         assert client.call("verify")["stats"]["query_executions"] == 0
     return {"demo": "F", "subject": subject, "counterexamples": cases["total"],
-            "structured_only": structured_only,
+            "structured_only": structured_only, "reviewed_changes": len(edits),
             "result": actual["result"], "committed": published["committed"],
             "commit_stats": published["stats"], "mcp_wire_bytes": wire, **tokens}
 

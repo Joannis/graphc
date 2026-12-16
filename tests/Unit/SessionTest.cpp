@@ -88,6 +88,109 @@ TEST(Session, AtomicBatchReferencesAndSelectiveReads) {
   EXPECT_TRUE(store.head().nodes().empty());
 }
 
+TEST(Session, PreviewPinsBranchDraftAndOrderedBatchWithoutStagingAnything) {
+  Store store(":memory:");
+  Session api(store, {runner});
+  store.branch("other", store.headID());
+  auto tx = api.call("graph.begin").at("tx");
+  Array changes{create(a, Array{"call", b, x}), create(b, x)};
+  auto preview = api.call("graph.preview", Object{{"changes", changes}, {"limit", 1}});
+  EXPECT_FALSE(preview.at("staged").boolean());
+  EXPECT_EQ(preview.at("base").integer(), store.headID());
+  EXPECT_EQ(preview.at("impact").at("compile_candidates").integer(), 2);
+  EXPECT_EQ(preview.at("impact").at("objects").at("absent").integer(), 2);
+  EXPECT_EQ(preview.at("staging_stats").at("test_executions").integer(), 0);
+  EXPECT_EQ(preview.at("staging_stats").at("compilation_executions").integer(), 0);
+  EXPECT_EQ(preview.at("staging_stats").at("solver_checks").integer(), 0);
+  EXPECT_EQ(preview.at("next").integer(), 1);
+  auto review = preview.at("review");
+  auto page = api.call(
+      "graph.preview",
+      Object{{"changes", changes}, {"offset", 1}, {"tx", tx}, {"if_review", review}});
+  EXPECT_EQ(page.at("review"), review);
+  EXPECT_NE(page.at("items"), preview.at("items"));
+  EXPECT_EQ(page.at("impact"), preview.at("impact"));
+  auto elsewhere =
+      api.call("graph.preview", Object{{"changes", changes}, {"branch", "other"}});
+  EXPECT_EQ(elsewhere.at("snapshot"), preview.at("snapshot"));
+  EXPECT_NE(elsewhere.at("review"), review);
+  auto stage = [&](const Array &items, const Value &pin) {
+    return api.call("graph.batch",
+                    Object{{"tx", tx}, {"changes", items}, {"if_review", pin}});
+  };
+  EXPECT_THROW(stage(changes, elsewhere.at("review")), Error);
+  EXPECT_THROW(stage(Array{changes[1], changes[0]}, review), Error);
+  EXPECT_THROW(stage(Array{changes[0], create(b, 5)}, review), Error);
+  EXPECT_THROW(stage(changes, "bad"), Error);
+  EXPECT_TRUE(store.head().nodes().empty());
+  EXPECT_EQ(api.call("graph.search", Object{{"tx", tx}}).at("total").integer(), 0);
+  auto staged = stage(changes, review);
+  EXPECT_EQ(staged.at("snapshot"), preview.at("snapshot"));
+  EXPECT_EQ(staged.at("staging_stats").at("query_executions").integer(), 0);
+  EXPECT_EQ(api.call("graph.search", Object{{"tx", tx}}).at("total").integer(), 2);
+  EXPECT_TRUE(store.head().nodes().empty());
+
+  Array rename{
+      Object{{"op", "graph.mutate"}, {"args", Object{{"id", a}, {"name", "target"}}}}};
+  auto initial = api.call("graph.preview", Object{{"changes", rename}, {"tx", tx}});
+  EXPECT_EQ(initial.at("before"), initial.at("snapshot"));
+  EXPECT_EQ(initial.at("impact").at("compile_candidates").integer(), 0);
+  // A rename keeps all semantic digests. Both old and new metadata matter
+  // to the review of this specific edit.
+  api.call("graph.mutate", Object{{"tx", tx}, {"id", a}, {"name", "intervening"}});
+  EXPECT_THROW(stage(rename, initial.at("review")), Error);
+  auto revised = api.call("graph.preview", Object{{"changes", rename}, {"tx", tx}});
+  EXPECT_NE(revised.at("review"), initial.at("review"));
+  EXPECT_EQ(revised.at("snapshot"), initial.at("snapshot"));
+  stage(rename, revised.at("review"));
+  EXPECT_EQ(api.call("graph.query", Object{{"id", a}, {"tx", tx}}).at("name"), "target");
+  api.call("graph.abort", Object{{"tx", tx}});
+  EXPECT_TRUE(store.head().nodes().empty());
+}
+
+TEST(Session, PreviewSharesFunctionSelectionWithTheCompilerAndRespectsPermissions) {
+  Store store(":memory:");
+  Session api(store, {runner});
+  auto tx = api.call("graph.begin").at("tx");
+  auto c = NodeID::named("c").str();
+  Array seed{create(a, Array{"call", b, x}), create(b, x), create(c, Array{"call", a, x})};
+  api.call("graph.batch", Object{{"tx", tx}, {"changes", seed}});
+  api.call("graph.commit", Object{{"tx", tx}});
+  api.call("graph.compile");
+  auto change = [&](Value payload) {
+    return Object{
+        {"changes", Array{Object{{"op", "graph.mutate"},
+                                 {"args", Object{{"id", b}, {"payload", payload}}}}}}};
+  };
+  auto input = create(b, x).at("args").at("payload").object();
+  input["effects"] = Array{"input"};
+  EXPECT_THROW(api.call("graph.preview", change(input)), Error);
+  SessionOptions options{runner};
+  options.access = Access::Specification;
+  Session editor(store, options);
+  auto report = editor.call("graph.preview", change(input));
+  auto &impact = report.at("impact");
+  EXPECT_EQ(impact.at("bindings").integer(), 1);
+  EXPECT_EQ(impact.at("compile_candidates").integer(), 2);
+  EXPECT_EQ(impact.at("possible_weakenings").integer(), 1);
+  EXPECT_EQ(impact.at("objects").at("stale").integer(), 2);
+  EXPECT_EQ(report.at("total").integer(), 2);
+  for (auto &row : report.at("items").array()) {
+    EXPECT_NE(row.at("id"), c);
+    EXPECT_TRUE(row.at("compile").find("previous"));
+    if (row.at("id") == a)
+      EXPECT_EQ(row.at("changes"), Array{"call_interface"});
+  }
+  EXPECT_TRUE(api.call("graph.verify").at("ok").boolean());
+  options.cache = CacheMode::Disabled;
+  Session disabled(store, options);
+  auto noCache = disabled.call("graph.preview", change(input));
+  EXPECT_FALSE(noCache.at("impact").at("cache_checked").boolean());
+  EXPECT_EQ(noCache.at("impact").at("objects").at("disabled").integer(), 2);
+  EXPECT_FALSE(noCache.at("impact").find("evidence_invalidated"));
+  EXPECT_EQ(noCache.at("review"), report.at("review"));
+}
+
 TEST(Session, NodeHistoryPagesStayPinnedAndDiffHandlesIndependentKinds) {
   Store store(":memory:");
   Session api(store, {runner});

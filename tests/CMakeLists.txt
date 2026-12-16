@@ -49,6 +49,10 @@ add_test(NAME api.protocol COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/protocol.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples/increment.json)
 set_tests_properties(api.protocol PROPERTIES TIMEOUT 120)
+add_test(NAME api.preview COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/preview.py $<TARGET_FILE:graphc>
+  $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
+set_tests_properties(api.preview PROPERTIES TIMEOUT 120)
 add_test(NAME api.concurrent COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/agents_race.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)

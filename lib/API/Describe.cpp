@@ -41,6 +41,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"edge_kinds", std::move(edges)},
         {"workflow", Array{"graph.begin", "graph.batch", "graph.verify", "graph.commit"}},
         {"draft", "Pass tx to every draft operation in the same process."},
+        {"review", "Send changes to graph.preview before graph.batch. Supply the returned "
+                   "review as if_review and reuse any generated IDs."},
         {"example", "Use the example topic's changes with graph.batch on an empty store."}};
   }
   if (topic == "input")

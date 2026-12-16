@@ -1,3 +1,4 @@
+#include "../Semantics/Functions.h"
 #include "Internal.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Fixture.h"
@@ -379,20 +380,35 @@ Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) 
 }
 
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
-           const Snapshot &candidate, const Value &args) {
+           const Snapshot &candidate, const Value &args, bool impact) {
   Engine before(store, base, CacheMode::Inspect), after(store, candidate, CacheMode::Inspect);
   for (auto *engine : {&before, &after})
     registerVerification(*engine, options.target, options.runner, options.solver);
-  Array rows;
+  Page rows(args);
   auto changedIDs = candidate.changesFrom(base);
   std::set<NodeID> inspect(changedIDs.begin(), changedIDs.end());
+  detail::FunctionChanges functions;
+  if (impact) {
+    functions = detail::functionChanges(candidate, base, changedIDs);
+    inspect.insert(functions.work.begin(), functions.work.end());
+  }
+  const bool checkCache = options.cache != CacheMode::Disabled;
+  size_t weakened = 0;
+  Object objects{{"absent", 0}, {"stale", 0}, {"current", 0}, {"disabled", 0}};
+  Object invalidated{{"test", 0}, {"contract", 0}, {"proof", 0}};
+  auto established = invalidated;
+  auto count = [](Object &fields, std::string_view key) {
+    auto &n = fields.at(std::string(key));
+    n = n.integer() + 1;
+  };
   // Unmodified obligations can still have changed evidence.
   for (auto uuid : candidate.select({NodeKind::Contract, NodeKind::Test, NodeKind::Proof}))
     inspect.insert(uuid);
   for (auto uuid : inspect) {
     auto *old = base.find(uuid), *now = candidate.find(uuid);
     bool isObligation = (old && obligation(old->kind)) || (now && obligation(now->kind));
-    if (same(old, now) && !isObligation)
+    bool unit = functions.work.contains(uuid);
+    if (same(old, now) && !isObligation && !unit)
       continue;
     auto row = summary(now ? *now : *old).object();
     Array changes;
@@ -450,26 +466,66 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
       }
     }
     review |= exportChanges(old, now, row, changes);
-    if (review)
+    if (review) {
+      ++weakened;
       row["possible_weakening"] = true;
-    if (isObligation && options.cache != CacheMode::Disabled) {
+    }
+    if (unit) {
+      // A caller can require revalidation without a change to its body.
+      if (old && old->revision == now->revision)
+        changes.emplace_back("call_interface");
+      Object artifact;
+      std::string state = "disabled";
+      if (checkCache) {
+        if (old && old->kind == NodeKind::Function) {
+          auto previous = before.explain("compile", uuid);
+          if (previous.record && previous.record->current())
+            artifact["previous"] = previous.record->output.hex();
+        }
+        auto current = after.explain("compile", uuid);
+        state = !current.record ? "absent" : current.record->current() ? "current" : "stale";
+        if (state == "current")
+          artifact["object"] = current.record->output.hex();
+      }
+      artifact["cache_status"] = state;
+      count(objects, state);
+      row["compile"] = std::move(artifact);
+    }
+    if (isObligation && checkCache) {
       auto previous = cachedEvidence(before, uuid), current = cachedEvidence(after, uuid);
       if (previous && (!current || previous->key != current->key)) {
+        count(invalidated, name(previous->kind));
         changes.emplace_back("evidence_invalidated");
         row["previous_evidence"] = evidenceSummary(*previous);
       }
       if (current && (!previous || previous->key != current->key)) {
+        count(established, name(current->kind));
         changes.emplace_back("evidence_established");
         row["evidence"] = evidenceSummary(*current);
       }
     }
     if (!changes.empty()) {
       row["changes"] = std::move(changes);
-      rows.emplace_back(std::move(row));
+      rows.append([&] { return std::move(row); });
     }
   }
   auto fields = header(candidate);
   fields["base"] = base.id();
-  return paginate(std::move(rows), args, std::move(fields));
+  if (impact) {
+    Object summary{{"bindings", changedIDs.size()},
+                   {"compile_candidates", functions.work.size()},
+                   {"removed_functions", functions.removed.size()},
+                   {"objects", std::move(objects)},
+                   {"cache_checked", checkCache},
+                   {"possible_weakenings", weakened}};
+    if (checkCache) {
+      summary["evidence_invalidated"] = std::move(invalidated);
+      summary["evidence_established"] = std::move(established);
+    }
+    fields["impact"] = std::move(summary);
+    fields["target"] = options.target.triple;
+    fields["optimization"] = options.target.optimization;
+  }
+  return std::move(rows).finish(std::move(fields));
 }
 } // namespace graphc::api

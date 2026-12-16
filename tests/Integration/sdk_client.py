@@ -65,8 +65,12 @@ async def exercise(binary, database):
         assert rules["policy"] == "critical" and rules["total"] == 0
         assert "contracts_verified" in rules["require"]
         changes = (await call("describe", topic="example"))["changes"]
+        review = await call("preview", changes=changes)
+        assert not review["staged"] and review["impact"]["compile_candidates"] == 1
+        assert (await call("search"))["total"] == 0
         tx = (await call("begin"))["tx"]
-        await call("batch", tx=tx, changes=changes)
+        staged = await call("batch", tx=tx, changes=changes, if_review=review["review"])
+        assert staged["snapshot"] == review["snapshot"]
         subject = (await call("search", kind="function", tx=tx))["items"][0]["id"]
         assert (await call("search", tx=tx, text="increment", match="name"))["total"] == 1
         assert (await call("search", tx=tx, text=subject[:19], match="id"))["items"][0]["id"] == subject

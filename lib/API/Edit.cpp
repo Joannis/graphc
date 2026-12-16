@@ -111,6 +111,22 @@ NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
   return uuid;
 }
 
+// Pin semantic state, the ordered operations and metadata on the bindings
+// they touch. Review is an optimistic consistency check, never authority.
+Digest reviewDigest(const Transaction &tx, const Snapshot &after,
+                    const std::set<NodeID> &changed, Array operations) {
+  auto before = tx.preview();
+  auto notes = [](const Node *node) -> Value {
+    return node ? Value(hash("edit-metadata", encode(node->metadata)).hex()) : Value{};
+  };
+  Array metadata;
+  for (auto id : changed)
+    metadata.emplace_back(Array{id.str(), notes(before.find(id)), notes(after.find(id))});
+  return hash("edit-review", encode(Array{1, tx.branchName(), tx.base().id(),
+                                          before.digest().hex(), after.digest().hex(),
+                                          std::move(operations), std::move(metadata)}));
+}
+
 Value validateStaged(Store &store, const SessionOptions &options, const Snapshot &before,
                      const Snapshot &candidate, const std::set<NodeID> &changed) {
   authorize(before, candidate, options.access);
@@ -162,10 +178,17 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
 } // namespace
 
 Value Session::edit(std::string_view op, const Value &args) {
-  auto &current = draft(args);
+  const bool previewBatch = op == "graph.preview";
+  const auto *expected = args.find("if_review");
+  std::unique_ptr<Transaction> transient;
+  if (previewBatch && !args.find("tx"))
+    transient = std::make_unique<Transaction>(store.begin(api::text(args, "branch", "main")));
+  auto &current = transient ? transient : draft(args);
+  if (auto *base = args.find("if_base"); base && base->integer() != current->base().id())
+    throw Error("conflict", "branch base changed");
   auto next = std::make_unique<Transaction>(current->fork());
   std::set<NodeID> changed;
-  Array results;
+  Array results, operations, generated;
   auto apply = [&](std::string_view action, const Value &values) {
     auto uuid = applyOne(*next, action, values);
     changed.insert(uuid);
@@ -173,6 +196,7 @@ Value Session::edit(std::string_view op, const Value &args) {
       results.push_back(api::summary(*node));
     else
       results.emplace_back(Object{{"id", uuid.str()}, {"removed", true}});
+    return uuid;
   };
   std::optional<api::Extraction> extraction;
   if (op == "graph.fixture") {
@@ -198,7 +222,7 @@ Value Session::edit(std::string_view op, const Value &args) {
     apply("graph.mutate", Object{{"id", args.at("id")},
                                  {"if_revision", args.at("if_revision")},
                                  {"edits", std::move(extraction->edits)}});
-  } else if (op == "graph.batch") {
+  } else if (op == "graph.batch" || previewBatch) {
     const auto &changes = args.at("changes").array();
     if (changes.empty() || changes.size() > 256)
       throw Error("limit", "expected 1..256 batch changes");
@@ -209,17 +233,50 @@ Value Session::edit(std::string_view op, const Value &args) {
            action != "graph.add_test"))
         throw Error("operation", "invalid batch change");
       auto fields = change.at("args").object();
-      if (!fields.emplace("tx", args.at("tx")).second)
+      // Nested operations are checked against the ordinary schema. They
+      // always use this fork, including branch previews without a handle.
+      if (!fields.emplace("tx", "").second)
         throw Error("field", "nested transaction handle");
       Value values = std::move(fields);
       api::validate(action, values);
-      apply(action, values);
+      auto uuid = apply(action, values);
+      if (previewBatch || expected) {
+        auto &normalized = std::get<Object>(values.data);
+        normalized.erase("tx");
+        if (normalized.emplace("id", uuid.str()).second) {
+          if (expected)
+            throw Error("review", "supply the generated IDs from graph.preview");
+          generated.emplace_back(Object{{"index", operations.size()}, {"id", uuid.str()}});
+        }
+        operations.emplace_back(
+            hash("edit-operation", encode(Array{action, std::move(values)})).hex());
+      }
     }
   } else {
     apply(op, args);
   }
   auto snapshot = next->preview();
   auto stats = validateStaged(store, options, current->preview(), snapshot, changed);
+  if (previewBatch || expected) {
+    auto review = reviewDigest(*current, snapshot, changed, std::move(operations));
+    if (expected && review != Digest::parse(expected->string()))
+      throw Error("conflict", "reviewed batch or source view changed");
+    if (previewBatch) {
+      auto source = current->preview();
+      auto report = api::diff(store, options, source, snapshot, args, true).object();
+      report.erase("commit");
+      report["branch"] = current->branchName();
+      report["base"] = current->base().id();
+      report["before"] = source.digest().hex();
+      report["review"] = review.hex();
+      report["staged"] = false;
+      if (!generated.empty())
+        report["generated"] = std::move(generated);
+      report["staging_stats"] = std::move(stats);
+      options.policy.identify(report);
+      return report;
+    }
+  }
   if (extraction) {
     auto info = std::move(extraction->info);
     bool preview = api::flag(args, "preview");

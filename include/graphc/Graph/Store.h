@@ -30,6 +30,7 @@ public:
   Transaction &operator=(const Transaction &) = delete;
   Transaction(Transaction &&) = default;
   const Snapshot &base() const { return original; }
+  std::string_view branchName() const { return branch; }
   const Node *find(NodeID id) const;
   void put(Node node);
   void erase(NodeID id);

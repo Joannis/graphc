@@ -44,12 +44,22 @@ bool FunctionPlan::reuseParent(const Snapshot &snapshot) {
   if (!previous)
     return false;
 
-  std::set<NodeID> affected;
-  for (auto id : snapshot.changesFrom(*base)) {
-    auto *before = base->find(id), *now = snapshot.find(id);
+  auto changes = functionChanges(snapshot, *base, snapshot.changesFrom(*base));
+  work.assign(changes.work.begin(), changes.work.end());
+  removed = std::move(changes.removed);
+  if (work.size() > count)
+    throw Error("corrupt", "invalid function change set");
+  return true;
+}
+
+FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
+                                std::span<const NodeID> changed) {
+  FunctionChanges result;
+  for (auto id : changed) {
+    auto *before = base.find(id), *now = snapshot.find(id);
     if (!isFunction(now)) {
       if (isFunction(before))
-        removed.push_back(id);
+        result.removed.push_back(id);
       // A dangling edge is rejected by snapshot construction. An unchanged
       // caller with a non-function target must still fail its type check.
       if (!now || !isFunction(before))
@@ -57,19 +67,16 @@ bool FunctionPlan::reuseParent(const Snapshot &snapshot) {
     } else {
       if (before && now->revision == before->revision)
         continue;
-      affected.insert(id);
+      result.work.insert(id);
       if (!isFunction(before) || !visibleChange(*before, *now))
         continue;
     }
     for (auto edge : snapshot.incoming(id))
       if (edge.kind == DependencyKind::Implementation &&
           snapshot.at(edge.target).kind == NodeKind::Function)
-        affected.insert(edge.target);
+        result.work.insert(edge.target);
   }
-  work.assign(affected.begin(), affected.end());
-  if (affected.size() > count)
-    throw Error("corrupt", "invalid function change set");
-  return true;
+  return result;
 }
 
 void FunctionPlan::publish(std::string_view data, std::span<const std::string> blobs) const {

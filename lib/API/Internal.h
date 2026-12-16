@@ -60,7 +60,7 @@ void patchBody(Value &body, const Array &edits, NodeID subject);
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args);
 Value explain(Engine &engine, const Value &args);
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
-           const Snapshot &candidate, const Value &args);
+           const Snapshot &candidate, const Value &args, bool impact = false);
 Value evidence(Store &store, const SessionOptions &options, const Snapshot &snapshot,
                const std::optional<Snapshot> &base, const Value &args);
 Value paginate(Array rows, const Value &args, Object header = {});

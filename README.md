@@ -325,6 +325,12 @@ echo '{"topic":"example"}' | build/dev/graphc call :memory: graph.describe | \
   build/dev/graphc apply "$work/example.sqlite" --policy critical
 ```
 
+Use `graphc preview DB < changes.json` before applying a batch to see which
+compilation units and cached checks it can affect. To bind the next apply
+to the reviewed changes, pass the returned `review` as `if_review` in the
+request. The [batch review example](docs/rfcs/0031-batch-review.md)
+shows both processes.
+
 The following commands use an editable JSON fixture and a separate store.
 
 ```sh
@@ -339,8 +345,9 @@ python3 examples/demos.py --bin build/dev
 [Agent interface](docs/agents.md) covers the native session API, structured CLI,
 MCP stdio and transaction permissions. Start the server with
 `build/dev/graph-mcp --db /path/to/graph.sqlite`. The six demos use temporary
-stores and real subprocesses. [Demo F](examples/agent.py) discovers, breaks, tests,
-fixes and publishes a function using MCP calls alone.
+stores and real subprocesses. [Demo F](examples/agent.py) discovers a function, previews an edit and
+a test together, repairs a failed verification and publishes the change
+through MCP.
 
 ## Turn a solver counterexample into a test
 

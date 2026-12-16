@@ -18,13 +18,14 @@ Value readArguments() {
 } // namespace
 
 Value oneShot(int argc, char **argv) {
-  bool apply = std::string_view(argv[1]) == "apply";
-  if (!apply && (argc < 4 || std::string_view(argv[3]).starts_with('-')))
+  bool call = std::string_view(argv[1]) == "call";
+  bool preview = std::string_view(argv[1]) == "preview";
+  if (call && (argc < 4 || std::string_view(argv[3]).starts_with('-')))
     throw Error("usage", "graphc call DB graph.operation [--args JSON] [options]");
   std::vector<char *> common{argv[0]};
   const char *inlineArgs = nullptr;
-  for (int i = apply ? 3 : 4; i < argc; ++i) {
-    if (!apply && std::string_view(argv[i]) == "--args") {
+  for (int i = call ? 4 : 3; i < argc; ++i) {
+    if (call && std::string_view(argv[i]) == "--args") {
       if (inlineArgs || i + 1 == argc || *argv[i + 1] == '-')
         throw Error("usage", "expected one --args JSON");
       inlineArgs = argv[++i];
@@ -36,18 +37,20 @@ Value oneShot(int argc, char **argv) {
   Value args = Object{};
   if (inlineArgs)
     args = parseJSON(inlineArgs);
-  else if (apply || !::isatty(STDIN_FILENO))
+  else if (!call || !::isatty(STDIN_FILENO))
     args = readArguments();
   args.object();
   Store store(argv[2]);
   Session session(store, options);
-  if (!apply)
+  if (call)
     return session.call(argv[3], args);
+  if (preview)
+    return session.call("graph.preview", args);
   Object begin;
   for (const auto &[key, item] : args.object()) {
     if (key == "branch")
       begin[key] = item;
-    else if (key != "changes" && key != "if_base")
+    else if (key != "changes" && key != "if_base" && key != "if_review")
       throw Error("field", "unexpected apply argument: " + key);
   }
   auto opened = session.call("graph.begin", begin);
@@ -55,8 +58,10 @@ Value oneShot(int argc, char **argv) {
       base && base->integer() != opened.at("base").integer())
     throw Error("conflict", "branch base changed");
   auto tx = opened.at("tx");
-  auto changed =
-      session.call("graph.batch", Object{{"tx", tx}, {"changes", args.at("changes")}});
+  Object batch{{"tx", tx}, {"changes", args.at("changes")}};
+  if (auto *review = args.find("if_review"))
+    batch["if_review"] = *review;
+  auto changed = session.call("graph.batch", std::move(batch));
   auto result = session.call("graph.commit", Object{{"tx", tx}}).object();
   result["changes"] = changed.at("changes");
   result["staging_stats"] = changed.at("staging_stats");

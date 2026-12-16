@@ -182,7 +182,7 @@ Value Session::call(std::string_view op, const Value &args) {
   }
   if (op == "graph.create" || op == "graph.mutate" || op == "graph.add_test" ||
       op == "graph.remove" || op == "graph.batch" || op == "graph.extract" ||
-      op == "graph.fixture")
+      op == "graph.fixture" || op == "graph.preview")
     return edit(op, args);
   if (op == "graph.commit")
     return publish(args);

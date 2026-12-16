@@ -24,8 +24,12 @@ use `--branch=-draft`. Structured graph operations accept that name directly.
   `{"op":"graph.search","args":{"kind":"function"}}`. Each line yields one JSON
   result or a diagnostic with `error`, `message` and `node`. Keep the process alive
   to retain draft handles.
+- `graphc preview DB < changes.json` checks a batch without staging or committing it.
+  It reports a semantic diff, compilation candidates and changes to cached
+  evidence. Supply the returned `review` as `if_review` in the apply request.
+  For additions, reuse any [generated IDs](rfcs/0031-batch-review.md).
 - `graphc apply DB < changes.json` opens a transaction, stages the `changes` array
-  and verifies before committing. Supply optional `branch` and `if_base` (local
+  and verifies before committing. Supply optional `branch`, `if_review` and `if_base` (local
   snapshot number). On failure no draft survives the process. See the
   [complete example](../examples/increment.json).
 - `graphc verify DB --policy tested --verbose` verifies an existing main branch.
@@ -34,7 +38,7 @@ use `--branch=-draft`. Structured graph operations accept that name directly.
   a standalone command. Either accepts a stable `--root UUID` selector.
   See [native commands](rfcs/0014-native-applications.md).
 
-Common launch options for call, session, apply and graph-mcp are `--policy`
+Common launch options for call, session, preview, apply and graph-mcp are `--policy`
 (default, tested, critical, release) or `--policy-file FILE`, `--no-cache`, `-O2`, `--jobs N` for 1–16
 parallel workers, `--timeout-ms N` for the worker,
 `--solver-ms N` per solver check and `--allow-spec-changes` for a trusted specification
@@ -144,7 +148,8 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.extract | `tx`, `id`, `if_revision`, `path`, `name` and optional `helper_id`. Inspect `preview` first to see the inferred interface, captures, effects and impact on contract assumptions. |
 | graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
-| graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
+| graph.preview | Check `changes` against an optional `tx` or `branch`. Supply `if_base` to require a local commit. Returns a [review digest and impact summary](rfcs/0031-batch-review.md) with paginated diff rows. Use `if_review` for later pages. |
+| graph.batch | `tx`, optional `if_review`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. |
 | graph.input | Start with total `bytes` and `data` up to 256 KiB. Continue with `upload`, `offset` and `data`. Or pass `output_digest` to copy a previous output. Optionally pin `expect_digest` at the start. |
 | graph.fixture | Stage the completed upload by `tx` and `input_digest`. Optional root `id`, `name`, `metadata`. Returns a durable `reference` with fixture UUID and byte digest. |

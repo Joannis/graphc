@@ -19,7 +19,7 @@ std::string_view fieldType(std::string_view key) {
     return "array";
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
       key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
-      key == "site" || key == "bytes")
+      key == "site" || key == "bytes" || key == "if_base")
     return "integer";
   if (key == "verbose" || key == "preview")
     return "boolean";
@@ -53,10 +53,13 @@ Object property(std::string_view key) {
     result["maximum"] = MaxInputBytes;
   }
   if (key == "digest" || key == "expect_digest" || key == "input_digest" ||
-      key == "output_digest")
+      key == "output_digest" || key == "if_review")
     result["pattern"] = "^[a-f0-9]{64}$";
-  if (key == "if_source")
+  if (key == "if_source" || key == "if_base")
     result["minimum"] = 1;
+  if (key == "if_review")
+    result["description"] =
+        "Review digest from graph.preview. Supply explicit IDs for additions.";
   if (key == "policy")
     result["enum"] = Array{"default", "tested", "critical", "release"};
   if (key == "topic")
@@ -138,14 +141,18 @@ Object property(std::string_view key) {
   if (key == "body")
     result["description"] =
         "Integer, Boolean or prefix operation such as [\"add\",[\"arg\",0],1].";
-  if (key == "changes")
+  if (key == "changes") {
+    result["minItems"] = 1;
+    result["maxItems"] = 256;
     result["items"] =
         Object{{"type", "object"},
                {"required", Array{"op", "args"}},
                {"properties",
                 Object{{"op", Object{{"enum", Array{"graph.create", "graph.mutate",
                                                     "graph.add_test", "graph.remove"}}}},
-                       {"args", Object{{"type", "object"}}}}}};
+                       {"args", Object{{"type", "object"}}}}},
+               {"additionalProperties", false}};
+  }
   return result;
 }
 } // namespace
@@ -229,11 +236,17 @@ const std::vector<Method> &methods() {
        {"tx", "subject"},
        {"id", "name", "metadata", "suite", "args", "expected", "seed", "cases", "predicate",
         "input", "expected_output"}},
+      {"graph.preview",
+       "Check a batch against a draft or branch without staging it. Returns a semantic diff, "
+       "compilation candidates and changes to known evidence. Use the review digest as "
+       "if_review with the same changes in graph.batch.",
+       {"changes"},
+       {"tx", "branch", "if_base", "if_review", "limit", "offset"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
-       "entry.",
+       "entry. Optionally require a matching graph.preview review.",
        {"tx", "changes"},
-       {}},
+       {"if_review"}},
       {"graph.verify",
        "Resolve a policy on the whole view or on one module. Use id to check a single "
        "function or obligation. "
@@ -351,6 +364,8 @@ void validate(std::string_view op, const Value &args) {
     throw Error("range", "limit must be 1..100");
   if (auto *offset = args.find("offset"); offset && offset->integer() < 0)
     throw Error("range", "negative offset");
+  if (auto *base = args.find("if_base"); base && base->integer() < 1)
+    throw Error("range", "expected a positive base commit");
   if (auto *source = args.find("if_source"); source && source->integer() < 1)
     throw Error("range", "expected a positive source commit");
 }

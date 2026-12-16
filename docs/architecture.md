@@ -51,3 +51,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0028 — Cross-compilation and target evidence](rfcs/0028-cross-targets.md)
 - [0029 — Bounded input uploads and worker pipelines](rfcs/0029-session-input.md)
 - [0030 — Persistent binary test fixtures](rfcs/0030-fixtures.md)
+- [0031 — Preview and pin an edit batch](rfcs/0031-batch-review.md)

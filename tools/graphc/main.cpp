@@ -34,6 +34,7 @@ Value help(std::string_view command = {}) {
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"call", "graphc call DB graph.METHOD [--args JSON] [options] [< args.json]"},
+      {"preview", "graphc preview DB [options] < changes.json"},
       {"apply", "graphc apply DB [options] < changes.json"},
       {"snapshot", Array{"graphc snapshot export DB NEW_FILE [--module UUID] [view]",
                          "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] "
@@ -55,7 +56,8 @@ Value help(std::string_view command = {}) {
   Object result{{"usage", std::move(selected->second)}};
   if (command == "verify" || command == "build" || command == "cache")
     result["targets"] = Target::triples();
-  bool authoring = command == "session" || command == "call" || command == "apply";
+  bool authoring =
+      command == "session" || command == "call" || command == "apply" || command == "preview";
   bool pinned = command == "build" || command == "run" || command == "verify" ||
                 command == "snapshot" || command == "cache";
   if (pinned || command == "smt")
@@ -165,11 +167,12 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
     throw Error("operation", "unknown graph operation");
   }
   if (argc >= 3 &&
-      (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply"))
+      (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply" ||
+       std::string_view(argv[1]) == "preview"))
     return oneShot(argc, argv);
   throw Error("usage", "graphc version | tools | demo DB | run DB | build DB | verify DB | "
                        "session DB | call DB "
-                       "METHOD | apply DB | smt | snapshot | cache");
+                       "METHOD | preview DB | apply DB | smt | snapshot | cache");
 }
 } // namespace
 
