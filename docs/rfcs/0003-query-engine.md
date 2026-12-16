@@ -149,6 +149,16 @@ bytes. Intermediate reads can use previously checked output digests.
 read-only mode runs query bodies or persists new results. Only a
 `LookupOnly` engine can sign a batch.
 
+Read-only replay can encounter the same missing child in many historical
+parent candidates. For the duration of a single top-level lookup, remember
+identities for which all alternatives have failed. A repeated miss stops
+that candidate without another walk. A cycle, depth limit or exceptional
+child failure can depend on the active path. Stop adding misses after that
+point. Never count a repeated miss as a query result or evidence. Drop the
+entire set after this traversal so the next lookup can see a newly published
+result. Executing engines use the ordinary dependency algorithm and never
+consult this set. This changes neither query identities nor stored records.
+
 Return the matching record if one exists, even after a
 revert. Otherwise describe the newest candidate for the exact identity, including
 the number of consecutive reads that matched. A changed input, missing child or

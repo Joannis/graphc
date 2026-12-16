@@ -143,6 +143,10 @@ if(GRAPHC_BUILD_BENCHMARKS)
     add_test(NAME bench.fixtures COMMAND ${Python3_EXECUTABLE}
       ${PROJECT_SOURCE_DIR}/benchmarks/fixtures.py --bin $<TARGET_FILE_DIR:graph-bench>
       --count 2 --bytes 262145 --trials 1)
-    set_tests_properties(bench.restart bench.discovery bench.fixtures PROPERTIES TIMEOUT 180)
+    add_test(NAME bench.history COMMAND ${Python3_EXECUTABLE}
+      ${PROJECT_SOURCE_DIR}/benchmarks/history.py --bin $<TARGET_FILE_DIR:graph-bench>
+      --versions 3 6 --trials 2)
+    set_tests_properties(bench.restart bench.discovery bench.fixtures bench.history
+      PROPERTIES TIMEOUT 180)
   endif()
 endif()

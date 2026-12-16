@@ -177,10 +177,12 @@ private:
   Batch *batch = nullptr;
   void remember(const QueryResult &, bool loaded = true);
   void saveMemo(const QueryResult &, bool loaded, bool pending);
+  struct Validation;
   QueryResult evaluate(std::string_view name, NodeID id, const Value &parameters,
-                       bool needBytes, QueryInspection *inspection = nullptr);
+                       bool needBytes, QueryInspection *inspection = nullptr,
+                       Validation *validation = nullptr);
   Digest resolved(NodeID id);
-  size_t matchingPrefix(const Array &trace, Context &context);
+  size_t matchingPrefix(const Array &trace, Context &context, Validation *validation);
 };
 
 } // namespace graphc

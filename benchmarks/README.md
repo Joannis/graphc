@@ -155,6 +155,22 @@ unit. The report's times cover the verification stage alone. The counters cover
 both compilation and verification. Each distinct snapshot also executes all
 the tests independently. Large trials start many worker processes.
 
+## Historical cache inspection
+
+```sh
+python3 benchmarks/history.py --bin build/release --versions 8 16 32 64 --trials 5
+```
+
+The driver persists successive compiled revisions of a single function.
+It times `graph.preview` and `graph.explain` on an additional edit for
+which there is no compiled object. It checks that inspection executes no
+queries and that validation counts grow at most linearly for this chain.
+After measuring, the driver compiles the pending edit with and without
+reuse, compares the objects and checks both executions. Use
+`--reference OTHER_BIN_DIR` to measure an earlier build against the same
+histories. Both builds must have compatible query identities and APIs.
+The comparison checks the full inspection results apart from counters.
+
 ## MCP tokens
 
 The optional tokenizer is outside the compiler and CI dependency set. Run it locally.

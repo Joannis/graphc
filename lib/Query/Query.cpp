@@ -103,7 +103,17 @@ Digest Engine::resolved(NodeID id) {
   return groups->at(id);
 }
 
-size_t Engine::matchingPrefix(const Array &trace, Context &context) {
+// During one read-only traversal the snapshot, definitions and observed
+// inputs are fixed. A missing child is often referenced by every historical
+// version of its parent. Without remembering the miss, replay can grow
+// exponentially with the depth of a stale chain. Never carry negative
+// observations into the next top-level request or an executing query.
+struct Engine::Validation {
+  std::set<Digest> missing;
+  bool stable = true;
+};
+
+size_t Engine::matchingPrefix(const Array &trace, Context &context, Validation *validation) {
   size_t matched = 0;
   for (const auto &read : trace) {
     const auto &fields = read.array();
@@ -148,7 +158,7 @@ size_t Engine::matchingPrefix(const Array &trace, Context &context) {
       try {
         // A consumer observes an output fingerprint. Even in signing mode,
         // an already validated child need not be reloaded for every caller.
-        auto child = evaluate(fields[2].string(), id, fields[3], false);
+        auto child = evaluate(fields[2].string(), id, fields[3], false, nullptr, validation);
         if (!child.reusable) {
           observe({std::move(child), {}});
           return matched;
@@ -161,11 +171,17 @@ size_t Engine::matchingPrefix(const Array &trace, Context &context) {
         if (error.code == "corrupt" || error.code == "database" ||
             error.code == "nondeterminism" || error.code == "missing_blob")
           throw;
+        // A cycle or depth limit depends on the active path. Its failure
+        // cannot establish absence for this key or any enclosing query.
+        if (validation && error.code != "cache_miss")
+          validation->stable = false;
         observe({{}, std::current_exception()});
         return matched;
       } catch (...) {
         // Native clients may use their own exception types. Keep their
         // recovery paths consistent with cache-disabled evaluation.
+        if (validation)
+          validation->stable = false;
         observe({{}, std::current_exception()});
         return matched;
       }
@@ -178,7 +194,10 @@ size_t Engine::matchingPrefix(const Array &trace, Context &context) {
 }
 
 QueryResult Engine::run(std::string_view name, NodeID id, const Value &parameters) {
-  return evaluate(name, id, parameters, true);
+  if (!readOnly())
+    return evaluate(name, id, parameters, true);
+  Validation validation;
+  return evaluate(name, id, parameters, true, nullptr, &validation);
 }
 
 QueryInspection Engine::explain(std::string_view name, NodeID id, const Value &parameters) {
@@ -186,7 +205,8 @@ QueryInspection Engine::explain(std::string_view name, NodeID id, const Value &p
     throw Error("cache_mode", "query inspection requires an idle read-only engine");
   QueryInspection inspection;
   try {
-    evaluate(name, id, parameters, false, &inspection);
+    Validation validation;
+    evaluate(name, id, parameters, false, &inspection, &validation);
   } catch (const Error &error) {
     if (error.code != "cache_miss")
       throw;
@@ -195,7 +215,8 @@ QueryInspection Engine::explain(std::string_view name, NodeID id, const Value &p
 }
 
 QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &parameters,
-                             bool needBytes, QueryInspection *inspection) {
+                             bool needBytes, QueryInspection *inspection,
+                             Validation *validation) {
   started = true;
   auto it = definitions.find(name);
   if (it == definitions.end())
@@ -224,6 +245,8 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
   } else if (auto hit = memo.find(key); !inspection && hit != memo.end()) {
     return reuse(hit->second.copyFor(needBytes));
   }
+  if (validation && validation->missing.contains(key))
+    throw Error("cache_miss", "no matching query result", id.str());
   if (active.size() >= MaxActiveQueries || !active.insert(key).second)
     throw Error("query_cycle", "cyclic or excessively deep query: " + std::string(name),
                 id.str());
@@ -243,7 +266,7 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
           previous = candidate.output;
         ++stats.validations;
         auto trace = decode(candidate.trace);
-        auto matched = matchingPrefix(trace.array(), context);
+        auto matched = matchingPrefix(trace.array(), context, validation);
         bool valid = matched == trace.array().size();
         // A historical match supersedes an earlier mismatch on a revert.
         // Keep only the newest candidate when every trace is stale.
@@ -274,8 +297,11 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
         break;
     }
   }
-  if (readOnly())
+  if (readOnly()) {
+    if (validation && validation->stable && active.size() > 1)
+      validation->missing.insert(key);
     throw Error("cache_miss", "no matching query result", id.str());
+  }
   ++stats.executions;
   stats.executedNodes.push_back(id);
   auto start = Clock::now();

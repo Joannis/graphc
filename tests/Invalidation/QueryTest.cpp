@@ -202,6 +202,57 @@ TEST(Query, DynamicReadsAndAbsenceAreTracked) {
   evaluate(tx.preview(), "missing", 0);
 }
 
+TEST(Query, ReadOnlyHistoricalMissIsCheckedOncePerTopLevelLookup) {
+  constexpr int versions = 5, depth = 4;
+  Store store(":memory:");
+  auto program = [&](int v) {
+    auto tx = store.begin();
+    tx.put(constant(B, v));
+    return tx.commit();
+  };
+  auto defineChain = [](Engine &engine) {
+    engine.define("layer", "1", {}, [](Context &ctx, NodeID id, const Value &level) {
+      if (auto n = level.integer())
+        return ctx.query("layer", id, n - 1);
+      return std::to_string(ctx.read(id).payload.at("value").integer());
+    });
+  };
+  // Each layer has the same five historical output alternatives. None can
+  // match the new input until the leaf and its consumers have run again.
+  for (int i = 0; i < versions; ++i) {
+    Engine writer(store, program(i));
+    defineChain(writer);
+    ASSERT_EQ(writer.run("layer", B, depth).bytes, std::to_string(i));
+  }
+  auto next = program(versions);
+  Engine inspect(store, next, CacheMode::Inspect);
+  Engine publish(store, next, CacheMode::LookupOnly);
+  for (auto *reader : {&inspect, &publish}) {
+    defineChain(*reader);
+    auto stale = reader->explain("layer", B, depth);
+    ASSERT_TRUE(stale.record);
+    EXPECT_FALSE(stale.record->current());
+    EXPECT_EQ(stale.record->matched, 0u);
+    EXPECT_EQ(reader->stats("layer").validations, (depth + 1) * versions);
+    EXPECT_EQ(reader->stats("layer").executions, 0u);
+    EXPECT_EQ(reader->stats("layer").reused, 0u);
+    EXPECT_THROW(reader->run("layer", B, depth), Error);
+  }
+  // Another engine can fill this key without changing the snapshot. Do
+  // not let a previous inspection suppress either a hit or a signing check.
+  Engine writer(store, next);
+  defineChain(writer);
+  auto current = writer.run("layer", B, depth);
+  for (auto *reader : {&inspect, &publish}) {
+    auto hit = reader->explain("layer", B, depth);
+    ASSERT_TRUE(hit.record);
+    EXPECT_TRUE(hit.record->current());
+    EXPECT_EQ(hit.record->output, current.output);
+    EXPECT_EQ(reader->run("layer", B, depth).bytes, current.bytes);
+    EXPECT_EQ(reader->stats("layer").executions, 0u);
+  }
+}
+
 TEST(Query, RecoveringFromAMissingReadOrFailedChildCannotHideDependencies) {
   Store store(":memory:");
   auto configure = [](Engine &engine) {
