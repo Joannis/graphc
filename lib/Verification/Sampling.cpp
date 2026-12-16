@@ -18,68 +18,112 @@ uint64_t sampleBits(int64_t seed, size_t index, size_t argument) {
   return word;
 }
 
-Value evaluate(const Expr &expr, const Array &args, const Value &result) {
-  auto child = [&](size_t index) { return evaluate(expr.inputs.at(index), args, result); };
-  switch (expr.op) {
-  case Op::Boolean:
-    return expr.number != 0;
-  case Op::Integer:
-    return expr.number;
-  case Op::Result:
-    return result;
-  case Op::Argument:
-    return args.at(expr.number);
-  case Op::Not:
-    return !child(0).boolean();
-  case Op::If:
-    return child(0).boolean() ? child(1) : child(2);
-  case Op::Call:
-  case Op::Assert:
-    throw Error("predicate", "invalid operation in property predicate");
-  default:
-    break;
+struct Evaluation {
+  const Array &args;
+  const Value &result;
+  std::vector<Value> locals{};
+  size_t remaining = 65536;
+
+  Value evaluate(const Expr &expr) {
+    if (!remaining--)
+      throw Error("predicate_limit", "property predicate exceeded 65536 operations");
+    auto child = [&](size_t index) { return evaluate(expr.inputs.at(index)); };
+    switch (expr.op) {
+    case Op::Boolean:
+      return expr.number != 0;
+    case Op::Integer:
+      return expr.number;
+    case Op::Result:
+      return result;
+    case Op::Argument:
+      return args.at(expr.number);
+    case Op::Local:
+      return locals.at(locals.size() - 1 - expr.number);
+    case Op::Let: {
+      auto bound = child(0);
+      locals.push_back(std::move(bound));
+      auto body = child(1);
+      locals.pop_back();
+      return body;
+    }
+    case Op::Fold: {
+      auto count = child(0).integer();
+      if (count < 0 || count > expr.number)
+        throw Error("predicate_bounds", "invalid iteration count in property predicate");
+      auto state = child(1);
+      for (int64_t i = 0; i < count; ++i) {
+        locals.emplace_back(i);
+        locals.push_back(std::move(state));
+        state = child(2);
+        locals.pop_back();
+        locals.pop_back();
+      }
+      return state;
+    }
+    case Op::Not:
+      return !child(0).boolean();
+    case Op::If:
+      return child(0).boolean() ? child(1) : child(2);
+    case Op::Call:
+    case Op::Assert:
+      throw Error("predicate", "invalid operation in property predicate");
+    default:
+      break;
+    }
+    // Evaluate both operands before a Boolean operator. Only 'if' is lazy.
+    auto left = child(0);
+    auto right = child(1);
+    switch (expr.op) {
+    case Op::Eq:
+      return left == right;
+    case Op::Ne:
+      return left != right;
+    case Op::And:
+      return left.boolean() && right.boolean();
+    case Op::Or:
+      return left.boolean() || right.boolean();
+    default:
+      break;
+    }
+    auto a = left.integer(), b = right.integer();
+    auto ua = std::bit_cast<uint64_t>(a), ub = std::bit_cast<uint64_t>(b);
+    switch (expr.op) {
+    case Op::Add:
+      return std::bit_cast<int64_t>(ua + ub);
+    case Op::Sub:
+      return std::bit_cast<int64_t>(ua - ub);
+    case Op::Mul:
+      return std::bit_cast<int64_t>(ua * ub);
+    case Op::BitAnd:
+      return a & b;
+    case Op::BitOr:
+      return a | b;
+    case Op::BitXor:
+      return a ^ b;
+    case Op::Shl:
+      return std::bit_cast<int64_t>(ua << (ub & 63));
+    case Op::LShr:
+      return std::bit_cast<int64_t>(ua >> (ub & 63));
+    case Op::AShr:
+      return a >> (ub & 63);
+    case Op::Div:
+    case Op::Rem:
+      if (!b || (a == Min && b == -1))
+        throw Error("predicate_division", "undefined division in property predicate");
+      return expr.op == Op::Div ? a / b : a % b;
+    case Op::Lt:
+      return a < b;
+    case Op::Le:
+      return a <= b;
+    case Op::Gt:
+      return a > b;
+    case Op::Ge:
+      return a >= b;
+    default:
+      throw Error("predicate", "unknown property operation");
+    }
   }
-  // Evaluate both operands before a Boolean operator. Only 'if' is lazy.
-  auto left = child(0);
-  auto right = child(1);
-  switch (expr.op) {
-  case Op::Eq:
-    return left == right;
-  case Op::Ne:
-    return left != right;
-  case Op::And:
-    return left.boolean() && right.boolean();
-  case Op::Or:
-    return left.boolean() || right.boolean();
-  default:
-    break;
-  }
-  auto a = left.integer(), b = right.integer();
-  auto ua = std::bit_cast<uint64_t>(a), ub = std::bit_cast<uint64_t>(b);
-  switch (expr.op) {
-  case Op::Add:
-    return std::bit_cast<int64_t>(ua + ub);
-  case Op::Sub:
-    return std::bit_cast<int64_t>(ua - ub);
-  case Op::Mul:
-    return std::bit_cast<int64_t>(ua * ub);
-  case Op::Div:
-  case Op::Rem:
-    if (!b || (a == Min && b == -1))
-      throw Error("predicate_division", "undefined division in property predicate");
-    return expr.op == Op::Div ? a / b : a % b;
-  case Op::Lt:
-    return a < b;
-  case Op::Le:
-    return a <= b;
-  case Op::Gt:
-    return a > b;
-  case Op::Ge:
-    return a >= b;
-  default:
-    throw Error("predicate", "unknown property operation");
-  }
-}
+};
 } // namespace
 
 std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count) {
@@ -109,6 +153,6 @@ std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count) {
 }
 
 bool evaluateProperty(const Expr &predicate, const Array &args, const Value &result) {
-  return evaluate(predicate, args, result).boolean();
+  return Evaluation{args, result}.evaluate(predicate).boolean();
 }
 } // namespace graphc::detail

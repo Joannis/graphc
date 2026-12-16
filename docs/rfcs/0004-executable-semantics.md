@@ -1,6 +1,7 @@
 # RFC 0004 — Executable semantics and runtime ABI v1
 
-Accepted for the first native slice.
+Accepted for the first native slice. [RFC 0015](0015-local-values-and-folds.md)
+adds local bindings, bounded iteration, bit operations and a bounds guard.
 
 A function has exactly three semantic fields. Its `interface` contains ordered `params`
 and a single `result`, using `i64` or `bool`. The effects array must be empty. A local

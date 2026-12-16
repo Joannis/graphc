@@ -27,6 +27,10 @@ use `--branch=-draft`. Structured graph operations accept that name directly.
   snapshot number). On failure no draft survives the process. See the
   [complete example](../examples/increment.json).
 - `graphc verify DB --policy tested --verbose` verifies an existing main branch.
+- `graphc run DB --entry NAME -- 42 true` invokes a named function in the
+  isolated worker. `graphc build DB --entry NAME --exe NEW_FILE` produces
+  a standalone command. Either accepts a stable `--root UUID` selector.
+  See [native commands](rfcs/0014-native-applications.md).
 
 Common launch options for call, session, apply and graph-mcp are `--policy`
 (default, tested, critical, release), `--no-cache`, `-O2`, `--jobs N` for 1–16
@@ -87,6 +91,11 @@ This choice only changes the transport. Errors and successful results use the sa
 Use `python3 examples/agent.py --bin build/dev --structured-only` for a complete client.
 
 ## Read and write operations
+
+The [scalar operation table](rfcs/0004-executable-semantics.md) and
+[local values and iteration](rfcs/0015-local-values-and-folds.md) specify
+the executable prefix grammar. Query `graph.describe` with `topic: "function"`
+to discover it from an agent.
 
 Omit a selector to read the main branch. Otherwise choose **one** of `tx` (draft),
 `branch` (current named root) or `snapshot` (local committed integer ID). A returned

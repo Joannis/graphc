@@ -41,7 +41,11 @@ extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo)
     id.bytes[i] = static_cast<uint8_t>(hi >> (56 - 8 * i));
     id.bytes[i + 8] = static_cast<uint8_t>(lo >> (56 - 8 * i));
   }
-  const char *reason = code == 1 ? "division" : code == 2 ? "assertion" : "depth";
+  const char *reason = code == 1   ? "division"
+                       : code == 2 ? "assertion"
+                       : code == 3 ? "depth"
+                       : code == 4 ? "bounds"
+                                   : "guard";
   respond(Object{{"error", reason},
                  {"case", currentCase},
                  {"message", std::string(reason) + " guard failed"},

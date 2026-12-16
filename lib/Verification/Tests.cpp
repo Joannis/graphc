@@ -74,7 +74,7 @@ bool checkResults(const Test &test, const std::vector<Array> &inputs, const Arra
       if (detail::evaluateProperty(*test.predicate, inputs[i], results[i]))
         continue;
     } catch (const Error &error) {
-      if (error.code != "predicate_division")
+      if (error.code != "predicate_division" && error.code != "predicate_bounds")
         throw;
       reason = error.code;
     }
@@ -190,7 +190,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   detail::registerContracts(engine, solver);
   engine.define(
       "run_test", GRAPHC_TEST_VERSION,
-      Object{{"target", target.identity()}, {"runtime", runner.identity()}, {"semantics", 1}},
+      Object{{"target", target.identity()}, {"runtime", runner.identity()}, {"semantics", SemanticsVersion}},
       [runner](Context &ctx, NodeID id, const Value &) { return runTest(ctx, id, runner); });
 }
 } // namespace graphc

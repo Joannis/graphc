@@ -140,6 +140,8 @@ int main(void) {{
         function(4, "answer", [], "i64", 42),
         function(5, "tail", ["i64"] * 8, "i64", ["arg", 7]),
         function(6, "recursive", [], "i64", ["call", "21000000-0000-4000-8000-000000000006"]),
+        function(7, "limit", ["i64"], "i64", ["fold", 10, a, 0,
+                 ["add", ["local", 0], ["local", 1]]]),
     ]
     graph("apply", sample, payload={"changes": function_list})
     rejected = graph("build", sample, "--policy", "critical", "--exe", root / "bad", status=2)
@@ -161,8 +163,23 @@ int main(void) {{
         else:
             inputs, error = {"divide": ([minimum, -1], "division"),
                              "positive": ([0], "assertion"),
-                             "recursive": ([], "depth")}[name]
+                             "recursive": ([], "depth"), "limit": ([11], "bounds")}[name]
             failure = json.loads(native(exe, *inputs, status=2))
             assert failure == {"error": error, "node": fn["args"]["id"]}, failure
             orc = graph("run", sample, "--entry", name, "--", *map(str, inputs), status=1)
             assert orc["node"] == failure["node"] and orc["error"] == error, orc
+
+    graph_data = json.loads((Path(examples) / "popcount.json").read_text())
+    popdb = root / "popcount.sqlite"
+    observed = graph("apply", popdb, "--policy", "critical", payload=graph_data)
+    assert observed["stats"]["test_cases"] == 258 and observed["stats"]["solver_checks"] == 1
+    inputs = [minimum, maximum, 0, 1, -1, 123456789, -123456789]
+    for level in [[], ["-O2"]]:
+        fn = graph_data["changes"][0]["args"]["id"]
+        rows = graph("call", popdb, "graph.execute", *level,
+                     payload={"id": fn, "inputs": [[value] for value in inputs]})
+        executable = root / f"popcount-{len(level)}"
+        graph("build", popdb, "--exe", executable, *level)
+        expected = [(value % (2**64)).bit_count() for value in inputs]
+        assert rows["results"] == expected
+        assert [int(native(executable, value)) for value in inputs] == expected

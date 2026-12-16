@@ -1,0 +1,45 @@
+{
+  "changes": [
+    {"op": "graph.create", "args": {
+      "id": "30000000-0000-4000-8000-000000000001",
+      "kind": "function",
+      "name": "popcount",
+      "payload": {
+        "interface": {"params": ["i64"], "result": "i64"},
+        "effects": [],
+        "body": ["fold", 64, 64, 0,
+          ["add", ["local", 0], ["bit_and", ["lshr", ["arg", 0], ["local", 1]], 1]]]
+      }
+    }},
+    {"op": "graph.add_test", "args": {
+      "id": "30000000-0000-4000-8000-000000000002",
+      "subject": "30000000-0000-4000-8000-000000000001",
+      "args": [-1],
+      "expected": 64
+    }},
+    {"op": "graph.add_test", "args": {
+      "id": "30000000-0000-4000-8000-000000000003",
+      "subject": "30000000-0000-4000-8000-000000000001",
+      "args": [-9223372036854775808],
+      "expected": 1
+    }},
+    {"op": "graph.add_test", "args": {
+      "id": "30000000-0000-4000-8000-000000000004",
+      "subject": "30000000-0000-4000-8000-000000000001",
+      "suite": "property", "seed": 2026, "cases": 256,
+      "predicate": ["and", ["ge", ["result"], 0], ["le", ["result"], 64]]
+    }},
+    {"op": "graph.create", "args": {
+      "id": "30000000-0000-4000-8000-000000000005",
+      "kind": "contract",
+      "payload": {
+        "subject": "30000000-0000-4000-8000-000000000001",
+        "contract": {
+          "requires": true,
+          "ensures": ["and", ["ge", ["result"], 0], ["le", ["result"], 64]],
+          "assumptions": []
+        }
+      }
+    }}
+  ]
+}

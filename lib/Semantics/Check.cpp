@@ -11,7 +11,7 @@ void expect(bool condition, std::string message) {
 }
 void pure(const Value &effects) {
   if (!effects.array().empty())
-    throw Error("effects", "only pure functions are executable in semantics v1");
+    throw Error("effects", "only pure functions are executable");
 }
 
 struct Checker {
@@ -20,6 +20,7 @@ struct Checker {
   bool allowResult;
   std::map<NodeID, Signature> calls{};
   size_t remaining = MaxExpressionOperations;
+  std::vector<Type> locals{};
 
   Expr check(const Value &v, size_t depth = 0) {
     if (depth > MaxExpressionDepth || !remaining)
@@ -42,6 +43,40 @@ struct Checker {
       expect(index >= 0 && static_cast<size_t>(index) < sig.parameters.size(),
              "argument index out of bounds");
       return {Op::Argument, sig.parameters[index], index};
+    }
+    if (op == "local") {
+      arity(1);
+      auto index = a[1].integer();
+      expect(index >= 0 && static_cast<size_t>(index) < locals.size(),
+             "local index out of scope");
+      return {Op::Local, locals.at(locals.size() - 1 - index), index};
+    }
+    if (op == "let") {
+      arity(2);
+      auto value = check(a[1], depth + 1);
+      locals.push_back(value.type);
+      auto body = check(a[2], depth + 1);
+      locals.pop_back();
+      return {Op::Let, body.type, 0, {}, {std::move(value), std::move(body)}};
+    }
+    if (op == "fold") {
+      arity(4);
+      auto limit = a[1].integer();
+      expect(limit >= 0 && limit <= MaxIterations, "invalid static loop limit");
+      auto count = check(a[2], depth + 1);
+      expect(count.type == I64, "iteration count must be i64");
+      auto initial = check(a[3], depth + 1);
+      locals.push_back(I64);
+      locals.push_back(initial.type);
+      auto step = check(a[4], depth + 1);
+      locals.pop_back();
+      locals.pop_back();
+      expect(step.type == initial.type, "loop step must preserve the accumulator type");
+      return {Op::Fold,
+              initial.type,
+              limit,
+              {},
+              {std::move(count), std::move(initial), std::move(step)}};
     }
     if (op == "result") {
       arity(0);
@@ -85,7 +120,8 @@ struct Checker {
       return {Op::Not, Bool, 0, {}, {std::move(operand)}};
     }
     for (auto tag : {Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Rem, Op::Eq, Op::Ne, Op::Lt,
-                     Op::Le, Op::Gt, Op::Ge, Op::And, Op::Or}) {
+                     Op::Le, Op::Gt, Op::Ge, Op::And, Op::Or, Op::BitAnd, Op::BitOr,
+                     Op::BitXor, Op::Shl, Op::LShr, Op::AShr}) {
       if (op != name(tag))
         continue;
       arity(2);
@@ -96,7 +132,7 @@ struct Checker {
       else if (tag != Op::Eq && tag != Op::Ne)
         expect(lhs.type == I64, op + " requires i64");
       auto result = (tag == Op::Add || tag == Op::Sub || tag == Op::Mul || tag == Op::Div ||
-                     tag == Op::Rem)
+                     tag == Op::Rem || (tag >= Op::BitAnd && tag <= Op::AShr))
                         ? I64
                         : Bool;
       return {tag, result, 0, {}, {std::move(lhs), std::move(rhs)}};
@@ -143,7 +179,7 @@ Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResu
   return expr;
 }
 void registerSemantics(Engine &engine) {
-  engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", 1}}, checkFunction);
+  engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}}, checkFunction);
   detail::ResultIndex::enable(engine, "types", "1", {"type_check"});
 }
 

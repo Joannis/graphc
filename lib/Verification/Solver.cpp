@@ -38,6 +38,35 @@ public:
       return z.bool_val(expr.number != 0);
     case Op::Argument:
       return args.at(expr.number);
+    case Op::Local:
+      return locals.at(locals.size() - 1 - expr.number);
+    case Op::Let: {
+      auto value = child(0);
+      locals.push_back(value);
+      auto body = child(1);
+      locals.pop_back();
+      return body;
+    }
+    case Op::Fold: {
+      if (expr.number > MaxProofIterations)
+        throw Error("unsupported", "SMT loop expansion is limited to 64 iterations");
+      auto count = child(0);
+      require(live, z3::ule(count, z.bv_val(expr.number, 64)), "bounds", record);
+      auto state = child(1);
+      for (int64_t i = 0; i < expr.number; ++i) {
+        auto index = z.bv_val(i, 64);
+        auto more = z3::ult(index, count);
+        auto active = live && more;
+        locals.push_back(index);
+        locals.push_back(state);
+        auto step = eval(expr.inputs.at(2), args, result, active, record);
+        locals.pop_back();
+        locals.pop_back();
+        live = (live && !more) || active;
+        state = z3::ite(more, step, state);
+      }
+      return state;
+    }
     case Op::Result:
       if (!result)
         throw Error("contract", "unbound result");
@@ -85,6 +114,18 @@ public:
       return lhs - rhs;
     case Op::Mul:
       return lhs * rhs;
+    case Op::BitAnd:
+      return lhs & rhs;
+    case Op::BitOr:
+      return lhs | rhs;
+    case Op::BitXor:
+      return lhs ^ rhs;
+    case Op::Shl:
+      return z3::shl(lhs, rhs & z.bv_val(63, 64));
+    case Op::LShr:
+      return z3::lshr(lhs, rhs & z.bv_val(63, 64));
+    case Op::AShr:
+      return z3::ashr(lhs, rhs & z.bv_val(63, 64));
     case Op::Div:
     case Op::Rem: {
       auto nonzero = rhs != z.bv_val(0, 64);
@@ -136,6 +177,7 @@ private:
   z3::context &z;
   const std::map<NodeID, Specification> &callees;
   Term assumptions;
+  Terms locals;
   std::vector<Failure> failures;
   size_t calls = 0;
   size_t budget = 65536;
@@ -221,7 +263,8 @@ Value solverIdentity(SolverOptions options) {
                 {"rlimit", options.resourceLimit},
                 {"seed", 0},
                 {"witness_order", "unsigned-lex-v1"},
-                {"semantics", 1},
+                {"semantics", SemanticsVersion},
+                {"max_loop", MaxProofIterations},
                 {"max_depth", MaxCallDepth}};
 }
 

@@ -4,10 +4,13 @@
 
 namespace graphc {
 
+inline constexpr int SemanticsVersion = 2;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionDepth = 48;
 inline constexpr size_t MaxExpressionOperations = 4096;
+inline constexpr int64_t MaxIterations = 16 * 1024 * 1024;
+inline constexpr int64_t MaxProofIterations = 64;
 
 enum class Type { I64, Bool };
 std::string_view name(Type);
@@ -44,7 +47,16 @@ enum class Op {
   Not,
   If,
   Call,
-  Assert
+  Assert,
+  Let,
+  Local,
+  Fold,
+  BitAnd,
+  BitOr,
+  BitXor,
+  Shl,
+  LShr,
+  AShr
 };
 std::string_view name(Op);
 

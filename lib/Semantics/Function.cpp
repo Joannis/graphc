@@ -4,9 +4,12 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 21> Ops{
-    "integer", "boolean", "arg", "result", "add", "sub", "mul", "div", "rem",  "eq",    "ne",
-    "lt",      "le",      "gt",  "ge",     "and", "or",  "not", "if",  "call", "assert"};
+constexpr std::array<std::string_view, 30> Ops{
+    "integer", "boolean", "arg",     "result", "add",    "sub", "mul",   "div",
+    "rem",     "eq",      "ne",      "lt",     "le",     "gt",  "ge",    "and",
+    "or",      "not",     "if",      "call",   "assert", "let", "local", "fold",
+    "bit_and", "bit_or",  "bit_xor", "shl",    "lshr",   "ashr"};
+static_assert(Ops.size() == static_cast<size_t>(Op::AShr) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);
@@ -28,7 +31,7 @@ void collect(const Value &value, std::set<NodeID> &calls, size_t depth) {
     const auto &op = args->front().string();
     if (op == "call")
       calls.insert(NodeID::parse((*args)[1].string()));
-    if (op == "arg" || op == "call")
+    if (op == "arg" || op == "call" || op == "local" || op == "fold")
       first = 2;
   }
   for (size_t i = first; i < args->size(); ++i)

@@ -37,6 +37,7 @@ private:
   mlir::OwningOpRef<mlir::ModuleOp> module;
   func::FuncOp impl;
   V depth;
+  std::vector<V> locals;
 
   mlir::Type scalar(Type t) { return t == Type::I64 ? b.getI64Type() : b.getI1Type(); }
   mlir::FunctionType signature(const Signature &sig) {
@@ -83,6 +84,34 @@ private:
       return integer(expr.number, 1);
     case Op::Argument:
       return impl.getArgument(1 + expr.number);
+    case Op::Local:
+      return locals.at(locals.size() - 1 - expr.number);
+    case Op::Let: {
+      auto value = operand(0);
+      locals.push_back(value);
+      auto body = operand(1);
+      locals.pop_back();
+      return body;
+    }
+    case Op::Fold: {
+      auto count = operand(0);
+      auto zero = integer(0);
+      auto ok = compare(Predicate::ule, count, integer(expr.number));
+      guard(ok, "bounds");
+      auto upper = arith::SelectOp::create(b, loc, ok, count, zero);
+      auto initial = operand(1);
+      auto loop =
+          scf::ForOp::create(b, loc, zero, upper, integer(1), mlir::ValueRange{initial});
+      mlir::OpBuilder::InsertionGuard restore(b);
+      b.setInsertionPointToStart(loop.getBody());
+      locals.push_back(loop.getInductionVar());
+      locals.push_back(loop.getRegionIterArgs().front());
+      auto step = operand(2);
+      locals.pop_back();
+      locals.pop_back();
+      scf::YieldOp::create(b, loc, step);
+      return loop.getResult(0);
+    }
     case Op::Call: {
       llvm::SmallVector<V> args;
       args.push_back(arith::SubIOp::create(b, loc, depth, integer(1)));
@@ -123,6 +152,22 @@ private:
       return arith::SubIOp::create(b, loc, lhs, rhs);
     case Op::Mul:
       return arith::MulIOp::create(b, loc, lhs, rhs);
+    case Op::BitAnd:
+      return arith::AndIOp::create(b, loc, lhs, rhs);
+    case Op::BitOr:
+      return arith::OrIOp::create(b, loc, lhs, rhs);
+    case Op::BitXor:
+      return arith::XOrIOp::create(b, loc, lhs, rhs);
+    case Op::Shl:
+    case Op::LShr:
+    case Op::AShr: {
+      auto amount = arith::AndIOp::create(b, loc, rhs, integer(63));
+      if (expr.op == Op::Shl)
+        return arith::ShLIOp::create(b, loc, lhs, amount);
+      if (expr.op == Op::LShr)
+        return arith::ShRUIOp::create(b, loc, lhs, amount);
+      return arith::ShRSIOp::create(b, loc, lhs, amount);
+    }
     case Op::Div:
     case Op::Rem: {
       auto nonzero = compare(Predicate::ne, rhs, integer(0));

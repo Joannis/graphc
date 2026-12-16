@@ -17,6 +17,12 @@ void collect(const Value &expr, Array &path, std::set<Digest> &guards) {
     if (((op == "if" && args->size() == 4) || (op == "assert" && args->size() == 3)) &&
         i >= 2)
       path.emplace_back(Array{op, i, hash("predicate", encode((*args)[1])).hex()});
+    else if (op == "let" && i == 2)
+      path.emplace_back(Array{op, i, hash("initializer", encode((*args)[1])).hex()});
+    else if (op == "fold" && i == 4)
+      // The next check may observe the entire previous step. Protect its
+      // recurrence and its reachability as well as the guard itself.
+      path.emplace_back(Array{op, i, hash("recurrence", encode(expr)).hex()});
     else
       path.emplace_back(i);
     collect((*args)[i], path, guards);

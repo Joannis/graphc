@@ -135,7 +135,9 @@ exits 0 on success, 2 on unmet policy and 1 on a command error. See the
 ## Scope
 
 Functions support wrapping signed 64-bit arithmetic, Booleans, comparisons, lazy
-conditionals, assertions and calls. See [semantics and worker limits](docs/rfcs/0004-executable-semantics.md).
+conditionals, assertions, calls, [local values, bounded iteration and bit operations](docs/rfcs/0015-local-values-and-folds.md).
+Try [population count](examples/popcount.json) with `graphc apply` and
+`graphc run DB -- -1`. See [semantics and worker limits](docs/rfcs/0004-executable-semantics.md).
 Run the CLI alongside its matching `graph-runner`. Use a trusted local store. The bounded
 worker is a separate process with no general OS sandbox.
 

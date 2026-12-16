@@ -184,7 +184,7 @@ Array invoke(const Runner &runner, std::string_view input, size_t count) {
     const auto &code = error->string();
     const auto &message = result.at("message").string();
     const auto &node = result.at("node").string();
-    if (code == "division" || code == "assertion" || code == "depth") {
+    if (code == "division" || code == "assertion" || code == "depth" || code == "bounds") {
       auto index = result.at("case").integer();
       if (index < 0 || static_cast<size_t>(index) >= count)
         throw Error("worker", "invalid worker case index");
