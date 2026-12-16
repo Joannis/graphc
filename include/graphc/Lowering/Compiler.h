@@ -24,11 +24,15 @@ struct CompiledUnit {
   NodeID id;
   Digest digest;
   std::string object;
+  uint64_t size = object.size();
 };
+enum class UnitOutput { Object, DigestOnly };
 // A selected root includes its implementation closure. Omitting it selects
-// every function. Results always use logical ID order.
+// every function. DigestOnly returns sizes and identities with empty object fields.
+// Results always use logical ID order.
 std::vector<CompiledUnit> compileUnits(Engine &engine, std::optional<NodeID> root = {},
-                                       unsigned jobs = 1);
+                                       unsigned jobs = 1,
+                                       UnitOutput output = UnitOutput::Object);
 
 // Exposed for graph-opt and structural compiler tests.
 std::string materialize(const Function &function);

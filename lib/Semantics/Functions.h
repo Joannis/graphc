@@ -8,7 +8,9 @@ namespace graphc::detail {
 // Tests, contracts, proofs and inlining have different dependency models.
 struct FunctionPlan {
   FunctionPlan(Engine &engine, std::string_view name);
-  void publish(std::string_view data) const;
+  void publish(std::string_view data, std::span<const std::string> blobs = {}) const;
+  bool needsPublication() const { return key && !exact; }
+  std::string blob(Digest id) const { return index.blob(id); }
   size_t carried() const { return count - work.size(); }
 
   size_t count = 0;

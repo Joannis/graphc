@@ -50,7 +50,7 @@ target_link_libraries(graphc_dialect PUBLIC GraphC::MLIR graphc_graph)
 add_library(graphc_abi lib/Lowering/ABI.cpp)
 target_link_libraries(graphc_abi PUBLIC graphc_graph)
 add_library(graphc_compiler lib/Lowering/Materialize.cpp lib/Lowering/Lower.cpp
-  lib/Lowering/Codegen.cpp lib/Lowering/Units.cpp)
+  lib/Lowering/Codegen.cpp lib/Lowering/Units.cpp lib/Lowering/Catalog.cpp)
 target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE graphc_dialect)
 add_dependencies(graphc_compiler GraphCSemIncGen)
 

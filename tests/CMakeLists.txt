@@ -1,6 +1,6 @@
 include(GoogleTest)
 add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/CompilerTest.cpp Unit/SessionTest.cpp
-  Invalidation/Functions.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
+  Invalidation/Catalog.cpp Invalidation/Functions.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
   Verification/Contracts.cpp Verification/Release.cpp Verification/Sampling.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR SQLite::SQLite3 GTest::gtest_main)
 gtest_discover_tests(graphc_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 90)

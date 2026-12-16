@@ -1,3 +1,4 @@
+#include "../Query/Index.h"
 #include "graphc/Lowering/Compiler.h"
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/Config/llvm-config.h>
@@ -94,6 +95,8 @@ void registerCompiler(Engine &engine, const Target &target) {
                 [target](Context &ctx, NodeID id, const Value &) {
                   return emitObject(ctx.query("llvm_ir", id), id, target);
                 });
+  detail::ResultIndex::enable(engine, "objects", "1",
+                              {"type_check", "mlir", "llvm_ir", "compile"});
   engine.define(
       "reproduce", "1-" GRAPHC_MLIR_VERSION GRAPHC_IR_VERSION GRAPHC_OBJECT_VERSION,
       target.identity(), [target](Context &ctx, NodeID id, const Value &) {

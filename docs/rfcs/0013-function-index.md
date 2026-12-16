@@ -55,3 +55,24 @@ A new kind of read in a built-in pipeline requires revisiting this model.
 For example, resolving a type node or inlining another body would require
 tracking additional inputs. Disable the corresponding summary until its
 dependencies are covered and its recipe has changed.
+
+## Object catalog
+
+The version 1 `objects` recipe covers `type_check`, `mlir`, `llvm_ir` and
+`compile`, including each definition's version and target environment. Separate
+compilation uses the same direct reads as typing. Inlining and LTO are disabled.
+A whole-program build can retain the object identity and size of each unchanged
+function. A selected root still uses ordinary unit queries for its call closure.
+
+The catalog stores GCV1 `[1,unitCount,[pageBlobDigest,...]]` in the local
+index. Each page contains at most 1,024 sorted entries. Each entry concatenates
+16 bytes of UUID, 32 bytes of object digest and an unsigned big-endian 64-bit
+object size. Only the last page may be short. Store pages as ordinary
+content-addressed blobs atomically with the directory. Reuse unchanged pages.
+Validate checksums, lengths, ordering and complete UUID coverage before use.
+
+`graph.compile` and `graphc build` without export need object identities and
+sizes. A catalog lookup does not read object bytes. Materialization such as
+`--out` reads each object and checks its length and digest. A successful
+digest-only lookup is therefore not a physical integrity scan. Surface
+`objects_carried` separately. The RFC 0009 object-set digest is unchanged.

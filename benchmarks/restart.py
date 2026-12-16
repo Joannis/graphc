@@ -30,7 +30,7 @@ def trial(options, directory):
         row = dict(metadata, phase=phase, elapsed_ns=elapsed,
                    store_bytes=sum(p.stat().st_size for p in directory.iterdir()),
                    snapshot=value["snapshot"])
-        for key in ["checked", "obligations", "stats", "staging_stats"]:
+        for key in ["checked", "obligations", "stats", "staging_stats", "artifact", "units"]:
             if key in value:
                 row[key] = value[key]
         print(json.dumps(row, separators=(",", ":")), flush=True)
@@ -47,6 +47,15 @@ def trial(options, directory):
     warm = process("warm", *verify)
     check(warm["results"] == cold["results"] and not warm["stats"]["query_executions"],
           "restart did work or changed evidence")
+    build = [binary, "build", database, *common]
+    if options.build:
+        objects = process("cold_build", *build)
+        check(objects["units"] == graph["functions"] and
+              objects["stats"]["compilation_executions"] == graph["functions"] - 2,
+              "failed separate compilation")
+        repeated = process("warm_build", *build)
+        check(repeated["artifact"] == objects["artifact"] and
+              not repeated["stats"]["query_executions"], "warm build changed")
     previous = warm
     for i in range(1, options.edits + 1):
         argument = i * 41
@@ -67,12 +76,39 @@ def trial(options, directory):
                            if a != b]
         check(changed_results == [graph["unit"]], "unrelated evidence changed")
         previous = now
+    if options.build:
+        rebuilt = process("build_after_tests", *build)
+        check(rebuilt["artifact"] == objects["artifact"] and
+              not rebuilt["stats"]["query_executions"], "test edits rebuilt objects")
+        independent = process("build_disabled", *build, "--no-cache")
+        check(independent["artifact"] == objects["artifact"] and
+              independent["stats"]["compilation_executions"] == graph["functions"],
+              "the object catalog differs from fresh code generation")
     fresh = process("disabled", *verify, "--no-cache")
     check(all(fresh[k] == previous[k] for k in ["snapshot", "checked", "results",
               "diagnostics", "ok", "obligations"]), "fresh results differ")
     check(fresh["stats"]["test_executions"] == 2 and
           not fresh["stats"]["query_reused"] and
           not fresh["stats"].get("type_checks_carried"), "disabled verification reused work")
+    if options.build:
+        # Change behavior only outside the leaf's verified precondition.
+        x = ["arg", 0]
+        edit = {"id": graph["subject"], "body": ["if", ["lt", x, 0], x, ["add", x, 1]]}
+        changed = process("leaf", binary, "apply", database, *common,
+                          data={"changes": [{"op": "graph.mutate", "args": edit}]})
+        check(changed["stats"]["test_executions"] == 2 and
+              changed["stats"]["compilation_executions"] == 1, "wrong leaf invalidation")
+        altered = process("build_after_leaf", *build)
+        check(altered["artifact"] != objects["artifact"] and
+              not altered["stats"]["compilation_executions"], "leaf build changed scope")
+        independent = process("leaf_build_disabled", *build, "--no-cache")
+        check(independent["artifact"] == altered["artifact"] and
+              independent["stats"]["compilation_executions"] == graph["functions"],
+              "leaf edit differs from fresh code generation")
+        verified = process("leaf_verify", *verify)
+        fresh = process("leaf_verify_disabled", *verify, "--no-cache")
+        check(all(fresh[k] == verified[k] for k in ["snapshot", "checked", "results",
+                  "diagnostics", "ok", "obligations"]), "leaf verification mismatch")
     print(json.dumps(dict(metadata, matches_disabled=True, phase="complete")), flush=True)
 
 
@@ -83,6 +119,7 @@ def main():
     parser.add_argument("--nodes", type=int, default=10000)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--edits", type=int, default=3)
+    parser.add_argument("--build", action="store_true", help="also compile and compare all objects")
     parser.add_argument("--keep", type=Path, help="save the graph in a new directory")
     args = parser.parse_args()
     if args.edits < 1:

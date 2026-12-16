@@ -167,3 +167,10 @@ executions, incomplete lookups and evidence of any reuse in a disabled pass.
 Repeated trials report median elapsed times. Use one compiler configuration and
 machine per file. Keep the raw data locally to inspect variance and stage-specific
 counters.
+
+For the full cross-process trial, add `--build` to the restart command. After
+cold verification it compiles every remaining unit, reopens the catalog,
+checks reuse after test edits, and compares the object-set digest with a
+cache-disabled build. It also changes the implementation outside the leaf's
+precondition and compares the updated catalog and evidence against fresh
+builds. Reserve space comparable to the full pipeline trial at the same size.

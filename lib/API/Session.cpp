@@ -25,10 +25,10 @@ Value compile(Engine &engine, const SessionOptions &options, const Value &args) 
   if (args.find("id"))
     root = id(args);
   Page results(args);
-  for (const auto &unit : compileUnits(engine, root, options.jobs))
+  for (const auto &unit : compileUnits(engine, root, options.jobs, UnitOutput::DigestOnly))
     results.append([&] {
       return Object{
-          {"id", unit.id.str()}, {"object", unit.digest.hex()}, {"size", unit.object.size()}};
+          {"id", unit.id.str()}, {"object", unit.digest.hex()}, {"size", unit.size}};
     });
   return std::move(results).finish(
       {{"target", options.target.triple},

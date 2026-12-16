@@ -79,7 +79,8 @@ Value buildCommand(int argc, char **argv) {
       checked.emplace(NodeID::parse(entry.at("subject").string()),
                       Digest::parse(entry.at("object").string()));
   }
-  auto units = compileUnits(engine, build.root, options.jobs);
+  auto units = compileUnits(engine, build.root, options.jobs,
+                            build.output ? UnitOutput::Object : UnitOutput::DigestOnly);
   if (units.empty())
     throw Error("empty", "no functions to build");
   if (read.requirePolicy && options.policy == Policy::Release)

@@ -330,3 +330,27 @@ with the corresponding binary directories passed to `--bin`. The table renderer
 The report omits transport setup, worker memory, filesystem cache state and any
 claim about other hardware. Measurements from older revisions describe those
 specific binaries.
+
+## Verification across process restarts with shared snapshots
+
+Release build at `093c8a1`, four workers, one chain of 999,996 functions, two
+tests and two verified contracts. The measurements include starting and exiting
+each CLI process. A separate cache-disabled run checked every function and
+matched all four evidence records and diagnostics. The cold verification
+compiled only the two functions needed by the tests. This workload does not
+measure full code generation or a million tests.
+
+| Operation | Seconds | Query executions |
+| --- | ---: | ---: |
+| Create SQLite graph | 42.974 | 0 |
+| First verification | 174.894 | 1,000,006 |
+| Reopen and verify | 0.265 | 0 |
+| Edit test, verify and commit, range of five | 0.372–0.384 | 1 each |
+| Verify each edited graph in a new process | 0.261–0.266 | 0 each |
+| Final cache-disabled verification | 18.566 | 1,000,016 |
+
+Each edit carried forward 999,996 successful type checks. Only the edited test
+ran. No solver or machine code generation ran during the edits. The initial
+verification includes durable cache population. The disabled run bypasses it.
+Use `python3 benchmarks/restart.py --nodes 1000000 --jobs 4 --edits 5` with
+the release preset to reproduce the experiment.

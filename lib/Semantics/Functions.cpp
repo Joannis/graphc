@@ -72,9 +72,9 @@ bool FunctionPlan::reuseParent(const Snapshot &snapshot) {
   return true;
 }
 
-void FunctionPlan::publish(std::string_view data) const {
-  if (key && !exact)
-    index.publish(*key, data);
+void FunctionPlan::publish(std::string_view data, std::span<const std::string> blobs) const {
+  if (needsPublication())
+    index.publish(*key, data, blobs);
 }
 
 } // namespace graphc::detail

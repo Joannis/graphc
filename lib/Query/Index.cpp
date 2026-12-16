@@ -56,7 +56,10 @@ std::optional<std::string> ResultIndex::get(Digest input) const {
   return bytes;
 }
 
-void ResultIndex::publish(Digest input, std::string_view data) const {
+std::string ResultIndex::blob(Digest id) const { return engine.store.blob(id); }
+
+void ResultIndex::publish(Digest input, std::string_view data,
+                          std::span<const std::string> blobs) const {
   if (!recipe)
     return;
   auto key = hash("index-key", recipe->hex() + input.hex()).hex();
@@ -64,6 +67,11 @@ void ResultIndex::publish(Digest input, std::string_view data) const {
   auto &store = engine.store;
   std::lock_guard lock(store.mutex);
   Write write(*store.db);
+  for (const auto &blob : blobs)
+    store.db->cached("INSERT OR IGNORE INTO blobs(hash,data) VALUES(?,?)")
+        ->text(1, hash("blob", blob).hex())
+        .blob(2, blob)
+        .run();
   store.db->cached("INSERT OR IGNORE INTO result_index VALUES(?,?,?)")
       ->text(1, key)
       .blob(2, data)

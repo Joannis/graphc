@@ -14,7 +14,8 @@ public:
   explicit operator bool() const { return recipe.has_value(); }
   std::optional<Snapshot> predecessor() const;
   std::optional<std::string> get(Digest input) const;
-  void publish(Digest input, std::string_view data) const;
+  std::string blob(Digest id) const;
+  void publish(Digest input, std::string_view data, std::span<const std::string> blobs) const;
 
 private:
   Engine &engine;
