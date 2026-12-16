@@ -75,7 +75,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert discovery["resultType"] == "complete"
     assert rpc("ping")["result"]["resultType"] == "complete"
     assert rpc("unknown")["error"]["code"] == -32601
-    tools = rpc("tools/list")["result"]["tools"]
+    catalog = rpc("tools/list")["result"]
+    assert catalog["cacheScope"] == "private" and catalog["ttlMs"] == 60000
+    tools = catalog["tools"]
     assert tools == json.loads(subprocess.check_output([cli, "tools"]))["tools"]
     assert all(t["inputSchema"]["additionalProperties"] is False for t in tools)
     assert rpc("tools/call", {"name": "graph.inject"})["error"]["code"] == -32602
@@ -83,6 +85,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert bad["result"]["isError"]
     good = rpc("tools/call", {"name": "graph.execute", "arguments": {"id": fn, "args": [41]}})
     assert good["result"]["structuredContent"]["result"] == 42
+    assert "cacheScope" not in good["result"] and "ttlMs" not in good["result"]
     process.stdin.close()
     assert process.wait(timeout=10) == 0
 
@@ -95,6 +98,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert modern["content"] == [] and modern["structuredContent"]["total"] == 1
     assert frame(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
                              "params": {"protocolVersion": "2024-11-05"}}))["result"]
+    assert frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))["result"] == {"tools": tools}
     legacy = frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                "params": query}))["result"]
     assert json.loads(legacy["content"][0]["text"]) == modern["structuredContent"]

@@ -64,3 +64,9 @@ The [MCP tools specification](https://modelcontextprotocol.io/specification/2026
 recommends providing text alongside structured results for compatibility. Keep
 that default. Operators with clients known to consume structured results may opt
 out of the duplicate payload. The wire response still includes the content array.
+
+For version 2026-07-28, mark the static `tools/list` response private and fresh
+for one minute. This allows clients to reuse schema discovery in the same access
+context, with a short lifetime across upgrades. The official SDK rejects the
+modern catalog if either cache field is absent. Legacy initialization keeps
+the old wire shape. Tool calls themselves get no transport cache hints.

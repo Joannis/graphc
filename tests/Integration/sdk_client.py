@@ -1,0 +1,94 @@
+"""Optional interoperability test using the official MCP Python SDK 1.x or 2.x."""
+
+import asyncio
+from contextlib import asynccontextmanager
+from importlib.metadata import version
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+from jsonschema import Draft202012Validator
+import mcp
+from mcp.client.stdio import stdio_client
+
+
+@asynccontextmanager
+async def connect(binary, database, compact):
+    params = mcp.StdioServerParameters(
+        command=str(binary),
+        args=["--db", str(database), "--policy", "critical"]
+        + (["--structured-only"] if compact else []),
+    )
+    if hasattr(mcp, "Client"):
+        async with mcp.Client(params) as client:
+            assert client.protocol_version == "2026-07-28"
+            yield client, client.protocol_version
+    else:
+        async with stdio_client(params) as (reader, writer):
+            async with mcp.ClientSession(reader, writer) as client:
+                hello = await client.initialize()
+                assert hello.protocolVersion == "2025-11-25"
+                yield client, hello.protocolVersion
+
+
+async def tools(client, compact):
+    catalog = (await client.list_tools()).model_dump(by_alias=True)["tools"]
+    schemas = {}
+    for tool in catalog:
+        schema = tool["inputSchema"]
+        Draft202012Validator.check_schema(schema)
+        schemas[tool["name"]] = Draft202012Validator(schema)
+    assert len(schemas) == len(catalog)
+
+    async def call(method, *, error=False, **args):
+        name = "graph." + method
+        schemas[name].validate(args)
+        result = (await client.call_tool(name, args)).model_dump(by_alias=True)
+        assert result["isError"] == error, result
+        data = result["structuredContent"]
+        if compact:
+            assert not result["content"]
+        else:
+            assert json.loads(result["content"][0]["text"]) == data
+        return data
+
+    return call, len(schemas)
+
+
+async def exercise(binary, database):
+    async with connect(binary, database, False) as (client, protocol):
+        call, count = await tools(client, False)
+        assert (await call("search"))["total"] == 0
+        changes = (await call("describe", topic="example"))["changes"]
+        tx = (await call("begin"))["tx"]
+        await call("batch", tx=tx, changes=changes)
+        subject = (await call("search", kind="function", tx=tx))["items"][0]["id"]
+        await call("mutate", tx=tx, id=subject, body=0)
+        rejected = await call("commit", tx=tx, error=True)
+        assert not rejected["ok"] and "committed" not in rejected
+        assert (await call("search"))["total"] == 0
+        await call("mutate", tx=tx, id=subject, body=["sub", ["arg", 0], -1])
+        assert (await call("verify", tx=tx))["ok"]
+        committed = await call("commit", tx=tx)
+        assert committed["stats"]["query_executions"] == 0
+        assert (await call("search"))["total"] == len(changes)
+
+    async with connect(binary, database, True) as (client, restarted):
+        assert restarted == protocol
+        call, after = await tools(client, True)
+        assert after == count
+        warm = await call("verify")
+        assert warm["ok"] and warm["snapshot"] == committed["snapshot"]
+        assert warm["stats"]["query_executions"] == 0
+        executed = await call("execute", id=subject, inputs=[[41], [2**63 - 1], [-(2**63)]])
+        assert executed["results"] == [42, -(2**63), 1 - 2**63]
+        assert executed["stats"]["compilation_executions"] == 0
+        assert (await call("commit", tx=tx, error=True))["error"] == "transaction"
+        print(json.dumps({"sdk": version("mcp"), "protocol": protocol, "tools": count,
+                          "results": executed["results"], "warm": warm["stats"]}))
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as work:
+        asyncio.run(exercise(Path(sys.argv[1]).resolve(), Path(work) / "sdk.sqlite"))

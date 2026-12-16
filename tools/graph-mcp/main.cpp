@@ -100,7 +100,14 @@ public:
       if (method == "tools/list") {
         if (params.find("cursor"))
           return error(id, -32602, "Unknown cursor");
-        return success({{"tools", Session::tools()}}, modern);
+        Object catalog{{"tools", Session::tools()}};
+        if (modern) {
+          // Only the static tool catalog is cacheable. Tool responses may
+          // observe the latest head or an in-progress transaction.
+          catalog["cacheScope"] = "private";
+          catalog["ttlMs"] = 60000;
+        }
+        return success(std::move(catalog), modern);
       }
       if (method != "tools/call")
         return error(id, -32601, "Method not found");

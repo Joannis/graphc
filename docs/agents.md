@@ -49,6 +49,28 @@ cancellation. Use separate processes for concurrent agents. Each draft handle is
 random UUID valid only within one running process. A process may hold 16 drafts.
 EOF drops all uncommitted changes. See [the executable client](../examples/agent.py).
 
+The 2026-07-28 tool catalog includes the [cache hints](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+`cacheScope: "private"` and `ttlMs: 60000`. These apply only to `tools/list`.
+Fetch graph data through tool calls each time the selected branch or draft may
+have changed. Use the same stdio connection throughout a transaction.
+
+### Official Python SDK
+
+The [optional client test](../tests/Integration/sdk_client.py) exercises discovery,
+validates inputs against the advertised schemas, repairs a rejected transaction and
+checks the result after a process restart. It works with the
+[MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) in an isolated
+environment. GraphC and its standard CTest suite do not require this SDK.
+
+```sh
+for sdk in 1.30.0 2.3.0; do
+  python3 -m venv "build/mcp-$sdk"
+  py="build/mcp-$sdk/bin/python"
+  "$py" -m pip install "mcp==$sdk"
+  "$py" tests/Integration/sdk_client.py build/dev/graph-mcp
+done
+```
+
 ### Compact results
 
 For a client that consumes `structuredContent`, launch `graph-mcp --db DB --structured-only`.
