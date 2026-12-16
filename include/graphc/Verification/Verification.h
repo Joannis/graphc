@@ -15,7 +15,7 @@ enum class Status {
   Stale
 };
 enum class Policy { Default, Tested, Critical, Release };
-enum class TestSuite { Unit, Integration };
+enum class TestSuite { Unit, Integration, Property, Fuzz };
 enum class Access { Implementation, Specification };
 std::string_view name(Status status);
 std::string_view name(Policy policy);
@@ -45,7 +45,12 @@ struct Report {
 
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected,
               Value metadata = Object{}, TestSuite suite = TestSuite::Unit);
+Node makePropertyTest(NodeID id, NodeID subject, int64_t seed, unsigned cases,
+                      Value predicate, Value metadata = Object{});
+Node makeFuzzTest(NodeID id, NodeID subject, int64_t seed, unsigned cases,
+                  Value metadata = Object{});
 Node testNode(NodeID id, Value payload, Value metadata = Object{});
+void checkTest(NodeID id, const Value &payload, const Signature &signature);
 Node makeContract(NodeID id, NodeID subject, Value pre, Value post,
                   std::vector<NodeID> assumptions = {}, Value metadata = Object{});
 Node contractNode(NodeID id, Value payload, Value metadata = Object{});

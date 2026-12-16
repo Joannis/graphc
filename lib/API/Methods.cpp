@@ -16,11 +16,12 @@ std::string_view fieldType(std::string_view key) {
     return "object";
   if (key == "args" || key == "dependencies" || key == "changes" || key == "fields")
     return "array";
-  if (key == "limit" || key == "offset" || key == "snapshot" || key == "from")
+  if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
+      key == "seed" || key == "cases")
     return "integer";
   if (key == "verbose")
     return "boolean";
-  if (key == "body" || key == "expected")
+  if (key == "body" || key == "expected" || key == "predicate")
     return "";
   return "string";
 }
@@ -37,16 +38,18 @@ Object property(std::string_view key) {
     result["type"] = fieldType(key);
   if (key == "id" || key == "subject")
     result["format"] = "uuid";
-  if (key == "limit") {
+  if (key == "limit" || key == "cases") {
     result["minimum"] = 1;
-    result["maximum"] = 100;
+    result["maximum"] = key == "limit" ? 100 : 256;
   }
   if (key == "offset")
     result["minimum"] = 0;
   if (key == "policy")
     result["enum"] = Array{"default", "tested", "critical", "release"};
   if (key == "suite")
-    result["enum"] = Array{"unit", "integration"};
+    result["enum"] = Array{"unit", "integration", "property", "fuzz"};
+  if (key == "predicate")
+    result["description"] = "Boolean postcondition over [\"arg\",n] and [\"result\"].";
   if (key == "emit")
     result["enum"] = Array{"object", "mlir", "llvm_ir"};
   if (key == "expected")
@@ -106,9 +109,10 @@ const std::vector<Method> &methods() {
        {"tx", "id"},
        {"if_revision"}},
       {"graph.add_test",
-       "Stage a unit test or an integration test on a function that calls another function.",
-       {"tx", "subject", "args", "expected"},
-       {"id", "name", "metadata", "suite"}},
+       "Unit (default) and integration tests take args and expected. Property and fuzz "
+       "tests take seed and cases. A property also requires a predicate.",
+       {"tx", "subject"},
+       {"id", "name", "metadata", "suite", "args", "expected", "seed", "cases", "predicate"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
        "entry.",

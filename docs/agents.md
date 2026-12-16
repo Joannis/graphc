@@ -65,7 +65,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.begin, graph.abort | Begin on optional `branch`. Abort takes `tx`. |
 | graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable and obligation edges are derived. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
 | graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. |
-| graph.add_test | `tx`, `subject`, `args`, `expected`, optional test `id`, `name`, `metadata`. |
+| graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.batch | `tx`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. |
@@ -95,7 +95,21 @@ Access to change a protected specification also controls removing, rewriting or 
 existing inline assertions. A diff flags the retired predicate and control context
 even when an edit adds another assertion.
 
-`graph.add_test` accepts an optional `suite` of `unit` or `integration`. An integration
-test must target a function with a call edge to another function. `graph.verify` with
+## Test suites
+
+Each `graph.add_test` creates one protected test. Choose these fields by suite.
+
+| Suite | Fields | Check |
+| --- | --- | --- |
+| `unit` (default) | `args`, `expected` | One typed example |
+| `integration` | `args`, `expected` | One example on a function with a call edge to another function |
+| `property` | `seed`, `cases`, `predicate` | Boolean postcondition over generated inputs and native results |
+| `fuzz` | `seed`, `cases` | Return without guard failures on generated inputs |
+
+Generated tests accept a signed i64 seed and 1–256 cases. Use `graph.counterexamples`
+to obtain failing arguments, then `graph.execute` to replay them. See
+[the sampling rules](rfcs/0010-sampled-tests.md) and [the example](../examples/sampled.json).
+
+`graph.verify` with
 `policy: "release"` checks integration and object reproducibility. Use verbose results
 to inspect the evidence keys. See [release semantics](rfcs/0009-release.md).

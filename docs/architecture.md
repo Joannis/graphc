@@ -30,3 +30,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0007 — Agent transactions and diffs](rfcs/0007-transactions-and-diffs.md)
 - [0008 — Signed cache exchange](rfcs/0008-cache-exchange.md)
 - [0009 — Release evidence and object sets](rfcs/0009-release.md)
+- [0010 — Deterministic property tests and bounded fuzzing](rfcs/0010-sampled-tests.md)

@@ -15,7 +15,7 @@ struct ActiveFrame {
 using Clock = std::chrono::steady_clock;
 } // namespace
 
-void Context::event(std::string_view event) { engine.event(event); }
+void Context::event(std::string_view event, uint64_t count) { engine.event(event, count); }
 uint64_t Engine::events(std::string_view event) const {
   auto it = eventsByName.find(event);
   return it == eventsByName.end() ? 0 : it->second;

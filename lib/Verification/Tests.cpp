@@ -1,79 +1,157 @@
+#include "Sampling.h"
 #include "Solver.h"
+#include "graphc/Runtime/Protocol.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
 
 namespace graphc {
 namespace {
-TestSuite suite(const Value &payload, NodeID id) {
+struct Test {
+  NodeID subject;
+  TestSuite suite;
+  std::optional<Expr> predicate;
+  bool sampled() const { return suite == TestSuite::Property || suite == TestSuite::Fuzz; }
+};
+
+Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
+  Test test{NodeID::parse(payload.at("subject").string()), TestSuite::Unit, {}};
   const auto *label = payload.find("suite");
-  if (payload.object().size() != (label ? 4u : 3u))
-    throw Error("test", "expected subject, args, expected and optional suite", id.str());
-  if (!label || label->string() == "unit")
-    return TestSuite::Unit;
-  if (label->string() == "integration")
-    return TestSuite::Integration;
-  throw Error("test", "expected unit or integration suite", id.str());
+  const auto &fields = payload.object();
+  if (label) {
+    auto &name = label->string();
+    if (name == "integration")
+      test.suite = TestSuite::Integration;
+    else if (name == "property")
+      test.suite = TestSuite::Property;
+    else if (name == "fuzz")
+      test.suite = TestSuite::Fuzz;
+    else if (name != "unit")
+      throw Error("test", "unknown test suite", id.str());
+  }
+  if (test.sampled()) {
+    bool property = test.suite == TestSuite::Property;
+    if (fields.size() != (property ? 5u : 4u))
+      throw Error("test", "invalid fields for generated test", id.str());
+    payload.at("seed").integer();
+    auto count = payload.at("cases").integer();
+    if (count < 1 || count > static_cast<int64_t>(protocol::MaxCases))
+      throw Error("limit", "expected 1..256 test cases", id.str());
+    if (property) {
+      const auto &predicate = payload.at("predicate");
+      if (sig)
+        test.predicate = checkPredicate(predicate, *sig, true);
+    }
+  } else {
+    if (fields.size() != (label ? 4u : 3u))
+      throw Error("test", "expected subject, args, expected and optional suite", id.str());
+    const auto &args = payload.at("args").array();
+    if (args.size() > MaxParameters)
+      throw Error("test", "too many test arguments", id.str());
+    for (const auto &arg : args)
+      scalarType(arg);
+    auto type = scalarType(payload.at("expected"));
+    if (sig) {
+      sig->validate(args);
+      if (type != sig->result)
+        throw Error("type", "expected value has wrong result type", id.str());
+    }
+  }
+  return test;
+}
+
+bool checkResults(const Test &test, const std::vector<Array> &inputs, const Array &results,
+                  Object &details) {
+  if (!test.sampled()) {
+    details["actual"] = results.front();
+    return results.front() == details.at("expected");
+  }
+  details["outputs"] = hash("test-outputs", encode(results)).hex();
+  if (!test.predicate)
+    return true;
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    std::string reason = "predicate";
+    try {
+      if (detail::evaluateProperty(*test.predicate, inputs[i], results[i]))
+        continue;
+    } catch (const Error &error) {
+      if (error.code != "predicate_division")
+        throw;
+      reason = error.code;
+    }
+    details["counterexample"] =
+        Object{{"case", i}, {"args", inputs[i]}, {"actual", results[i]}, {"reason", reason}};
+    return false;
+  }
+  return true;
 }
 
 std::string runTest(Context &ctx, NodeID id, const Runner &runner) {
-  auto test = ctx.read(id);
-  if (test.kind != NodeKind::Test)
+  auto node = ctx.read(id);
+  if (node.kind != NodeKind::Test)
     throw Error("test", "expected test node", id.str());
-  auto subject = NodeID::parse(test.payload.at("subject").string());
-  const auto &args = test.payload.at("args").array();
-  const auto &expected = test.payload.at("expected");
-  auto category = suite(test.payload, id);
-  if (test.dependencies != std::vector<Dependency>{{subject, DependencyKind::Implementation}})
-    throw Error("test", "invalid test fields or dependencies", id.str());
+  const auto &payload = node.payload;
+  auto subject = NodeID::parse(payload.at("subject").string());
+  if (node.dependencies != std::vector<Dependency>{{subject, DependencyKind::Implementation}})
+    throw Error("test", "invalid test dependencies", id.str());
   auto sig = readSignature(ctx, subject);
-  sig.validate(args);
-  if (scalarType(expected) != sig.result)
-    throw Error("type", "expected value has wrong result type", id.str());
-  Object details{{"args", args}, {"expected", expected}};
-  if (category == TestSuite::Integration) {
+  auto test = parseTest(id, payload, &sig);
+  if (test.suite == TestSuite::Integration) {
     const auto &edges = ctx.read(subject).dependencies;
     if (std::none_of(edges.begin(), edges.end(), [&](auto edge) {
           return edge.kind == DependencyKind::Implementation && edge.target != subject;
         }))
       throw Error("integration", "integration subject must call another function", id.str());
-    details.emplace("suite", "integration");
+  }
+  Object details;
+  std::vector<Array> cases;
+  if (test.suite != TestSuite::Unit)
+    details["suite"] = payload.at("suite");
+  if (test.sampled()) {
+    auto seed = payload.at("seed").integer();
+    cases = detail::samples(sig, seed, payload.at("cases").integer());
+    details["seed"] = seed;
+    details["generator"] = 1;
+    details["cases"] = cases.size();
+    details["inputs"] = hash("test-inputs", encode(Array(cases.begin(), cases.end()))).hex();
+  } else {
+    cases.push_back(payload.at("args").array());
+    details["args"] = cases.front();
+    details["expected"] = payload.at("expected");
   }
   Status status = Status::Failed;
   try {
-    auto actual = runner.execute(ctx, subject, args);
+    auto results = runner.executeMany(ctx, subject, cases);
     ctx.event("jit_link");
-    status = actual == expected ? Status::Passed : Status::Failed;
-    details["actual"] = std::move(actual);
+    ctx.event("test_case", cases.size());
+    status = checkResults(test, cases, results, details) ? Status::Passed : Status::Failed;
+  } catch (const GuardFailure &failure) {
+    ctx.event("jit_link");
+    ctx.event("test_case", failure.index + 1);
+    details["diagnostic"] = diagnostic(failure);
+    if (test.sampled())
+      details["counterexample"] = Object{{"case", failure.index},
+                                         {"args", cases.at(failure.index)},
+                                         {"reason", failure.code}};
   } catch (const Error &error) {
     details["diagnostic"] = diagnostic(error);
-    if (error.code == "timeout") {
-      status = Status::Timeout;
-      ctx.nonReusable();
-    } else if (error.code != "assertion" && error.code != "division" &&
-               error.code != "depth") {
-      // Worker, compilation or resource failures are not observations about the value.
-      status = Status::Unknown;
-      ctx.nonReusable();
-    } else {
-      ctx.event("jit_link");
-    }
+    status = error.code == "timeout" ? Status::Timeout : Status::Unknown;
+    ctx.nonReusable();
   }
   return encode(Object{
       {"status", name(status)}, {"subject", subject.str()}, {"details", std::move(details)}});
 }
 } // namespace
 
+void checkTest(NodeID id, const Value &payload, const Signature &signature) {
+  parseTest(id, payload, &signature);
+}
+
 Node testNode(NodeID id, Value payload, Value metadata) {
-  auto subject = NodeID::parse(payload.at("subject").string());
-  if (suite(payload, id) == TestSuite::Unit)
+  auto test = parseTest(id, payload, nullptr);
+  if (test.suite == TestSuite::Unit)
     std::get<Object>(payload.data).erase("suite");
-  if (payload.at("args").array().size() > MaxParameters)
-    throw Error("test", "too many test arguments", id.str());
-  for (const auto &arg : payload.at("args").array())
-    scalarType(arg);
-  scalarType(payload.at("expected"));
   return Node(id, NodeKind::Test, std::move(payload),
-              {{subject, DependencyKind::Implementation}}, std::move(metadata));
+              {{test.subject, DependencyKind::Implementation}}, std::move(metadata));
 }
 
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metadata,
@@ -84,9 +162,28 @@ Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metad
   if (kind == TestSuite::Integration)
     fields.emplace("suite", "integration");
   else if (kind != TestSuite::Unit)
-    throw Error("test", "unknown test suite", id.str());
+    throw Error("test", "expected unit or integration suite", id.str());
   return testNode(id, std::move(fields), std::move(metadata));
 }
+
+Node makePropertyTest(NodeID id, NodeID subject, int64_t seed, unsigned cases,
+                      Value predicate, Value metadata) {
+  return testNode(id,
+                  Object{{"subject", subject.str()},
+                         {"suite", "property"},
+                         {"seed", seed},
+                         {"cases", cases},
+                         {"predicate", std::move(predicate)}},
+                  std::move(metadata));
+}
+
+Node makeFuzzTest(NodeID id, NodeID subject, int64_t seed, unsigned cases, Value metadata) {
+  return testNode(
+      id,
+      Object{{"subject", subject.str()}, {"suite", "fuzz"}, {"seed", seed}, {"cases", cases}},
+      std::move(metadata));
+}
+
 void registerVerification(Engine &engine, const Target &target, const Runner &runner,
                           SolverOptions solver) {
   registerCompiler(engine, target);

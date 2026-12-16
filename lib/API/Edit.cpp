@@ -69,12 +69,11 @@ NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
   }
   auto meta = metadata(args, old);
   if (op == "graph.add_test") {
-    tx.put(testNode(uuid,
-                    Object{{"subject", id(args, "subject").str()},
-                           {"args", args.at("args")},
-                           {"expected", args.at("expected")},
-                           {"suite", text(args, "suite", "unit")}},
-                    std::move(meta)));
+    Object payload{{"subject", id(args, "subject").str()}};
+    for (auto key : {"suite", "args", "expected", "seed", "cases", "predicate"})
+      if (auto *value = args.find(key))
+        payload.emplace(key, *value);
+    tx.put(testNode(uuid, std::move(payload), std::move(meta)));
     return uuid;
   }
   auto kind = create ? nodeKind(args.at("kind").string()) : old->kind;
@@ -107,9 +106,7 @@ void validateStaged(Store &store, const SessionOptions &options, const Snapshot 
           throw Error("type", "obligation requires a function subject");
         auto sig = Signature::parse(subject.payload.at("interface"));
         if (node->kind == NodeKind::Test) {
-          sig.validate(node->payload.at("args").array());
-          if (scalarType(node->payload.at("expected")) != sig.result)
-            throw Error("type", "expected result type mismatch");
+          checkTest(uuid, node->payload, sig);
         } else {
           const auto &contract = node->payload.at("contract");
           checkPredicate(contract.at("requires"), sig, false);

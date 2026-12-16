@@ -128,6 +128,7 @@ Value statistics(const Engine &engine, bool verbose) {
       {"jit_links", engine.events("jit_link")},
       {"compilation_executions", compilations + engine.events("reproduction_compile")},
       {"test_executions", tests},
+      {"test_cases", engine.events("test_case")},
       {"verification_executions", checks},
       {"query_executions", executed},
       {"query_reused", reused},
@@ -211,7 +212,7 @@ Report verify(Engine &engine, Policy required, unsigned jobs) {
         const auto *suite = node.payload.find("suite");
         if (suite && suite->string() == "integration")
           hasIntegration = true;
-        else
+        else if (!suite || suite->string() == "unit")
           untested.erase(report.evidence.back().subject);
       } else if (node.kind == NodeKind::Contract)
         unproven.erase(report.evidence.back().subject);

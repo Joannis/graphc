@@ -169,3 +169,16 @@ component such as `GraphC::Graph` for storage alone. The example uses the truste
 native transaction API. Use `graphc::Session` at an agent boundary to enforce
 publication policy. The exported `GraphC::runner` target locates the worker when
 configuring the consumer. Reconfigure that application if you move the SDK.
+
+## Run deterministic property and fuzz tests
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/sample.sqlite" --jobs 2 < examples/sampled.json
+build/dev/graphc verify "$work/sample.sqlite" --verbose
+```
+
+The example checks 320 generated invocations in two worker processes. The second
+command validates both records without executing any test cases. The
+[generator and evidence format](docs/rfcs/0010-sampled-tests.md) cover reproducible
+boundary inputs, explicit seeds and counterexample replay.

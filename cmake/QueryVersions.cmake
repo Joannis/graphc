@@ -31,6 +31,7 @@ set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/grap
 foreach(target graph-runner graphc_runtime)
   graphc_query_version(${target} WORKER "${GRAPHC_LLVM_VERSION}-${GRAPHC_SANITIZE}" ${worker})
 endforeach()
-graphc_query_version(graphc_verification TEST 2 ${graph} ${types} ${abi} ${evidence}
+graphc_query_version(graphc_verification TEST 3 ${graph} ${types} ${abi} ${evidence}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
-  lib/Verification/Tests.cpp lib/Runtime/Runner.cpp)
+  lib/Semantics/Check.cpp lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
+  lib/Verification/Sampling.h lib/Verification/Sampling.cpp)

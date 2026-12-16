@@ -69,7 +69,7 @@ public:
   Digest resolved(NodeID);
   std::string query(std::string_view name, NodeID id, const Value &parameters = {});
   void nonReusable() { reusable = false; }
-  void event(std::string_view event);
+  void event(std::string_view event, uint64_t count = 1);
 
 private:
   friend class Engine;
@@ -98,7 +98,9 @@ public:
   const QueryStats &stats(std::string_view name) const;
   const auto &statistics() const { return counters; }
   uint64_t events(std::string_view event) const;
-  void event(std::string_view event) { ++eventsByName[std::string(event)]; }
+  void event(std::string_view event, uint64_t count = 1) {
+    eventsByName[std::string(event)] += count;
+  }
   const Snapshot &view() const { return snapshot; }
   CacheMode cacheMode() const { return mode; }
 

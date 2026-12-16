@@ -1,7 +1,7 @@
 include(GoogleTest)
 add_executable(graphc_tests Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/CompilerTest.cpp Unit/SessionTest.cpp
   Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
-  Verification/Contracts.cpp Verification/Release.cpp)
+  Verification/Contracts.cpp Verification/Release.cpp Verification/Sampling.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR SQLite::SQLite3 GTest::gtest_main)
 gtest_discover_tests(graphc_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 90)
 add_test(NAME cli.version COMMAND ${Python3_EXECUTABLE}
@@ -36,3 +36,7 @@ if(NOT GRAPHC_SANITIZE)
     ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
   set_tests_properties(sdk.install PROPERTIES TIMEOUT 180)
 endif()
+add_test(NAME api.sampling COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/sampling.py $<TARGET_FILE:graphc>
+  $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples/sampled.json)
+set_tests_properties(api.sampling PROPERTIES TIMEOUT 120)

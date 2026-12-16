@@ -62,7 +62,8 @@ if(GRAPHC_SANITIZE)
 endif()
 add_dependencies(graphc_runtime graph-runner)
 
-add_library(graphc_verification lib/Verification/Policy.cpp lib/Verification/Assertions.cpp lib/Verification/Tests.cpp
+add_library(graphc_verification lib/Verification/Policy.cpp lib/Verification/Assertions.cpp
+  lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
   lib/Verification/Contracts.cpp lib/Verification/Solver.cpp)
 target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::Z3)
 

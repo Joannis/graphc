@@ -1,0 +1,44 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "30000000-0000-4000-8000-000000000001",
+        "name": "remainder_or_zero",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": ["i64", "i64"], "result": "i64"},
+          "effects": [],
+          "body": ["if",
+            ["or", ["eq", ["arg", 1], 0], ["eq", ["arg", 1], -1]],
+            0, ["rem", ["arg", 0], ["arg", 1]]]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "30000000-0000-4000-8000-000000000002",
+        "subject": "30000000-0000-4000-8000-000000000001",
+        "suite": "property",
+        "seed": 5321,
+        "cases": 256,
+        "predicate": ["if",
+          ["or", ["eq", ["arg", 1], 0], ["eq", ["arg", 1], -1]],
+          ["eq", ["result"], 0],
+          ["eq", ["arg", 0], ["add", ["result"],
+            ["mul", ["arg", 1], ["div", ["arg", 0], ["arg", 1]]]]]]
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "30000000-0000-4000-8000-000000000003",
+        "subject": "30000000-0000-4000-8000-000000000001",
+        "suite": "fuzz",
+        "seed": -99,
+        "cases": 64
+      }
+    }
+  ]
+}

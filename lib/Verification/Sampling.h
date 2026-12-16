@@ -1,0 +1,8 @@
+#pragma once
+#include "graphc/Semantics/Function.h"
+
+namespace graphc::detail {
+std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count);
+// Only for a typed, call-free predicate returned by checkPredicate.
+bool evaluateProperty(const Expr &predicate, const Array &args, const Value &result);
+} // namespace graphc::detail
