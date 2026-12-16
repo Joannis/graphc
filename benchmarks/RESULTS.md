@@ -17,6 +17,12 @@ queries across the two engines. A fresh pass with caching disabled took 18.45
 seconds. Persisting the cold results took 76.82 seconds including compilation
 and verification.
 
+On the [one-million-node chain](#one-million-nodes-through-the-compiler) at
+`96f1cb9`, the warm pass reused 4,999,990 query results in 95.40 seconds.
+The same snapshot took 176.59 seconds with caching disabled. The cold pass
+including persistence took 1,806.83 seconds. The older shared-connection run
+spent more time on warm validation than on fresh execution.
+
 The [workload description](README.md) explains the five topologies and exact edits.
 Each main matrix graph has N−4 compiled functions and just two tests and two contracts. Verification
 includes checking every function's type and effects. The other functions are outside
@@ -254,11 +260,44 @@ The test edit ran one. All ten phase comparisons matched.
 
 ## One million nodes through the compiler
 
-A separate run at `67fea09` compiled all 999,996 functions in a chain with two
-tests and two contracts. This revision predates the independent SQLite readers.
-Four workers used one connection for cache access. All five phases matched the
-independent results, including the native object digest of every function.
-Times are seconds. The warm row shares the cold snapshot's disabled comparison.
+The two runs compiled 999,996 functions in a chain, with two tests and two
+contracts covering the leaf and its direct caller. Both used four workers.
+The benchmark built every object and checked all function types. Only the
+two short test paths ran in the JIT. The worker's call depth limit remains
+256. Times are seconds. The warm row shares the cold snapshot's disabled
+comparison. Totals use unrounded nanoseconds.
+
+### Independent readers
+
+At `96f1cb9`, the compiler validated and retrieved 4,999,990 records across
+the two warm engines in 95.40 seconds. A separate lookup-only pass took
+35.52 seconds for 999,996 type checks. The cold pass including persistence
+was considerably more expensive than fresh execution without cache writes.
+
+| Phase | Write | Load | C | V | C+V | Disabled C+V | Executed | Reused |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Cold | 24.55 | 5.55 | 1,775.04 | 31.79 | 1,806.83 | 176.59 | 3,999,988 | 1,000,002 |
+| Warm | — | 11.73 | 59.37 | 36.04 | 95.40 | — | 0 | 4,999,990 |
+| Leaf | 23.63 | 5.73 | 59.58 | 34.33 | 93.91 | 177.52 | 7 | 4,999,983 |
+| Equivalent | 26.69 | 5.79 | 59.19 | 34.47 | 93.66 | 177.76 | 7 | 4,999,983 |
+| Test only | 29.02 | 5.76 | 59.45 | 34.21 | 93.65 | 177.10 | 1 | 4,999,989 |
+
+Every phase matched the independent comparison. Peak parent RSS reached
+6.22 GiB and the closed store used 19.74 GiB. Total elapsed time including
+comparisons and instrumentation was 3,093 seconds. The command-line changes
+in `e6d14d6` left the benchmark and query implementations unchanged.
+
+The two implementation edits each changed a million transitive fingerprints.
+Each recompiled one unit, reran two tests and reproved one contract. The
+test edit changed one fingerprint and ran one test. Both runs used the
+same five snapshot digests and recorded the same execution and reuse counts.
+Even for the single test edit, validating a full build and the full policy
+took 93.65 seconds. This benchmark measures whole-program requests.
+
+### Shared connection
+
+The earlier `67fea09` run used a single SQLite connection. All five phases
+matched the independent results, including every native object digest.
 
 | Phase | Write | Load | C | V | C+V | Disabled C+V | Executed | Reused |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -268,18 +307,20 @@ Times are seconds. The warm row shares the cold snapshot's disabled comparison.
 | Equivalent | 29.99 | 5.65 | 334.98 | 213.88 | 548.86 | 181.08 | 7 | 4,999,983 |
 | Test only | 28.20 | 5.60 | 214.46 | 137.62 | 352.09 | 182.71 | 1 | 4,999,989 |
 
-Both implementation edits changed a million transitive fingerprints, but each
-recompiled one unit, reran two tests and reproved one contract. The test edit
-changed one fingerprint and ran one test.
-
-**Validation alone took longer than fresh execution on this run.** The warm
+**Validation alone took longer than fresh execution on this earlier run.** The warm
 pass spent 483.79 seconds validating and retrieving 4,999,990 query results.
 The disabled pass on the same snapshot took 187.90 seconds. A separate
 lookup-only pass took 224.29 seconds for 999,996 type checks. The store
 finished at 19.71 GiB and peak parent RSS reached 6.07 GiB. Total elapsed
-time including comparisons and instrumentation was 5,878 seconds. These
-observations describe this single run with a shared connection. The paired
-reader trials above measure a different scale.
+time including comparisons and instrumentation was 5,878 seconds.
+
+These are individual trials on a shared machine with different workloads
+running alongside them. Both overlapped with builds and VM tests during
+cold compilation. The later warm run started after those builds finished.
+The query engine and verifier also changed between revisions. The observed
+timing difference cannot be attributed entirely to the read connections.
+The [paired trials](#paired-cache-reader-trials) isolate the reader change
+at a smaller scale.
 
 ## Reproduction
 

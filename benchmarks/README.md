@@ -28,10 +28,11 @@ The process reopens the store between phases. OS page caches remain in place.
 
 The optional full million-node chain compiles 999,996 functions. Reserve ample
 space on the filesystem used for temporary files. The [measured
-run](RESULTS.md#one-million-nodes-through-the-compiler) at `67fea09` occupied
-19.71 GiB in the closed store alone and took about 98 minutes. SQLite may need
-extra space for its write-ahead log. Use the same revision's binaries to
-compare the shared-connection behavior.
+runs](RESULTS.md#one-million-nodes-through-the-compiler) used about 20 GiB
+in the closed store alone. SQLite may need extra space for its write-ahead
+log. The run at `96f1cb9` took 3,093 seconds. The earlier shared-connection
+run at `67fea09` took 5,878 seconds. Use the corresponding binaries when
+reproducing each trial.
 
 ```sh
 python3 benchmarks/run.py --bin build/release --sizes 1000000 --shapes chain --jobs 4 > build/million-chain.jsonl
