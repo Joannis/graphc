@@ -165,9 +165,15 @@ int main(void) {{
                              "positive": ([0], "assertion"),
                              "recursive": ([], "depth"), "limit": ([11], "bounds")}[name]
             failure = json.loads(native(exe, *inputs, status=2))
-            assert failure == {"error": error, "node": fn["args"]["id"]}, failure
+            site = 0 if error == "depth" else 1
+            assert failure == {"error": error, "node": fn["args"]["id"], "site": site}, failure
             orc = graph("run", sample, "--entry", name, "--", *map(str, inputs), status=1)
             assert orc["node"] == failure["node"] and orc["error"] == error, orc
+            assert orc["site"] == site
+            if site:
+                assert orc["location"]["path"] == ""
+            else:
+                assert "location" not in orc
 
     graph_data = json.loads((Path(examples) / "popcount.json").read_text())
     popdb = root / "popcount.sqlite"

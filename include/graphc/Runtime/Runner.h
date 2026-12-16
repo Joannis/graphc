@@ -8,8 +8,11 @@
 namespace graphc {
 struct GuardFailure : Error {
   size_t index;
-  GuardFailure(std::string code, std::string message, std::string node, size_t index)
-      : Error(std::move(code), std::move(message), std::move(node)), index(index) {}
+  size_t site;
+  GuardFailure(std::string code, std::string message, std::string node, size_t index,
+               size_t site = 0)
+      : Error(std::move(code), std::move(message), std::move(node)), index(index),
+        site(site) {}
 };
 
 struct Runner {

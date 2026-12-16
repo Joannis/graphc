@@ -5,10 +5,12 @@
 extern int64_t GRAPH_ENTRY(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
                            int64_t);
 
-_Noreturn void graphc_fail(int64_t reason, int64_t uuidHigh, int64_t uuidLow) {
+_Noreturn void graphc_fail(int64_t reason, uint64_t uuidHigh, uint64_t uuidLow,
+                           uint64_t site) {
   (void)reason;
   (void)uuidHigh;
   (void)uuidLow;
+  (void)site;
   abort();
 }
 

@@ -71,6 +71,7 @@ std::vector<NodeID> obligationsFor(const Snapshot &snapshot, NodeID target);
 Report verifyTarget(Engine &engine, NodeID target, unsigned jobs = 1);
 std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation);
 Value statistics(const Engine &engine, bool verbose = false);
+Value describeLocation(const DiagnosticLocation &location);
 Value diagnostic(const Error &error);
 
 // Enforce specification ownership independently of success or failure.

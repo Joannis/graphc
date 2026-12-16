@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as work:
     force = root / "force"
     graph("build", db, "--entry", "force", "--exe", force)
     assert json.loads(native(force, '{"error":"disabled"}', status=2)) == {
-        "error": "variant", "node": forces}
+        "error": "variant", "node": forces, "site": 1}
 
     out = root / "export"
     graph("build", db, "--out", out)

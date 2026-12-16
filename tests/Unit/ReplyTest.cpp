@@ -42,13 +42,14 @@ TEST(WorkerReply, ParentChecksMagicStampShapeBoundsAndEveryTruncation) {
 
 TEST(WorkerReply, GuardOriginAndIndexAreBoundedAndDisjointFromValues) {
   const auto id = NodeID::named("worker-guard");
-  auto packet =
-      prefix + std::string("\x04\xff", 2) + std::string(id.bytes.begin(), id.bytes.end());
+  auto packet = prefix + std::string("\x04\xff", 2) +
+                std::string(id.bytes.begin(), id.bytes.end()) + std::string("\x10\x00", 2);
   try {
     parse(packet, 256);
     FAIL();
   } catch (const GuardFailure &e) {
     EXPECT_EQ(e.index, 255u);
+    EXPECT_EQ(e.site, MaxExpressionOperations);
     EXPECT_EQ(e.node, id.str());
     EXPECT_EQ(e.code, "bounds");
   }
@@ -60,6 +61,13 @@ TEST(WorkerReply, GuardOriginAndIndexAreBoundedAndDisjointFromValues) {
       EXPECT_EQ(e.code, "worker");
     }
   }
+  for (size_t i = 0; i < packet.size(); ++i)
+    EXPECT_THROW(parse(std::string_view(packet).substr(0, i), 256), Error);
+  packet.back() = 1;
+  EXPECT_THROW(parse(packet, 256), Error);
+  packet.back() = 0;
+  packet[prefix.size()] = 3;
+  EXPECT_THROW(parse(packet, 256), Error);
   packet[prefix.size()] = 6;
   EXPECT_THROW(parse(packet, 256), Error);
 }

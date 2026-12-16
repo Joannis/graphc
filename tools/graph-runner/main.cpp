@@ -37,7 +37,7 @@ using namespace graphc::protocol;
 constexpr std::string_view implementation = GRAPHC_WORKER_VERSION;
 constexpr size_t tag = ReplyMagic.size() + implementation.size();
 static_assert(tag + 3 + MaxCases * MaxSlots * 8 <= MaxResponse);
-static_assert(MaxCases <= 256 && tag + 18 <= MaxResponse);
+static_assert(MaxCases <= 256 && tag + 20 <= MaxResponse && MaxExpressionOperations < 65536);
 char response[MaxResponse];
 size_t currentCase = 0;
 
@@ -46,14 +46,17 @@ void word(char *out, uint64_t bits) noexcept {
     out[i] = static_cast<char>(bits >> (56 - 8 * i));
 }
 
-extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo) noexcept {
-  if (code < 1 || code > 5)
+extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo,
+                                         uint64_t site) noexcept {
+  if (code < 1 || code > 5 || site > MaxExpressionOperations)
     std::_Exit(2);
   response[tag] = static_cast<char>(code);
   response[tag + 1] = static_cast<char>(currentCase);
   word(response + tag + 2, hi);
   word(response + tag + 10, lo);
-  sendReply({response, tag + 18});
+  response[tag + 18] = static_cast<char>(site >> 8);
+  response[tag + 19] = static_cast<char>(site);
+  sendReply({response, tag + 20});
 }
 
 [[noreturn]] void fail(const Error &error) {

@@ -1,4 +1,5 @@
 #include "Solver.h"
+#include "../Semantics/Sites.h"
 #include "SMTPrinter.h"
 #include "Slots.h"
 #include <chrono>
@@ -38,6 +39,7 @@ struct SymbolicInput {
 struct Failure {
   Term condition;
   std::string reason;
+  const Expr *origin;
 };
 
 class Translation {
@@ -75,7 +77,7 @@ public:
       if (expr.op == Op::InputLength)
         return input->length;
       auto index = child(0);
-      require(live, z3::ult(index, input->length), "bounds", record);
+      require(live, z3::ult(index, input->length), "bounds", record, expr);
       return z3::zext(z3::select(input->bytes, index), 56);
     }
     case Op::Argument:
@@ -100,7 +102,7 @@ public:
       bool put = expr.op == Op::Put;
       auto item = put ? child(2) : slots::part(values, type, 0);
       require(live, z3::ult(index, z.bv_val(static_cast<unsigned>(type.length()), 64)),
-              "bounds", record);
+              "bounds", record, expr);
       if (!put) {
         for (size_t i = 1; i < type.length(); ++i) {
           auto matches = index == z.bv_val(static_cast<unsigned>(i), 64);
@@ -136,7 +138,7 @@ public:
       auto value = child(0);
       if (expr.op != Op::Field) {
         auto ok = slots::isOk(value);
-        require(live, expr.number ? !ok : ok, "variant", record);
+        require(live, expr.number ? !ok : ok, "variant", record, expr);
       }
       return slots::part(value, expr.inputs[0].type, expr.number);
     }
@@ -151,7 +153,7 @@ public:
       if (expr.number > MaxProofIterations)
         throw Error("unsupported", "SMT loop expansion is limited to 64 iterations");
       auto count = child(0);
-      require(live, z3::ule(count, z.bv_val(expr.number, 64)), "bounds", record);
+      require(live, z3::ule(count, z.bv_val(expr.number, 64)), "bounds", record, expr);
       auto state = child(1);
       for (int64_t i = 0; i < expr.number; ++i) {
         auto index = z.bv_val(i, 64);
@@ -173,7 +175,7 @@ public:
       return *result;
     case Op::Assert: {
       auto condition = child(0);
-      require(live, condition, "assertion", record);
+      require(live, condition, "assertion", record, expr);
       return child(1);
     }
     case Op::If: {
@@ -192,8 +194,12 @@ public:
       for (size_t i = 0; i < expr.inputs.size(); ++i)
         actuals.push_back(child(i));
       const auto &spec = callees.at(expr.target);
+      // Preconditions are call-free. A violation while evaluating the
+      // assumed precondition points to this particular application.
+      application = &expr;
       auto pre = eval(spec.pre, actuals, nullptr, live);
-      require(live, pre, "callee_precondition", true);
+      application = nullptr;
+      require(live, pre, "callee_precondition", true, expr);
       auto fresh = variable("return_" + std::to_string(calls++), expr.type);
       // The callee has already established safety and its postcondition on
       // every input satisfying its precondition. Do not constrain other paths.
@@ -231,7 +237,7 @@ public:
       auto nonzero = rhs != z.bv_val(0, 64);
       auto overflow =
           lhs == z.bv_val(std::numeric_limits<int64_t>::min(), 64) && rhs == z.bv_val(-1, 64);
-      require(live, nonzero && !overflow, "division", record);
+      require(live, nonzero && !overflow, "division", record, expr);
       return expr.op == Op::Div ? lhs / rhs : z3::srem(lhs, rhs);
     }
     case Op::Eq:
@@ -255,9 +261,10 @@ public:
     }
   }
 
-  void require(Term &live, const Term &condition, const char *reason, bool record) {
+  void require(Term &live, const Term &condition, const char *reason, bool record,
+               const Expr &origin) {
     if (record)
-      failures.push_back({live && !condition, reason});
+      failures.push_back({live && !condition, reason, application ? application : &origin});
     live = live && condition;
   }
   Term violation() const {
@@ -266,10 +273,10 @@ public:
       any = any || failure.condition;
     return assumptions && any;
   }
-  std::string cause(const z3::model &model) const {
+  const Failure &cause(const z3::model &model) const {
     for (const auto &failure : failures)
       if (model.eval(failure.condition, true).is_true())
-        return failure.reason;
+        return failure;
     throw Error("solver", "SAT model did not select a failing obligation");
   }
 
@@ -280,6 +287,7 @@ private:
   Term assumptions;
   Terms locals;
   std::vector<Failure> failures;
+  const Expr *application = nullptr;
   size_t calls = 0;
   size_t budget = 65536;
 };
@@ -394,10 +402,28 @@ struct Problem {
     auto body = translation.eval(fn.body, args, nullptr, live);
     returned = live;
     auto post = translation.eval(spec.post, args, &body, live);
-    translation.require(live, post, "postcondition", true);
+    translation.require(live, post, "postcondition", true, spec.post);
     return body;
   }
 };
+
+void locateWitness(Object &example, const Expr &origin, Context &ctx, NodeID obligation,
+                   const Function &fn, const Specification &spec) {
+  if (auto site = expressionSite(fn.body, origin)) {
+    example["node"] = fn.id.str();
+    example["location"] =
+        describeLocation(sourceLocation("body", ctx.read(fn.id).payload.at("body"), site));
+    return;
+  }
+  auto site = expressionSite(spec.pre, origin);
+  auto field = site ? "requires" : "ensures";
+  if (!site)
+    site = expressionSite(spec.post, origin);
+  auto claim = ctx.read(obligation);
+  example["node"] = obligation.str();
+  example["location"] = describeLocation(sourceLocation(
+      std::string("contract.") + field, claim.payload.at("contract").at(field), site));
+}
 
 SolverResult inconclusive(z3::solver &solver) {
   auto reason = solver.reason_unknown();
@@ -447,8 +473,9 @@ Value solverIdentity(SolverOptions options) {
                 {"max_depth", MaxCallDepth}};
 }
 
-SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
-                   const std::map<NodeID, Specification> &callees, SolverOptions options) {
+SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
+                   const Specification &spec, const std::map<NodeID, Specification> &callees,
+                   SolverOptions options) {
   try {
     Problem problem(fn, spec, callees);
     auto &z = problem.z;
@@ -493,10 +520,12 @@ SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
     Array inputs;
     for (size_t i = 0; i < args.size(); ++i)
       inputs.push_back(slots::concrete(model, args[i], fn.sig.parameters[i]));
+    const auto &failure = translation.cause(model);
     Object example{{"args", std::move(inputs)},
-                   {"reason", translation.cause(model)},
+                   {"reason", failure.reason},
                    {"canonical", canonical},
                    {"abstract", !callees.empty()}};
+    locateWitness(example, *failure.origin, ctx, obligation, fn, spec);
     if (input)
       input->describe(example, model);
     if (model.eval(problem.returned, true).is_true())

@@ -36,7 +36,7 @@ void lowerGuards(mlir::ModuleOp module) {
   b.setInsertionPointToStart(module.getBody());
   auto i64 = b.getI64Type();
   auto fail = mlir::func::FuncOp::create(b, module.getLoc(), "graphc_fail",
-                                         b.getFunctionType({i64, i64, i64}, {}));
+                                         b.getFunctionType({i64, i64, i64, i64}, {}));
   fail.setPrivate();
   for (auto op : guards) {
     auto loc = op.getLoc();
@@ -52,7 +52,8 @@ void lowerGuards(mlir::ModuleOp module) {
     auto branch = mlir::scf::IfOp::create(b, loc, failed, false);
     b.setInsertionPointToStart(branch.thenBlock());
     llvm::SmallVector<mlir::Value> args;
-    for (auto word : {code, uuidWord(id, 0), uuidWord(id, 8)})
+    for (auto word :
+         {code, uuidWord(id, 0), uuidWord(id, 8), static_cast<int64_t>(op.getSite())})
       args.push_back(mlir::arith::ConstantIntOp::create(b, loc, word, 64));
     mlir::func::CallOp::create(b, loc, fail, args);
     op.erase();

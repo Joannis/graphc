@@ -8,8 +8,8 @@
 // CHECK: llvm.return
 // IR-LABEL: define i64 @choose(
 // IR: br i1
-// IR: call void @graphc_fail(i64 1, i64 0, i64 17)
-// IR: call void @graphc_fail(i64 3, i64 0, i64 34)
+// IR: call void @graphc_fail(i64 1, i64 0, i64 17, i64 0)
+// IR: call void @graphc_fail(i64 3, i64 0, i64 34, i64 0)
 // IR: phi i64
 // IR: ret i64
 module {

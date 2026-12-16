@@ -1,7 +1,8 @@
 # 0020 — Restricting the execution worker after linking
 
 Accepted. Worker transport 5 changes the reply encoding. Semantic graph and
-agent wire formats are unchanged.
+agent wire formats are unchanged. [Protocol 6](0022-guard-sites.md) adds an
+expression site to the guard reply.
 
 ## Boundary
 

@@ -1,6 +1,8 @@
+#include "../Semantics/Sites.h"
 #include "MLIR.h"
 #include <algorithm>
 #include <limits>
+#include <llvm/ADT/DenseMap.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 
 namespace graphc {
@@ -47,6 +49,7 @@ private:
   using Values = llvm::SmallVector<V, 4>;
   using Types = llvm::SmallVector<mlir::Type, 4>;
   std::vector<Values> locals;
+  llvm::DenseMap<const Expr *, size_t> sites;
 
   Types types(const Type &type) {
     Types result;
@@ -69,8 +72,18 @@ private:
     return arith::ConstantIntOp::create(b, loc, n, width);
   }
   V compare(Predicate pred, V a, V c) { return arith::CmpIOp::create(b, loc, pred, a, c); }
-  void guard(V ok, llvm::StringRef kind) {
-    sem::GuardOp::create(b, loc, ok, kind, function.id.str());
+  void guard(V ok, llvm::StringRef kind, const Expr *origin = nullptr) {
+    // Preorder is defined by the typed source tree, independent of the order
+    // in which guards are materialized or reordered by later passes.
+    if (origin && sites.empty()) {
+      size_t next = 0;
+      detail::eachExpression(function.body,
+                             [&](const Expr &expr) { sites.try_emplace(&expr, ++next); });
+    }
+    auto site = origin ? sites.lookup(origin) : 0;
+    if (origin && !site)
+      throw Error("encoding", "missing guard site", function.id.str());
+    sem::GuardOp::create(b, loc, ok, kind, function.id.str(), site);
   }
 
   V fromHost(V input, Type::Scalar slot) {
@@ -149,7 +162,7 @@ private:
     bool write = expr.op == Op::Put;
     auto result = write ? expression(expr.inputs[2])
                         : Values(values.begin(), values.begin() + array.part(0).width());
-    guard(compare(Predicate::ult, index, integer(array.length())), "bounds");
+    guard(compare(Predicate::ult, index, integer(array.length())), "bounds", &expr);
     for (size_t i = write ? 0 : 1; i < array.length(); ++i) {
       auto match = compare(Predicate::eq, index, integer(i));
       for (size_t j = 0; j < result.size(); ++j) {
@@ -162,7 +175,7 @@ private:
     return write ? values : result;
   }
 
-  V byte(V index) {
+  V byte(V index, const Expr &expr) {
     // Negative signed indices compare above every valid unsigned length.
     // The address and load are only materialized on the valid path. This
     // remains safe for a null pointer paired with a zero-length region.
@@ -176,7 +189,7 @@ private:
     auto result = arith::ExtUIOp::create(b, loc, b.getI64Type(), word);
     scf::YieldOp::create(b, loc, mlir::ValueRange{result});
     b.setInsertionPointToStart(branch.elseBlock());
-    guard(valid, "bounds");
+    guard(valid, "bounds", &expr);
     scf::YieldOp::create(b, loc, mlir::ValueRange{integer(0)});
     return branch.getResult(0);
   }
@@ -192,7 +205,7 @@ private:
     case Op::InputLength:
       return {length};
     case Op::Byte:
-      return {byte(scalar(0))};
+      return {byte(scalar(0), expr)};
     case Op::Argument: {
       size_t start = function.sig.effects.input ? 3 : 1;
       for (int64_t i = 0; i < expr.number; ++i)
@@ -242,7 +255,8 @@ private:
         return value;
       }
       if (expr.op == Op::Unwrap || expr.op == Op::UnwrapError)
-        guard(compare(Predicate::eq, value.front(), integer(expr.number == 0, 1)), "variant");
+        guard(compare(Predicate::eq, value.front(), integer(expr.number == 0, 1)), "variant",
+              &expr);
       return Values(first, first + expr.type.width());
     }
     case Op::Local:
@@ -257,7 +271,7 @@ private:
       auto count = scalar(0);
       auto zero = integer(0);
       auto ok = compare(Predicate::ule, count, integer(expr.number));
-      guard(ok, "bounds");
+      guard(ok, "bounds", &expr);
       auto upper = arith::SelectOp::create(b, loc, ok, count, zero);
       auto initial = operand(1);
       auto loop = scf::ForOp::create(b, loc, zero, upper, integer(1), initial);
@@ -284,7 +298,7 @@ private:
       return Values(call.getResults());
     }
     case Op::Assert:
-      guard(scalar(0), "assertion");
+      guard(scalar(0), "assertion", &expr);
       return operand(1);
     case Op::Not: {
       auto arg = scalar(0);
@@ -351,7 +365,7 @@ private:
       auto notMinusOne = compare(Predicate::ne, rhs, integer(-1));
       auto noOverflow = arith::OrIOp::create(b, loc, notMin, notMinusOne);
       auto safe = arith::AndIOp::create(b, loc, nonzero, noOverflow);
-      guard(safe, "division");
+      guard(safe, "division", &expr);
       // Even if the failure handler returned, LLVM must never see a poisoned divisor.
       rhs = arith::SelectOp::create(b, loc, safe, rhs, integer(1));
       if (expr.op == Op::Div)

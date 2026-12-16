@@ -1,6 +1,7 @@
 #include "graphc/Dialect/Semantic/Sem.h"
 #include "graphc/Graph/Identity.h"
 #include "graphc/Graph/Value.h"
+#include "graphc/Semantics/Function.h"
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/DialectImplementation.h>
 
@@ -20,6 +21,9 @@ mlir::LogicalResult GuardOp::verify() {
   if (getReason() != "division" && getReason() != "assertion" && getReason() != "depth" &&
       getReason() != "bounds" && getReason() != "variant")
     return emitOpError("unknown guard reason");
+  if (static_cast<uint64_t>(getSite()) > MaxExpressionOperations ||
+      (getReason() == "depth" && getSite() != 0))
+    return emitOpError("invalid expression site");
   try {
     NodeID::parse(getNode());
   } catch (const Error &) {

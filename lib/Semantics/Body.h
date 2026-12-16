@@ -36,6 +36,8 @@ inline std::string childPath(std::string_view parent, size_t index, std::string_
   return path;
 }
 
+std::optional<DiagnosticLocation> location(std::string_view field, const Value &root,
+                                           const Value &site);
 Error located(const Error &error, std::string_view field, const Value &root,
               const Value &site);
 } // namespace graphc::detail

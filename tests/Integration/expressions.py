@@ -60,12 +60,17 @@ with tempfile.TemporaryDirectory() as work:
             if "next" not in result:
                 break
         assert paged == all_rows
-        for row in paged:
+        for site, row in enumerate(paged, 1):
             value = expr
             for key in row["path"].split("/")[1:]:
                 value = value[int(key)] if isinstance(value, list) else value[key]
             selected = call("expressions", id=fn, path=row["path"], depth=0, verbose=True)
             assert selected["body"] == value and selected["total"] == 1
+            by_site = call("expressions", id=fn, site=site, depth=0, verbose=True)
+            assert by_site["body"] == value and by_site["items"] == [row]
+        for invalid in [-1, 0, len(paged) + 1, 4097]:
+            assert call("expressions", id=fn, site=invalid, error=True)["error"] == "path"
+        assert call("expressions", id=fn, site=1, path="", error=True)["error"] == "field"
         for depth in (-1, 49):
             assert call("expressions", id=fn, depth=depth, error=True)["error"] == "range"
         assert call("expressions", id=check, error=True)["error"] == "type"

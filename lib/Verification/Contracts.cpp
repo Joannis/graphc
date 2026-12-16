@@ -100,7 +100,7 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
     }
     if (depth > MaxCallDepth)
       throw Error("unsupported", "static call depth exceeds the execution limit");
-    auto result = detail::prove(ctx, claim.fn, claim.spec, claim.callees, options);
+    auto result = detail::prove(ctx, id, claim.fn, claim.spec, claim.callees, options);
     if (result.status == Status::Timeout || result.status == Status::Unknown)
       ctx.nonReusable();
     result.details.emplace("depth_bound", depth);

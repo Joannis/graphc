@@ -42,3 +42,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0019 — Extracting a function](rfcs/0019-function-extraction.md)
 - [0020 — Restricting the worker after linking](rfcs/0020-worker-filter.md)
 - [0021 — Portable contract checks](rfcs/0021-smt-replay.md)
+- [0022 — Expression locations in failure reports](rfcs/0022-guard-sites.md)

@@ -1,3 +1,4 @@
+#include "../Semantics/Sites.h"
 #include "Sampling.h"
 #include "Solver.h"
 #include "graphc/Runtime/Protocol.h"
@@ -68,8 +69,8 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
   return test;
 }
 
-bool checkResults(const Test &test, const std::vector<Array> &inputs, const Array &results,
-                  Object &details) {
+bool checkResults(const Test &test, const Value &payload, const std::vector<Array> &inputs,
+                  const Array &results, Object &details) {
   if (!test.sampled()) {
     details["actual"] = results.front();
     return results.front() == details.at("expected");
@@ -79,8 +80,10 @@ bool checkResults(const Test &test, const std::vector<Array> &inputs, const Arra
     return true;
   for (size_t i = 0; i < inputs.size(); ++i) {
     std::string reason = "predicate";
+    const auto &source = payload.at("predicate");
+    std::optional<DiagnosticLocation> location;
     try {
-      if (detail::evaluateProperty(*test.predicate, inputs[i], results[i],
+      if (detail::evaluateProperty(*test.predicate, source, inputs[i], results[i],
                                    test.input ? test.input->bytes() : std::string_view{}))
         continue;
     } catch (const Error &error) {
@@ -88,9 +91,15 @@ bool checkResults(const Test &test, const std::vector<Array> &inputs, const Arra
           error.code != "predicate_variant")
         throw;
       reason = error.code;
+      location = error.location;
     }
-    details["counterexample"] =
-        Object{{"case", i}, {"args", inputs[i]}, {"actual", results[i]}, {"reason", reason}};
+    if (!location)
+      location = detail::sourceLocation("predicate", source, 1);
+    details["counterexample"] = Object{{"case", i},
+                                       {"args", inputs[i]},
+                                       {"actual", results[i]},
+                                       {"reason", reason},
+                                       {"location", describeLocation(*location)}};
     return false;
   }
   return true;
@@ -137,7 +146,8 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner) {
         runner.executeMany(ctx, subject, cases, test.input ? &*test.input : nullptr);
     ctx.event("jit_link");
     ctx.event("test_case", cases.size());
-    status = checkResults(test, cases, results, details) ? Status::Passed : Status::Failed;
+    status = checkResults(test, payload, cases, results, details) ? Status::Passed
+                                                                  : Status::Failed;
   } catch (const GuardFailure &failure) {
     ctx.event("jit_link");
     ctx.event("test_case", failure.index + 1);

@@ -27,13 +27,17 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     constexpr std::string_view reasons[]{"",      "division", "assertion",
                                          "depth", "bounds",   "variant"};
     NodeID id;
-    if (code >= std::size(reasons) || bytes.size() != 1 + id.bytes.size() ||
+    if (code >= std::size(reasons) || bytes.size() != 3 + id.bytes.size() ||
         static_cast<unsigned char>(bytes.front()) >= count)
       throw Error("worker", "invalid worker guard reply");
-    std::copy(bytes.begin() + 1, bytes.end(), id.bytes.begin());
+    std::copy_n(bytes.begin() + 1, id.bytes.size(), id.bytes.begin());
+    size_t site =
+        (static_cast<unsigned char>(bytes[17]) << 8) | static_cast<unsigned char>(bytes[18]);
+    if (site > MaxExpressionOperations || (code == 3 && site))
+      throw Error("worker", "invalid worker guard site");
     std::string reason(reasons[code]);
     throw GuardFailure(reason, reason + " guard failed", id.str(),
-                       static_cast<unsigned char>(bytes.front()));
+                       static_cast<unsigned char>(bytes.front()), site);
   }
   if (bytes.size() != 2 + count * width * 8 ||
       static_cast<unsigned char>(bytes[0]) != count - 1 ||

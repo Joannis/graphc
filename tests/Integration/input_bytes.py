@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory() as work:
     graph("build", db, "--entry", "byte_at", "--exe", binary)
     assert native(binary, "3", data=b"\x00ABC") == "67"
     for idx, data in [("0", b""), ("-1", b"test"), ("4", b"test")]:
-        assert json.loads(native(binary, idx, data=data, status=2)) == {"error": "bounds", "node": read}
+        assert json.loads(native(binary, idx, data=data, status=2)) == {"error": "bounds", "node": read, "site": 1}
 
     out = root / "export"
     graph("build", db, "--out", out)

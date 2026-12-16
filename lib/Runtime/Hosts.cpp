@@ -221,7 +221,7 @@ extern "C" {
 #else
 _Noreturn
 #endif
-void graphc_fail(int64_t code, uint64_t high, uint64_t low);
+void graphc_fail(int64_t code, uint64_t high, uint64_t low, uint64_t site);
 )header";
   for (auto &unit : units) {
     const auto &node = snapshot.at(unit.id);

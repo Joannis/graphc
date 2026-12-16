@@ -1,4 +1,5 @@
 #include "graphc/Runtime/Runner.h"
+#include "../Semantics/Sites.h"
 #include "Reply.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
@@ -230,7 +231,23 @@ Array executeClosure(const Runner &runner, NodeID subject, std::span<const Array
   if (input)
     packet += input->bytes();
   packet += objects;
-  auto results = invoke(runner, packet, cases.size(), sig.result.width());
+  Array results;
+  try {
+    results = invoke(runner, packet, cases.size(), sig.result.width());
+  } catch (GuardFailure &failure) {
+    auto origin = NodeID::parse(failure.node);
+    if (!visited.contains(origin))
+      throw Error("worker", "guard refers to a function outside the linked program");
+    if (failure.site) {
+      try {
+        failure.location =
+            detail::sourceLocation("body", read(origin).payload.at("body"), failure.site);
+      } catch (const Error &) {
+        throw Error("worker", "guard refers to an invalid expression", failure.node);
+      }
+    }
+    throw;
+  }
   for (auto &value : results) {
     std::vector<int64_t> slots;
     for (const auto &word : value.array())

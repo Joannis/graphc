@@ -1,4 +1,5 @@
 #include "Sampling.h"
+#include "../Semantics/Sites.h"
 #include "graphc/Runtime/Protocol.h"
 #include <array>
 #include <bit>
@@ -62,7 +63,9 @@ struct Evaluation {
   std::vector<Value> locals{};
   size_t remaining = 65536;
 
-  Value evaluate(const Expr &expr) {
+  const Expr *failed = nullptr;
+
+  Value evaluate(const Expr &expr) try {
     if (remaining < expr.type.width())
       throw Error("predicate_limit", "property predicate exceeded 65536 scalar slots");
     remaining -= expr.type.width();
@@ -222,6 +225,10 @@ struct Evaluation {
     default:
       throw Error("predicate", "unknown property operation");
     }
+  } catch (const Error &) {
+    if (!failed)
+      failed = &expr;
+    throw;
   }
 };
 } // namespace
@@ -241,8 +248,16 @@ std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count) {
   return inputs;
 }
 
-bool evaluateProperty(const Expr &predicate, const Array &args, const Value &result,
-                      std::string_view input) {
-  return Evaluation{args, result, input}.evaluate(predicate).boolean();
+bool evaluateProperty(const Expr &predicate, const Value &source, const Array &args,
+                      const Value &result, std::string_view input) {
+  Evaluation evaluation{args, result, input};
+  try {
+    return evaluation.evaluate(predicate).boolean();
+  } catch (Error &error) {
+    if (evaluation.failed)
+      error.location =
+          sourceLocation("predicate", source, expressionSite(predicate, *evaluation.failed));
+    throw;
+  }
 }
 } // namespace graphc::detail

@@ -18,7 +18,8 @@ std::string_view fieldType(std::string_view key) {
       key == "fields" || key == "edits")
     return "array";
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
-      key == "seed" || key == "cases" || key == "if_source" || key == "depth")
+      key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
+      key == "site")
     return "integer";
   if (key == "verbose" || key == "preview")
     return "boolean";
@@ -84,6 +85,11 @@ Object property(std::string_view key) {
   if (key == "path")
     result["description"] = "Expression path relative to the body, e.g. /1/2 or empty for "
                             "root. Use paths from graph.expressions.";
+  if (key == "site") {
+    result["minimum"] = 1;
+    result["maximum"] = MaxExpressionOperations;
+    result["description"] = "One-based guard site from a native diagnostic, instead of path.";
+  }
   if (key == "depth") {
     result["minimum"] = 0;
     result["maximum"] = MaxExpressionDepth;
@@ -131,9 +137,9 @@ const std::vector<Method> &methods() {
       {"graph.expressions",
        "Page through a function's typed expression paths. Filter by operation or call "
        "target. "
-       "Use path and depth for a subtree, verbose for its body and scope.",
+       "Use path or a native site with depth for a subtree, verbose for its body and scope.",
        {"id"},
-       view({"operation", "target", "path", "depth", "verbose"}, true)},
+       view({"operation", "target", "path", "site", "depth", "verbose"}, true)},
       {"graph.search",
        "Find node names or UUIDs, optionally filtered by kind.",
        {},

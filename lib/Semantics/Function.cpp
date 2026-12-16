@@ -74,12 +74,17 @@ bool locate(const Value &source, const Value &target, std::string &path, size_t 
 
 Error detail::located(const Error &error, std::string_view field, const Value &root,
                       const Value &site) {
-  if (error.location)
-    return error;
   auto result = error;
+  if (!result.location)
+    result.location = location(field, root, site);
+  return result;
+}
+
+std::optional<DiagnosticLocation> detail::location(std::string_view field, const Value &root,
+                                                   const Value &site) {
   std::string path, op = "invalid";
   if (!locate(root, site, path, 0))
-    return result;
+    return std::nullopt;
   if (auto *args = std::get_if<Array>(&site.data); args && !args->empty()) {
     if (auto *s = std::get_if<std::string>(&args->front().data); s && s->size() <= 64)
       op = *s;
@@ -87,8 +92,7 @@ Error detail::located(const Error &error, std::string_view field, const Value &r
     op = "integer";
   else if (std::holds_alternative<bool>(site.data))
     op = "boolean";
-  result.location = DiagnosticLocation{std::string(field), std::move(path), std::move(op)};
-  return result;
+  return DiagnosticLocation{std::string(field), std::move(path), std::move(op)};
 }
 
 std::string_view name(Op op) {

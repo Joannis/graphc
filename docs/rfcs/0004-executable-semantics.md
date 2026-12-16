@@ -63,7 +63,8 @@ The execution worker links the current transitive set of objects, once per invoc
 The generated `graphc_fn_<uuidhex>` symbol receives remaining depth before typed
 operands. `entry_graphc_fn_<uuidhex>` bridges a fixed eight-i64 C ABI and returns one
 i64, using 0 and 1 for Booleans. Linkers must supply the non-returning
-`graphc_fail(i64 reason, i64 uuidHigh, i64 uuidLow)` handler. Reasons 1, 2 and 3
+`graphc_fail(i64 reason, i64 uuidHigh, i64 uuidLow)` handler. [ABI 4](0022-guard-sites.md)
+adds a fourth site argument. Reasons 1, 2 and 3
 denote division, assertion and depth failures.
 
 Only the sibling `graph-runner` calls ORC. The parent starts it with an empty environment

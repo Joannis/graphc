@@ -152,8 +152,10 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"edits", Array{Object{{"path", "/2"}, {"body", 2}}}},
         {"mutate", "Pass tx, id, if_revision from graph.expressions and 1..256 disjoint "
                    "edits to graph.mutate. Paths address the unmodified body."},
-        {"diagnostics", "location gives the field, path and operation of an invalid "
-                        "expression when available."}};
+        {"diagnostics",
+         "location gives the field, path and operation of an invalid "
+         "expression when available. Resolve a positive site from a standalone error "
+         "with graph.expressions at the same revision."}};
   }
   if (topic == "contract") {
     return Object{

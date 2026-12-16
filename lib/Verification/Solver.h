@@ -10,8 +10,9 @@ struct SolverResult {
   Status status;
   Object details;
 };
-SolverResult prove(Context &ctx, const Function &fn, const Specification &spec,
-                   const std::map<NodeID, Specification> &callees, SolverOptions options);
+SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
+                   const Specification &spec, const std::map<NodeID, Specification> &callees,
+                   SolverOptions options);
 Value solverIdentity(SolverOptions options);
 Value smtIdentity();
 Object renderSMT(const Function &fn, const Specification &spec,

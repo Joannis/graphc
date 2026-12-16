@@ -1,3 +1,4 @@
+#include "../Semantics/Sites.h"
 #include "Internal.h"
 #include "Traversal.h"
 
@@ -55,6 +56,15 @@ Value expressions(Engine &engine, const Value &args) {
   if (node.kind != NodeKind::Function)
     throw Error("type", "expected a function", subject.str());
   auto root = text(args, "path");
+  if (auto *number = args.find("site")) {
+    if (args.find("path"))
+      throw Error("field", "select an expression by path or site", subject.str());
+    try {
+      root = detail::sourceLocation("body", node.payload.at("body"), number->integer()).path;
+    } catch (const Error &) {
+      throw Error("path", "site does not select an expression", subject.str());
+    }
+  }
   auto prefix = root + "/";
   auto filter = text(args, "operation");
   std::optional<NodeID> target;

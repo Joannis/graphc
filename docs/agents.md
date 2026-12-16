@@ -167,6 +167,25 @@ A diagnostic can include the failing `location.field`, `location.path` and
 draft intact. Use `graph.describe` with `"topic":"expressions"` for a compact
 example. See [the path rules](rfcs/0018-expression-paths.md).
 
+### Locate a runtime failure
+
+A failed `graph.execute` and a test guard diagnostic identify the failing
+`node` even if it is a callee. Select that UUID at the same snapshot with
+`graph.expressions` and the reported `location.path`. A standalone executable
+reports a compact `site` instead. For example, a division guard at the root
+of a function has site 1.
+
+```json
+{"op":"graph.expressions","args":{
+  "id":"<failing UUID>","snapshot":3,"site":1,"depth":0,"verbose":true
+}}
+```
+
+For a solver witness, inspect `details.counterexample.node` and
+`details.counterexample.location`. Use `graph.query` for a contract's
+`requires` or `ensures`. The path is relative to that field. Use the
+original test node for a sampled predicate. See [guard sites](rfcs/0022-guard-sites.md).
+
 ### Extract a helper
 
 Use `graph.extract` with `preview: true` to validate a proposed helper and
