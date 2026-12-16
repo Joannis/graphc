@@ -29,8 +29,7 @@ std::vector<Dependency> edges(NodeID subject, const std::vector<NodeID> &assumpt
 }
 Specification predicates(const Value &contract, const Signature &sig) {
   return {checkPredicate(contract.at("requires"), sig, false, "contract.requires"),
-          checkPredicate(contract.at("ensures"), sig, true, "contract.ensures"),
-          sig.effects.output};
+          checkPostcondition(contract.at("ensures"), sig), sig.effects.output};
 }
 
 std::string outcome(NodeID subject, Status status, Object details) {

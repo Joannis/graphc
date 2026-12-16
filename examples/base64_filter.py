@@ -15,9 +15,9 @@ def uid(n):
 
 
 DIGIT, GROUP, MAIN, DIGIT_RULE, GROUP_RULE, MAIN_RULE = map(uid, range(1, 7))
-# Include the timeout in the verifier identity everywhere this example is reused.
-# The division proof can take several seconds on emulated hosts.
-SOLVER = ["--solver-ms", "20000"]
+# Include both budgets everywhere this example reuses verification evidence.
+# The universal prefix proof is more expensive than the two helper checks.
+SOLVER = ["--solver-ms", "30000", "--solver-rlimit", "30000000"]
 CAPACITY = 16 * 1024 * 1024
 MAX_INPUT = CAPACITY // 4 * 3
 LENGTH = ["input_length"]
@@ -74,41 +74,60 @@ def main_body():
     return ["assert", ["le", LENGTH, MAX_INPUT], ["fold", CAPACITY // 4, groups, 0, step]]
 
 
+def alphabet():
+    return ["literal", {"array": "i64", "length": 64}, list(ALPHABET.encode())]
+
+
+def exact_group(start, offset):
+    # Specify the four indices directly from adjacent bytes. This uses a
+    # different decomposition from the implementation's packed 24-bit word.
+    def available(i):
+        return ["lt", ["add", start, i], LENGTH]
+
+    a = ["byte", start]
+    b = ["if", available(1), ["byte", ["add", start, 1]], 0]
+    c = ["if", available(2), ["byte", ["add", start, 2]], 0]
+
+    def expected(i, index, when=True):
+        pos = ["add", offset, i] if offset != 0 else i
+        return ["eq", ["output_byte", pos], ["if", when, ["at", alphabet(), index], 61]]
+
+    first = expected(0, ["lshr", a, 2])
+    second = expected(1, ["bit_or", ["shl", ["bit_and", a, 3], 4], ["lshr", b, 4]])
+    third = expected(2, ["bit_or", ["shl", ["bit_and", b, 15], 2], ["lshr", c, 6]], available(1))
+    fourth = expected(3, ["bit_and", c, 63], available(2))
+    return ["and", ["and", first, second], ["and", third, fourth]]
+
+
+def exact_prefix(completed):
+    # For every group in the completed prefix, compare all four bytes
+    # against the same specification we used for a single invocation.
+    i = ["proof_index"]
+    valid = ["and", ["ge", i, 0], ["lt", i, completed]]
+    return ["if", valid, exact_group(["mul", i, 3], ["mul", i, 4]), True]
+
+
 def claims():
-    table = ["literal", {"array": "i64", "length": 64}, list(ALPHABET.encode())]
     valid_digit = ["and", ["ge", ARG, 0], ["lt", ARG, 64]]
     mapped = [
         "and",
         ["eq", WRITTEN, 1],
-        ["and", ["eq", RESULT, ["output_byte", 0]], ["eq", RESULT, ["at", table, ARG]]],
+        ["and", ["eq", RESULT, ["output_byte", 0]], ["eq", RESULT, ["at", alphabet(), ARG]]],
     ]
     yield DIGIT_RULE, "alphabet", contract(DIGIT, mapped, pre=valid_digit)
     valid_offset = ["and", ["ge", ARG, 0], ["lt", ARG, LENGTH]]
-    # Specify the four indices directly from adjacent bytes. This uses a
-    # different decomposition from the implementation's packed 24-bit word.
-    a = ["byte", ARG]
-    b = ["if", present(1), ["byte", ["add", ARG, 1]], 0]
-    c = ["if", present(2), ["byte", ["add", ARG, 2]], 0]
-
-    def expected(i, index, when=True):
-        return ["eq", ["output_byte", i], ["if", when, ["at", table, index], 61]]
-
-    first = expected(0, ["lshr", a, 2])
-    second = expected(1, ["bit_or", ["shl", ["bit_and", a, 3], 4], ["lshr", b, 4]])
-    third = expected(2, ["bit_or", ["shl", ["bit_and", b, 15], 2], ["lshr", c, 6]], present(1))
-    fourth = expected(3, ["bit_and", c, 63], present(2))
-    exact = ["and", ["and", first, second], ["and", third, fourth]]
-    shape = ["and", ["eq", WRITTEN, 4], ["and", ["eq", RESULT, 4], exact]]
+    shape = ["and", ["eq", WRITTEN, 4], ["and", ["eq", RESULT, 4], exact_group(ARG, 0)]]
     yield GROUP_RULE, "four_bytes", contract(GROUP, shape, [DIGIT_RULE], pre=valid_offset)
 
-    # Prove the loop's output size and safety for every supported input.
-    # The invariant describes the accumulator and bytes after k groups.
-    expected_size = ["mul", 4, ["div", ["add", LENGTH, 2], 3]]
-    size = ["and", ["eq", RESULT, WRITTEN], ["eq", RESULT, expected_size]]
-    claim = contract(MAIN, size, [GROUP_RULE], pre=["le", LENGTH, MAX_INPUT])
+    groups = ["div", ["add", LENGTH, 2], 3]
+    size = ["and", ["eq", RESULT, WRITTEN], ["eq", RESULT, ["mul", 4, groups]]]
+    claim = contract(
+        MAIN, ["and", size, exact_prefix(groups)], [GROUP_RULE], pre=["le", LENGTH, MAX_INPUT]
+    )
     count, k = ["local", 0], ["local", 1]
-    claim["invariant"] = ["and", ["eq", count, ["mul", 4, k]], ["eq", count, WRITTEN]]
-    yield MAIN_RULE, "encoded_size", claim
+    progress = ["and", ["eq", count, ["mul", 4, k]], ["eq", count, WRITTEN]]
+    claim["invariant"] = ["and", progress, exact_prefix(k)]
+    yield MAIN_RULE, "encoded_bytes", claim
 
 
 def changes():

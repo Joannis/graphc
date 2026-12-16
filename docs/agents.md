@@ -41,7 +41,8 @@ use `--branch=-draft`. Structured graph operations accept that name directly.
 Common launch options for call, session, preview, apply and graph-mcp are `--policy`
 (default, tested, critical, release) or `--policy-file FILE`, `--no-cache`, `-O2`, `--jobs N` for 1–16
 parallel workers, `--timeout-ms N` for the worker,
-`--solver-ms N` per solver check and `--allow-spec-changes` for a trusted specification
+`--solver-ms N` and `--solver-rlimit N` per solver check and
+`--allow-spec-changes` for a trusted specification
 editor. `graph.describe` with `topic: "policy"` reports the configured
 [worker isolation](rfcs/0020-worker-filter.md). Timeouts are positive and at most 60,000 ms. Select a single policy.
 Duplicate policy arguments fail before the database opens. Launch configuration is trusted.
@@ -194,6 +195,12 @@ The last field lists callee contract UUIDs. For one unconditional outer fold,
 an optional [loop invariant](rfcs/0026-loop-invariants.md) sits alongside `contract`.
 Use `["local",0]` for the accumulator and `["local",1]` for the completed count.
 A proof request has just a `contract` UUID.
+
+Use [`["proof_index"]`](rfcs/0033-proof-index.md) in `ensures` or `invariant`
+to check a property for every i64. All occurrences denote the same arbitrary
+word. Restrict reads to valid positions with `if`. Check
+`counterexample.proof_index` and, for an inductive step, `counterexample.index`.
+The proof index is never an argument to `graph.execute`.
 Examples and a reference to every tool are available without retrieving a whole program.
 
 ### Edit one expression

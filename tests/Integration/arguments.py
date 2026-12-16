@@ -69,7 +69,13 @@ with tempfile.TemporaryDirectory() as work:
     describe = [cli, "call", ":memory:", "graph.describe"]
     arguments = '{\n  "topic": "policy"\n}'
     piped = run(*describe, "--solver-ms", "4321", payload=arguments)
-    assert piped["solver_timeout_ms"] == 4321
+    assert piped["solver_timeout_ms"] == 4321 and piped["solver_resource_limit"] == 5000000
+    tuned = run(*describe, "--solver-rlimit", "100000000", payload=arguments)
+    assert tuned["solver_resource_limit"] == 100000000
+    for value in ["0", "-1", "100000001", "42x"]:
+        bad = subprocess.run([*describe, "--solver-rlimit", value], input=arguments, text=True,
+                             capture_output=True, timeout=30)
+        assert bad.returncode == 1 and json.loads(bad.stderr)["error"] == "options"
     assert run(*describe, "--args", arguments, "--solver-ms", "4321", payload="bad") == piped
     assert run(*describe, "--solver-ms", "4321", "--args", arguments) == piped
     invalid = subprocess.run([cli, "call", "new", "graph.history", "--args", '{"x":1,"x":1}'],

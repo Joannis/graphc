@@ -95,7 +95,8 @@ std::string operation(const z3::func_decl &decl) {
 
 bool variable(std::string_view name) {
   if (name == "input_length" || name == "input" || name == "loop_index" ||
-      name == "loop_state" || name == "size_loop" || name == "bytes_loop")
+      name == "proof_index" || name == "loop_state" || name == "size_loop" ||
+      name == "bytes_loop")
     return true;
   if (name.starts_with("arg_"))
     name.remove_prefix(4);

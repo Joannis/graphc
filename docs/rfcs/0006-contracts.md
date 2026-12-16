@@ -40,7 +40,7 @@ A satisfiable query can have many valid models. The same Z3 version on two
 architectures selected different inputs for the page rounding example. A
 model choice that varies across workers cannot be part of a reusable output.
 
-The `unsigned-lex-v1` selection rule orders arguments lexicographically in
+The original `unsigned-lex-v1` selection rule orders arguments lexicographically in
 declaration order. It orders Booleans with false first and integers by their
 unsigned 64-bit patterns. The integer operations in the program retain their
 signed semantics. Prefer zero for unconstrained inputs. First check whether
@@ -58,6 +58,8 @@ original SAT finding still refutes the property. The returned concrete model
 has `canonical: false` and the observation is non-reusable. Abstract models are
 also noncanonical and remain unknown. Solver failures never establish a proof.
 
+[RFC 0033](0033-proof-index.md) extends this order with an optional proof
+word after the executable inputs. The updated rule is `unsigned-lex-v2`.
 The selection rule is part of the solver environment. The verifier source
 stamp also changed. Older cached refutations cannot satisfy the new key.
 The [capacity example](../../examples/capacity.py) fixes the program and

@@ -163,6 +163,9 @@ TEST(Input, SolverWitnessesAreBoundedCanonicalAndReplayable) {
   auto valid = Array{"and", Array{"ge", result, 0}, Array{"lt", result, 256}};
   EXPECT_EQ(prove(byte, inRange, valid).status, Status::Proven);
   EXPECT_EQ(prove(length, true, Array{"le", result, MaxInputBytes}).status, Status::Proven);
+  auto full = prove(length, Array{"eq", length, MaxInputBytes}, false);
+  ASSERT_EQ(full.status, Status::Disproven);
+  EXPECT_EQ(full.details.at("counterexample").at("input_length"), Value(MaxInputBytes));
   auto impossible = prove(length, Array{"gt", length, MaxInputBytes}, true);
   EXPECT_EQ(impossible.status, Status::Unsupported);
   auto failure = prove(byte, true, true);

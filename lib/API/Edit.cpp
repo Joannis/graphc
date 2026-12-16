@@ -168,7 +168,7 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
         } else {
           const auto &contract = node->payload.at("contract");
           checkPredicate(contract.at("requires"), sig, false, "contract.requires");
-          checkPredicate(contract.at("ensures"), sig, true, "contract.ensures");
+          checkPostcondition(contract.at("ensures"), sig);
           if (auto *invariant = node->payload.find("invariant")) {
             auto checked = engine.run("type_check", subject.id);
             detail::checkInvariant(*invariant, Function::deserialize(checked.bytes));

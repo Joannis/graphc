@@ -110,7 +110,7 @@ async def exercise(binary, database):
         writer = await call("create", tx=draft, kind="function", payload={
             "interface": {"params": [], "result": "i64"}, "effects": ["output"],
             "body": ["fold", 16777216, 18, 0, ["emit", 65]]})
-        assert "invariant" in (await call("describe", topic="contract"))
+        assert {"invariant", "proof_index"} <= set(await call("describe", topic="contract"))
         rule = {"subject": writer["id"], "contract": {
             "requires": True, "ensures": ["eq", ["output_length"], 18], "assumptions": []}}
         invalid = await call("create", tx=draft, kind="contract", error=True,

@@ -25,6 +25,9 @@
 - A loop invariant must hold at initialization and after every valid step. Constrain
   hypothetical states only on the paths that use them. A false invariant cannot
   hide an earlier guard failure or its own failed initialization.
+- A proof index is one arbitrary word, independent of the executable inputs. Never
+  restrict the precondition with it. When checking cases separately, establish
+  every case before reporting success.
 - Specification changes require separate authority. Attaching or editing a test must
   never change the compiled semantics of its subject.
 - A publication policy comes from the launcher. Always check its required revisions

@@ -16,7 +16,7 @@ using Terms = std::vector<Term>;
 struct SymbolicInput {
   Term length, bytes;
   explicit SymbolicInput(z3::context &z)
-      : length(z.bv_const("input_length", 64)),
+      : length(slots::boundedWord<MaxInputBytes>(z, "input_length")),
         bytes(z.constant("input", z.array_sort(z.bv_sort(64), z.bv_sort(8)))) {}
 
   Term at(unsigned i) const { return z3::select(bytes, length.ctx().bv_val(i, 64)); }
@@ -201,6 +201,12 @@ public:
       }
       return state;
     }
+    case Op::ProofIndex:
+      // One arbitrary word for the entire obligation, including all
+      // induction phases. A proved callee holds at this same word.
+      if (!arbitrary)
+        arbitrary = z.bv_const("proof_index", 64);
+      return *arbitrary;
     case Op::Result:
       if (!result)
         throw Error("contract", "unbound result");
@@ -317,6 +323,12 @@ public:
             origin);
     emitted.append(live, count, bytes);
   }
+  const std::optional<Term> &proofIndex() const { return arbitrary; }
+  std::optional<Term> sameIndex() const {
+    if (!checkpoint || !arbitrary)
+      return {};
+    return *arbitrary == checkpoint->index;
+  }
   void describeOutput(Object &witness, const z3::model &model) const {
     emitted.describe(witness, model);
   }
@@ -370,7 +382,7 @@ private:
     // Check an arbitrary valid checkpoint. Never assert its invariant globally:
     // an inconsistent annotation would then hide initiation failures. The
     // checkpoint only controls reachability of preservation and exit checks.
-    auto index = z.bv_const("loop_index", 64);
+    auto index = slots::boundedWord<MaxIterations>(z, "loop_index");
     auto state = variable("loop_state", expr.type);
     auto path = live && z3::ule(index, count) && slots::valid(state, expr.type);
     checkpoint.emplace(Checkpoint{count, index, state, {}});
@@ -412,6 +424,7 @@ private:
   const char *phase = nullptr;
   bool writer = false;
   std::optional<Checkpoint> checkpoint;
+  std::optional<Term> arbitrary;
   size_t calls = 0;
   size_t budget = 65536;
 };
@@ -472,10 +485,17 @@ bool canonicalize(Context &ctx, z3::solver &solver, const Terms &args, z3::model
 }
 
 bool selectWitness(Context &ctx, z3::solver &solver, const Terms &args,
-                   const std::optional<SymbolicInput> &input, z3::model &model,
+                   const std::optional<SymbolicInput> &input,
+                   const std::optional<Term> &proofIndex, z3::model &model,
                    SolverOptions options) {
-  if (!input)
-    return canonicalize(ctx, solver, args, model, options);
+  // Select the smallest proof index after fixing the concrete case.
+  if (!input) {
+    if (!proofIndex)
+      return canonicalize(ctx, solver, args, model, options);
+    auto tuple = args;
+    tuple.push_back(*proofIndex);
+    return canonicalize(ctx, solver, tuple, model, options);
+  }
   // First minimize the byte count, then the ordinary arguments. Lock that
   // prefix before selecting the lexicographically smallest concrete bytes.
   Terms prefix{input->length};
@@ -490,6 +510,8 @@ bool selectWitness(Context &ctx, z3::solver &solver, const Terms &args,
   Terms bytes;
   for (unsigned i = 0; i < size; ++i)
     bytes.push_back(input->at(i));
+  if (proofIndex)
+    bytes.push_back(*proofIndex);
   return canonicalize(ctx, solver, bytes, model, options);
 }
 
@@ -604,7 +626,7 @@ Value solverIdentity(SolverOptions options) {
                 {"timeout_ms", options.timeoutMs},
                 {"rlimit", options.resourceLimit},
                 {"seed", 0},
-                {"witness_order", "unsigned-lex-v1"},
+                {"witness_order", "unsigned-lex-v2"},
                 {"semantics", SemanticsVersion},
                 {"induction", 1},
                 {"max_loop", MaxProofIterations},
@@ -639,43 +661,63 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
                 {{"solver", "unsat"}, {"reason", "empty precondition domain"}}};
     }
     auto body = problem.evaluate(fn, spec);
-    z3::solver solver(z, problem.logic);
-    configure(solver);
-    solver.add(translation.violation());
-    ctx.event("solver_check");
-    auto status = solver.check();
-    if (status == z3::unknown)
-      return inconclusive(solver);
-    if (status == z3::unsat)
-      return {Status::Proven, {{"solver", "unsat"}}};
-    auto model = solver.get_model();
-    bool abstract = !callees.empty() || spec.invariant.has_value();
-    bool canonical = !abstract && selectWitness(ctx, solver, args, input, model, options);
-    // SAT already supplied a valid witness. Exhausting the additional
-    // selection budget must not put an arbitrary choice in the shared cache.
-    if (!canonical)
-      ctx.nonReusable();
-    Array inputs;
-    for (size_t i = 0; i < args.size(); ++i)
-      inputs.push_back(slots::concrete(model, args[i], fn.sig.parameters[i]));
-    const auto &failure = translation.cause(model);
-    Object example{{"args", std::move(inputs)},
-                   {"reason", failure.reason},
-                   {"canonical", canonical},
-                   {"abstract", abstract}};
-    translation.describeCheckpoint(example, failure, model);
-    locateWitness(example, *failure.origin, ctx, obligation, fn, spec);
-    if (input)
-      input->describe(example, model);
-    if (model.eval(problem.returned, true).is_true()) {
-      example["actual"] = slots::concrete(model, body, fn.sig.result);
-      if (fn.sig.effects.output)
-        translation.describeOutput(example, model);
-    }
-    // Returns and checkpoints allowed by a weak specification need not be
-    // reachable in the implementation.
-    return {abstract ? Status::Unknown : Status::Disproven,
-            {{"solver", "sat"}, {"counterexample", std::move(example)}}};
+    const auto violation = translation.violation();
+    auto check = [&](const std::optional<Term> &partition) -> SolverResult {
+      z3::solver solver(z, problem.logic);
+      configure(solver);
+      if (partition)
+        solver.add(*partition);
+      solver.add(violation);
+      ctx.event("solver_check");
+      auto status = solver.check();
+      if (status == z3::unknown)
+        return inconclusive(solver);
+      if (status == z3::unsat)
+        return {Status::Proven, {{"solver", "unsat"}}};
+      auto model = solver.get_model();
+      bool abstract = !callees.empty() || spec.invariant.has_value();
+      auto &proofIndex = translation.proofIndex();
+      bool canonical =
+          !abstract && selectWitness(ctx, solver, args, input, proofIndex, model, options);
+      // SAT already supplied a valid witness. Exhausting the additional
+      // selection budget must not put an arbitrary choice in the shared cache.
+      if (!canonical)
+        ctx.nonReusable();
+      Array inputs;
+      for (size_t i = 0; i < args.size(); ++i)
+        inputs.push_back(slots::concrete(model, args[i], fn.sig.parameters[i]));
+      const auto &failure = translation.cause(model);
+      Object example{{"args", std::move(inputs)},
+                     {"reason", failure.reason},
+                     {"canonical", canonical},
+                     {"abstract", abstract}};
+      if (proofIndex)
+        example["proof_index"] = slots::concrete(model, *proofIndex, Type::I64);
+      translation.describeCheckpoint(example, failure, model);
+      locateWitness(example, *failure.origin, ctx, obligation, fn, spec);
+      if (input)
+        input->describe(example, model);
+      if (model.eval(problem.returned, true).is_true()) {
+        example["actual"] = slots::concrete(model, body, fn.sig.result);
+        if (fn.sig.effects.output)
+          translation.describeOutput(example, model);
+      }
+      // Returns and checkpoints allowed by a weak specification need not be
+      // reachable in the implementation.
+      return {abstract ? Status::Unknown : Status::Disproven,
+              {{"solver", "sat"}, {"counterexample", std::move(example)}}};
+    };
+    // A group appended in this step and the groups already in the prefix
+    // have different justifications. Split the proof into complementary
+    // cases so equality can simplify the input/output array indices first.
+    // The exported script checks their union in one query.
+    auto same = translation.sameIndex();
+    if (!same)
+      return check({});
+    auto current = check(same);
+    if (current.status != Status::Proven)
+      return current;
+    return check(!*same);
   } catch (const z3::exception &error) {
     return {Status::Unknown, {{"solver", "error"}, {"reason", error.msg()}}};
   }

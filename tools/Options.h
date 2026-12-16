@@ -20,6 +20,7 @@ inline Array launchFlags(bool authoring) {
           "--jobs 1..16",
           "--timeout-ms 1..60000",
           "--solver-ms 1..60000",
+          "--solver-rlimit 1..100000000",
           "-O2",
           "--no-cache",
           authoring ? "--allow-spec-changes" : "--verbose"};
@@ -41,7 +42,8 @@ inline EvidencePolicy readPolicy(const char *file) {
 }
 
 inline bool numericOption(std::string_view flag) {
-  return flag == "--timeout-ms" || flag == "--solver-ms" || flag == "--jobs";
+  return flag == "--timeout-ms" || flag == "--solver-ms" || flag == "--solver-rlimit" ||
+         flag == "--jobs";
 }
 
 // Keep option/value pairs together while extracting command-specific flags.
@@ -81,13 +83,17 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       unsigned value = 0;
       auto end = number.data() + number.size();
       auto result = std::from_chars(number.data(), end, value);
-      auto limit = flag == "--jobs" ? Engine::MaxJobs : 60000u;
+      auto limit = flag == "--jobs"            ? Engine::MaxJobs
+                   : flag == "--solver-rlimit" ? 100'000'000u
+                                               : 60000u;
       if (result.ec != std::errc{} || result.ptr != end || !value || value > limit)
         throw Error("options", std::string(flag) + " must be 1.." + std::to_string(limit));
       if (flag == "--jobs")
         options.jobs = value;
       else if (flag == "--timeout-ms")
         options.runner.timeout = std::chrono::milliseconds{value};
+      else if (flag == "--solver-rlimit")
+        options.solver.resourceLimit = value;
       else
         options.solver.timeoutMs = value;
     } else

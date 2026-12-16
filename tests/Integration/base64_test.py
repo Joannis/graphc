@@ -18,7 +18,7 @@ from base64_filter import ALPHABET, DIGIT, GROUP, GROUP_RULE, MAIN, MAIN_RULE, M
 
 def command(*args, data=b"", status=0):
     p = subprocess.run(args, input=data, capture_output=True, timeout=60, check=False)
-    assert p.returncode == status, (p.returncode, p.stdout[:400], p.stderr[:400])
+    assert p.returncode == status, (p.returncode, p.stdout[:1200], p.stderr[-4000:])
     assert not (p.stdout if status else p.stderr)
     return p.stderr if status else p.stdout
 
@@ -41,6 +41,35 @@ def check_mcp(mcp, db):
         assert observed["stats"]["jit_links"] == 1
         for start, row in enumerate(observed["outputs"]):
             assert row["data"].encode() == base64.b64encode(full[start : start + 3])
+        # Re-read group zero instead of group one. The loop stays in bounds,
+        # the count is right, and both helpers still meet their contracts.
+        assert "proof_index" in call("describe", topic="contract")
+        tx = call("begin")["tx"]
+        choices = call("expressions", tx=tx, id=MAIN, target=GROUP)
+        assert choices["total"] == 1
+        path = choices["items"][0]["path"] + "/2"
+        original = call("expressions", tx=tx, id=MAIN, path=path, verbose=True)["body"]
+        broken = ["if", ["eq", ["local", 1], 1], 0, original]
+        call(
+            "mutate",
+            tx=tx,
+            id=MAIN,
+            if_revision=choices["revision"],
+            edits=[{"path": path, "body": broken}],
+        )
+        wrong_group = call("verify", tx=tx, id=MAIN_RULE, error=True, verbose=True)
+        assert wrong_group["stats"]["queries"]["verify_contract"]["nodes"] == [MAIN_RULE]
+        assert wrong_group["stats"]["test_executions"] == 0
+        finding = wrong_group["results"][0]
+        assert finding["status"] == "unknown" and not finding["reusable"]
+        witness = finding["details"]["counterexample"]
+        assert witness["phase"] == "step" and witness["reason"] == "invariant_step"
+        assert witness["index"] == witness["proof_index"] == 1
+        issue = call("execute", tx=tx, id=MAIN, args=[], input="abcdef")
+        assert issue["output"]["data"] == "YWJjYWJj" and issue["result"] == 8
+        call("abort", tx=tx)
+        assert call("verify")["stats"]["query_executions"] == 0
+
         # Return length stays four. Violate the output guarantee in the
         # fourth position, then locate the exact emitted byte and repair it.
         tx = call("begin")["tx"]

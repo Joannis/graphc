@@ -106,4 +106,5 @@ a proof.
 [The verifier tests](../../tests/Verification/Induction.cpp) check
 initiation, preservation, exit, shared capacity, typed accumulators, SMT
 replay and dependency behavior. The [Base64 agent](../base64.md) uses
-this feature to verify its top-level size and safety guarantees.
+this feature to verify its top-level size and safety guarantees. Its
+[proof index](0033-proof-index.md) checks every output group as well.

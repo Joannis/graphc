@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Slots.h"
 #include "graphc/Runtime/Output.h"
 #include <z3++.h>
 
@@ -21,7 +22,7 @@ struct SymbolicOutput {
 
   explicit SymbolicOutput(z3::context &z) : length(z.bv_val(0, 64)) {}
   SymbolicOutput(z3::context &z, const std::string &suffix)
-      : length(z.bv_const(("size_" + suffix).c_str(), 64)) {
+      : length(slots::boundedWord<MaxOutputBytes>(z, ("size_" + suffix).c_str())) {
     auto region =
         z.constant(("bytes_" + suffix).c_str(), z.array_sort(z.bv_sort(64), z.bv_sort(8)));
     segments.push_back({z.bv_val(0, 64), length, region});

@@ -89,6 +89,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"worker_timeout_ms", options.runner.timeout.count()},
         {"worker_isolation", Runner::isolation()},
         {"solver_timeout_ms", options.solver.timeoutMs},
+        {"solver_resource_limit", options.solver.resourceLimit},
         {"jobs", options.jobs},
         {"target", options.target.triple},
         {"targets", Target::triples()},
@@ -227,8 +228,11 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"smt",
          "Use graph.smt with the obligation id. Check every assumption first. Domain "
          "requires sat and violation requires unsat. Rendering never records a proof."},
-        {"predicate", "Boolean function expressions without calls or assertions. Only "
+        {"predicate", "Boolean expressions without calls, const, emit or assertions. Only "
                       "ensures can use [\"result\"]."},
+        {"proof_index", "Use [\"proof_index\"] in ensures or invariant to prove a property "
+                        "for every i64. All occurrences denote the same arbitrary value. "
+                        "Guard reads with if and an explicit range."},
         {"output",
          "Writers may use [\"output_length\"] and [\"output_byte\",index] "
          "in ensures or invariant. Each claim observes only that call's bytes. Omit emit "

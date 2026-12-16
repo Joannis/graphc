@@ -5,7 +5,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 6;
+inline constexpr int SemanticsVersion = 7;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionDepth = 48;
@@ -101,7 +101,8 @@ enum class Op {
   Emit,
   OutputLength,
   OutputByte,
-  Constant
+  Constant,
+  ProofIndex
 };
 std::string_view name(Op);
 
@@ -131,6 +132,9 @@ Node makeFunction(NodeID id, const Signature &signature, Value body,
 Node functionNode(NodeID id, Value payload, Value metadata = Object{});
 Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResult,
                     std::string_view field = "predicate");
+// Formal guarantees can mention an arbitrary proof index. Ordinary predicates
+// (including sampled properties) and preconditions have no such binding.
+Expr checkPostcondition(const Value &predicate, const Signature &sig);
 Signature readSignature(Context &ctx, NodeID id);
 void registerSemantics(Engine &engine);
 

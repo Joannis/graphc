@@ -91,6 +91,13 @@ TEST(Induction, FixedSizeFormulasCoverAllCountsAndLargeNativeExecution) {
   }
 }
 
+TEST(Induction, MaximumCheckpointRemainsReachable) {
+  auto wrong = claim(invariant, Array{"lt", r, MaxIterations});
+  auto example = witness(check(counting, wrong), "exit", "postcondition");
+  EXPECT_EQ(example.at("index"), MaxIterations);
+  EXPECT_EQ(example.at("count"), MaxIterations);
+}
+
 TEST(Induction, FalseOrPartialPredicatesCannotHideFailedInitiation) {
   auto first = witness(check(counting, claim(false, false)), "initial", "invariant_initial");
   EXPECT_EQ(first.at("node"), Value(C.str()));

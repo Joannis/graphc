@@ -54,3 +54,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0030 — Persistent binary test fixtures](rfcs/0030-fixtures.md)
 - [0031 — Preview and pin an edit batch](rfcs/0031-batch-review.md)
 - [0032 — Typed graph constants](rfcs/0032-typed-constants.md)
+- [0033 — Checking every position in a sequence](rfcs/0033-proof-index.md)

@@ -7,6 +7,15 @@ namespace graphc::detail::slots {
 using Term = z3::expr;
 using Kind = Type::Kind;
 
+// The length and checkpoint domains include their upper endpoint. Expose all
+// bits through that endpoint to Z3, then use ordinary i64 arithmetic. The
+// caller must still check the bound, since this can encode larger numbers too.
+template <uint64_t Maximum> inline Term boundedWord(z3::context &z, const char *name) {
+  constexpr auto width = std::bit_width(Maximum);
+  static_assert(width > 0 && width < 64);
+  return z3::zext(z.bv_const(name, width), 64 - width);
+}
+
 // A composite is one bit-vector in canonical frame order, first word most
 // significant. A Boolean is a logical expression outside its enclosing value.
 inline Term pack(const Term &value) {

@@ -12,11 +12,11 @@ void expect(bool condition, std::string message) {
   if (!condition)
     throw Error("type", std::move(message));
 }
+enum class Scope { Body, Precondition, Property, Postcondition, Invariant };
 struct Checker {
   const Signature &sig;
   Context *ctx;
-  bool allowResult;
-  bool invariant = false;
+  Scope scope;
   std::map<NodeID, Signature> calls{};
   std::map<NodeID, Expr> constants{};
   size_t remaining = MaxExpressionOperations;
@@ -98,7 +98,8 @@ struct Checker {
       if (op == "emit")
         expect(ctx != nullptr, "emit is only valid in a function body");
       else
-        expect(!ctx && (allowResult || invariant),
+        expect(scope == Scope::Postcondition || scope == Scope::Property ||
+                   scope == Scope::Invariant,
                op + " requires an output postcondition or loop invariant");
       if (op == "output_length")
         return {Op::OutputLength, I64};
@@ -236,9 +237,16 @@ struct Checker {
               {},
               {std::move(count), std::move(initial), std::move(step)}};
     }
+    if (op == "proof_index") {
+      arity(0);
+      expect(scope == Scope::Postcondition || scope == Scope::Invariant,
+             "proof_index requires a formal postcondition or loop invariant");
+      return {Op::ProofIndex, I64};
+    }
     if (op == "result") {
       arity(0);
-      expect(allowResult, "result is only valid in a postcondition");
+      expect(scope == Scope::Postcondition || scope == Scope::Property,
+             "result is only valid in a postcondition");
       return {Op::Result, sig.result};
     }
     if (op == "call") {
@@ -314,7 +322,7 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     expect(node.kind == NodeKind::Function, "expected a function");
     expect(node.payload.object().size() == 3, "expected interface, body and effects");
     auto sig = Signature::fromPayload(node.payload);
-    Checker checker{sig, &ctx, false};
+    Checker checker{sig, &ctx, Scope::Body};
     auto body = checker.root(node.payload.at("body"), sig.result, "body");
     std::vector<Dependency> expected;
     for (const auto &[callee, unused] : checker.calls)
@@ -346,8 +354,12 @@ Signature readSignature(Context &ctx, NodeID id) {
 
 Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResult,
                     std::string_view field) {
-  Checker checker{sig, nullptr, allowResult};
+  Checker checker{sig, nullptr, allowResult ? Scope::Property : Scope::Precondition};
   return checker.root(predicate, Bool, field);
+}
+Expr checkPostcondition(const Value &predicate, const Signature &sig) {
+  Checker checker{sig, nullptr, Scope::Postcondition};
+  return checker.root(predicate, Bool, "contract.ensures");
 }
 const Expr &detail::inductionFold(const Expr &body) {
   const Expr *target = nullptr;
@@ -368,7 +380,7 @@ const Expr &detail::inductionFold(const Expr &body) {
 }
 
 Expr detail::checkInvariant(const Value &predicate, const Function &fn) {
-  Checker checker{fn.sig, nullptr, false, true};
+  Checker checker{fn.sig, nullptr, Scope::Invariant};
   checker.locals = {I64, inductionFold(fn.body).type};
   return checker.root(predicate, Bool, "invariant");
 }

@@ -5,7 +5,7 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 49> Ops{"integer",
+constexpr std::array<std::string_view, 50> Ops{"integer",
                                                "boolean",
                                                "arg",
                                                "result",
@@ -53,8 +53,9 @@ constexpr std::array<std::string_view, 49> Ops{"integer",
                                                "emit",
                                                "output_length",
                                                "output_byte",
-                                               "const"};
-static_assert(Ops.size() == static_cast<size_t>(Op::Constant) + 1);
+                                               "const",
+                                               "proof_index"};
+static_assert(Ops.size() == static_cast<size_t>(Op::ProofIndex) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);

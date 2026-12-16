@@ -173,6 +173,7 @@ struct Evaluation {
     case Op::If:
       return child(0).boolean() ? child(1) : child(2);
     case Op::Call:
+    case Op::ProofIndex:
     case Op::Assert:
       throw Error("predicate", "invalid operation in property predicate");
     default:

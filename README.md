@@ -162,6 +162,8 @@ build/dev/graphc run "$work/telemetry.sqlite" -O2 --branch alerts --stdin -- 10 
 The [Base64 agent](examples/base64_filter.py) creates three functions, ten
 tests and three contracts. A [loop invariant](docs/rfcs/0026-loop-invariants.md)
 establishes output size and safety across up to 4,194,304 iterations.
+A [proof index](docs/rfcs/0033-proof-index.md) checks the byte mapping
+and padding of every output group.
 This example uses both byte capabilities. The
 worker's `--stdout` mode and the standalone program write the encoded
 bytes without a trailing newline.
@@ -170,7 +172,7 @@ bytes without a trailing newline.
 work=$(mktemp -d)
 python3 examples/base64_filter.py --bin build/dev --db "$work/filter.sqlite"
 printf GraphC | build/dev/graphc run "$work/filter.sqlite" -O2 --stdin --stdout
-build/dev/graphc build "$work/filter.sqlite" -O2 --solver-ms 20000 --policy release --exe "$work/encode"
+build/dev/graphc build "$work/filter.sqlite" -O2 --solver-ms 30000 --solver-rlimit 30000000 --policy release --exe "$work/encode"
 "$work/encode" < examples/readings.csv
 ```
 
@@ -206,7 +208,7 @@ work=$(mktemp -d)
 python3 examples/components.py --bin build/dev --work "$work/demo"
 db="$work/demo/consumer.sqlite"
 build/dev/graphc call "$db" graph.exports
-build/dev/graphc build "$db" --policy release -O2 --solver-ms 20000 --exe "$work/wrapped"
+build/dev/graphc build "$db" --policy release -O2 --solver-ms 30000 --solver-rlimit 30000000 --exe "$work/wrapped"
 "$work/wrapped" < examples/readings.csv
 ```
 
