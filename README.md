@@ -326,6 +326,20 @@ build/dev/graphc apply "$work/points.sqlite" --policy release < examples/points.
 build/dev/graphc run "$work/points.sqlite" --entry shift -- '{"x":40,"y":12}'
 ```
 
+The [segment example](examples/segments.json) composes two points into a
+segment, stores one as a [typed constant](docs/rfcs/0040-constant-layouts.md)
+and exports `norm_squared`. Both its functions have postconditions. This
+example creates a protected public entry, so it needs specification access.
+The call returns 225. The arithmetic wraps at 64 bits.
+
+```sh
+work=$(mktemp -d)
+db="$work/segments.sqlite"
+build/dev/graphc apply "$db" --allow-spec-changes --policy release -O2 < examples/segments.json
+build/dev/graphc run "$db" --policy release -O2 -- '{"x":9,"y":12}'
+build/dev/graphc build "$db" --policy release -O2 --exe "$work/norm"
+```
+
 ## Compile and execute a graph
 
 Use a fresh database. These commands start three separate processes.

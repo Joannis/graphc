@@ -137,7 +137,10 @@ add_test(NAME api.values COMMAND ${Python3_EXECUTABLE}
 add_test(NAME api.layouts COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/layouts.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER})
-set_tests_properties(api.values api.layouts PROPERTIES TIMEOUT 180)
+add_test(NAME api.segments COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/segments.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
+  ${PROJECT_SOURCE_DIR}/examples)
+set_tests_properties(api.values api.layouts api.segments PROPERTIES TIMEOUT 180)
 if(NOT GRAPHC_SANITIZE)
   add_test(NAME sdk.install COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/install.py ${CMAKE_COMMAND}

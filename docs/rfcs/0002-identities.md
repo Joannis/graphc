@@ -52,9 +52,11 @@ the `uuid` digest of the name, setting the UUIDv8 version and RFC variant bits.
   includes interface, effects and resources. Other facets select their namesake field.
 - For `resolved()`, follow implementation edges transitively. Also follow layout edges
   into types with outgoing layout edges under [RFC 0039](0039-composite-layouts.md).
-  Other edges read a local projection. Within each SCC, sort members by ID. For each member
+  Apply the same rule to resource edges into constants with layout dependencies under
+  [RFC 0040](0040-constant-layouts.md). Other edges read a local projection.
+  Within each SCC, sort members by ID. For each member
   concatenate ID, local revision and `scc-inputs` digest of its ordered reads. Internal
-  edges encode byte 0. External transitive layout reads use byte 2 and a digest. All
+  edges encode byte 0. Transitive external layout and resource reads use byte 2 and a digest. All
   other reads use byte 1 and a digest. Hash the resulting fixed
   width records under `scc`. Each result is the `member` digest of group digest and ID.
   Consumers of a local facet still need to record any further assumptions.

@@ -74,8 +74,9 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"read", Array{"const", id.str()}},
         {"lookup", Array{"at", Array{"const", id.str()}, Array{"arg", 0}}},
         {"types", "Use a descriptor from topic types. Value must match the descriptor."},
-        {"access", "Create without dependencies. Changes to existing data require "
-                   "specification access."},
+        {"access",
+         "For types containing ref use graphc.constant/2. Layout edges are derived "
+         "from resources.type. Changes to existing data require specification access."},
         {"scope",
          "Function bodies only. Contracts and test predicates use independent literals."}};
   }

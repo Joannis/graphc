@@ -116,6 +116,12 @@ struct Resolver {
         if (auto *layout = field(data, "layout"))
           detail::eachTypeReference(*layout, [&](Value &ref) { bind(ref); });
       break;
+    case NodeKind::Constant:
+      if (Constant::reserved(data))
+        if (auto *resources = field(data, "resources"))
+          if (auto *type = field(*resources, "type"))
+            detail::eachTypeReference(*type, [&](Value &ref) { bind(ref); });
+      break;
     case NodeKind::Function:
       detail::eachSignatureReference(data, [&](Value &ref) { bind(ref); });
       function(data);

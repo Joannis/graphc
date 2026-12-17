@@ -23,8 +23,10 @@ void ResultIndex::enable(Engine &engine, std::string name, std::string_view vers
     throw Error("query_definition", "cannot register result index " + name);
 }
 
-ResultIndex::ResultIndex(Engine &engine, std::string_view name) : engine(engine) {
-  if (engine.mode != CacheMode::Persistent)
+ResultIndex::ResultIndex(Engine &engine, std::string_view name, Purpose purpose)
+    : engine(engine) {
+  if (engine.mode != CacheMode::Persistent &&
+      !(purpose == Purpose::Enumeration && engine.mode == CacheMode::LookupOnly))
     return;
   auto it = engine.indexRecipes.find(name);
   if (it != engine.indexRecipes.end())
@@ -60,7 +62,7 @@ std::string ResultIndex::blob(Digest id) const { return engine.store.blob(id); }
 
 void ResultIndex::publish(Digest input, std::string_view data,
                           std::span<const std::string> blobs) const {
-  if (!recipe)
+  if (!recipe || engine.mode != CacheMode::Persistent)
     return;
   auto key = hash("index-key", recipe->hex() + input.hex()).hex();
   auto expected = checksum(key, data);

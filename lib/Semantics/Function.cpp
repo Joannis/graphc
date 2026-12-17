@@ -241,30 +241,63 @@ bool Constant::reserved(const Value &payload) {
   return s && s->starts_with("graphc.constant/");
 }
 
-Constant Constant::parse(const Value &payload) {
-  if (payload.object().size() != 2 || !reserved(payload) ||
-      payload.at("format").string() != "graphc.constant/1")
-    throw Error("constant", "expected graphc.constant/1 and resources");
+bool Constant::accepts(const Node &node) {
+  return node.kind == NodeKind::Constant && reserved(node.payload);
+}
+
+namespace {
+Type constantType(const Value &payload, const Type::Resolver &resolve) {
+  if (payload.object().size() != 2 || !Constant::reserved(payload))
+    throw Error("constant", "expected a constant format and resources");
   const auto &data = payload.at("resources");
-  if (data.object().size() != 2)
+  if (data.object().size() != 2 || !data.find("value"))
     throw Error("constant", "expected type and value");
-  auto type = Type::parse(data.at("type"));
-  const auto &value = data.at("value");
+  const auto &descriptor = data.at("type");
+  const auto &format = payload.at("format").string();
+  if (format == Constant::Format)
+    return Type::parse(descriptor);
+  if (format != Constant::Linked || layoutEdges(descriptor).empty())
+    throw Error("constant",
+                "expected graphc.constant/1 or graphc.constant/2 with references");
+  return Type::parse(descriptor, resolve);
+}
+} // namespace
+
+Constant Constant::parse(const Value &payload, const Type::Resolver &resolve) {
+  auto type = constantType(payload, resolve);
+  const auto &value = payload.at("resources").at("value");
   type.validate(value);
   return {std::move(type), value};
 }
 
-Constant Constant::read(SemanticRead node) {
-  if (node.kind != NodeKind::Constant || !node.dependencies.empty())
-    throw Error("constant", "expected a typed constant without dependencies");
-  return parse(node.payload);
+Constant Constant::read(SemanticRead node, const Type::Resolver &resolve) {
+  if (node.kind != NodeKind::Constant)
+    throw Error("constant", "expected a typed constant");
+  if (node.dependencies != layoutEdges(node.payload.at("resources").at("type")))
+    throw Error("constant", "declared edges do not match constant type references");
+  return parse(node.payload, resolve);
+}
+
+Value Constant::payload() const {
+  return Object{{"format", Format},
+                {"resources", Object{{"type", type.value()}, {"value", value}}}};
 }
 
 Node makeConstant(NodeID id, const Type &type, Value value, Value metadata) try {
   type.validate(value);
-  Object data{{"type", type.value()}, {"value", std::move(value)}};
-  return Node(id, NodeKind::Constant,
-              Object{{"format", "graphc.constant/1"}, {"resources", std::move(data)}}, {},
+  return Node(id, NodeKind::Constant, Constant{type, std::move(value)}.payload(), {},
+              std::move(metadata));
+} catch (const Error &e) {
+  throw e.atNode(id.str());
+}
+
+Node constantNode(NodeID id, Value payload, Value metadata) try {
+  auto type = constantType(payload, [](NodeID) { return Type{Type::I64}; });
+  const auto &resources = payload.at("resources");
+  auto edges = layoutEdges(resources.at("type"));
+  if (edges.empty())
+    type.validate(resources.at("value"));
+  return Node(id, NodeKind::Constant, std::move(payload), std::move(edges),
               std::move(metadata));
 } catch (const Error &e) {
   throw e.atNode(id.str());

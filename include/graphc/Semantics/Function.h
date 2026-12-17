@@ -5,7 +5,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 9;
+inline constexpr int SemanticsVersion = 10;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionDepth = 48;
@@ -44,13 +44,20 @@ Type readLayout(const Snapshot &, NodeID id);
 
 // A named immutable literal resolved in the selected graph snapshot.
 struct Constant {
+  static constexpr std::string_view Format = "graphc.constant/1";
+  static constexpr std::string_view Linked = "graphc.constant/2";
   Type type;
   Value value;
   static bool reserved(const Value &payload);
-  static Constant parse(const Value &payload);
-  static Constant read(SemanticRead);
+  static bool accepts(const Node &);
+  static Constant parse(const Value &payload, const Type::Resolver &resolve = {});
+  static Constant read(SemanticRead, const Type::Resolver &resolve = {});
+  Value payload() const;
 };
 Node makeConstant(NodeID id, const Type &type, Value value, Value metadata = Object{});
+// Forward references require a final read against the fully assembled snapshot.
+Node constantNode(NodeID id, Value payload, Value metadata = Object{});
+Constant readConstant(const Snapshot &, NodeID id);
 
 struct Signature {
   std::vector<Type> parameters;

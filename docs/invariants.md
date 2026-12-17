@@ -21,7 +21,9 @@
 - Shared layout edges in a function signature affect its callers even when
   that function's own revision is unchanged. Check the expanded interface
   for calls, verification, worker frames and exported object declarations.
-- Every constant read records its resolved revision in the selected snapshot. Carrying
+- Resolve every typed constant against its declared type, including unused data.
+  A cached list of declarations only selects roots. Check each record before signing.
+  Every constant read tracks its resolved value in the selected snapshot. Carrying
   function checks and objects across a data edit requires accounting for all direct
   readers. Expected results in predicates must remain independent of that data.
 - Match the full compilation target for LLVM IR, objects and test observations.

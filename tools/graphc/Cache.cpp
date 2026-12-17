@@ -26,19 +26,23 @@ Value publish(int argc, char **argv) {
       return denied;
     }
   }
-  // Select candidate query roots without reading unrelated data constants.
+  auto collect = [&](NodeID id, std::string_view name) {
+    try {
+      engine.run(name, id);
+    } catch (const Error &e) {
+      if (e.code != "cache_miss")
+        throw;
+    }
+  };
+  // Look up candidate data roots by UUID. This also covers unused
+  // declarations without materializing opaque fixture chunks.
+  for (auto id : engine.view().select({NodeKind::Constant}))
+    collect(id, "constant_value");
   for (auto id :
        engine.view().select({NodeKind::Module, NodeKind::Function, NodeKind::Type,
                              NodeKind::Test, NodeKind::Contract, NodeKind::Proof})) {
     const auto &node = engine.view().at(id);
-    auto include = [&](std::string_view name) {
-      try {
-        engine.run(name, id);
-      } catch (const Error &e) {
-        if (e.code != "cache_miss")
-          throw;
-      }
-    };
+    auto include = [&](std::string_view name) { collect(id, name); };
     switch (node.kind) {
     case NodeKind::Module:
       if (Module::accepts(node))

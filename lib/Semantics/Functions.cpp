@@ -1,5 +1,6 @@
 #include "Functions.h"
 #include "TypeReferences.h"
+#include "graphc/Semantics/Function.h"
 
 namespace graphc::detail {
 namespace {
@@ -23,6 +24,35 @@ bool visibleChange(const Node &a, const Node &b) {
   return false;
 }
 } // namespace
+
+std::vector<NodeID> typedConstants(Engine &engine) {
+  auto &snapshot = engine.view();
+  auto group = snapshot.group(NodeKind::Constant);
+  if (!group.count)
+    return {};
+  auto ids = snapshot.select({NodeKind::Constant});
+  // Classification depends only on the exact ordered (id, revision) set.
+  // Never use this local index as evidence that any value is well typed.
+  ResultIndex index(engine, "constant-kinds", ResultIndex::Purpose::Enumeration);
+  auto input = group.digest;
+  auto stored = index.get(input);
+  if (!stored) {
+    std::string kinds;
+    kinds.reserve(ids.size());
+    for (auto id : ids)
+      kinds.push_back(Constant::accepts(snapshot.at(id)) ? '1' : '0');
+    index.publish(input, kinds, {});
+    stored.emplace(std::move(kinds));
+  }
+  if (stored->size() != ids.size() || stored->find_first_not_of("01") != std::string::npos)
+    throw Error("corrupt", "invalid constant classification");
+  size_t count = 0;
+  for (size_t i = 0; i < ids.size(); ++i)
+    if ((*stored)[i] == '1')
+      ids[count++] = ids[i];
+  ids.resize(count);
+  return ids;
+}
 
 FunctionPlan::FunctionPlan(Engine &engine, std::string_view name) : index(engine, name) {
   const auto &snapshot = engine.view();
@@ -105,6 +135,8 @@ FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
       auto *reader = snapshot.find(edge.target);
       if (layout && reader && reader->kind == NodeKind::Type)
         visit(reader->id, DependencyKind::Layout);
+      if (layout && reader && reader->kind == NodeKind::Constant)
+        visit(reader->id, DependencyKind::Resource);
       if (!isFunction(reader))
         continue;
       result.work.insert(reader->id);

@@ -95,9 +95,10 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["description"] = "Compilation target. Defaults to the session target.";
   }
   if (key == "query")
-    result["enum"] = Array{"type_check", "mlir",         "llvm_ir",         "compile",
-                           "reproduce",  "run_test",     "verify_contract", "verify_proof",
-                           "smt",        "check_module", "fixture",         "type_layout"};
+    result["enum"] = Array{"type_check",    "mlir",         "llvm_ir",         "compile",
+                           "reproduce",     "run_test",     "verify_contract", "verify_proof",
+                           "smt",           "check_module", "fixture",         "type_layout",
+                           "constant_value"};
   if (key == "expected")
     result["type"] = Array{"boolean", "integer", "array", "object", "string"};
   if (key == "data" || key == "input" || key == "expected_output") {
@@ -268,7 +269,7 @@ const std::vector<Method> &methods() {
        {}},
       {"graph.verify",
        "Resolve a policy on the whole view or on one module. Use id to check a single "
-       "function or obligation. "
+       "function, type, typed constant or obligation. "
        "Use verbose to include successful results.",
        {},
        view({"id", "module", "policy", "verbose"}, true)},

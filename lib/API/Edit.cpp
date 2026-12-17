@@ -38,10 +38,9 @@ Node buildNode(NodeID uuid, NodeKind kind, Value payload, Value meta, const Valu
   }
   if (kind == NodeKind::Constant && Constant::reserved(payload)) {
     if (edges)
-      throw Error("field", "typed constants have no dependencies", uuid.str());
+      throw Error("field", "constant edges are derived from descriptors", uuid.str());
     try {
-      (void)Constant::parse(payload);
-      return Node(uuid, kind, std::move(payload), {}, std::move(meta));
+      return constantNode(uuid, std::move(payload), std::move(meta));
     } catch (const Error &error) {
       throw error.atNode(uuid.str());
     }
@@ -160,6 +159,8 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
     try {
       if (TypeDefinition::accepts(*node))
         engine.run("type_layout", uuid);
+      if (Constant::accepts(*node))
+        engine.run("constant_value", uuid);
       if (node->kind == NodeKind::Function)
         engine.run("type_check", uuid);
       if (node->kind == NodeKind::Test || node->kind == NodeKind::Contract) {

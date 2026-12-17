@@ -3,11 +3,15 @@
 
 namespace graphc::detail {
 
+// Return typed data roots without repeatedly loading unrelated binary fixtures.
+std::vector<NodeID> typedConstants(Engine &engine);
+
 // For built-in separate compilation only. Every function reads its own
 // implementation, the kind, ABI and effects of each direct call target,
 // the complete revision of every referenced constant, and shared layouts
 // in both its own definition and the signatures of direct callees.
 // A layout read includes every shared type used to construct that layout.
+// A constant read includes its layout.
 // Tests, contracts, proofs and inlining have different dependency models.
 struct FunctionChanges {
   std::set<NodeID> work;

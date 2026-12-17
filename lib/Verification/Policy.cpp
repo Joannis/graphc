@@ -82,8 +82,9 @@ Value statistics(const Engine &engine, bool verbose) {
     hits += s.memoryHits;
     if (name == "compile")
       compilations += s.executions;
-    if (name == "type_check" || name == "type_layout" || name == "check_module" ||
-        name == "verify_contract" || name == "verify_proof" || name == "reproduce")
+    if (name == "type_check" || name == "type_layout" || name == "constant_value" ||
+        name == "check_module" || name == "verify_contract" || name == "verify_proof" ||
+        name == "reproduce")
       checks += s.executions;
     if (verbose) {
       Array nodes;
@@ -172,10 +173,10 @@ std::vector<NodeID> obligationsFor(const Snapshot &snapshot, NodeID target) {
   auto kind = snapshot.at(target).kind;
   if (kind == NodeKind::Contract || kind == NodeKind::Test || kind == NodeKind::Proof)
     return {target};
-  if (TypeDefinition::accepts(snapshot.at(target)))
+  if (TypeDefinition::accepts(snapshot.at(target)) || Constant::accepts(snapshot.at(target)))
     return {};
   if (kind != NodeKind::Function)
-    throw Error("verification", "expected a function, type definition or obligation",
+    throw Error("verification", "expected a function, type, typed constant or obligation",
                 target.str());
   std::set<NodeID> selected;
   for (auto edge : snapshot.incoming(target)) {
@@ -234,6 +235,8 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
   if (target) {
     if (TypeDefinition::accepts(snapshot.at(*target)))
       functions.push_back({"type_layout", *target});
+    if (Constant::accepts(snapshot.at(*target)))
+      functions.push_back({"constant_value", *target});
     if (snapshot.at(*target).kind == NodeKind::Function)
       functions.push_back({"type_check", *target});
     for (auto id : obligationsFor(snapshot, *target))
@@ -251,6 +254,8 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
     for (auto id : snapshot.select({NodeKind::Type}))
       if (TypeDefinition::accepts(snapshot.at(id)))
         functions.push_back({"type_layout", id});
+    for (auto id : detail::typedConstants(engine))
+      functions.push_back({"constant_value", id});
     plan.emplace(engine, "types");
     if (plan->previous && *plan->previous != "checked")
       throw Error("corrupt", "invalid type check summary");

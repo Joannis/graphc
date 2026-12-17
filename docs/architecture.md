@@ -62,3 +62,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0037 — Deterministic static libraries](rfcs/0037-static-libraries.md)
 - [0038 — Session-specific tool catalogs](rfcs/0038-selected-tools.md)
 - [0039 — Composite layout dependencies](rfcs/0039-composite-layouts.md)
+- [0040 — Constants with shared types](rfcs/0040-constant-layouts.md)

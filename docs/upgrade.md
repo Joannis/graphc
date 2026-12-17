@@ -59,7 +59,7 @@ Run `graphc version` to see the build's compatibility settings.
 | --- | --- | --- |
 | `llvm`, `mlir` | 22.1.8 | Exact upstream toolchain |
 | `store_schema` | 5 | SQLite schema after migration |
-| `semantics` | 9 | Typed operation and effect semantics |
+| `semantics` | 10 | Typed operation and effect semantics |
 | `object_abi` | 5 | Generated code calling conventions |
 | `worker_protocol` | 7 | Compiler to execution worker messages |
 | `protocol` | 1 | CLI protocol |

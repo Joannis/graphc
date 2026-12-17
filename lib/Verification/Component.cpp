@@ -24,6 +24,13 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
     if (selected.insert(id).second)
       functions.push_back(id);
   };
+  auto resolve = [&](NodeID id) {
+    return detail::resolveLayout(id, [&](NodeID ref) {
+      selected.insert(ref);
+      layouts.insert(ref);
+      return detail::semanticRead(source.at(ref));
+    });
+  };
   for (const auto &[label, descriptor] : api.exports)
     visit(descriptor.target);
   // Only walk forward along function calls. A library obligation can
@@ -32,20 +39,15 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
     auto id = functions[i];
     for (auto edge : source.at(id).dependencies) {
       if (edge.kind == DependencyKind::Layout) {
-        if (!layouts.contains(edge.target)) {
-          (void)detail::resolveLayout(edge.target, [&](NodeID ref) {
-            selected.insert(ref);
-            layouts.insert(ref);
-            return detail::semanticRead(source.at(ref));
-          });
-        }
+        if (!layouts.contains(edge.target))
+          (void)resolve(edge.target);
         continue;
       }
       if (edge.kind == DependencyKind::Resource) {
         if (constants.insert(edge.target).second) {
           const auto &data = source.at(edge.target);
           try {
-            (void)Constant::read({data.kind, data.payload, data.dependencies, data.revision});
+            (void)Constant::read(detail::semanticRead(data), resolve);
           } catch (const Error &e) {
             throw e.atNode(edge.target.str());
           }

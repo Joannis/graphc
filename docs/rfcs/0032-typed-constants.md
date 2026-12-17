@@ -1,5 +1,8 @@
 # RFC 0032 — Typed graph constants
 
+[RFC 0040](0040-constant-layouts.md) extends these rules to shared type
+references and checks unused declarations as well as direct reads.
+
 Executable semantics version 6 adds immutable shared data. Keep small,
 private values directly in a function with `literal`. Use a constant
 when a value should have its own logical identity, revision and readers.

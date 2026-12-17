@@ -264,17 +264,17 @@ const std::vector<Dependency> &Snapshot::incoming(NodeID id) const & {
 // before their users. Sorted members give each SCC a traversal-independent key.
 std::map<NodeID, Digest> Snapshot::resolved() const {
   using enum DependencyKind;
-  // A by-value layout can itself contain other layout references. Its
-  // local projection still identifies its own descriptor. Follow the
-  // group when the descriptor has links to resolve in this snapshot.
-  std::set<NodeID> linked;
+  // By-value layouts and typed constants can both have references to
+  // shared types. The local facet identifies the descriptor as written.
+  // Follow the group when there are links to resolve in this snapshot.
+  std::set<Dependency> linked;
   for (const auto &[id, node] : nodes())
-    if (node->kind == NodeKind::Type &&
+    if ((node->kind == NodeKind::Type || node->kind == NodeKind::Constant) &&
         std::any_of(node->dependencies.begin(), node->dependencies.end(),
                     [](Dependency edge) { return edge.kind == Layout; }))
-      linked.insert(id);
+      linked.insert({id, node->kind == NodeKind::Type ? Layout : Resource});
   auto transitive = [&](DependencyKind kind, NodeID target) {
-    return kind == Implementation || (kind == Layout && linked.contains(target));
+    return kind == Implementation || linked.contains({target, kind});
   };
   std::vector<NodeID> order;
   std::set<NodeID> seen;

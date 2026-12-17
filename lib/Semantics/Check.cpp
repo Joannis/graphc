@@ -119,7 +119,7 @@ struct Checker {
       auto id = NodeID::parse(a[1].string());
       if (auto it = constants.find(id); it != constants.end())
         return it->second;
-      auto constant = Constant::read(ctx->read(id));
+      auto constant = Constant::parse(decode(ctx->query("constant_value", id)));
       return constants.emplace(id, literal(constant.type, constant.value, id)).first->second;
     }
     if (op == "array") {
@@ -376,6 +376,13 @@ Type readLayout(const Snapshot &snapshot, NodeID id) {
       id, [&](NodeID ref) { return detail::semanticRead(snapshot.at(ref)); });
 }
 
+Constant readConstant(const Snapshot &snapshot, NodeID id) try {
+  return Constant::read(detail::semanticRead(snapshot.at(id)),
+                        [&](NodeID ref) { return readLayout(snapshot, ref); });
+} catch (const Error &e) {
+  throw e.atNode(id.str());
+}
+
 Signature readSignature(const Snapshot &snapshot, NodeID id) {
   const auto &node = snapshot.at(id);
   if (node.kind != NodeKind::Function)
@@ -425,10 +432,23 @@ void registerSemantics(Engine &engine) {
                       detail::resolveLayout(id, [&](NodeID ref) { return ctx.read(ref); });
                   return encode(result.value());
                 });
+  engine.define("constant_value", GRAPHC_TYPE_VERSION,
+                Object{{"formats", Array{Constant::Format, Constant::Linked}}},
+                [](Context &ctx, NodeID id, const Value &) {
+                  try {
+                    auto value = Constant::read(ctx.read(id),
+                                                [&](NodeID ref) { return layout(ctx, ref); });
+                    return encode(value.payload());
+                  } catch (const Error &e) {
+                    throw e.atNode(id.str());
+                  }
+                });
   Module::registerCheck(engine);
   engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}},
                 checkFunction);
-  detail::ResultIndex::enable(engine, "types", "4", {"type_layout", "type_check"});
+  detail::ResultIndex::enable(engine, "types", "5",
+                              {"type_layout", "constant_value", "type_check"});
+  detail::ResultIndex::enable(engine, "constant-kinds", "1", {"constant_value"});
 }
 
 } // namespace graphc

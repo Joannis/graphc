@@ -1,0 +1,150 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$point",
+        "name": "Point",
+        "kind": "type",
+        "payload": {
+          "format": "graphc.type/1",
+          "layout": {"record": {"x": "i64", "y": "i64"}}
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$segment",
+        "name": "Segment",
+        "kind": "type",
+        "payload": {
+          "format": "graphc.type/2",
+          "layout": {"record": {"start": {"ref": "$point"}, "end": {"ref": "$point"}}}
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$zero",
+        "name": "at_origin",
+        "kind": "constant",
+        "payload": {
+          "format": "graphc.constant/2",
+          "resources": {
+            "type": {"ref": "$segment"},
+            "value": {"start": {"x": 0, "y": 0}, "end": {"x": 0, "y": 0}}
+          }
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$distance",
+        "name": "distance_squared",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": [{"ref": "$segment"}], "result": "i64"},
+          "effects": [],
+          "body": ["let",
+            ["sub", ["field", ["field", ["arg", 0], "end"], "x"], ["field", ["field", ["arg", 0], "start"], "x"]],
+            ["let",
+              ["sub", ["field", ["field", ["arg", 0], "end"], "y"], ["field", ["field", ["arg", 0], "start"], "y"]],
+              ["add", ["mul", ["local", 1], ["local", 1]], ["mul", ["local", 0], ["local", 0]]]]]
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$norm",
+        "name": "norm_squared",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": [{"ref": "$point"}], "result": "i64"},
+          "effects": [],
+          "body": ["call", "$distance", ["with", ["const", "$zero"], "end", ["arg", 0]]]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "$delta",
+        "subject": "$distance",
+        "args": [{"start": {"x": 5, "y": 8}, "end": {"x": 2, "y": 12}}],
+        "expected": 25
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "$length",
+        "subject": "$norm",
+        "suite": "integration",
+        "args": [{"x": 9, "y": 12}],
+        "expected": 225
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$metric",
+        "kind": "contract",
+        "payload": {
+          "subject": "$distance",
+          "contract": {
+            "requires": true,
+            "ensures": ["eq", ["result"], ["add",
+              ["mul",
+                ["sub", ["field", ["field", ["arg", 0], "end"], "x"], ["field", ["field", ["arg", 0], "start"], "x"]],
+                ["sub", ["field", ["field", ["arg", 0], "end"], "x"], ["field", ["field", ["arg", 0], "start"], "x"]]],
+              ["mul",
+                ["sub", ["field", ["field", ["arg", 0], "end"], "y"], ["field", ["field", ["arg", 0], "start"], "y"]],
+                ["sub", ["field", ["field", ["arg", 0], "end"], "y"], ["field", ["field", ["arg", 0], "start"], "y"]]]]],
+            "assumptions": []
+          }
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$radius",
+        "kind": "contract",
+        "payload": {
+          "subject": "$norm",
+          "contract": {
+            "requires": true,
+            "ensures": ["eq", ["result"], ["add",
+              ["mul", ["field", ["arg", 0], "x"], ["field", ["arg", 0], "x"]],
+              ["mul", ["field", ["arg", 0], "y"], ["field", ["arg", 0], "y"]]]],
+            "assumptions": ["$metric"]
+          }
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$api",
+        "kind": "module",
+        "payload": {
+          "format": "graphc.exports/1",
+          "interface": {
+            "entry": "norm_squared",
+            "exports": {
+              "norm_squared": {
+                "target": "$norm",
+                "interface": {"params": [{"record": {"x": "i64", "y": "i64"}}], "result": "i64"},
+                "effects": []
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

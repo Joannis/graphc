@@ -59,6 +59,8 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
       response[key] = std::move(fingerprints);
     } else if (key == "resolved_layout" && TypeDefinition::accepts(node)) {
       response[key] = readLayout(snapshot, node.id).value();
+    } else if (key == "resolved_layout" && Constant::accepts(node)) {
+      response[key] = readConstant(snapshot, node.id).type.value();
     } else if (key == "resolved_interface" && node.kind == NodeKind::Function) {
       response[key] = readSignature(snapshot, node.id).value();
     } else if (key == "suite" && node.kind == NodeKind::Test) {
@@ -236,6 +238,7 @@ Value explain(Engine &engine, const Value &args) {
   auto target = id(args);
   auto kind = engine.view().at(target).kind;
   auto defaultQuery = TypeDefinition::accepts(engine.view().at(target)) ? "type_layout"
+                      : Constant::accepts(engine.view().at(target))     ? "constant_value"
                       : Module::accepts(engine.view().at(target))       ? "check_module"
                       : isFixture(engine.view().at(target))             ? "fixture"
                       : kind == NodeKind::Function                      ? "compile"
