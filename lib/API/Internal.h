@@ -33,7 +33,8 @@ inline bool obligation(NodeKind k) {
   return k == NodeKind::Test || k == NodeKind::Proof || k == NodeKind::Contract;
 }
 inline bool same(const Node *a, const Node *b) {
-  return a == b || (a && b && a->revision == b->revision && a->metadata == b->metadata);
+  return a == b || (a && b && a->revision == b->revision && a->metadata == b->metadata &&
+                    a->expressionIDs == b->expressionIDs);
 }
 Value summary(const Node &node);
 NodeID selectedFunction(Engine &engine, const Value &args);
@@ -59,7 +60,9 @@ struct Extraction {
 };
 Extraction planExtraction(Engine &engine, const Value &args);
 Value expressions(Engine &engine, const Value &args);
-void patchBody(Value &body, const Array &edits, NodeID subject);
+Value expressionDiff(const Snapshot &base, const Snapshot &candidate, const Value &args);
+std::string expressionPath(const Node &subject, const Value &selector);
+std::vector<std::string> patchBody(Value &body, const Array &edits, const Node &subject);
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args);
 Value explain(Engine &engine, const Value &args);
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,

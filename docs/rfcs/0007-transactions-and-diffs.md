@@ -11,12 +11,12 @@ The agent may add a new obligation but cannot subsequently erase or weaken it wi
 specification access. Publication always uses the launcher's policy, even if an agent
 asked to inspect another policy. The final head comparison is in the SQLite transaction.
 
-A branch starts at one committed snapshot. Three-way merge uses the newest common
-ancestor and compares a node's revision plus metadata. Apply a source-only edit, keep
-a target-only edit, or accept identical edits. Divergent changes to the same UUID
-produce a conflict without staging any changes. References are revalidated afterward.
-The initial history is single-parent. Repeated merges may conservatively conflict.
-No attempt is made to reconcile subexpressions or prove that two edits are equivalent.
+A branch starts at one committed snapshot. Three-way merge uses the unique best
+common ancestor and compares a node's revision and binding data. Apply a
+source-only edit, keep a target-only edit or accept identical edits.
+[RFC 0042](0042-expression-identities.md) extends the original single-parent
+model with source parents and reconciles compatible edits inside a function.
+Revalidate the candidate before staging. A conflict leaves the draft unchanged.
 
 `graph.branches` reads all current heads and digests in one SQL statement.
 Each page reflects the state when requested. Concurrent branch creation can

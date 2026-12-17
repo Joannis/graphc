@@ -1,7 +1,8 @@
-# Upgrading a 0.1 workspace
+# Upgrading a GraphC workspace
 
-GraphC 0.2.0 is a development build. Keep the 0.1 installation and an
-untouched backup until you have checked your applications.
+GraphC 0.2.0 is a development build. These instructions also apply to
+earlier development builds with schema 5. Keep the previous installation
+and an untouched backup until you have checked your applications.
 
 ## Move a store
 
@@ -9,7 +10,7 @@ untouched backup until you have checked your applications.
    copy with SQLite's backup API. The example below opens the source read-only
    and creates a new file in a private directory. It includes committed WAL data.
 2. Open the copy with the new compiler. This upgrades recognized GraphC
-   schemas 1 through 4 to schema 5 automatically. A command that only inspects
+   schemas 1 through 5 to schema 6 automatically. A command that only inspects
    the program can still upgrade the database on open. The older compiler
    cannot open the migrated file.
 3. Compare the selected branch and snapshot digest with the old program.
@@ -51,6 +52,14 @@ recheck your chosen policy at import. Treat stores, including caches, as
 trusted local data. Graph histories and test fixtures can contain sensitive
 information.
 
+Schema 6 adds merge parents. It keeps existing revisions, original
+first-parent history and metadata intact. Old functions get deterministic
+expression IDs on first read. Branches that diverged before this upgrade
+can lack a shared assignment, so a merge may need manual review. See
+[RFC 0042](rfcs/0042-expression-identities.md) for the matching rules.
+The new compiler reads GCS1 and GCS2 snapshots. Archives with explicit
+expression IDs use GCS2 and need a compatible reader.
+
 ## Install matched tools together
 
 Run `graphc version` to see the build's compatibility settings.
@@ -58,7 +67,7 @@ Run `graphc version` to see the build's compatibility settings.
 | Field | 0.2.0 value | Meaning |
 | --- | --- | --- |
 | `llvm`, `mlir` | 22.1.8 | Exact upstream toolchain |
-| `store_schema` | 5 | SQLite schema after migration |
+| `store_schema` | 6 | SQLite schema after migration |
 | `semantics` | 10 | Typed operation and effect semantics |
 | `object_abi` | 5 | Generated code calling conventions |
 | `worker_protocol` | 7 | Compiler to execution worker messages |
@@ -78,6 +87,16 @@ guard implementations, objects and executables together. Do not mix
 different worker protocols or object ABIs.
 
 ## Compatibility checks
+
+On macOS ARM64, commit `1196317` produced schema 5 stores with 2 and
+1,026 nodes, exercising dense and paged snapshots. Upgrading copies to
+schema 6 preserved the branch heads, snapshots, bindings, page rows,
+revisions, edges and origins. Both original GCS1 exports reproduced byte
+for byte. Two branches created by the old compiler shared an unchanged
+function revision. After migration, independent edits to that function
+merged and passed verification. Exporting and importing the result as
+GCS2 preserved the expression IDs. The worker returned `42` in both the
+original merged store and a fresh, cache-disabled import.
 
 On macOS ARM64 we migrated copies of the release and capacity stores produced
 by commit `2e20268` with schema 3. Both kept every stored branch head,

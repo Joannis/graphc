@@ -1,5 +1,6 @@
 #include "Assertions.h"
 #include "../Semantics/Body.h"
+#include "../Semantics/Functions.h"
 #include "graphc/Verification/Verification.h"
 
 namespace graphc {
@@ -84,7 +85,7 @@ struct ControlReads {
 } // namespace
 
 std::set<NodeID> detail::assertionEdits(const Snapshot &base, const Snapshot &candidate,
-                                        std::span<const NodeID> changed) {
+                                        std::span<const NodeID> changed, Store *cache) {
   std::set<NodeID> edits;
   for (auto id : changed) {
     const auto *old = base.find(id);
@@ -97,37 +98,52 @@ std::set<NodeID> detail::assertionEdits(const Snapshot &base, const Snapshot &ca
   if (edits.empty())
     return {};
 
-  // Start at the edited bodies in the pre-edit view. Even an entry called
-  // with the full depth budget can execute at most MaxCallDepth - 1 nested
-  // calls. A change that shortens a path must itself edit a closer caller.
-  // Multi-source breadth-first search visits each possible caller once.
-  std::set<NodeID> reachable = edits;
-  std::vector<NodeID> callers(edits.begin(), edits.end());
-  size_t next = 0;
-  for (int64_t depth = 1; depth < MaxCallDepth && next < callers.size(); ++depth) {
-    auto level = callers.size();
-    for (; next < level; ++next)
-      for (auto edge : base.incoming(callers[next]))
-        if (edge.kind == DependencyKind::Implementation &&
-            base.at(edge.target).kind == NodeKind::Function &&
-            reachable.insert(edge.target).second)
-          callers.push_back(edge.target);
-  }
-
+  auto subjects = cache ? CheckPlan::guardSubjects(*cache, base) : std::nullopt;
   std::set<NodeID> roots;
-  for (auto id : callers) {
+  auto scan = [&](NodeID id) {
     const auto &node = base.at(id);
     if (!node.dependencies.empty())
       ControlReads{roots, {}}.collect(node.payload.at("body"));
+  };
+  std::set<NodeID> reached;
+  if (subjects) {
+    // Successful validation already enumerated every possible guard
+    // subject for this exact input set. Only inspect those bodies.
+    for (auto id : *subjects)
+      scan(id);
+  } else {
+    // Without a summary, visit each possible caller of an edited body
+    // once. Even an entry called with the full depth budget can execute
+    // at most MaxCallDepth - 1 nested calls. Shortening a path requires
+    // editing a closer caller.
+    reached = edits;
+    std::vector<NodeID> callers(edits.begin(), edits.end());
+    size_t next = 0;
+    for (int64_t depth = 1; depth < MaxCallDepth && next < callers.size(); ++depth) {
+      auto level = callers.size();
+      for (; next < level; ++next)
+        for (auto edge : base.incoming(callers[next]))
+          if (edge.kind == DependencyKind::Implementation &&
+              base.at(edge.target).kind == NodeKind::Function &&
+              reached.insert(edge.target).second)
+            callers.push_back(edge.target);
+    }
+    for (auto id : callers)
+      scan(id);
   }
-  // Walk only from calls inside protected expressions, intersecting with
-  // the callers above. An ordinary call in the same function stays editable.
+
+  // Walk only from calls inside protected expressions. The indexed path
+  // records visited callees. The reverse search already has a set of
+  // possible contributors, so consume that set as they are visited.
   std::vector<NodeID> inputs;
-  for (auto id : roots)
-    if (reachable.erase(id))
+  auto visit = [&](NodeID id) {
+    if (subjects ? reached.insert(id).second : reached.erase(id) != 0)
       inputs.push_back(id);
+  };
+  for (auto id : roots)
+    visit(id);
   std::set<NodeID> result;
-  next = 0;
+  size_t next = 0;
   for (int64_t depth = 1; depth < MaxCallDepth && next < inputs.size(); ++depth) {
     auto level = inputs.size();
     for (; next < level; ++next) {
@@ -135,8 +151,8 @@ std::set<NodeID> detail::assertionEdits(const Snapshot &base, const Snapshot &ca
       if (edits.contains(id))
         result.insert(id);
       for (auto edge : base.at(id).dependencies)
-        if (edge.kind == DependencyKind::Implementation && reachable.erase(edge.target))
-          inputs.push_back(edge.target);
+        if (edge.kind == DependencyKind::Implementation)
+          visit(edge.target);
     }
   }
   return result;

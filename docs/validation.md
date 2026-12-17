@@ -1,5 +1,40 @@
 # GraphC validation record
 
+## Stable expressions and semantic merge
+
+The [differential driver](../tests/Invalidation/semantic_merge.py) generated
+512 functions on macOS ARM64 with the release preset. Each trial made two
+sets of disjoint edits, mixing paths and expression IDs. A persistent server
+merged the branches in one direction. A cache-disabled server reversed the
+direction and edit order. Both produced the same bodies, expression IDs,
+per-expression diffs, object digests and verification reports. Worker results
+matched the independent Python evaluator on all 3,072 inputs. The warm
+compile, verify and execute requests ran zero new queries. The independent
+server reused zero persistent queries.
+
+```sh
+python3 tests/Invalidation/semantic_merge.py --bin build/release --rounds 512 --seed 926415
+python3 examples/semantic_merge.py --bin build/release
+```
+
+The [merge tests](../tests/Integration/semantic_merge.py) also cover a
+4,093-site body. Two batches of 256 edits produced 512 changed occurrences
+and the expected sum. Overlapping batches identified one conflicting
+function with the first 100 site diagnostics. A combined body exceeding
+the operation budget left the target draft unchanged. The
+[identity tests](../tests/Integration/expression_ids.py) check review replay,
+restart, extraction, archive transfer, damaged history and repeated merges.
+See the [schema 5 migration results](upgrade.md#compatibility-checks).
+
+The release suite passed on macOS ARM64, Ubuntu ARM64 and an x86-64
+Ubuntu 6.8.0-155 kernel in QEMU. Both Linux guests used the worker syscall
+filter. The host's x86-64 translation layer could not install that filter,
+so those worker requests failed closed. The full-system VM needed extra
+temporary space for the cache tests. A complete rerun with a 2 GiB scratch
+filesystem passed. The Python SDK checks exercised selection, mutation,
+extraction preview and diff with MCP 1.30.0 and 2.3.0. ASan and UBSan
+checks passed on macOS and Ubuntu ARM64.
+
 ## Mixed edits across branches
 
 At `206b323` on macOS ARM64, four [differential runs](../tests/Invalidation/structured.py)

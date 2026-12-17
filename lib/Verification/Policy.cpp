@@ -231,7 +231,7 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
   const auto &global = required.global();
   std::set<NodeID> untested, unproven, integration;
   std::vector<QueryRequest> functions, obligations;
-  std::optional<detail::FunctionPlan> plan;
+  std::optional<detail::CheckPlan> plan;
   const auto &snapshot = engine.view();
   if (target) {
     if (TypeDefinition::accepts(snapshot.at(*target)))
@@ -257,9 +257,7 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
         functions.push_back({"type_layout", id});
     for (auto id : detail::typedConstants(engine))
       functions.push_back({"constant_value", id});
-    plan.emplace(engine, "types");
-    if (plan->previous && *plan->previous != "checked")
-      throw Error("corrupt", "invalid type check summary");
+    plan.emplace(engine);
     report.checked = plan->carried();
     engine.event("type_checks_carried", plan->carried());
     for (auto id : plan->work)
@@ -301,7 +299,7 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
       }
     }
     if (plan && reusable && report.diagnostics.empty())
-      plan->publish("checked");
+      plan->publishCoverage(snapshot);
   }
   auto observations = engine.runMany(obligations, jobs);
   for (size_t i = 0; i < obligations.size(); ++i) {
@@ -371,6 +369,11 @@ Report verifyTarget(Engine &engine, NodeID target, unsigned jobs) {
 }
 
 void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {
+  detail::authorizeEdit(base, candidate, access, nullptr);
+}
+
+void detail::authorizeEdit(const Snapshot &base, const Snapshot &candidate, Access access,
+                           Store *cache) {
   if (access == Access::Specification)
     return;
   auto changed = candidate.changesFrom(base);
@@ -396,7 +399,7 @@ void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {
       if (old->fingerprint(facet) != node->fingerprint(facet))
         rejectChange(id, "change to " + std::string(name(facet)));
   }
-  auto sensitive = detail::assertionEdits(base, candidate, changed);
+  auto sensitive = detail::assertionEdits(base, candidate, changed, cache);
   if (!sensitive.empty())
     rejectChange(*sensitive.begin(), "change to an assertion dependency");
 }

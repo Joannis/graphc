@@ -1,4 +1,5 @@
 #include "Pages.h"
+#include "Binding.h"
 #include "Hasher.h"
 #include "Search.h"
 #include <algorithm>
@@ -123,8 +124,8 @@ struct Pages::Page {
     auto append = [&](size_t i, std::string_view note) {
       if (note == empty)
         return;
-      auto metadata = decode(note);
-      if (auto *value = metadata.find("name"))
+      auto binding = readBinding(id(i), revision(i), decode(note));
+      if (auto *value = binding.metadata.find("name"))
         if (auto *text = std::get_if<std::string>(&value->data))
           result.emplace_back(i, *text);
     };
@@ -165,7 +166,7 @@ struct Pages::Writer {
     current->notes.push_back(std::move(note));
   }
   void append(const Node &node) {
-    append(node.id, node.revision, node.kind, encode(node.metadata));
+    append(node.id, node.revision, node.kind, encode(node.bindingData()));
   }
 };
 

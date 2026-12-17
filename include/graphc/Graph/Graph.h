@@ -61,13 +61,17 @@ public:
   const std::vector<Dependency> dependencies;
   const Value metadata;
   const Digest revision;
+  // Nonsemantic binding data in source preorder. Empty means the deterministic
+  // initial assignment. Use expressionIDs(node) to resolve it in either case.
+  const std::vector<NodeID> expressionIDs;
 
   Node(NodeID id, NodeKind kind, Value payload, std::vector<Dependency> deps = {},
-       Value metadata = Object{});
-  // Combined GCV1 size of the semantic record and metadata, before deduplication.
+       Value metadata = Object{}, std::vector<NodeID> expressionIDs = {});
+  // Combined GCV1 size of the semantic record and binding, before deduplication.
   size_t encodedBytes() const { return extent; }
   std::string canonical() const;
-  static Node fromBytes(NodeID id, std::string_view bytes, Value metadata);
+  Value bindingData() const;
+  static Node fromBytes(NodeID id, std::string_view bytes, Value binding);
   Value projection(DependencyKind) const;
   Digest fingerprint(DependencyKind) const;
 };

@@ -35,12 +35,20 @@ bool matches(const Value &v, std::string_view type) {
          (type == "object" && std::holds_alternative<Object>(v.data)) ||
          (type == "boolean" && std::holds_alternative<bool>(v.data));
 }
+Array expressionSelectors() {
+  return {Object{{"required", Array{"path"}}}, Object{{"required", Array{"expression_id"}}}};
+}
+Object conflictingFields(std::string_view a, std::string_view b, std::string_view c) {
+  return {
+      {"anyOf", Array{Object{{"required", Array{a, b}}}, Object{{"required", Array{b, c}}},
+                      Object{{"required", Array{a, c}}}}}};
+}
 Object property(std::string_view key, const ToolSelection &selection) {
   Object result;
   if (!fieldType(key).empty())
     result["type"] = fieldType(key);
   if (key == "id" || key == "subject" || key == "target" || key == "helper_id" ||
-      key == "module" || key == "upload")
+      key == "module" || key == "upload" || key == "expression_id")
     result["format"] = "uuid";
   if (key == "limit" || key == "cases") {
     result["minimum"] = 1;
@@ -130,12 +138,16 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["items"] = Object{{"type", "array"}, {"maxItems", MaxParameters}};
   }
   if (key == "path")
-    result["description"] = "Expression path relative to the body, e.g. /1/2 or empty for "
+    result["description"] = "Expression path within this revision, e.g. /1/2 or empty for "
                             "root. Use paths from graph.expressions.";
+  if (key == "expression_id")
+    result["description"] = "Stable UUID from graph.expressions in this function. "
+                            "Use instead of path.";
   if (key == "site") {
     result["minimum"] = 1;
     result["maximum"] = MaxExpressionOperations;
-    result["description"] = "One-based guard site from a native diagnostic, instead of path.";
+    result["description"] =
+        "One-based guard site from a native diagnostic for this revision.";
   }
   if (key == "depth") {
     result["minimum"] = 0;
@@ -144,11 +156,14 @@ Object property(std::string_view key, const ToolSelection &selection) {
   if (key == "edits") {
     result["minItems"] = 1;
     result["maxItems"] = 256;
-    result["items"] = Object{{"type", "object"},
-                             {"required", Array{"path", "body"}},
-                             {"additionalProperties", false},
-                             {"properties", Object{{"path", property("path", selection)},
-                                                   {"body", property("body", selection)}}}};
+    result["items"] =
+        Object{{"type", "object"},
+               {"required", Array{"body"}},
+               {"oneOf", expressionSelectors()},
+               {"additionalProperties", false},
+               {"properties", Object{{"path", property("path", selection)},
+                                     {"expression_id", property("expression_id", selection)},
+                                     {"body", property("body", selection)}}}};
   }
   if (key == "body")
     result["description"] =
@@ -204,11 +219,12 @@ const std::vector<Method> &methods() {
        {"module"},
        view({"kind"}, true)},
       {"graph.expressions",
-       "Page through a function's typed expression paths. Filter by operation or "
-       "call or const target. "
-       "Use path or a native site with depth for a subtree, verbose for its body and scope.",
+       "List typed expressions with stable IDs and current paths. Filter by operation or "
+       "call or const target. Select a subtree by expression_id, path or native site. "
+       "Use verbose for its body and scope.",
        {"id"},
-       view({"operation", "target", "path", "site", "depth", "verbose"}, true)},
+       view({"operation", "target", "path", "expression_id", "site", "depth", "verbose"},
+            true)},
       {"graph.search",
        "Find a name substring or UUID prefix in text. Use match name for exact names, "
        "match id for UUID prefixes only. Optional kind filter.",
@@ -231,15 +247,16 @@ const std::vector<Method> &methods() {
        {"id", "name", "metadata", "dependencies"}},
       {"graph.mutate",
        "Replace body, payload or metadata. For local changes supply if_revision and edits "
-       "[{path,body}] from graph.expressions.",
+       "with body and either expression_id or path from graph.expressions.",
        {"tx", "id"},
        {"if_revision", "body", "payload", "metadata", "name", "dependencies", "edits"}},
       {"graph.extract",
-       "Move an expression into a new function, capturing parameters and locals. "
+       "Move an expression selected by expression_id or path into a new function, "
+       "capturing parameters and locals. "
        "Use preview to check the change without staging it. Adds a call and may require "
        "revised contract assumptions.",
-       {"tx", "id", "if_revision", "path", "name"},
-       {"helper_id", "preview"}},
+       {"tx", "id", "if_revision", "name"},
+       {"path", "expression_id", "helper_id", "preview"}},
       {"graph.remove",
        "Stage removal. Protected specifications require server permission.",
        {"tx", "id"},
@@ -323,9 +340,10 @@ const std::vector<Method> &methods() {
        {"offset"}},
       {"graph.diff",
        "Compare a draft with its base or a view with a from snapshot. Probe cached evidence "
-       "without executing work.",
+       "without executing work. Supply a function id for a page of changed expression "
+       "occurrences instead of the graph summary.",
        {},
-       view({"from"}, true)},
+       view({"from", "id"}, true)},
       {"graph.commit",
        "Verify and publish the draft if the branch head is unchanged. Failed checks keep the "
        "draft open.",
@@ -340,13 +358,13 @@ const std::vector<Method> &methods() {
        {},
        {"limit", "offset"}},
       {"graph.history",
-       "List commits newest first. Supply id for its changed bindings only. Pin a snapshot "
-       "for paging.",
+       "List first-parent commits newest first. Supply id for its changed bindings only. "
+       "Use verbose for the selected head's merge parents. Pin a snapshot for paging.",
        {},
-       {"id", "branch", "snapshot", "limit", "offset"}},
+       {"id", "branch", "snapshot", "limit", "offset", "verbose"}},
       {"graph.merge",
-       "Stage a three-way node merge. Use if_source to require a reviewed source commit. "
-       "Conflicts leave the draft unchanged.",
+       "Stage a three-way merge, combining independent expression edits within functions. "
+       "Use if_source to pin a source commit. Conflicts leave the draft unchanged.",
        {"tx", "source"},
        {"if_source"}}};
   return methods;
@@ -375,6 +393,14 @@ void validate(std::string_view op, const Value &args) {
     throw Error("field", "expect_interface requires entry");
   if (op == "graph.execute" && !args.find("entry") && !args.find("id"))
     throw Error("field", "choose id or entry");
+  if (op == "graph.extract" || op == "graph.expressions") {
+    auto selectors =
+        int(args.find("path") != nullptr) + int(args.find("expression_id") != nullptr);
+    if (op == "graph.extract" && selectors != 1)
+      throw Error("field", "choose exactly one of path and expression_id");
+    if (selectors + int(args.find("site") != nullptr) > 1)
+      throw Error("field", "choose at most one of path, expression_id and site");
+  }
   if (int(args.find("branch") != nullptr) + int(args.find("snapshot") != nullptr) +
           int(args.find("tx") != nullptr) >
       1)
@@ -403,12 +429,21 @@ Array toolList(const ToolSelection &selection) {
     }
     for (auto key : method.optional)
       fields.emplace(key, property(key, selection));
+    Object schema{{"type", "object"},
+                  {"properties", std::move(fields)},
+                  {"required", std::move(required)},
+                  {"additionalProperties", false}};
+    if (method.name == "graph.extract")
+      schema["oneOf"] = expressionSelectors();
+    if (method.name == "graph.expressions")
+      schema["not"] = conflictingFields("path", "expression_id", "site");
+    if (method.name == "graph.mutate") {
+      schema["not"] = conflictingFields("body", "payload", "edits");
+      schema["dependentRequired"] = Object{{"edits", Array{"if_revision"}}};
+    }
     tools.emplace_back(Object{{"name", method.name},
                               {"description", method.description},
-                              {"inputSchema", Object{{"type", "object"},
-                                                     {"properties", std::move(fields)},
-                                                     {"required", std::move(required)},
-                                                     {"additionalProperties", false}}}});
+                              {"inputSchema", std::move(schema)}});
   }
   return tools;
 }

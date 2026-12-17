@@ -16,6 +16,7 @@ set(graph include/graphc/Graph/Graph.h lib/Graph/Graph.cpp
   include/graphc/Graph/Value.h lib/Graph/Value.cpp
   include/graphc/Graph/Identity.h lib/Graph/Identity.cpp lib/Graph/Hasher.h)
 set(types include/graphc/Semantics/Function.h lib/Semantics/Function.cpp
+  include/graphc/Graph/Expressions.h lib/Graph/Operands.h
   include/graphc/Semantics/Type.h lib/Semantics/Type.cpp lib/Semantics/Body.h lib/Semantics/TypeReferences.h
   lib/Semantics/Layouts.h)
 set(sites lib/Semantics/Sites.h)

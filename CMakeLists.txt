@@ -33,6 +33,7 @@ endif()
 add_library(graphc_graph
   lib/Graph/Archive.cpp
   lib/Graph/Database.cpp
+  lib/Graph/Expressions.cpp
   lib/Graph/Graph.cpp
   lib/Graph/Pages.cpp
   lib/Graph/Search.cpp
@@ -105,7 +106,7 @@ target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
 add_library(graphc_api lib/API/JSON.cpp lib/API/Parse.cpp lib/API/Methods.cpp lib/API/Describe.cpp
   lib/API/Session.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
-  lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp)
+  lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp)
 target_link_libraries(graphc_api PUBLIC graphc_verification PRIVATE GraphC::LLVM)
 
 add_executable(graph-mcp tools/graph-mcp/main.cpp)
@@ -146,7 +147,10 @@ if(GRAPHC_BUILD_BENCHMARKS)
     add_test(NAME bench.history COMMAND ${Python3_EXECUTABLE}
       ${PROJECT_SOURCE_DIR}/benchmarks/history.py --bin $<TARGET_FILE_DIR:graph-bench>
       --versions 3 6 --trials 2)
-    set_tests_properties(bench.restart bench.discovery bench.fixtures bench.history
+    add_test(NAME bench.guards COMMAND ${Python3_EXECUTABLE}
+      ${PROJECT_SOURCE_DIR}/benchmarks/guards.py --bin $<TARGET_FILE_DIR:graph-bench>
+      --nodes 1024 --trials 1)
+    set_tests_properties(bench.restart bench.discovery bench.fixtures bench.history bench.guards
       PROPERTIES TIMEOUT 180)
   endif()
 endif()

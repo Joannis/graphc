@@ -8,7 +8,8 @@ Wire version 1 and stored semantic values stay compatible.
 An agent changing a comparison in a large parser should need only the selected
 subtree, its scope and the revision it inspected. The unit of identity, storage
 and compilation remains a logical function. A path is meaningful **only within
-one local revision**. No expression identity is inferred across edits.
+one local revision**. [RFC 0042](0042-expression-identities.md) adds an
+`expression_id` to each row for tracking an occurrence across edits.
 
 ## Selection
 

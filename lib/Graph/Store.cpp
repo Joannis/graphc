@@ -1,6 +1,8 @@
 #include "graphc/Graph/Store.h"
+#include "Binding.h"
 #include "Database.h"
 #include "Pages.h"
+#include "graphc/Graph/Expressions.h"
 #include <algorithm>
 #include <cctype>
 
@@ -48,10 +50,25 @@ const Node *Transaction::find(NodeID id) const {
 }
 
 void Transaction::put(Node node) {
+  // The graph store also accepts opaque payloads from low-level clients.
+  // Only infer a correspondence between two executable function bodies.
+  auto function = [](const Node &n) {
+    return n.kind == NodeKind::Function && n.payload.find("body") &&
+           n.payload.find("interface") && n.payload.find("effects");
+  };
+  if (node.expressionIDs.empty() && function(node))
+    if (auto *old = find(node.id); old && function(*old)) {
+      putExact(trackExpressions(*old, node));
+      return;
+    }
+  putExact(node);
+}
+
+void Transaction::putExact(const Node &node) {
   if (const auto *old = original.find(node.id); old && old->kind != node.kind)
     throw Error("kind", "cannot change an existing node's kind", node.id.str());
   auto id = node.id;
-  write()[id] = std::make_shared<Node>(std::move(node));
+  write()[id] = std::make_shared<Node>(node);
 }
 void Transaction::erase(NodeID id) {
   if (!find(id))
@@ -68,7 +85,23 @@ Transaction Transaction::fork() const {
   Transaction copy(store, branch, original);
   copy.staged = staged;
   copy.validated = validated;
+  copy.mergeParents = mergeParents;
   return copy;
+}
+
+Snapshot Transaction::mergeBase(SnapshotID source) const {
+  return store.commonAncestor(original.id(), source, mergeParents);
+}
+
+void Transaction::recordMerge(SnapshotID source) {
+  if (closed)
+    throw Error("transaction", "transaction already committed");
+  if (source == original.id() ||
+      std::ranges::find(mergeParents, source) != mergeParents.end())
+    return;
+  if (mergeParents.size() == 256)
+    throw Error("limit", "at most 256 source commits per transaction");
+  mergeParents.push_back(source);
 }
 
 Snapshot Transaction::preview() const {
@@ -181,6 +214,11 @@ Snapshot Store::commit(const Transaction &tx) {
       .text(2, result.digest().hex())
       .run();
   result.number = sqlite3_last_insert_rowid(db->get());
+  if (!tx.mergeParents.empty()) {
+    Statement parent(*db, "INSERT INTO merge_parents(snapshot,parent) VALUES(?,?)");
+    for (auto source : tx.mergeParents)
+      parent.integer(1, result.number).integer(2, source).run();
+  }
 
   Statement revision(*db, "INSERT OR IGNORE INTO revisions(hash,payload) VALUES(?,?)");
   Statement edge(*db, "INSERT INTO edges(revision,target,kind) VALUES(?,?,?)");
@@ -207,7 +245,7 @@ Snapshot Store::commit(const Transaction &tx) {
       binding.integer(1, result.id())
           .text(2, id.str())
           .text(3, key)
-          .blob(4, encode(node->metadata))
+          .blob(4, encode(node->bindingData()))
           .run();
   }
   if (pages)
@@ -307,6 +345,7 @@ std::vector<RevisionChange> Store::nodeHistory(SnapshotID head, NodeID id) const
   query.integer(1, head).text(2, id.str());
   std::vector<RevisionChange> result;
   std::optional<detail::Pages::Note> old, current;
+  std::optional<detail::BindingData> previous;
   std::string lastPage;
   while (query.step()) {
     auto revision = query.string(1), page = query.string(3);
@@ -321,9 +360,23 @@ std::vector<RevisionChange> Store::nodeHistory(SnapshotID head, NodeID id) const
     lastPage = std::move(page);
     if (current == old)
       continue;
+    bool fields = false, expressions = false;
+    if (current) {
+      auto data = detail::readBinding(id, current->first, decode(current->second));
+      if (previous) {
+        fields = previous->metadata != data.metadata;
+        // A body edit already has a revision event. Record identity-only
+        // changes separately, never as user metadata or recompiled code.
+        expressions =
+            old->first == current->first && previous->expressionIDs != data.expressionIDs;
+      }
+      previous = std::move(data);
+    } else {
+      previous.reset();
+    }
     result.push_back({query.number(0), old ? std::optional(old->first) : std::nullopt,
-                      current ? std::optional(current->first) : std::nullopt,
-                      old && current && old->second != current->second});
+                      current ? std::optional(current->first) : std::nullopt, fields,
+                      expressions});
     old = current;
   }
   std::reverse(result.begin(), result.end());
@@ -331,21 +384,53 @@ std::vector<RevisionChange> Store::nodeHistory(SnapshotID head, NodeID id) const
 }
 
 Snapshot Store::commonAncestor(SnapshotID left, SnapshotID right) const {
+  return commonAncestor(left, right, {});
+}
+
+std::vector<SnapshotID> Store::mergeParents(SnapshotID snapshot) const {
+  std::lock_guard lock(mutex);
+  Statement query(*db, "SELECT parent FROM merge_parents WHERE snapshot=? ORDER BY parent");
+  query.integer(1, snapshot);
+  std::vector<SnapshotID> result;
+  while (query.step())
+    result.push_back(query.number(0));
+  return result;
+}
+
+Snapshot Store::commonAncestor(SnapshotID left, SnapshotID right,
+                               std::span<const SnapshotID> merged) const {
   SnapshotID number;
   {
     std::lock_guard lock(mutex);
-    Statement query(*db, R"sql(
-      WITH RECURSIVE a(id) AS (
-        SELECT id FROM snapshots WHERE id=? UNION
-        SELECT parent FROM snapshots JOIN a USING(id) WHERE parent IS NOT NULL
+    // Include successful merges already staged in this draft. A common
+    // ancestor is maximal iff it is not the parent of another common one.
+    // Criss-cross histories can have two incomparable best bases. Picking
+    // either by commit number can silently drop a change made on the other.
+    std::string sql = "WITH RECURSIVE a(id) AS (SELECT id FROM snapshots WHERE id IN (?1";
+    for (size_t i = 0; i < merged.size(); ++i)
+      sql += ",?" + std::to_string(i + 3);
+    sql += R"sql()
+        UNION SELECT parent FROM snapshots JOIN a USING(id) WHERE parent IS NOT NULL
+        UNION SELECT parent FROM merge_parents JOIN a ON snapshot=a.id
       ), b(id) AS (
-        SELECT id FROM snapshots WHERE id=? UNION
-        SELECT parent FROM snapshots JOIN b USING(id) WHERE parent IS NOT NULL
-      ) SELECT id FROM a JOIN b USING(id) ORDER BY id DESC LIMIT 1
-    )sql");
-    if (!query.integer(1, left).integer(2, right).step())
+        SELECT id FROM snapshots WHERE id=?2
+        UNION SELECT parent FROM snapshots JOIN b USING(id) WHERE parent IS NOT NULL
+        UNION SELECT parent FROM merge_parents JOIN b ON snapshot=b.id
+      ), common(id) AS (SELECT id FROM a JOIN b USING(id))
+      SELECT id FROM common
+      EXCEPT SELECT parent FROM snapshots JOIN common USING(id)
+      EXCEPT SELECT parent FROM merge_parents JOIN common ON snapshot=common.id
+      LIMIT 2
+    )sql";
+    Statement query(*db, sql.c_str());
+    query.integer(1, left).integer(2, right);
+    for (size_t i = 0; i < merged.size(); ++i)
+      query.integer(i + 3, merged[i]);
+    if (!query.step())
       throw Error("merge", "no common ancestor");
     number = query.number(0);
+    if (query.step())
+      throw Error("conflict", "multiple incomparable merge bases");
   }
   return snapshot(number);
 }

@@ -91,13 +91,17 @@ async def exercise(binary, database):
         assert (await call("search", tx=tx, text="increment", match="name"))["total"] == 1
         assert (await call("search", tx=tx, text=subject[:19], match="id"))["items"][0]["id"] == subject
         selected = await call("expressions", tx=tx, id=subject, operation="integer")
-        plan = await call("extract", tx=tx, id=subject, path="", if_revision=selected["revision"],
-                          name="helper", preview=True)
+        root = await call("expressions", tx=tx, id=subject, path="", depth=0)
+        root_id = root["items"][0]["expression_id"]
+        plan = await call("extract", tx=tx, id=subject, expression_id=root_id,
+                          if_revision=selected["revision"], name="helper", preview=True)
         assert not plan["staged"] and plan["contracts_to_review"] == 1
         literal = selected["items"][0]
         assert literal["path"] == "/2" and literal["value"] == 1
         await call("mutate", tx=tx, id=subject, if_revision=selected["revision"],
-                   edits=[{"path": literal["path"], "body": 0}])
+                   edits=[{"expression_id": literal["expression_id"], "body": 0}])
+        delta = await call("diff", tx=tx, id=subject)
+        assert root_id in {row["expression_id"] for row in delta["items"]}
         rejected = await call("commit", tx=tx, error=True)
         assert not rejected["ok"] and "committed" not in rejected
         assert (await call("search"))["total"] == 0
@@ -121,6 +125,8 @@ async def exercise(binary, database):
         executed = await call("execute", id=subject, inputs=[[41], [2**63 - 1], [-(2**63)]])
         assert executed["results"] == [42, -(2**63), 1 - 2**63]
         assert executed["stats"]["compilation_executions"] == 0
+        site = await call("expressions", id=subject, expression_id=root_id, depth=0)
+        assert site["items"][0]["operation"] == "sub" and site["items"][0]["path"] == ""
         assert (await call("commit", tx=tx, error=True))["error"] == "transaction"
         draft = (await call("begin"))["tx"]
         writer = await call("create", tx=draft, kind="function", payload={

@@ -39,9 +39,12 @@ def inspect(binary, db):
             {key: value for key, value in data.items() if key != "resources"} | {"via": "resources"}
         ]
         lookup = call("expressions", id=SHIFT, operation="const", target=TABLE)
+        uid = lookup["items"][0]["expression_id"]
         assert lookup["items"] == [
-            {"operation": "const", "target": TABLE, "type": "array", "path": "/2/1"}
+            {"operation": "const", "target": TABLE, "type": "array", "path": "/2/1",
+             "expression_id": uid}
         ]
+        assert call("expressions", id=SHIFT, expression_id=uid) == lookup
         where = {"id": SHIFT, "path": "/2/1"}
         assert call("expressions", **where, verbose=True)["type"] == values["type"]
         assert call("expressions", id=SHIFT, path="/2/1/1", error=True)["error"] == "path"

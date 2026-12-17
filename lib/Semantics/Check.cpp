@@ -446,7 +446,7 @@ void registerSemantics(Engine &engine) {
   Module::registerCheck(engine);
   engine.define("type_check", GRAPHC_TYPE_VERSION, Object{{"semantics", SemanticsVersion}},
                 checkFunction);
-  detail::ResultIndex::enable(engine, "types", "5",
+  detail::ResultIndex::enable(engine, "types", "6",
                               {"type_layout", "constant_value", "type_check"});
   detail::ResultIndex::enable(engine, "constant-kinds", "1", {"constant_value"});
 }

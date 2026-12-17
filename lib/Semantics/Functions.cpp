@@ -1,6 +1,9 @@
 #include "Functions.h"
+#include "Body.h"
 #include "TypeReferences.h"
 #include "graphc/Semantics/Function.h"
+#include <algorithm>
+#include <cstring>
 
 namespace graphc::detail {
 namespace {
@@ -169,4 +172,78 @@ void FunctionPlan::publish(std::string_view data, std::span<const std::string> b
     index.publish(*key, data, blobs);
 }
 
+namespace {
+constexpr std::string_view CheckHeader = "GCT1";
+
+bool containsAssertion(const Value &expr) {
+  auto *args = std::get_if<Array>(&expr.data);
+  if (!args || args->empty())
+    return false;
+  if (args->front().string() == "assert")
+    return true;
+  bool found = false;
+  eachOperand(expr, [&](const Value &child, size_t, std::string_view) {
+    if (!found)
+      found = containsAssertion(child);
+  });
+  return found;
+}
+
+std::set<NodeID> decodeSubjects(std::string_view data) {
+  if (!data.starts_with(CheckHeader))
+    throw Error("corrupt", "invalid type check summary");
+  data.remove_prefix(CheckHeader.size());
+  NodeID id;
+  if (data.size() % id.bytes.size())
+    throw Error("corrupt", "truncated assertion subject list");
+  std::set<NodeID> ids;
+  while (!data.empty()) {
+    std::memcpy(id.bytes.data(), data.data(), id.bytes.size());
+    data.remove_prefix(id.bytes.size());
+    if (!ids.empty() && id <= *ids.rbegin())
+      throw Error("corrupt", "unordered assertion subject list");
+    ids.insert(ids.end(), id);
+  }
+  return ids;
+}
+} // namespace
+
+CheckPlan::CheckPlan(Engine &engine) : FunctionPlan(engine, "types") {
+  if (previous)
+    subjects = decodeSubjects(*previous);
+}
+
+void CheckPlan::publishCoverage(const Snapshot &snapshot) {
+  if (!needsPublication())
+    return;
+  for (auto id : removed)
+    subjects.erase(id);
+  // Successful checkFunction queries have established exact call edges
+  // and bounded expression depth. Keep a conservative candidate set.
+  for (auto id : work) {
+    const auto &node = snapshot.at(id);
+    auto calls = [](Dependency edge) { return edge.kind == DependencyKind::Implementation; };
+    if (std::any_of(node.dependencies.begin(), node.dependencies.end(), calls) &&
+        containsAssertion(node.payload.at("body")))
+      subjects.insert(id);
+    else
+      subjects.erase(id);
+  }
+  std::string data(CheckHeader);
+  for (auto id : subjects)
+    data.append(reinterpret_cast<const char *>(id.bytes.data()), id.bytes.size());
+  publish(data);
+}
+
+std::optional<std::set<NodeID>> CheckPlan::guardSubjects(Store &store,
+                                                         const Snapshot &snapshot) {
+  if (snapshot.size() < MinimumSize)
+    return {};
+  Engine reader(store, snapshot);
+  registerSemantics(reader);
+  ResultIndex index(reader, "types");
+  if (auto data = index.get(inputs(snapshot).digest))
+    return decodeSubjects(*data);
+  return {};
+}
 } // namespace graphc::detail

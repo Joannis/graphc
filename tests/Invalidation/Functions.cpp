@@ -1,3 +1,5 @@
+#include "../../lib/Semantics/Functions.h"
+#include "../../lib/Verification/Assertions.h"
 #include "../TestStore.h"
 #include "graphc/Cache/Exchange.h"
 #include "graphc/Verification/Verification.h"
@@ -136,6 +138,78 @@ TEST(FunctionPlan, CallersDependOnSignatureAndEffectsButNotAnUnchangedBody) {
   EXPECT_EQ(reducedReport.checked, 1041u);
   EXPECT_EQ(reduced.events("type_checks_carried"), 1040u);
   EXPECT_EQ(reduced.stats("type_check").executedNodes, std::vector{other});
+}
+
+TEST(FunctionPlan, IndexedAssertionCandidatesFollowDraftsRevertsRemovalsAndRestarts) {
+  TemporaryStore tmp;
+  auto guard = Array{"assert", Array{"gt", Array{"call", source.str(), input}, 0}, input};
+  auto checkEdits = [&](Store &store, const Snapshot &snapshot, bool affected) {
+    auto tx = store.begin();
+    tx.put(makeFunction(source, unary, 0));
+    auto draft = tx.preview();
+    auto ids = draft.changesFrom(snapshot);
+    std::set<NodeID> expected;
+    if (affected)
+      expected.insert(source);
+    EXPECT_EQ(detail::assertionEdits(snapshot, draft, ids, &store), expected);
+    EXPECT_EQ(detail::assertionEdits(snapshot, draft, ids, nullptr), expected);
+  };
+  {
+    Store store(tmp.file);
+    auto plain = seed(store);
+    Engine initial(store, plain);
+    ASSERT_TRUE(check(initial).ok());
+    auto plainSubjects = detail::CheckPlan::guardSubjects(store, plain);
+    ASSERT_TRUE(plainSubjects);
+    EXPECT_TRUE(plainSubjects->empty());
+    checkEdits(store, plain, false);
+    auto add = store.begin();
+    add.put(makeFunction(caller, unary, guard));
+    add.put(makeFunction(other, unary,
+                         Array{"assert", true, Array{"call", source.str(), input}}));
+    auto next = add.commit();
+    // A previous snapshot's index must never suppress the fallback.
+    EXPECT_FALSE(detail::CheckPlan::guardSubjects(store, next));
+    checkEdits(store, next, true);
+    Engine changed(store, next);
+    ASSERT_TRUE(check(changed).ok());
+    EXPECT_EQ(changed.stats("type_check").executions, 2u);
+  }
+  Store store(tmp.file);
+  const auto current = store.head();
+  auto subjects = detail::CheckPlan::guardSubjects(store, current);
+  ASSERT_TRUE(subjects);
+  EXPECT_EQ(*subjects, (std::set<NodeID>{caller, other}));
+  checkEdits(store, current, true);
+  auto remove = store.begin();
+  remove.erase(caller);
+  remove.erase(test);
+  auto next = remove.commit();
+  Engine reduced(store, next);
+  EXPECT_TRUE(check(reduced).ok());
+  subjects = detail::CheckPlan::guardSubjects(store, next);
+  ASSERT_TRUE(subjects);
+  EXPECT_EQ(*subjects, std::set<NodeID>{other});
+  // The remaining call computes the return value only.
+  checkEdits(store, next, false);
+  auto restore = store.begin();
+  restore.put(current.at(caller));
+  restore.put(current.at(test));
+  auto restored = restore.commit();
+  EXPECT_EQ(restored.digest(), current.digest());
+  checkEdits(store, restored, true);
+  sqlite3 *db = nullptr;
+  ASSERT_EQ(sqlite3_open(tmp.file.c_str(), &db), SQLITE_OK);
+  EXPECT_EQ(sqlite3_exec(db, "UPDATE result_index SET data=X'00'", nullptr, nullptr, nullptr),
+            SQLITE_OK);
+  sqlite3_close(db);
+  EXPECT_THROW(detail::CheckPlan::guardSubjects(store, restored), Error);
+  auto attack = store.begin();
+  attack.put(makeFunction(source, unary, 0));
+  EXPECT_THROW(
+      detail::authorizeEdit(restored, attack.preview(), Access::Implementation, &store),
+      Error);
+  EXPECT_THROW(authorize(restored, attack.preview(), Access::Implementation), Error);
 }
 
 TEST(FunctionPlan, CustomQueriesAndCorruptedSummariesCannotStandInForBuiltinValidation) {

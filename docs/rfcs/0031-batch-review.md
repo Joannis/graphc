@@ -113,7 +113,9 @@ pair `[op, args]`, with the resolved canonical UUID in `args.id` and no
 transaction handle. The last field contains one entry per distinct
 edited UUID, sorted by UUID. Each entry is `[id, previous, proposed]`.
 For either view use null for a missing binding and otherwise the
-lowercase hex `edit-metadata` digest of its GCV1 metadata.
+lowercase hex `edit-metadata` digest of its GCV1 binding note. This is the
+metadata object for an implicit assignment and includes the ID vector for
+an [annotated function](0042-expression-identities.md).
 
 When a batch has local names, [RFC 0034](0034-batch-references.md)
 binds the resolved name map to this digest.

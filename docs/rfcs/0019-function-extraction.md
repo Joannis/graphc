@@ -4,8 +4,9 @@ Accepted. This adds an agent operation using existing function and call semantic
 
 ## Operation
 
-`graph.extract` takes a transaction, function UUID, `if_revision`, expression
-`path` and helper `name`. It chooses a fresh UUID unless given a `helper_id`.
+`graph.extract` takes a transaction, function UUID, `if_revision`, helper
+`name` and either a `path` or an [`expression_id`](0042-expression-identities.md).
+It chooses a fresh UUID unless given a `helper_id`.
 The site must be a typed expression in the inspected revision. The transformation
 creates a helper and replaces that site with a call. It does both in a fork of
 the transaction, subject to normal authorization, edge derivation and type

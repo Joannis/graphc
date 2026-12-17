@@ -64,14 +64,14 @@ export in a reused directory could contain other programs.
 ## Additive import
 
 Ordinary import still requires an empty destination. With `--compose`,
-the CLI accepts a [GCS1 archive](0011-portable-snapshot.md) containing
+the CLI accepts a [GCS1 or GCS2 archive](0011-portable-snapshot.md) containing
 exactly one export module and its closure. It uses a single destination
 draft. Verify ordering, integrity and the optional archive pin. Rebuild
 the file's own binding set and check its semantic digest and closure.
 
-- A new UUID adds the archived revision and metadata.
+- A new UUID adds the archived revision, metadata and expression IDs.
 - A UUID with an equal revision shares the local node. Preserve the local
-  display name and metadata. Report the shared count and the number of
+  display name, metadata and expression IDs. Report the shared count and the number of
   metadata differences.
 - A different revision at the same UUID is a conflict. Never replace
   an existing implementation or specification during composition.

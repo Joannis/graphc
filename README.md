@@ -1,12 +1,14 @@
 # GraphC
 
 GraphC is an out-of-tree C++20 compiler infrastructure for persistent, typed semantic graphs.
-Agents edit logical nodes in transactions. LLVM and MLIR handle compilation. A local
-SQLite store holds immutable program revisions and the evidence behind reusable work.
+Agents can [edit the same function on different branches](#merge-two-edits-to-one-function).
+LLVM and MLIR handle compilation. A local SQLite store holds immutable program
+revisions and the evidence behind reusable work.
 
-This tree builds the **0.2.0 development version**. See [upgrading a 0.1 store](docs/upgrade.md)
-before opening one. `graphc version` reports the pinned compiler, runtime libraries,
-targets, semantic format and compatibility versions.
+This tree builds the **0.2.0 development version**. Opening an older store
+upgrades it to schema 6. [Back up the store first](docs/upgrade.md).
+`graphc version` reports the pinned compiler, runtime libraries, targets,
+semantic format and compatibility versions.
 
 See the [six acceptance demos and validation record](docs/validation.md), the
 [agent API](docs/agents.md) and [measured incremental costs](benchmarks/RESULTS.md).
@@ -434,6 +436,26 @@ stores and real subprocesses. [Demo F](examples/agent.py) discovers a function, 
 a test together, repairs a failed verification and publishes the change
 through MCP. Run `python3 examples/agent.py --bin build/dev --structured-only --selected-tools`
 to try the same edits with a [smaller catalog](docs/rfcs/0038-selected-tools.md).
+
+## Merge two edits to one function
+
+Run the [two-session example](examples/semantic_merge.py) in a temporary store.
+
+```sh
+python3 examples/semantic_merge.py --bin build/dev
+```
+
+One editor changes the factor in `score(x) = x * 2 + 1` to 4. A second
+editor doubles the whole expression. The factor moves from `/1/2` to
+`/1/1/2` and keeps its `expression_id`. The example inspects the merged
+draft, publishes it with a test and reads `score(5) = 42` from the other
+session.
+
+Use `graph.expressions` to get the ID and current revision, `graph.merge`
+to stage compatible edits and `graph.diff` with the function UUID to review
+the result. Overlapping edits leave the target draft intact. See the
+[agent workflow](docs/agents.md#merge-edits-to-the-same-function) and
+[identity and merge rules](docs/rfcs/0042-expression-identities.md).
 
 ## Turn a solver counterexample into a test
 

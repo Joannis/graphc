@@ -32,11 +32,11 @@ Each `binding_pages` row represents 1–1,024 consecutive bindings. Its key is t
 3. The 32-byte `binding-notes` digest of the corresponding `page_notes` data.
 
 Notes store one big-endian unsigned 32-bit length followed by a GCV1 metadata
-object for each record. Split at 4 MiB of encoded notes or 1,024 rows, allowing a
+object or [annotated binding](0042-expression-identities.md) for each record.
+Split at 4 MiB of encoded notes or 1,024 rows, allowing a
 single larger note subject to GCV1 limits. Metadata stays outside graph identity.
 Page boundaries depend on edit history. Hash concatenated **pairs** under
-`snapshot` as before, independent of page layout. Portable snapshot files are
-unchanged.
+`snapshot` as before, independent of page layout. Portable snapshots omit pages.
 
 ## Reads and edits
 

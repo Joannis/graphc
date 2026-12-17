@@ -45,8 +45,9 @@ the `uuid` digest of the name, setting the UUIDv8 version and RFC variant bits.
   of target UUID and facet name. Order by UUID bytes then DependencyKind ordinal. No
   resolved references enter the encoding.
 - `snapshot` hashes concatenated 16-byte IDs and 32-byte revisions in ID order.
-  SQLite snapshot numbers are local history references. Metadata (including provenance)
-  uses an independent encoded map in each binding.
+  SQLite snapshot numbers are local history references. Each binding carries
+  independent metadata, including provenance, and optional
+  [expression identities](0042-expression-identities.md).
 - `facet` hashes a value array of node kind, facet name and selected payload fields.
   Implementation uses the full revision. ABI includes interface and layout. Contract
   includes interface, effects and resources. Other facets select their namesake field.
@@ -85,8 +86,9 @@ reverse index over those bindings serves both SCC traversal and agent operations
 
 Resolve a branch to its local commit number before walking parent links.
 `Store::nodeHistory` compares the two indexed bindings for a single UUID at each
-commit and its parent. Return additions, removals, changed revisions and metadata
-changes in descending commit order. Absence at both commits is unchanged. This
+commit and its first parent. Return additions, removals, changed revisions,
+metadata and identity-only changes in descending commit order. Absence at
+both commits is unchanged. This
 walk uses the existing SQLite schema and does not materialize graph snapshots.
 Like the parent links, it represents first-parent history. Reusing the returned
 head for subsequent pages keeps the walk stable across concurrent commits.

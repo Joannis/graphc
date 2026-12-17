@@ -1,12 +1,63 @@
+#include "graphc/Graph/Expressions.h"
+#include "../Graph/ExpressionTree.h"
 #include "../Semantics/Sites.h"
 #include "Internal.h"
 #include "Traversal.h"
+#include <algorithm>
 
 namespace graphc::api {
 namespace {
-Value describeSite(const Site<const Value> &site) {
+// Build each direction at most once per operation. Path-only replacements
+// need neither index, and a page of rows usually needs just the forward map.
+class ExpressionLookup {
+public:
+  explicit ExpressionLookup(const Node &subject) : subject(subject) {}
+
+  NodeID at(std::string_view path) {
+    auto it = ids().find(path);
+    if (it == ids().end())
+      throw Error("corrupt", "missing expression identity", subject.id.str());
+    return it->second;
+  }
+
+  std::string path(const Value &selector) {
+    auto *key = selector.find("expression_id");
+    if (!key)
+      return text(selector, "path");
+    NodeID uuid;
+    try {
+      uuid = NodeID::parse(key->string());
+    } catch (const Error &error) {
+      throw error.atNode(subject.id.str());
+    }
+    if (paths.empty())
+      for (const auto &[path, id] : ids())
+        if (!paths.emplace(id, path).second)
+          throw Error("corrupt", "duplicate expression identity", subject.id.str());
+    auto found = paths.find(uuid);
+    if (found == paths.end())
+      throw Error("path", "expression_id does not select an expression", subject.id.str());
+    return std::string(found->second);
+  }
+
+private:
+  const ExpressionIDs &ids() {
+    if (!forward)
+      forward = expressionIDs(subject);
+    return *forward;
+  }
+
+  const Node &subject;
+  std::optional<ExpressionIDs> forward;
+  std::map<NodeID, std::string_view> paths;
+};
+
+Value describeSite(const Site<const Value> &site, NodeID identity) {
   const auto &expr = site.expr;
-  Object row{{"path", site.path}, {"operation", name(expr.op)}, {"type", name(expr.type)}};
+  Object row{{"expression_id", identity.str()},
+             {"path", site.path},
+             {"operation", name(expr.op)},
+             {"type", name(expr.type)}};
   switch (expr.op) {
   case Op::Integer:
   case Op::Boolean:
@@ -51,15 +102,18 @@ void applyReplacements(Value &body, const std::string &path, size_t depth,
 }
 } // namespace
 
+std::string expressionPath(const Node &subject, const Value &selector) {
+  return ExpressionLookup(subject).path(selector);
+}
+
 Value expressions(Engine &engine, const Value &args) {
   auto subject = id(args);
   const auto &node = engine.view().at(subject);
   if (node.kind != NodeKind::Function)
     throw Error("type", "expected a function", subject.str());
-  auto root = text(args, "path");
+  ExpressionLookup lookup(node);
+  auto root = lookup.path(args);
   if (auto *number = args.find("site")) {
-    if (args.find("path"))
-      throw Error("field", "select an expression by path or site", subject.str());
     try {
       root = detail::sourceLocation("body", node.payload.at("body"), number->integer()).path;
     } catch (const Error &) {
@@ -100,7 +154,7 @@ Value expressions(Engine &engine, const Value &args) {
       return;
     if (target && (!site.expr.hasTarget() || site.expr.target != *target))
       return;
-    page.append([&] { return describeSite(site); });
+    page.append([&] { return describeSite(site, lookup.at(site.path)); });
   };
   std::vector<Type> locals;
   visit(node.payload.at("body"), function.body, "", 0, locals, accept);
@@ -111,20 +165,98 @@ Value expressions(Engine &engine, const Value &args) {
   return std::move(page).finish(std::move(header));
 }
 
-void patchBody(Value &body, const Array &edits, NodeID subject) {
+Value expressionDiff(const Snapshot &base, const Snapshot &candidate, const Value &args) {
+  using detail::Expression;
+  auto subject = id(args);
+  Object header{{"id", subject.str()},
+                {"base", base.id()},
+                {"commit", candidate.id()},
+                {"snapshot", candidate.digest().hex()}};
+  auto read = [&](const Snapshot &view, const char *field) -> std::optional<Expression> {
+    auto *node = view.find(subject);
+    if (!node)
+      return std::nullopt;
+    auto ids = expressionIDs(*node);
+    header[field] = node->revision.hex();
+    return detail::split(node->payload.at("body"), ids, "");
+  };
+  auto before = read(base, "previous"), after = read(candidate, "revision");
+  if (!before && !after)
+    throw Error("missing_node", "unknown function in both views", subject.str());
+  struct Pair {
+    const Expression *old = nullptr, *now = nullptr;
+  };
+  std::map<NodeID, Pair> pairs;
+  auto collect = [&](auto &self, const Expression &expr, auto member) -> void {
+    pairs[expr.id].*member = &expr;
+    for (const auto &operand : expr.operands)
+      self(self, operand, member);
+  };
+  if (before)
+    collect(collect, *before, &Pair::old);
+  if (after)
+    collect(collect, *after, &Pair::now);
+  auto describe = [](const Expression &expr) {
+    Object info{{"path", expr.path}};
+    if (auto op = expr.tag(); !op.empty())
+      info["operation"] = op;
+    else {
+      info["operation"] =
+          std::holds_alternative<bool>(expr.operation.data) ? "boolean" : "integer";
+      info["value"] = expr.operation;
+    }
+    return info;
+  };
+  Page rows(args);
+  for (auto &[uid, sites] : pairs) {
+    auto [old, now] = sites;
+    Array changes;
+    if (!old || !now)
+      changes.emplace_back(now ? "added" : "removed");
+    else {
+      if (old->path != now->path)
+        changes.emplace_back("moved");
+      if (old->operation != now->operation)
+        changes.emplace_back("operation");
+      // Compare just the immediate edges. Changing one literal should not
+      // cause every enclosing expression to appear in the diff.
+      if (!std::ranges::equal(old->operands, now->operands, std::ranges::equal_to{},
+                              &Expression::id, &Expression::id))
+        changes.emplace_back("operands");
+    }
+    if (!changes.empty())
+      rows.append([&] {
+        Object row{{"expression_id", uid.str()}, {"changes", std::move(changes)}};
+        if (old)
+          row["before"] = describe(*old);
+        if (now)
+          row["after"] = describe(*now);
+        return row;
+      });
+  }
+  return std::move(rows).finish(std::move(header));
+}
+
+std::vector<std::string> patchBody(Value &body, const Array &edits, const Node &subject) {
   if (edits.empty() || edits.size() > 256)
-    throw Error("limit", "expected 1..256 expression edits", subject.str());
+    throw Error("limit", "expected 1..256 expression edits", subject.id.str());
+  ExpressionLookup lookup(subject);
+  std::vector<std::string> paths;
+  paths.reserve(edits.size());
   Replacements pending;
   for (const auto &edit : edits) {
-    if (edit.object().size() != 2)
-      throw Error("field", "expected path and body in each expression edit", subject.str());
-    const auto &path = edit.at("path").string();
-    if (!pending.emplace(path, &edit.at("body")).second)
-      throw Error("path", "duplicate expression edit", subject.str());
+    if (edit.object().size() != 2 || !edit.find("body") ||
+        (!edit.find("path") && !edit.find("expression_id")))
+      throw Error("field", "each edit requires body and either path or expression_id",
+                  subject.id.str());
+    paths.push_back(lookup.path(edit));
+    if (!pending.emplace(paths.back(), &edit.at("body")).second)
+      throw Error("path", "duplicate expression edit", subject.id.str());
   }
   applyReplacements(body, "", 0, pending);
   if (!pending.empty())
     throw Error("path", "overlapping or unknown expression path: " + pending.begin()->first,
-                subject.str());
+                subject.id.str());
+  return paths;
 }
 } // namespace graphc::api

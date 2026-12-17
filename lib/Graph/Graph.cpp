@@ -1,6 +1,9 @@
 #include "graphc/Graph/Graph.h"
+#include "Binding.h"
 #include "Hasher.h"
+#include "Operands.h"
 #include "Pages.h"
+#include "graphc/Graph/Expressions.h"
 #include <algorithm>
 #include <array>
 #include <mutex>
@@ -38,6 +41,20 @@ std::vector<Dependency> normalize(std::vector<Dependency> deps) {
 void append(std::string &out, const auto &id) {
   out.append(reinterpret_cast<const char *>(id.bytes.data()), id.bytes.size());
 }
+
+// Check annotations even when reading an archive without an authoring session.
+void checkSites(const Value &body, size_t depth, size_t &remaining) {
+  if (depth > MaxExpressionDepth || !remaining)
+    throw Error("encoding", "expression IDs do not cover the function body");
+  --remaining;
+  detail::eachOperand(body, [&](const Value &child, size_t, std::string_view) {
+    checkSites(child, depth + 1, remaining);
+  });
+}
+
+Digest bindingChecksum(NodeID id, Digest revision, const Value &ids) {
+  return hash("expression-bindings", encode(Array{1, id.str(), revision.hex(), ids}));
+}
 } // namespace
 
 std::string_view name(NodeKind k) { return toName(k, Kinds); }
@@ -48,17 +65,32 @@ DependencyKind dependencyKind(std::string_view s) {
 }
 
 Node::Node(NodeID id, NodeKind kind, Value payload, std::vector<Dependency> deps,
-           Value metadata)
+           Value metadata, std::vector<NodeID> sites)
     : id(id), kind(kind), payload(std::move(payload)),
       dependencies(normalize(std::move(deps))), metadata(std::move(metadata)),
-      revision(seal()) {}
+      revision(seal()), expressionIDs(std::move(sites)) {
+  if (expressionIDs.empty()) {
+    extent += encode(this->metadata).size();
+    return;
+  }
+  auto count = expressionIDs.size();
+  if (kind != NodeKind::Function || count > MaxExpressionOperations ||
+      std::set<NodeID>(expressionIDs.begin(), expressionIDs.end()).size() != count)
+    throw Error("encoding", "invalid or duplicate expression IDs", id.str());
+  if (detail::isInitialSequence(id, revision, expressionIDs))
+    throw Error("encoding", "redundant expression bindings", id.str());
+  checkSites(this->payload.at("body"), 0, count);
+  if (count)
+    throw Error("encoding", "surplus expression IDs", id.str());
+  extent += encode(bindingData()).size();
+}
 
 Digest Node::seal() {
   payload.object();
   metadata.object();
   auto record = canonical();
   // Each GCV1 encoding is capped at 16 MiB.
-  extent = static_cast<uint32_t>(record.size() + encode(metadata).size());
+  extent = static_cast<uint32_t>(record.size());
   return hash("revision", record);
 }
 
@@ -70,7 +102,47 @@ std::string Node::canonical() const {
   return encode(Array{name(kind), payload, std::move(edges)});
 }
 
-Node Node::fromBytes(NodeID id, std::string_view bytes, Value metadata) {
+Value Node::bindingData() const {
+  if (expressionIDs.empty())
+    return metadata;
+  Array sites;
+  sites.reserve(expressionIDs.size());
+  for (auto site : expressionIDs)
+    sites.emplace_back(site.str());
+  Value ids = std::move(sites);
+  auto checksum = bindingChecksum(id, revision, ids);
+  return Array{1, metadata, std::move(ids), checksum.hex()};
+}
+
+detail::BindingData detail::readBinding(NodeID id, Digest revision, Value binding) try {
+  if (std::holds_alternative<Object>(binding.data))
+    return {std::move(binding), {}};
+  auto *fields = std::get_if<Array>(&binding.data);
+  if (!fields || fields->size() != 4 || (*fields)[0].integer() != 1)
+    throw Error("encoding", "invalid binding data");
+  auto &metadata = (*fields)[1];
+  metadata.object();
+  const auto &ids = (*fields)[2].array();
+  if (ids.empty() || ids.size() > MaxExpressionOperations ||
+      (*fields)[3].string() != bindingChecksum(id, revision, (*fields)[2]).hex())
+    throw Error("encoding", "invalid expression bindings");
+  std::vector<NodeID> sites;
+  sites.reserve(ids.size());
+  std::set<NodeID> unique;
+  for (const auto &site : ids) {
+    auto uid = NodeID::parse(site.string());
+    if (!unique.insert(uid).second)
+      throw Error("encoding", "duplicate expression ID");
+    sites.push_back(uid);
+  }
+  if (isInitialSequence(id, revision, sites))
+    throw Error("encoding", "redundant expression bindings");
+  return {std::move(metadata), std::move(sites)};
+} catch (const Error &error) {
+  throw error.atNode(id.str());
+}
+
+Node Node::fromBytes(NodeID id, std::string_view bytes, Value binding) {
   auto value = decode(bytes);
   const auto &parts = value.array();
   if (parts.size() != 3)
@@ -84,8 +156,12 @@ Node Node::fromBytes(NodeID id, std::string_view bytes, Value metadata) {
     if (deps.size() > 1 && deps[deps.size() - 2] >= deps.back())
       throw Error("encoding", "noncanonical edge order", id.str());
   }
-  return Node(id, nodeKind(parts[0].string()), parts[1], std::move(deps),
-              std::move(metadata));
+  auto kind = nodeKind(parts[0].string());
+  if (std::holds_alternative<Object>(binding.data))
+    return Node(id, kind, parts[1], std::move(deps), std::move(binding));
+  auto note = detail::readBinding(id, hash("revision", bytes), std::move(binding));
+  return Node(id, kind, parts[1], std::move(deps), std::move(note.metadata),
+              std::move(note.expressionIDs));
 }
 
 Value Node::projection(DependencyKind facet) const {
@@ -214,7 +290,9 @@ std::vector<NodeID> Snapshot::changesFrom(const Snapshot &before) const {
   std::vector<NodeID> ids;
   for (const auto &[id, previous] : before.nodes()) {
     auto *node = find(id);
-    if (!node || node->revision != previous->revision || node->metadata != previous->metadata)
+    if (!node || node->revision != previous->revision ||
+        node->metadata != previous->metadata ||
+        node->expressionIDs != previous->expressionIDs)
       ids.push_back(id);
   }
   for (const auto &[id, node] : nodes())

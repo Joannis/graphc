@@ -1,4 +1,5 @@
 #include "graphc/Semantics/Type.h"
+#include "../Graph/Operands.h"
 #include <algorithm>
 #include <set>
 
@@ -13,12 +14,7 @@ void require(bool valid, std::string message) {
 
 } // namespace
 
-bool Type::validLabel(std::string_view s) {
-  auto letter = [](char c) { return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z'); };
-  return !s.empty() && s.size() <= 63 && letter(s.front()) &&
-         std::all_of(s.begin(), s.end(),
-                     [&](char c) { return letter(c) || c == '_' || ('0' <= c && c <= '9'); });
-}
+bool Type::validLabel(std::string_view s) { return detail::validLabel(s); }
 
 namespace {
 Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve) {

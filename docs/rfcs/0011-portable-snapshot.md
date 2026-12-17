@@ -32,6 +32,13 @@ write may leave a temporary file. The checksum detects corruption. It cannot est
 who supplied the file. Use `--expect` with a digest received over a trusted channel
 to select a particular file. A graph may contain sensitive program data and metadata.
 
+## Version 2
+
+For views with explicit [expression IDs](0042-expression-identities.md),
+use `47 43 53 02` and store the binding note in the metadata frame.
+Keep all other framing, ordering and hashing rules. Require at least one
+explicit assignment. Views with only implicit assignments still use version 1.
+
 ## Import
 
 Read a bounded regular file without following a final symlink. Check record order,

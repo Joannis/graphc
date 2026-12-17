@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphc/Graph/Expressions.h"
 #include "graphc/Query/Query.h"
 #include "graphc/Semantics/Type.h"
 
@@ -8,8 +9,6 @@ namespace graphc {
 inline constexpr int SemanticsVersion = 10;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
-inline constexpr size_t MaxExpressionDepth = 48;
-inline constexpr size_t MaxExpressionOperations = 4096;
 inline constexpr size_t MaxExpressionSlots = 32768;
 inline constexpr size_t MaxDescriptorCost = 4 * 1024 * 1024;
 inline constexpr int64_t MaxIterations = 16 * 1024 * 1024;

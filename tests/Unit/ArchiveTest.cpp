@@ -146,11 +146,14 @@ TEST(Archive, RejectsMalformedAndInconsistentRecordsEvenWithARecomputedChecksum)
     modified.at(offset) ^= 0x7f;
     reject(modified, rehash);
   };
-  corrupt(3, true);  // version
-  corrupt(4, true);  // oversized node count
-  corrupt(8, true);  // claimed snapshot
-  corrupt(56, true); // frame size
-  corrupt(60, true); // node encoding
+  corrupt(3, true); // version
+  auto redundant = full;
+  redundant[3] = 2;
+  reject(redundant, true); // GCS2 must contain at least one annotated function
+  corrupt(4, true);        // oversized node count
+  corrupt(8, true);        // claimed snapshot
+  corrupt(56, true);       // frame size
+  corrupt(60, true);       // node encoding
   corrupt(full.size() - 1, false);
   auto &first = *snapshot.nodes().begin()->second;
   size_t second = 40 + 16 + 8 + first.canonical().size() + encode(first.metadata).size();

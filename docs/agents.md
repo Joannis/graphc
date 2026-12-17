@@ -176,13 +176,13 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects and pinned contract revisions. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
 | graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `resolved_interface`, `layout`, `effects`, `contract`, `invariant`, `input`, `expected_output`, `resources`, `dependencies` or `fingerprints` as needed. |
-| graph.expressions | Page through the typed expressions of function `id`. Filter on `operation` or a call or constant `target`, or focus on a `path` with relative `depth`. Set `verbose` for the selected body, scope and full type. |
+| graph.expressions | Page through the typed expressions of function `id`. Select by `expression_id`, `path` or `site` with relative `depth`. Filter on `operation` or a call or constant `target`. Set `verbose` for the selected body, scope and full type. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
 | graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
 | graph.begin, graph.abort | Begin on optional `branch`. Abort takes `tx`. |
 | graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable, obligation and export edges are derived. Typed constants have no outgoing edges. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
-| graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. Local `edits` require `if_revision`. |
-| graph.extract | `tx`, `id`, `if_revision`, `path`, `name` and optional `helper_id`. Inspect `preview` first to see the inferred interface, captures, effects and impact on contract assumptions. |
+| graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. Local `edits` by `expression_id` or `path` require `if_revision`. |
+| graph.extract | `tx`, `id`, `if_revision`, `name`, either `expression_id` or `path` and optional `helper_id`. Inspect `preview` first to see the inferred interface, captures, effects and impact on contract assumptions. |
 | graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.preview | Check `changes` with optional `refs` against an optional `tx` or `branch`. Supply `if_base` to require a local commit. Returns a [review digest and impact summary](rfcs/0031-batch-review.md) with paginated diff rows. Use `if_review` for later pages. |
@@ -198,12 +198,12 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.evidence | Read matching cached evidence for `id` without executing checks. Optional `verbose` includes details. Use `from` for a previous committed view. |
 | graph.explain | Inspect a query identity, cache status, origin and paginated dependency reads for `id`. Optional `query`, `triple` and `verbose`. |
 | graph.counterexamples | Resolve and list failed observations and solver witnesses, optionally scoped to one `id`. |
-| graph.diff | Compare a draft to its base or specify `from` as a committed snapshot number. Includes changed facets and differences in known evidence. |
+| graph.diff | Compare a draft to its base or specify `from` as a committed snapshot number. Omit `id` for changed facets and known evidence. Supply a function `id` for changes to individual expressions. |
 | graph.commit | `tx`. Recheck permissions and the launch policy. Publish with compare-and-swap. Failed checks leave the draft editable. After a head conflict, begin a new transaction. |
 | graph.branch | Create `name` from a committed branch or snapshot. |
 | graph.branches | List current branch heads in name order. Each item has `branch`, local `commit` and semantic `snapshot`. |
-| graph.history | List commits newest first from a branch or pinned snapshot. Supply `id` to see changes to one binding. |
-| graph.merge | Stage changes from `source` branch into `tx`. Supply `if_source` with the reviewed commit number to reject a moved source. Resolve node conflicts separately before commit. |
+| graph.history | List first-parent commits newest first from a branch or pinned snapshot. Supply `id` to see changes to one binding. Set `verbose` for the selected head's `merge_parents`. |
+| graph.merge | Stage compatible changes from `source` into `tx`, including independent edits to one function. Pin the source commit with `if_source`. Inspect `conflict_details` on overlap. |
 
 For a known UUID, use `graph.query`. If only its prefix is available,
 `graph.search` with `"match":"id"` bypasses display names entirely. Use
@@ -255,6 +255,51 @@ A diagnostic can include the failing `location.field`, `location.path` and
 draft intact. Use `graph.describe` with `"topic":"expressions"` for a compact
 example. See [the path rules](rfcs/0018-expression-paths.md).
 
+Each row also carries an `expression_id`. Save it with the function UUID to
+find the same occurrence after a move. Resolve it in the current draft and
+review the current body and scope before sending a replacement.
+
+```json
+{"op":"graph.expressions","args":{
+  "tx":"<handle>","id":"<function UUID>","expression_id":"<saved UUID>",
+  "depth":0,"verbose":true
+}}
+```
+
+```json
+{"op":"graph.mutate","args":{
+  "tx":"<handle>","id":"<function UUID>","if_revision":"<current revision>",
+  "edits":[{"expression_id":"<saved UUID>","body":4}]
+}}
+```
+
+If the ID no longer exists, inspect the new body. Reusing the old path can
+change a different expression. You can mix paths and IDs in one `edits`
+array. Each edit selects exactly one site in the original body.
+
+### Merge edits to the same function
+
+1. Use `graph.branch` to start both editors from a shared commit. Each
+   editor can work in a separate MCP session. Commit the source branch.
+2. Read its `commit` from `graph.branches`. Pass that number as `if_source`
+   to `graph.merge` with the source branch name and the target `tx`.
+3. If `ok` is true, call `graph.diff` with `tx` and the function `id`.
+   The rows show added or removed IDs, paths that moved, operations or
+   attributes that changed, and edits to direct operand IDs. Read each
+   `before` or `after` location with `graph.expressions` in its own view.
+   Omit `id` to inspect graph-wide changes, then verify and commit.
+4. If `ok` is false, the draft is unchanged. Read `conflict_details`.
+   For an expression conflict, look up its `id` and `expression_id` with
+   `snapshot` set to the returned `base`. Compare that with `source_commit`
+   and the draft. A removed site may only exist in the base. Choose a
+   resolution explicitly before retrying or staging the desired edits.
+
+The [two-session example](../examples/semantic_merge.py) shows a moved
+factor and an edit to its value. Repeated merges account for previously
+integrated source commits. Ambiguous moves, incompatible scope changes
+and competing edits to one site need review. See
+[RFC 0042](rfcs/0042-expression-identities.md) for the full rules.
+
 ### Locate a runtime failure
 
 A failed `graph.execute` and a test guard diagnostic identify the failing
@@ -297,7 +342,8 @@ echo '{"id":"10000000-0000-4000-8000-000000000001","limit":5}' | \
 ```
 
 With an `id`, each item contains a `commit` number and `changes` drawn from
-`added`, `removed`, `revision` and `metadata`. The item includes `previous` and
+`added`, `removed`, `revision`, `metadata` and `expression_ids`. A change to
+the assignment alone leaves the revision unchanged. The item includes `previous` and
 `revision` digests when the old and new bindings respectively exist. A name edit
 can leave both digests identical. A removal remains discoverable even if the
 current view no longer contains that UUID. Read an old binding with `graph.query`

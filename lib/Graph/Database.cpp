@@ -140,6 +140,16 @@ Database::Database(const std::string &path, Mode mode) {
               ") STRICT, WITHOUT ROWID; PRAGMA user_version=5");
     write.commit();
   }
+  if (scalar(*this, "PRAGMA user_version") == 5) {
+    Write write(*this);
+    if (scalar(*this, "PRAGMA user_version") == 5)
+      execute("CREATE TABLE IF NOT EXISTS merge_parents("
+              "snapshot INTEGER REFERENCES snapshots(id), parent INTEGER REFERENCES "
+              "snapshots(id),"
+              "PRIMARY KEY(snapshot,parent), CHECK(parent < snapshot)"
+              ") STRICT, WITHOUT ROWID; PRAGMA user_version=6");
+    write.commit();
+  }
   if (scalar(*this, "PRAGMA user_version") != Store::SchemaVersion)
     throw Error("schema", "not a supported GraphC store");
   // Keep hot index pages across batched cache writes. These are connection

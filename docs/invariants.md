@@ -2,13 +2,19 @@
 
 - A UUID identifies an entity across edits. A digest identifies immutable canonical content.
   A snapshot contains at most one binding per UUID. References resolve inside that snapshot.
+- An expression UUID belongs to one source occurrence within a function. Resolve
+  selectors in the pinned view. Keep occurrence IDs out of revision, compiler
+  and evidence identities. A missing ID must never fall back to a path.
+- A merge requires a unique best common ancestor. Stage bindings and source
+  parents together. Ambiguous changes and failed checks leave both untouched.
 - Hash inputs have explicit domains and versions. Sort unordered collections and preserve
   order where it carries semantics. Keep paths, timestamps, allocation order and comments
   out of semantic identities.
 - A batch review pins its source view, branch, operations, resulting semantics
-  and touched metadata. Resolve batch names only in UUID positions and pin
-  the entire mapping when reviewing a named batch. Always recheck permission, policy and the branch head
-  at their normal boundaries. A review digest grants no authority.
+  and touched binding data, including expression IDs. Resolve batch names only
+  in node UUID positions and pin the entire mapping when reviewing a named batch.
+  Always recheck permission, policy and the branch head at their normal boundaries.
+  A review digest grants no authority.
 - A transaction can only advance the branch head it observed. Failed writes leave the
   previous head readable. Old snapshots retain their original resolution.
 - A portable component resolves dependencies within its own binding set.

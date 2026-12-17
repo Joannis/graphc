@@ -396,7 +396,8 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
     registerVerification(*engine, options.target, options.runner, options.solver);
   Page rows(args);
   auto changedIDs = candidate.changesFrom(base);
-  auto sensitive = detail::assertionEdits(base, candidate, changedIDs);
+  auto sensitive = detail::assertionEdits(
+      base, candidate, changedIDs, options.cache == CacheMode::Persistent ? &store : nullptr);
   std::set<NodeID> inspect(changedIDs.begin(), changedIDs.end());
   detail::FunctionChanges functions;
   if (impact) {
@@ -432,6 +433,8 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
     } else {
       if (old->metadata != now->metadata)
         changes.emplace_back("metadata");
+      if (old->revision == now->revision && old->expressionIDs != now->expressionIDs)
+        changes.emplace_back("expression_ids");
       if (old->revision != now->revision) {
         row["previous"] = old->revision.hex();
         // A UUID can be independently introduced on two branches, or

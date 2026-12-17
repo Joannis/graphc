@@ -213,6 +213,12 @@ Value Session::call(std::string_view op, const Value &args) {
     auto head = args.find("snapshot") ? args.at("snapshot").integer()
                                       : store.headID(api::text(args, "branch", "main"));
     Object header{{"head", head}};
+    if (api::flag(args, "verbose")) {
+      Array parents;
+      for (auto number : store.mergeParents(head))
+        parents.emplace_back(number);
+      header["merge_parents"] = std::move(parents);
+    }
     if (args.find("id")) {
       auto id = api::id(args);
       header["id"] = id.str();
@@ -232,6 +238,8 @@ Value Session::call(std::string_view op, const Value &args) {
             changes.emplace_back("revision");
           if (event.metadataChanged)
             changes.emplace_back("metadata");
+          if (event.expressionsChanged)
+            changes.emplace_back("expression_ids");
           item["changes"] = std::move(changes);
           return item;
         });
@@ -303,6 +311,8 @@ Value Session::call(std::string_view op, const Value &args) {
       throw Error("diff", "specify a from snapshot or a transaction");
     auto base =
         args.find("from") ? store.snapshot(args.at("from").integer()) : draft(args)->base();
+    if (args.find("id"))
+      return api::expressionDiff(base, snapshot, args);
     return api::diff(store, options, base, snapshot, args);
   }
   if (op == "graph.compile" || op == "graph.verify" || op == "graph.counterexamples" ||

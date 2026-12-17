@@ -50,3 +50,34 @@ grant a less privileged session authority to adopt a change.
 This is an authoring policy check. It changes no node encoding, compiled
 object, SMT statement or evidence key. The low-level C++ graph store still
 requires a trusted client.
+
+## Local enumeration
+
+In a verified program with a widely used function, walking its callers
+can inspect nearly the entire program. A successful whole-program type
+check already establishes both the expression grammar and the exact
+outgoing calls. Record each function containing at least one assertion
+and at least one call. This is a conservative list of possible subjects.
+Determine which calls control assertions from their actual expressions
+during the edit.
+
+The local `types` summary uses recipe 6 and the function, constant and type
+set digests from [RFC 0036](0036-shared-layouts.md). Its value starts
+with the four ASCII bytes `GCT1`, followed by sorted, unique 16-byte UUIDs
+of the candidate functions. Empty coverage after the tag means no helper
+can supply an assertion. Incremental publication removes deleted functions
+from the parent list and updates membership for every rechecked function.
+Reaching the same snapshot by a different path yields the same list.
+
+The session checks for a summary of the exact **pre-edit** inputs. If
+present, it scans only the listed functions for protected calls and then
+walks forward to their transitive implementations. Without an exact match
+it falls back to the reverse search above. Native authorization without a
+store and sessions with `--no-cache` always take the latter path. Both paths
+use the same depth budget and typed operand traversal. Invalid checksums or
+malformed lists fail closed.
+
+The index is local to the trusted database. No agent operation can provide
+a summary. Cache import and export never transmit summaries. Signing still
+checks individual query records. The query recipe changes without changing
+graph encodings, the SQLite schema, the worker protocol or the object ABI.

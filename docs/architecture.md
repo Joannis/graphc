@@ -64,3 +64,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0039 — Composite layout dependencies](rfcs/0039-composite-layouts.md)
 - [0040 — Constants with shared types](rfcs/0040-constant-layouts.md)
 - [0041 — Protect helpers that control assertions](rfcs/0041-assertion-helpers.md)
+- [0042 — Stable expression identities and three-way merge](rfcs/0042-expression-identities.md)

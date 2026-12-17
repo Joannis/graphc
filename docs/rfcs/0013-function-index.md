@@ -10,6 +10,11 @@ of each constant read. [RFC 0036](0036-shared-layouts.md) adds shared types
 used by the function and the signatures of direct callees. It also establishes the target kinds and exact edges
 for all calls and reads. Tests, contracts and proof nodes cannot satisfy a call.
 
+[RFC 0041](0041-assertion-helpers.md#local-enumeration) replaces the
+original success marker with the exact set of functions that contain
+both calls and assertions. This permits efficient assertion review on
+large snapshots. Type and object coverage have separate recipes.
+
 ## Identity and reuse
 
 Use `node-set` for the node kind's canonical name bytes followed by its sorted

@@ -1,6 +1,9 @@
 #include "../Semantics/Invariant.h"
+#include "../Verification/Assertions.h"
 #include "Internal.h"
+#include "Merge.h"
 #include "References.h"
+#include "graphc/Graph/Expressions.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
 #include <algorithm>
@@ -112,6 +115,7 @@ NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
   }
   auto kind = create ? nodeKind(args.at("kind").string()) : old->kind;
   Value payload = args.find("payload") ? args.at("payload") : old->payload;
+  std::vector<std::string> paths;
   if (auto *edits = args.find("edits")) {
     if (kind != NodeKind::Function || args.find("body") || args.find("payload") ||
         !args.find("if_revision"))
@@ -119,7 +123,7 @@ NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
                   "edits require a function and if_revision, excluding body and payload",
                   uuid.str());
     (void)payload.at("body");
-    api::patchBody(std::get<Object>(payload.data).at("body"), edits->array(), uuid);
+    paths = api::patchBody(std::get<Object>(payload.data).at("body"), edits->array(), *old);
   }
   if (auto *body = args.find("body")) {
     if (args.find("payload") || kind != NodeKind::Function)
@@ -127,7 +131,11 @@ NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
                   uuid.str());
     std::get<Object>(payload.data)["body"] = *body;
   }
-  tx.put(buildNode(uuid, kind, std::move(payload), std::move(meta), args, old));
+  auto node = buildNode(uuid, kind, std::move(payload), std::move(meta), args, old);
+  if (old && kind == NodeKind::Function)
+    tx.putExact(trackExpressions(*old, node, paths));
+  else
+    tx.putExact(node);
   return uuid;
 }
 
@@ -137,7 +145,7 @@ Digest reviewDigest(const Transaction &tx, const Snapshot &after,
                     const std::set<NodeID> &changed, Array operations) {
   auto before = tx.preview();
   auto notes = [](const Node *node) -> Value {
-    return node ? Value(hash("edit-metadata", encode(node->metadata)).hex()) : Value{};
+    return node ? Value(hash("edit-metadata", encode(node->bindingData())).hex()) : Value{};
   };
   Array metadata;
   for (auto id : changed)
@@ -149,7 +157,8 @@ Digest reviewDigest(const Transaction &tx, const Snapshot &after,
 
 Value validateStaged(Store &store, const SessionOptions &options, const Snapshot &before,
                      const Snapshot &candidate, const std::set<NodeID> &changed) {
-  authorize(before, candidate, options.access);
+  detail::authorizeEdit(before, candidate, options.access,
+                        options.cache == CacheMode::Persistent ? &store : nullptr);
   Engine engine(store, candidate, options.cache);
   registerSemantics(engine);
   for (auto uuid : changed) {
@@ -374,36 +383,55 @@ Value Session::merge(const Value &args) {
   if (auto *expected = args.find("if_source"); expected && expected->integer() != selected)
     throw Error("conflict", "source branch advanced, review its current head");
   auto source = store.snapshot(selected);
-  auto base = store.commonAncestor(current->base().id(), source.id());
+  auto base = current->mergeBase(source.id());
   auto target = current->preview();
   auto next = std::make_unique<Transaction>(current->fork());
   std::set<NodeID> changed;
-  Array conflicts;
+  Array conflicts, details;
+  size_t count = 0;
   for (auto uuid : source.changesFrom(base)) {
     auto *ancestor = base.find(uuid), *theirs = source.find(uuid), *ours = target.find(uuid);
     if (api::same(ancestor, theirs) || api::same(theirs, ours))
       continue;
     if (!api::same(ancestor, ours)) {
-      conflicts.emplace_back(uuid.str());
+      if (ancestor && ours && theirs && ancestor->kind == NodeKind::Function &&
+          ours->kind == NodeKind::Function && theirs->kind == NodeKind::Function) {
+        auto combined = api::mergeFunction(*ancestor, *ours, *theirs, details);
+        if (combined) {
+          if (!api::same(&*combined, ours)) {
+            next->putExact(*combined);
+            changed.insert(uuid);
+          }
+          continue;
+        }
+      } else if (details.size() < 100) {
+        const char *reason = !ancestor            ? "added_both"
+                             : (!ours || !theirs) ? "delete_modify"
+                                                  : "node";
+        details.emplace_back(Object{{"id", uuid.str()}, {"reason", reason}});
+      }
+      if (++count <= 100)
+        conflicts.emplace_back(uuid.str());
       continue;
     }
     changed.insert(uuid);
     if (theirs)
-      next->put(*theirs);
+      next->putExact(*theirs);
     else
       next->erase(uuid);
   }
   if (!conflicts.empty()) {
-    auto count = conflicts.size();
-    if (count > 100)
-      conflicts.resize(100);
     return Object{{"ok", false},
+                  {"base", base.id()},
+                  {"conflict_details", std::move(details)},
                   {"source_commit", selected},
                   {"conflicts", std::move(conflicts)},
                   {"count", count}};
   }
   auto candidate = next->preview();
   auto stats = validateStaged(store, options, target, candidate, changed);
+  if (source.id() != base.id())
+    next->recordMerge(source.id());
   current = std::move(next);
   return Object{{"ok", true},
                 {"base", base.id()},
@@ -416,7 +444,8 @@ Value Session::merge(const Value &args) {
 Value Session::publish(const Value &args) {
   auto &current = draft(args);
   auto snapshot = current->preview();
-  authorize(current->base(), snapshot, options.access);
+  detail::authorizeEdit(current->base(), snapshot, options.access,
+                        options.cache == CacheMode::Persistent ? &store : nullptr);
   Engine engine(store, snapshot, options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
   auto report = verify(engine, options.policy, options.jobs);

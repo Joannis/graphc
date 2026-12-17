@@ -218,6 +218,23 @@ transaction and the execution cross-check are outside the measurement.
 Run with 1–128 functions. These rows have a separate format from the
 whole-session measurements above.
 
+## Checking helper edits after verification
+
+```sh
+python3 benchmarks/guards.py --bin build/release --nodes 100000 --trials 5 > build/guards.jsonl
+```
+
+This stages a single change through `graph.batch` in a new MCP process
+for each sample, after a separate process has verified the database.
+Compare the same edit with and without local indexes, alternating which
+runs first. Each trial uses a distinct body. Both modes must execute
+one query and return the same change summaries and draft digest. Each
+draft is aborted and the branch head checked. The timer excludes
+seeding, verification, opening the process, opening the transaction and
+aborting it. The chain and fan-out fixtures contain no assertions.
+This measures the cost of establishing that a helper change requires
+no assertion review.
+
 ## Agent working set
 
 ```sh

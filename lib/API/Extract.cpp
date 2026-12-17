@@ -119,7 +119,7 @@ Extraction planExtraction(Engine &engine, const Value &args) {
   auto helper = args.find("helper_id") ? id(args, "helper_id") : NodeID::random();
   if (snapshot.find(helper))
     throw Error("exists", "helper already exists", helper.str());
-  const auto &path = args.at("path").string();
+  auto path = expressionPath(node, args);
   auto fn = Function::deserialize(engine.run("type_check", subject).bytes);
   std::optional<Extraction> plan;
   auto select = [&](const Site<const Value> &site) {

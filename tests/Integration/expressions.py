@@ -41,7 +41,10 @@ with tempfile.TemporaryDirectory() as work:
         assert info["example_body"] == ["add", ARG, 1] and info["edits"] == [patch("/2", 2)]
         calls = call("expressions", id=fn, target=first)
         assert calls["total"] == 1 and "body" not in calls
-        assert calls["items"] == [{"path": call_path, "operation": "call", "target": first, "type": "i64"}]
+        call_id = calls["items"][0]["expression_id"]
+        assert calls["items"] == [{"path": call_path, "operation": "call", "target": first,
+                                   "type": "i64", "expression_id": call_id}]
+        assert call("expressions", id=fn, expression_id=call_id, depth=0) == calls
         assert call("expressions", id=fn, operation="call") == calls
         assert call("expressions", id=fn, operation="call", depth=1)["total"] == 0
         assert call("expressions", id=fn, operation="call", depth=2)["total"] == 1
@@ -51,7 +54,9 @@ with tempfile.TemporaryDirectory() as work:
         assert selected["scope"] == {"params": ["i64"], "locals": ["i64", "i64", record], "effects": []}
         assert selected["type"] == "i64" and selected["body"] == ["add", state, 1]
         assert selected["stats"]["query_executions"] == 0 and selected["revision"] == rev
-        assert selected["items"][-1] == {"operation": "integer", "path": increment, "type": "i64", "value": 1}
+        increment_id = selected["items"][-1]["expression_id"]
+        assert selected["items"][-1] == {"operation": "integer", "path": increment,
+                                         "type": "i64", "value": 1, "expression_id": increment_id}
         all_rows = call("expressions", id=fn, limit=100)["items"]
         paged = []
         while True:
@@ -60,6 +65,7 @@ with tempfile.TemporaryDirectory() as work:
             if "next" not in result:
                 break
         assert paged == all_rows
+        assert len({row["expression_id"] for row in paged}) == len(paged)
         for site, row in enumerate(paged, 1):
             value = expr
             for key in row["path"].split("/")[1:]:
@@ -68,6 +74,8 @@ with tempfile.TemporaryDirectory() as work:
             assert selected["body"] == value and selected["total"] == 1
             by_site = call("expressions", id=fn, site=site, depth=0, verbose=True)
             assert by_site["body"] == value and by_site["items"] == [row]
+            by_id = call("expressions", id=fn, expression_id=row["expression_id"], depth=0)
+            assert by_id["items"] == [row]
         for invalid in [-1, 0, len(paged) + 1, 4097]:
             assert call("expressions", id=fn, site=invalid, error=True)["error"] == "path"
         assert call("expressions", id=fn, site=1, path="", error=True)["error"] == "field"

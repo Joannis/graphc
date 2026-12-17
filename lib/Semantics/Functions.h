@@ -40,4 +40,15 @@ private:
   bool reuseParent(const Snapshot &snapshot);
 };
 
+// A successful whole-program type check also records the functions that
+// combine calls and assertions. The list is local to the exact input set.
+struct CheckPlan : FunctionPlan {
+  explicit CheckPlan(Engine &engine);
+  void publishCoverage(const Snapshot &snapshot);
+  static std::optional<std::set<NodeID>> guardSubjects(Store &, const Snapshot &);
+
+private:
+  std::set<NodeID> subjects;
+};
+
 } // namespace graphc::detail

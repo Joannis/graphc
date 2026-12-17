@@ -22,6 +22,7 @@ struct RevisionChange {
   std::optional<Digest> previous;
   std::optional<Digest> revision;
   bool metadataChanged;
+  bool expressionsChanged = false;
 };
 
 class Transaction {
@@ -32,11 +33,17 @@ public:
   const Snapshot &base() const { return original; }
   std::string_view branchName() const { return branch; }
   const Node *find(NodeID id) const;
+  // An ordinary native function edit inherits identities from this draft.
+  // Use putExact for a complete binding from another snapshot or an explicit
+  // identity assignment (including a return to the implicit initial IDs).
   void put(Node node);
+  void putExact(const Node &node);
   void erase(NodeID id);
   Transaction fork() const;
   Snapshot preview() const;
   Snapshot commit();
+  Snapshot mergeBase(SnapshotID source) const;
+  void recordMerge(SnapshotID source);
 
 private:
   friend class Store;
@@ -47,6 +54,7 @@ private:
   Snapshot original;
   std::shared_ptr<Bindings> staged;
   mutable std::optional<Snapshot> validated;
+  std::vector<SnapshotID> mergeParents;
   bool closed = false;
 };
 
@@ -54,7 +62,7 @@ private:
 // for lazy reads after the Store goes out of scope.
 class Store {
 public:
-  static constexpr int SchemaVersion = 5;
+  static constexpr int SchemaVersion = 6;
   explicit Store(const std::string &filename);
   ~Store();
   Store(const Store &) = delete;
@@ -71,6 +79,7 @@ public:
   std::vector<RevisionChange> nodeHistory(SnapshotID head, NodeID id) const;
   std::optional<Snapshot> predecessor(const Snapshot &) const;
   Snapshot commonAncestor(SnapshotID left, SnapshotID right) const;
+  std::vector<SnapshotID> mergeParents(SnapshotID snapshot) const;
   std::vector<Dependency> dependents(SnapshotID snapshot, NodeID id) const;
 
   Digest putBlob(std::string_view bytes);
@@ -87,6 +96,8 @@ private:
   mutable std::optional<Snapshot> recent;
   mutable int64_t recentVersion = 0;
   Snapshot commit(const Transaction &tx);
+  Snapshot commonAncestor(SnapshotID left, SnapshotID right,
+                          std::span<const SnapshotID> merged) const;
   SnapshotID root(std::string_view branch) const;
 };
 

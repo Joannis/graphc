@@ -1,5 +1,5 @@
 include(GoogleTest)
-add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/SearchTest.cpp Unit/CompilerTest.cpp Unit/LibraryTest.cpp Unit/ComponentTest.cpp Unit/ModuleTest.cpp Unit/SessionTest.cpp Unit/ReplyTest.cpp
+add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/ExpressionsTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/SearchTest.cpp Unit/CompilerTest.cpp Unit/LibraryTest.cpp Unit/ComponentTest.cpp Unit/ModuleTest.cpp Unit/SessionTest.cpp Unit/ReplyTest.cpp
   Invalidation/Catalog.cpp Invalidation/Constants.cpp Invalidation/Functions.cpp Invalidation/Layouts.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
@@ -119,6 +119,13 @@ set_tests_properties(api.upload PROPERTIES TIMEOUT 180)
 add_test(NAME api.fixtures COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/fixtures.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.fixtures PROPERTIES TIMEOUT 240)
+add_test(NAME api.semantic_merge COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/semantic_merge.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME api.expression_ids COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/expression_ids.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME example.semantic_merge COMMAND ${Python3_EXECUTABLE}
+  ${PROJECT_SOURCE_DIR}/examples/semantic_merge.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.semantic_merge api.expression_ids example.semantic_merge PROPERTIES TIMEOUT 120)
 add_test(NAME api.expressions COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/expressions.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples)
@@ -168,6 +175,9 @@ add_test(NAME verification.capacity COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(verification.capacity PROPERTIES TIMEOUT 120)
 add_test(NAME invalidation.programs COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Invalidation/programs.py $<TARGET_FILE:graph-mcp>)
+add_test(NAME invalidation.semantic_merge COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Invalidation/semantic_merge.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(invalidation.semantic_merge PROPERTIES TIMEOUT 240)
 add_test(NAME invalidation.structured COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Invalidation/structured.py $<TARGET_FILE:graph-mcp> --paged --optimized)
 set_tests_properties(invalidation.programs invalidation.structured PROPERTIES TIMEOUT 240)

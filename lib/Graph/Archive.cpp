@@ -1,5 +1,6 @@
 #include "graphc/Graph/Archive.h"
 #include "Hasher.h"
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,7 @@ struct CloseStream {
 };
 using Stream = std::unique_ptr<std::FILE, CloseStream>;
 constexpr std::string_view Magic = "GCS\x01";
+constexpr std::string_view WithExpressions = "GCS\x02";
 constexpr size_t MaxNodes = 1'000'000;
 constexpr size_t MaxFrame = 16 * 1024 * 1024;
 constexpr size_t MaxSize = 4ULL * 1024 * 1024 * 1024;
@@ -144,13 +146,16 @@ Digest writeArchive(const Snapshot &snapshot, const Path &destination) {
   if (snapshot.size() > MaxNodes)
     throw Error("limit", "too many nodes in snapshot file");
   Writer writer(destination);
-  writer.put(Magic);
+  const auto &nodes = snapshot.nodes();
+  bool annotated = std::ranges::any_of(
+      nodes, [](const auto &entry) { return !entry.second->expressionIDs.empty(); });
+  writer.put(annotated ? WithExpressions : Magic);
   writer.put(word(snapshot.size()));
   writer.put(bytes(snapshot.digest()));
-  for (const auto &[id, node] : snapshot.nodes()) {
+  for (const auto &[id, node] : nodes) {
     writer.put(bytes(id));
     writer.frame(node->canonical());
-    writer.frame(encode(node->metadata));
+    writer.frame(encode(node->bindingData()));
   }
   return writer.publish(destination);
 }
@@ -160,7 +165,8 @@ ImportedArchive readArchive(Store &store, const Path &source, std::optional<Dige
   Reader input(source);
   char magic[Magic.size()];
   input.get(magic, sizeof(magic));
-  if (std::string_view(magic, sizeof(magic)) != Magic)
+  auto format = std::string_view(magic, sizeof(magic));
+  if (format != Magic && format != WithExpressions)
     throw Error("archive", "unsupported snapshot file");
   auto count = input.number();
   if (count > MaxNodes)
@@ -171,6 +177,7 @@ ImportedArchive readArchive(Store &store, const Path &source, std::optional<Dige
     throw Error("conflict", "snapshot import requires an empty destination branch");
   std::vector<NodeID> members;
   size_t reused = 0, preserved = 0;
+  bool annotated = false;
   std::optional<NodeID> previous;
   for (size_t i = 0; i < count; ++i) {
     auto id = input.id<NodeID>();
@@ -178,8 +185,11 @@ ImportedArchive readArchive(Store &store, const Path &source, std::optional<Dige
       throw Error("archive", "duplicate or out-of-order node ID", id.str());
     previous = id;
     auto revision = input.frame();
-    auto metadata = decode(input.frame());
-    auto node = Node::fromBytes(id, revision, std::move(metadata));
+    auto binding = decode(input.frame());
+    if (format == Magic)
+      binding.object();
+    auto node = Node::fromBytes(id, revision, std::move(binding));
+    annotated |= !node.expressionIDs.empty();
     if (mode == ImportMode::Compose) {
       members.push_back(id);
       if (auto *local = tx.base().find(id)) {
@@ -190,8 +200,10 @@ ImportedArchive readArchive(Store &store, const Path &source, std::optional<Dige
         continue;
       }
     }
-    tx.put(std::move(node));
+    tx.putExact(node);
   }
+  if (format == WithExpressions && !annotated)
+    throw Error("archive", "expected expression bindings in version 2");
   auto digest = input.finish(expected);
   auto combined = tx.preview();
   // Check closure against the file's own UUID set. A dependency supplied
