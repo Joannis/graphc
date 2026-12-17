@@ -20,6 +20,92 @@ Report resolve(Engine &engine, const Value &policy) {
   return verify(engine, EvidencePolicy::parse(policy), 3);
 }
 
+TEST(Policy, AssertionReachabilityLocalsAndLoopStateProtectTheirHelpers) {
+  Value call = Array{"call", G.str(), x};
+  Value test = Array{"eq", call, 0}, guarded = Array{"assert", Array{"lt", x, 10}, x};
+  Value local = Array{"local", 0};
+  auto check = [&](Value body, bool sensitive = true) {
+    Store store(":memory:");
+    auto tx = store.begin();
+    tx.put(makeFunction(F, unary, body));
+    tx.put(makeFunction(G, unary, x));
+    auto initial = tx.commit();
+    Engine valid(store, initial);
+    registerVerification(valid, Target::native(), runner);
+    ASSERT_TRUE(verify(valid).ok());
+    auto next = store.begin();
+    next.put(makeFunction(G, unary, 0));
+    auto candidate = next.preview();
+    if (sensitive) {
+      try {
+        authorize(initial, candidate, Access::Implementation);
+        FAIL() << "assertion helper change was allowed";
+      } catch (const Error &e) {
+        EXPECT_EQ(e.code, "protected");
+        EXPECT_EQ(e.node, G.str());
+      }
+    } else {
+      EXPECT_NO_THROW(authorize(initial, candidate, Access::Implementation));
+    }
+    EXPECT_NO_THROW(authorize(initial, candidate, Access::Specification));
+  };
+  check(Array{"if", test, guarded, x});
+  check(Array{"if", test, x, guarded});
+  check(Array{"let", call, Array{"assert", Array{"eq", local, 0}, x}});
+  check(Array{"fold", 3, call, 0, guarded});
+  check(Array{"fold", 3, 3, call, guarded});
+  check(Array{"fold", 3, 3, 0, Array{"assert", Array{"lt", local, 10}, call}});
+  check(Array{"field", Array{"record", Object{{"k", Array{"assert", test, x}}}}, "k"});
+
+  check(Array{"if", true, guarded, call}, false);
+  check(Array{"let", guarded, call}, false);
+  check(Array{"assert", true, call}, false);
+  check(Array{"add", guarded, call}, false);
+  // A data array can resemble a call but carries no dependency.
+  Value descriptor =
+      Object{{"array", Object{{"enum", Array{"call", "none"}}}}, {"length", 2}};
+  Value data = Array{"literal", descriptor, Array{"call", "none"}};
+  check(Array{"assert", Array{"eq", data, data}, call}, false);
+}
+
+TEST(Policy, AssertionDependencyWalkHandlesConvergingPathsAndRecursion) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto call = [](NodeID id) { return Array{"call", id.str(), x}; };
+  tx.put(makeFunction(F, unary, Array{"assert", Array{"ge", call(G), 0}, call(P)}));
+  tx.put(makeFunction(G, unary, Array{"if", Array{"lt", x, 0}, call(U), call(T)}));
+  tx.put(makeFunction(U, unary, Array{"if", true, call(T), call(G)}));
+  tx.put(makeFunction(T, unary, x));
+  tx.put(makeFunction(P, unary, x));
+  auto initial = tx.commit();
+  auto edit = store.begin();
+  edit.put(makeFunction(P, unary, 1));
+  EXPECT_NO_THROW(authorize(initial, edit.preview(), Access::Implementation));
+  edit.put(makeFunction(T, unary, 0));
+  EXPECT_THROW(authorize(initial, edit.preview(), Access::Implementation), Error);
+  edit.put(makeFunction(U, unary, 0));
+  EXPECT_THROW(authorize(initial, edit.preview(), Access::Implementation), Error);
+}
+
+TEST(Policy, AssertionHelpersAreProtectedThroughoutTheExecutableDepthBudget) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto fn = [](int64_t n) { return NodeID::named("depth" + std::to_string(n)); };
+  auto call = [&](int64_t n) { return Array{"call", fn(n).str(), x}; };
+  tx.put(makeFunction(fn(0), unary, Array{"assert", Array{"gt", call(1), 0}, x}));
+  for (int64_t i = 1; i < MaxCallDepth; ++i)
+    tx.put(makeFunction(fn(i), unary, call(i + 1)));
+  tx.put(makeFunction(fn(MaxCallDepth), unary, x));
+  auto initial = tx.commit();
+  auto edit = store.begin();
+  // The function at depth 256 is trapped before evaluating its body.
+  edit.put(makeFunction(fn(MaxCallDepth), unary, 42));
+  EXPECT_NO_THROW(authorize(initial, edit.preview(), Access::Implementation));
+  // Shortening the path edits a reachable helper and needs review.
+  edit.put(makeFunction(fn(MaxCallDepth - 1), unary, 42));
+  EXPECT_THROW(authorize(initial, edit.preview(), Access::Implementation), Error);
+}
+
 TEST(Policy, CanonicalizationNormalizesOrderAndUnconditionalChecks) {
   auto one = document({"type_checked", "unit_tests_passed", "integration_tests_passed"});
   auto two = document({"integration_tests_passed", "effects_checked", "unit_tests_passed"});

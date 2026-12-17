@@ -48,5 +48,6 @@ predicate, operand path and surrounding conditional or assertion guards. A chang
 predicate, moved guard or modified branch condition requires specification authority.
 The semantic diff reports added and retired guard counts and flags possible weakening.
 An edit to the guarded value can preserve the original guard. This is a conservative
-syntactic test. It does not show that a path is reachable or that a callee used in a
-predicate still has the same behavior. Use contracts to constrain those dependencies.
+syntactic test. [RFC 0041](0041-assertion-helpers.md) adds protection for
+implementations used by predicates and enclosing control expressions.
+Reachability still requires independent obligations.

@@ -1,4 +1,5 @@
 #include "../Semantics/Functions.h"
+#include "Assertions.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
@@ -372,7 +373,8 @@ Report verifyTarget(Engine &engine, NodeID target, unsigned jobs) {
 void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {
   if (access == Access::Specification)
     return;
-  for (auto id : candidate.changesFrom(base)) {
+  auto changed = candidate.changesFrom(base);
+  for (auto id : changed) {
     auto *old = base.find(id);
     auto *node = candidate.find(id);
     if (!old) {
@@ -394,5 +396,8 @@ void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {
       if (old->fingerprint(facet) != node->fingerprint(facet))
         rejectChange(id, "change to " + std::string(name(facet)));
   }
+  auto sensitive = detail::assertionEdits(base, candidate, changed);
+  if (!sensitive.empty())
+    rejectChange(*sensitive.begin(), "change to an assertion dependency");
 }
 } // namespace graphc

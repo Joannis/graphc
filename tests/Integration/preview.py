@@ -164,7 +164,56 @@ def interactive(db, base):
     assert denied["error"] == "protected"
 
 
+def assertion_review(db):
+    arg = ["arg", 0]
+
+    def declare(name, result, body):
+        payload = {"interface": {"params": ["i64"], "result": result}, "effects": [], "body": body}
+        return {
+            "op": "graph.create",
+            "args": {"kind": "function", "id": "$" + name, "payload": payload},
+        }
+
+    with Client(mcp, db, "--structured-only", "--allow-spec-changes") as session:
+        call = session.call
+        tx = call("begin")["tx"]
+        initial = [
+            declare("allowed", "bool", ["lt", arg, 10]),
+            declare("check", "bool", ["call", "$allowed", arg]),
+            declare("guarded", "i64", ["assert", ["call", "$check", arg], arg]),
+        ]
+        ids = call("batch", tx=tx, changes=initial)["refs"]
+        head = call("commit", tx=tx)["committed"]
+        call("branch", name="rules")
+        draft = call("begin", branch="rules")["tx"]
+        changes = [{"op": "graph.mutate", "args": {"id": ids["allowed"], "body": True}}]
+        plan = call("preview", tx=draft, changes=changes)
+        assert plan["impact"]["possible_weakenings"] == 1
+        assert plan["items"][0]["id"] == ids["allowed"]
+        assert "assertion_dependency" in plan["items"][0]["changes"]
+        assert plan["items"][0]["possible_weakening"]
+        call("stage_review", tx=draft, review=plan["review"])
+        approved = call("commit", tx=draft)["committed"]
+        assert call("execute", branch="rules", id=ids["guarded"], args=[15])["result"] == 15
+
+    with Client(mcp, db, "--structured-only") as session:
+        call = session.call
+        draft = call("begin")["tx"]
+        for method, params in [
+            ("preview", {"changes": changes}),
+            ("batch", {"changes": changes}),
+            ("merge", {"source": "rules", "if_source": approved}),
+        ]:
+            denied = call(method, tx=draft, error=True, **params)
+            assert denied["error"] == "protected" and denied["node"] == ids["allowed"]
+            assert call("diff", tx=draft)["total"] == 0
+        call("abort", tx=draft)
+        assert call("history")["head"] == head
+        assert call("execute", id=ids["guarded"], args=[15], error=True)["error"] == "assertion"
+
+
 with tempfile.TemporaryDirectory() as work:
+    assertion_review(Path(work) / "guard.sqlite")
     database = Path(work) / "preview.sqlite"
     interactive(database, command_line(database))
     print(json.dumps({"preview": True, "review_bound": True, "red_green": True}))

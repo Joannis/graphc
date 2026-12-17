@@ -532,6 +532,52 @@ TEST(Session, ExistingAssertionPredicateAndBranchAreProtected) {
   EXPECT_EQ(row.at("assertions_added").integer(), 0);
 }
 
+TEST(Session, IndirectPredicateEditCannotBypassAnExistingAssertion) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto leaf = NodeID::parse(a), test = NodeID::parse(b),
+       subject = NodeID::named("guard.subject");
+  auto value = NodeID::named("guard.value");
+  Signature predicate{{Type::I64}, Type::Bool}, unary{{Type::I64}, Type::I64};
+  tx.put(makeFunction(leaf, predicate, Array{"lt", x, 10}));
+  tx.put(makeFunction(test, predicate, Array{"call", a, x}));
+  tx.put(makeFunction(value, unary, x));
+  tx.put(makeFunction(subject, unary,
+                      Array{"assert", Array{"call", b, x}, Array{"call", value.str(), x}}));
+  auto initial = tx.commit();
+  Engine before(store, initial);
+  registerVerification(before, Target::native(), runner);
+  EXPECT_THROW(runner.execute(before, subject, {15}), Error);
+
+  Session author(store, {runner});
+  auto token = author.call("graph.begin").at("tx");
+  auto replace = [&](Session &session, const Value &draft, NodeID id, const Value &body) {
+    return session.call("graph.mutate",
+                        Object{{"id", id.str()}, {"body", body}, {"tx", draft}});
+  };
+  EXPECT_THROW(replace(author, token, leaf, true), Error);
+  EXPECT_THROW(replace(author, token, test, true), Error);
+  EXPECT_EQ(author.call("graph.diff", Object{{"tx", token}}).at("total"), 0);
+  EXPECT_NO_THROW(replace(author, token, value, Array{"add", x, 1}));
+  EXPECT_TRUE(author.call("graph.commit", Object{{"tx", token}}).at("ok").boolean());
+
+  SessionOptions options{runner};
+  options.access = Access::Specification;
+  Session reviewer(store, options);
+  auto draft = reviewer.call("graph.begin").at("tx");
+  replace(reviewer, draft, leaf, true);
+  auto diff = reviewer.call("graph.diff", Object{{"tx", draft}});
+  ASSERT_EQ(diff.at("items").array().size(), 1u);
+  const auto &row = diff.at("items").array().front();
+  EXPECT_EQ(row.at("id"), a);
+  EXPECT_EQ(row.at("changes"), (Array{"implementation", "assertion_dependency"}));
+  ASSERT_NE(row.find("possible_weakening"), nullptr);
+  EXPECT_TRUE(row.at("possible_weakening").boolean());
+  auto after = reviewer.call(
+      "graph.execute", Object{{"tx", draft}, {"id", subject.str()}, {"args", Array{15}}});
+  EXPECT_EQ(after.at("result"), 16);
+}
+
 TEST(Session, ReadOnlyProbeAndPermissionBoundary) {
   Store store(":memory:");
   SessionOptions options{runner};

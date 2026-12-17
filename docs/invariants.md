@@ -36,6 +36,9 @@
 - A proof index is one arbitrary word, independent of the executable inputs. Never
   restrict the precondition with it. When checking cases separately, establish
   every case before reporting success.
+- Specification authority covers assertion predicates, controlling expressions
+  and reachable implementations that supply their values. Check the original
+  graph at publication, even after several individually authorized edits.
 - Specification changes require separate authority. Attaching or editing a test must
   never change the compiled semantics of its subject.
 - A publication policy comes from the launcher. Always check its required revisions

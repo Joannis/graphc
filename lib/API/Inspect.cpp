@@ -1,4 +1,5 @@
 #include "../Semantics/Functions.h"
+#include "../Verification/Assertions.h"
 #include "Internal.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Fixture.h"
@@ -395,6 +396,7 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
     registerVerification(*engine, options.target, options.runner, options.solver);
   Page rows(args);
   auto changedIDs = candidate.changesFrom(base);
+  auto sensitive = detail::assertionEdits(base, candidate, changedIDs);
   std::set<NodeID> inspect(changedIDs.begin(), changedIDs.end());
   detail::FunctionChanges functions;
   if (impact) {
@@ -473,6 +475,10 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
         if (old->dependencies != now->dependencies)
           changes.emplace_back("dependencies");
       }
+    }
+    if (sensitive.contains(uuid)) {
+      changes.emplace_back("assertion_dependency");
+      review = true;
     }
     review |= exportChanges(old, now, row, changes);
     if (review) {

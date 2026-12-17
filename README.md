@@ -383,6 +383,9 @@ conditionals, assertions, calls, [local values, bounded iteration and bit operat
 enumerations and results. A function can declare [input](docs/rfcs/0017-input-snapshots.md)
 and [output](docs/rfcs/0023-output.md) byte capabilities. A worker failure or
 counterexample can identify the [exact expression](docs/rfcs/0022-guard-sites.md).
+Editing a helper that [controls an assertion](docs/rfcs/0041-assertion-helpers.md)
+requires specification access. A preview or diff flags the helper with
+`assertion_dependency`.
 Try [population count](examples/popcount.json) with `graphc apply` and
 `graphc run DB -- -1`. See [semantics and worker limits](docs/rfcs/0004-executable-semantics.md).
 Run the CLI alongside its matching `graph-runner`. Use a trusted local store.
