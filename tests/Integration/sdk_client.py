@@ -220,6 +220,22 @@ async def exercise(binary, database):
             {"op": "graph.mutate", "args": {"id": subject, "body": ["add", ["arg", 0], 1]}}
         ])
         assert not plan["staged"] and plan["review"]
+    selected = ["graph.find", "graph.refactor", "graph.mutate", "graph.begin", "graph.stage_review"]
+    async with connect(binary, database, True, selected=selected) as (client, _):
+        call, subset = await tools(client, True)
+        assert subset == len(selected)
+        pattern = ["sub", {"bind": "x", "type": "i64"}, -1]
+        match = await call("find", pattern=pattern)
+        assert match["total"] == 1 and match["items"][0]["expression_id"] == root_id
+        plan = await call("refactor", steps=[{
+            "action": "replace", "pattern": pattern, "expect": 1,
+            "replacement": ["add", {"use": "x"}, 1]}])
+        assert plan["verified"] and not plan["staged"]
+        draft = (await call("begin"))["tx"]
+        staged = await call("stage_review", tx=draft, review=plan["review"])
+        assert staged["staged"] and staged["snapshot"] == plan["snapshot"]
+        assert (await call("find", tx=draft, pattern=pattern))["total"] == 0
+        assert (await call("find", pattern=pattern))["total"] == 1
     async with connect(binary, database, True, specification=True) as (client, _):
         call, _ = await tools(client, True)
         draft = (await call("begin"))["tx"]

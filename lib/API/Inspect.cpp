@@ -1,6 +1,7 @@
 #include "../Semantics/Functions.h"
 #include "../Verification/Assertions.h"
 #include "Internal.h"
+#include "Structural.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
@@ -397,7 +398,8 @@ Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args) 
 }
 
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
-           const Snapshot &candidate, const Value &args, bool impact) {
+           const Snapshot &candidate, const Value &args, DiffDetail level) {
+  const bool impact = level != DiffDetail::Changes;
   Engine before(store, base, CacheMode::Inspect), after(store, candidate, CacheMode::Inspect);
   for (auto *engine : {&before, &after})
     registerVerification(*engine, options.target, options.runner, options.solver);
@@ -553,6 +555,11 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
     fields["impact"] = std::move(summary);
     fields["target"] = options.target.triple;
     fields["optimization"] = options.target.optimization;
+    if (level == DiffDetail::Refactor) {
+      fields["change_count"] = changedIDs.size();
+      fields["affected"] =
+          structural::affected(base, candidate, args, changedIDs, &functions.work);
+    }
   }
   return std::move(rows).finish(std::move(fields));
 }

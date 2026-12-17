@@ -47,13 +47,13 @@ private:
   SessionOptions options;
   std::map<std::string, std::unique_ptr<Transaction>, std::less<>> drafts;
   std::map<Digest, Output> outputs;
-  struct ReviewedBatch {
+  struct ReviewedEdit {
     Digest digest;
     std::string sourceTransaction;
-    Array changes;
-    Object refs;
+    std::string operation;
+    Object arguments;
   };
-  std::optional<ReviewedBatch> lastReview;
+  std::optional<ReviewedEdit> lastReview;
   void closeDraft(const std::string &token);
   Value stageReview(const Value &args);
   struct Upload {
@@ -74,6 +74,7 @@ private:
   std::unique_ptr<Transaction> &draft(const Value &args);
   Snapshot view(const Value &args);
   Value edit(std::string_view operation, const Value &args);
+  Value refactor(const Value &args);
   Value merge(const Value &args);
   Value publish(const Value &args);
 };

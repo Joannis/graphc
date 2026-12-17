@@ -15,6 +15,7 @@ const std::vector<Method> &methods();
 Array topics();
 Value describe(const SessionOptions &options, const Value &args);
 void validate(std::string_view op, const Value &args);
+void validateStep(const Value &step);
 
 inline NodeID id(const Value &args, std::string_view field = "id") {
   return NodeID::parse(args.at(field).string());
@@ -65,8 +66,10 @@ std::string expressionPath(const Node &subject, const Value &selector);
 std::vector<std::string> patchBody(Value &body, const Array &edits, const Node &subject);
 Value inspect(std::string_view op, const Snapshot &snapshot, const Value &args);
 Value explain(Engine &engine, const Value &args);
+enum class DiffDetail { Changes, Impact, Refactor };
 Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
-           const Snapshot &candidate, const Value &args, bool impact = false);
+           const Snapshot &candidate, const Value &args,
+           DiffDetail detail = DiffDetail::Changes);
 Value evidence(Store &store, const SessionOptions &options, const Snapshot &snapshot,
                const std::optional<Snapshot> &base, const Value &args);
 Value paginate(Array rows, const Value &args, Object header = {});

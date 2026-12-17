@@ -29,7 +29,9 @@ caches the results of a tool invocation.
   Only selected change names appear in their input schemas. Check each
   nested action before applying it to the private fork. A denied operation
   discards the entire attempted batch.
-- `graph.stage_review` requires both `graph.preview` and `graph.batch`.
+- `graph.stage_review` requires both `graph.preview` and `graph.batch`
+  for batch reviews. [RFC 0045](0045-structural-refactoring.md) also
+  allows selecting it with `graph.refactor` for refactoring reviews.
   It replays the reviewed changes through the same checks.
 - `graph.extract` requires both `graph.create` and `graph.mutate`, which
   are its two underlying edits.

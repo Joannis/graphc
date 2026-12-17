@@ -70,3 +70,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0042 — Stable expression identities and three-way merge](rfcs/0042-expression-identities.md)
 - [0043 — Dynamic collections, Unicode strings and numeric types](rfcs/0043-dynamic-values.md)
 - [0044 — Typed external calls and recorded I/O](rfcs/0044-external-calls.md)
+- [0045 — Structural search and coordinated refactoring](rfcs/0045-structural-refactoring.md)

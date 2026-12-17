@@ -109,7 +109,9 @@ target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
 add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp
   lib/API/Session.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
-  lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp)
+  lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp
+  lib/API/Structural.cpp lib/API/Find.cpp lib/API/Refactor.cpp
+  lib/API/Signature.cpp lib/API/Transform.cpp)
 target_link_libraries(graphc_api PUBLIC graphc_verification graphc_wire PRIVATE GraphC::LLVM)
 
 add_executable(graph-mcp tools/graph-mcp/main.cpp)

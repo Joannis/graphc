@@ -1,5 +1,44 @@
 # GraphC validation record
 
+## Structural search and refactoring
+
+The [scale test](../tests/Integration/structural_scale.py) creates one
+identical multiplication in each of 1,024 distinct callers. After setup
+the agent needs five MCP requests to find the group, preview extraction,
+begin a transaction, stage the review and commit. The same test with
+10,000 callers used 837 request bytes across those five messages on an
+ARM64 macOS release build. The preview paged the changed bindings and
+affected functions independently. A second worker with caching disabled
+verified both boundary callers and ran the middle caller.
+
+```sh
+python3 tests/Integration/structural_scale.py --bin build/release --count 10000
+```
+
+The [temperature example](../examples/temperature_refactor.py) moved the
+shared conversion into a pure helper. Its caller retained the sensor read
+and its expression identity. Verification replayed one call and performed
+zero live operations.
+
+The [CLI and MCP tests](../tests/Integration/refactor.py) migrate a public
+signature, nested calls, test inputs, a property predicate and a pinned
+contract together. The reverse migration restores the original public
+digest. Failed checks, stale reviews and a failing second step leave the
+prior draft intact. Both Python MCP SDK 1.30.0 and 2.3.0 exercised the
+restricted structural editing workflow with input schema validation.
+
+The [differential checks](../tests/Invalidation/refactor.py) compare
+warm and cache-disabled verification evidence and worker results after
+inlining, extraction, replacement, parameter removal and numeric
+conversion. They cover ordered external replay, discarded arguments with
+observable effects, division guards, nested folds and lexical scope.
+With `--rounds 128`, the optimized worker matched the independent Python
+evaluator on 768 cases before and after a coordinated parameter reorder,
+inlining and removal. The cache-disabled worker agreed on the rewritten
+programs. The [authorization tests](../tests/Integration/refactor.py) also
+confirm that an assertion dependency stays protected and that a trusted
+policy pin can reject a proposed contract migration.
+
 ## External calls and replay
 
 The [sensor graph](../examples/sensor.json) ran twice against the same

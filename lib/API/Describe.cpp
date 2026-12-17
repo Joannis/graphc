@@ -22,9 +22,9 @@ Value create(const Node &node, std::string label) {
 } // namespace
 
 Array topics() {
-  return {"overview", "function", "types",  "expressions", "contract",
-          "test",     "policy",   "module", "example",     "input",
-          "constant", "batch",    "layout", "capabilities"};
+  return {"overview", "function", "types",  "expressions",  "contract",
+          "test",     "policy",   "module", "example",      "input",
+          "constant", "batch",    "layout", "capabilities", "refactor"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -66,9 +66,62 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"edge_kinds", std::move(edges)},
         {"workflow", Array{"graph.begin", "graph.batch", "graph.verify", "graph.commit"}},
         {"draft", "Pass tx to every draft operation in the same process."},
-        {"review", "Inspect graph.preview, then send tx and review to graph.stage_review "
-                   "in the same session. Use graph.batch with if_review across sessions."},
+        {"review", "Inspect graph.preview or graph.refactor, then send tx and review to "
+                   "graph.stage_review in this session. Use if_review across sessions."},
         {"example", "Use the example topic's changes with graph.batch on an empty store."}};
+  }
+  if (topic == "refactor") {
+    auto x = Object{{"bind", "x"}, {"type", "i64"}};
+    Array pattern{"mul", x, 2};
+    return Object{
+        {"find", Object{{"pattern", pattern}, {"limit", 5}}},
+        {"scope", "Choose id, ids or export module. An expression_id also needs id. "
+                  "Use a branch, snapshot or tx. Results are paged by limit and offset."},
+        {"patterns",
+         "Use a prefix expression. Operand objects accept bind, any, operation, "
+         "type, target and capability. Repeated names require equal subtrees "
+         "with the same free locals. Literal data and type descriptors stay opaque."},
+        {"modes",
+         Object{
+             {"expressions",
+              "Default. Filter by pattern, operation, type, target, capability or group."},
+             {"duplicates", "Group typed subtrees. Pass group to expressions or a step. "
+                            "Defaults to min_size 3, min_count 2."},
+             {"callers", "Transitive callers of target."},
+             {"capability",
+              "Direct external uses and their transitive callers. Supply capability."},
+             {"unused_parameters", "Parameter indices absent from the implementation."},
+             {"unreachable", "Functions outside exports and optional roots."},
+             {"unused",
+              "Declarations also unneeded by obligations, other retained nodes and policy."},
+             {"impact",
+              "Reverse dependencies of id or ids, including obligations and exports."}}},
+        {"preview", Object{{"steps", Array{Object{{"action", "extract"},
+                                                  {"name", "double"},
+                                                  {"pattern", pattern}}}}}},
+        {"replace",
+         Object{{"action", "replace"},
+                {"pattern", pattern},
+                {"replacement", Array{"add", Object{{"use", "x"}}, Object{{"use", "x"}}}}}},
+        {"safety",
+         "Replacement templates control evaluation and may change behavior. "
+         "Prefer explicit expect counts. Nested matches need overlap outermost "
+         "or innermost. Verification checks existing obligations, not equivalence."},
+        {"inline", "Set target to the callee UUID. The optional scope selects callers. "
+                   "Each argument is evaluated once in order. The declaration remains."},
+        {"signature", "Supply id and params in new order. Use old indices, {type,default} "
+                      "for additions or {from,type} for numeric conversions. Optional result "
+                      "changes use numeric casts. An explicit body uses the new signature."},
+        {"prune", "Remove unused declarations. Supply ids to restrict deletion, or roots "
+                  "to supplement exports. Signature changes and removal require "
+                  "specification access."},
+        {"workflow",
+         "graph.refactor previews 1..32 steps in order. Review affected and "
+         "impact. Send tx and review to graph.stage_review, then graph.commit. "
+         "For cross-session replay supply the same steps, tx, preview false and if_review."},
+        {"verify",
+         "Defaults to true. A failed check leaves the draft untouched. Set false "
+         "to defer full verification to commit. Type and permission checks still run."}};
   }
   if (topic == "layout") {
     auto layout = NodeID::named("graphc.api.example.point");

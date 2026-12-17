@@ -2,7 +2,9 @@
 #include "../Verification/Assertions.h"
 #include "Internal.h"
 #include "Merge.h"
+#include "Refactor.h"
 #include "References.h"
+#include "graphc/API/JSON.h"
 #include "graphc/Graph/Expressions.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
@@ -217,12 +219,13 @@ Value Session::stageReview(const Value &args) {
     throw Error("review", "no matching preview for this session and transaction");
   // Replay the operations against the current draft on a new fork. Never
   // substitute the preview snapshot or use the digest as authorization.
-  Object request{{"tx", token},
-                 {"changes", lastReview->changes},
-                 {"refs", lastReview->refs},
-                 {"if_review", pin.hex()},
-                 {"summary_only", true}};
-  auto result = call("graph.batch", std::move(request));
+  auto request = lastReview->arguments;
+  request["tx"] = token;
+  request["if_review"] = pin.hex();
+  request["summary_only"] = true;
+  auto result = call(lastReview->operation, std::move(request));
+  if (auto *ok = result.find("ok"); ok && !ok->boolean())
+    return result;
   lastReview.reset();
   auto &fields = std::get<Object>(result.data);
   fields.erase("refs"); // Already returned with the preview.
@@ -334,7 +337,8 @@ Value Session::edit(std::string_view op, const Value &args) {
       throw Error("conflict", "reviewed batch or source view changed");
     if (previewBatch) {
       auto source = current->preview();
-      auto report = api::diff(store, options, source, snapshot, args, true).object();
+      auto report =
+          api::diff(store, options, source, snapshot, args, DiffDetail::Impact).object();
       report.erase("commit");
       report["branch"] = current->branchName();
       report["base"] = current->base().id();
@@ -347,8 +351,11 @@ Value Session::edit(std::string_view op, const Value &args) {
         report["generated"] = std::move(generated);
       report["staging_stats"] = std::move(stats);
       options.policy.identify(report);
-      lastReview.emplace(ReviewedBatch{review, api::text(args, "tx", ""), std::move(replay),
-                                       std::move(refs)});
+      Object request;
+      request["changes"] = std::move(replay);
+      request["refs"] = std::move(refs);
+      lastReview.emplace(
+          ReviewedEdit{review, text(args, "tx"), "graph.batch", std::move(request)});
       return report;
     }
   }
@@ -379,6 +386,85 @@ Value Session::edit(std::string_view op, const Value &args) {
     return result;
   }
   return std::move(results.front());
+}
+
+Value Session::refactor(const Value &args) {
+  const bool preview = !args.find("preview") || flag(args, "preview");
+  const bool check = !args.find("verify") || flag(args, "verify");
+  const auto &steps = args.at("steps").array();
+  if (steps.empty() || steps.size() > 32)
+    throw Error("limit", "expected 1..32 refactoring steps");
+  if (!preview && !args.find("tx"))
+    throw Error("transaction", "staging a refactoring requires a transaction");
+  std::unique_ptr<Transaction> transient;
+  if (!args.find("tx"))
+    transient = std::make_unique<Transaction>(store.begin(text(args, "branch", "main")));
+  auto &current = transient ? transient : draft(args);
+  if (auto *base = args.find("if_base"); base && base->integer() != current->base().id())
+    throw Error("conflict", "branch base changed");
+  auto before = current->preview();
+  auto next = std::make_unique<Transaction>(current->fork());
+  api::structural::Plan plan{*next, options};
+  Array results;
+  for (const auto &step : steps) {
+    Engine engine(store, next->preview(), options.cache);
+    registerSemantics(engine);
+    results.emplace_back(plan.run(engine, step));
+  }
+  auto snapshot = next->preview();
+  Engine staging(store, snapshot, options.cache);
+  validateStaged(store, options, before, staging, plan.touched);
+  Object replay{{"steps", steps}, {"verify", check}};
+  auto identity = hash("refactor-plan", encode(Array{1, replay}));
+  auto review = reviewDigest(*current, snapshot, plan.touched, Array{identity.hex()});
+  if (auto *expected = args.find("if_review");
+      expected && review != Digest::parse(expected->string()))
+    throw Error("conflict", "reviewed refactoring or source view changed");
+
+  // Capture the cache and invalidation state before verification can produce
+  // evidence or artifacts for the candidate.
+  Object result;
+  if (!flag(args, "summary_only")) {
+    result = api::diff(store, options, before, snapshot, args, DiffDetail::Refactor).object();
+    result.erase("commit");
+  } else
+    result["change_count"] = snapshot.changesFrom(before).size();
+  result["steps"] = std::move(results);
+  result["branch"] = current->branchName();
+  result["base"] = current->base().id();
+  result["before"] = before.digest().hex();
+  result["snapshot"] = snapshot.digest().hex();
+  result["staging_stats"] = statistics(staging);
+  options.policy.identify(result);
+  bool ok = true;
+  if (check) {
+    Engine engine(store, snapshot, options.cache);
+    registerVerification(engine, options.target, options.runner, options.solver);
+    auto report = verify(engine, options.policy, options.jobs);
+    ok = report.ok();
+    auto verification = report.value(engine).object();
+    api::boundReport(verification, args);
+    result["verification"] = std::move(verification);
+  }
+  result["ok"] = ok;
+  result["verified"] = check && ok;
+  result["staged"] = ok && !preview;
+  if (ok)
+    result["review"] = review.hex();
+  // Do not change the draft or consume a review if the transport must
+  // replace the response with a size diagnostic.
+  Value response(std::move(result));
+  if (json(response).size() > 1024 * 1024)
+    throw Error("limit",
+                "refactoring response exceeds 1 MiB, use summary_only or a smaller page");
+  if (ok && preview) {
+    replay["preview"] = false;
+    lastReview.emplace(
+        ReviewedEdit{review, text(args, "tx"), "graph.refactor", std::move(replay)});
+  }
+  if (ok && !preview)
+    current = std::move(next);
+  return response;
 }
 
 Value Session::merge(const Value &args) {

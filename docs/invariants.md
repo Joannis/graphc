@@ -5,6 +5,13 @@
 - An expression UUID belongs to one source occurrence within a function. Resolve
   selectors in the pinned view. Keep occurrence IDs out of revision, compiler
   and evidence identities. A missing ID must never fall back to a path.
+- Match structural patterns only in source expression positions. Resolve each
+  refactoring step against one immutable view. Preserve lexical bindings and
+  argument evaluation order during inlining, extraction and signature migration.
+  Keep the entire plan on a private fork until validation succeeds.
+- Reachability for deletion must retain public targets, obligations, policy
+  roots and every reference from a retained binding. Report transitive impact
+  independently of which objects or evidence happen to be cached.
 - A merge requires a unique best common ancestor. Stage bindings and source
   parents together. Ambiguous changes and failed checks leave both untouched.
 - Hash inputs have explicit domains and versions. Sort unordered collections and preserve

@@ -45,6 +45,25 @@ Value oneShot(int argc, char **argv) {
   Session session(store, options);
   if (call)
     return session.call(argv[3], args);
+  if (args.find("steps")) {
+    if (args.find("tx") || args.find("preview"))
+      throw Error("field", "preview and apply manage their own transaction and preview mode");
+    if (preview)
+      return session.call("graph.refactor", args);
+    auto plan = args.object();
+    Object begin;
+    if (auto branch = plan.extract("branch"))
+      begin.insert(std::move(branch));
+    auto opened = session.call("graph.begin", begin);
+    plan["tx"] = opened.at("tx");
+    plan["preview"] = false;
+    auto staged = session.call("graph.refactor", std::move(plan));
+    if (!staged.at("staged").boolean())
+      return staged;
+    auto result = session.call("graph.commit", Object{{"tx", opened.at("tx")}}).object();
+    result["refactor"] = std::move(staged);
+    return result;
+  }
   if (preview)
     return session.call("graph.preview", args);
   Object begin;

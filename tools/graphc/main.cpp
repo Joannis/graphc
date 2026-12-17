@@ -56,6 +56,9 @@ Value help(std::string_view command = {}) {
   if (selected == commands.end())
     throw Error("usage", "unknown command");
   Object result{{"usage", std::move(selected->second)}};
+  if (command == "preview" || command == "apply")
+    result["input"] = "Read a graph.preview changes batch or a graph.refactor steps plan. "
+                      "Pin the preview digest with if_review when applying.";
   if (command == "verify" || command == "build" || command == "cache")
     result["targets"] = Target::triples();
   bool authoring =

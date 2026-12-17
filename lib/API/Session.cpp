@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "Structural.h"
 #include "graphc/Verification/Component.h"
 #include "graphc/Verification/SMT.h"
 #include <algorithm>
@@ -194,6 +195,8 @@ Value Session::call(std::string_view op, const Value &args) {
     return edit(op, args);
   if (op == "graph.stage_review")
     return stageReview(args);
+  if (op == "graph.refactor")
+    return refactor(args);
   if (op == "graph.commit")
     return publish(args);
   if (op == "graph.merge")
@@ -286,9 +289,11 @@ Value Session::call(std::string_view op, const Value &args) {
     return Object{
         {"branch", branch}, {"commit", snapshot.id()}, {"snapshot", snapshot.digest().hex()}};
   }
-  if (op == "graph.expressions" || op == "graph.exports") {
+  if (op == "graph.expressions" || op == "graph.exports" || op == "graph.find") {
     Engine engine(store, snapshot, options.cache);
     registerSemantics(engine);
+    if (op == "graph.find")
+      return api::structural::find(engine, options.policy, args);
     return op == "graph.expressions" ? api::expressions(engine, args)
                                      : api::exports(engine, args);
   }

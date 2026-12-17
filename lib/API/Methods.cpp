@@ -12,20 +12,55 @@ Fields view(Fields more = {}, bool page = false) {
     more.insert(more.end(), {"limit", "offset"});
   return more;
 }
+const std::vector<Method> &steps() {
+  static const Fields match{"pattern",     "group",  "operation", "type",   "target",
+                            "capability",  "id",     "ids",       "module", "expression_id",
+                            "if_revision", "expect", "overlap"};
+  static const std::vector<Method> actions{
+      {"replace",
+       "Replace disjoint matches. Use {use: name} for a bound subtree.",
+       {"replacement"},
+       match},
+      {"extract",
+       "Create one shared helper and replace every match with a call.",
+       {"name"},
+       [] {
+         auto fields = match;
+         fields.push_back("helper_id");
+         return fields;
+       }()},
+      {"inline",
+       "Inline calls to target. Optionally select callers or a single occurrence.",
+       {"target"},
+       {"id", "ids", "module", "expression_id", "if_revision", "expect"}},
+      {"signature",
+       "Migrate a function, callers, tests, predicates and public bindings.",
+       {"id"},
+       {"params", "result", "body", "if_revision"}},
+      {"prune",
+       "Remove unused declarations. Explicit roots supplement exports.",
+       {},
+       {"roots", "ids", "expect"}}};
+  return actions;
+}
 std::string_view fieldType(std::string_view key) {
   if (key == "payload" || key == "metadata" || key == "refs" || key == "replay")
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
-      key == "fields" || key == "edits")
+      key == "fields" || key == "edits" || key == "ids" || key == "roots" ||
+      key == "params" || key == "steps")
     return "array";
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
       key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
-      key == "site" || key == "bytes" || key == "if_base")
+      key == "site" || key == "bytes" || key == "if_base" || key == "min_size" ||
+      key == "min_count" || key == "expect")
     return "integer";
-  if (key == "verbose" || key == "preview" || key == "summary_only" || key == "live")
+  if (key == "verbose" || key == "preview" || key == "summary_only" || key == "live" ||
+      key == "verify")
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
-      key == "expected_output" || key == "data")
+      key == "expected_output" || key == "data" || key == "type" || key == "pattern" ||
+      key == "replacement" || key == "result")
     return "";
   return "string";
 }
@@ -62,13 +97,13 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["maximum"] = MaxInputBytes;
   }
   if (key == "digest" || key == "expect_digest" || key == "input_digest" ||
-      key == "output_digest" || key == "if_review" || key == "review")
+      key == "output_digest" || key == "if_review" || key == "review" || key == "group")
     result["pattern"] = "^[a-f0-9]{64}$";
   if (key == "if_source" || key == "if_base")
     result["minimum"] = 1;
   if (key == "if_review")
     result["description"] =
-        "Review digest from graph.preview. Reuse its refs and generated IDs.";
+        "Review digest from graph.preview or graph.refactor. Reuse the reviewed request.";
   if (key == "summary_only")
     result["description"] =
         "Return change_count and assigned IDs without per-change revisions.";
@@ -83,6 +118,88 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["enum"] = Array{"default", "tested", "critical", "release"};
   if (key == "topic")
     result["enum"] = topics();
+  if (key == "mode")
+    result["enum"] = Array{"expressions",       "duplicates",  "callers", "capability",
+                           "unused_parameters", "unreachable", "unused",  "impact"};
+  if (key == "pattern")
+    result["description"] =
+        "Source expression with {bind: name} or {any: true} in operand positions. Holes may "
+        "filter by type, operation, target or capability.";
+  if (key == "overlap")
+    result["enum"] = Array{"reject", "outermost", "innermost"};
+  if (key == "verify")
+    result["description"] = "Verify the candidate under launch policy before staging. "
+                            "Defaults to true. Commit always enforces the policy.";
+  if (key == "expect")
+    result["minimum"] = 1;
+  if (key == "params") {
+    result["maxItems"] = MaxParameters;
+    result["description"] = "New order of old indices, numeric conversions {from,type}, or "
+                            "new parameters {type,default}.";
+    Object index{{"type", "integer"}, {"minimum", 0}, {"maximum", MaxParameters - 1}};
+    result["items"] = Object{
+        {"oneOf",
+         Array{index,
+               Object{{"type", "object"},
+                      {"required", Array{"from", "type"}},
+                      {"properties", Object{{"from", index}, {"type", Object{}}}},
+                      {"additionalProperties", false}},
+               Object{{"type", "object"},
+                      {"required", Array{"type", "default"}},
+                      {"properties", Object{{"type", Object{}}, {"default", Object{}}}},
+                      {"additionalProperties", false}}}}};
+  }
+  if (key == "steps") {
+    Array alternatives;
+    for (const auto &step : steps()) {
+      if (!selection.includes(step.name == "prune" ? "graph.remove" : "graph.mutate") ||
+          (step.name == "extract" && !selection.includes("graph.create")))
+        continue;
+      Array required{"action"};
+      Object fields{{"action", Object{{"const", step.name}}}};
+      for (auto item : step.required) {
+        required.emplace_back(item);
+        fields.emplace(item, property(item, selection));
+      }
+      for (auto item : step.optional)
+        fields.emplace(item, property(item, selection));
+      Object schema{{"type", "object"},
+                    {"description", step.description},
+                    {"properties", std::move(fields)},
+                    {"required", std::move(required)},
+                    {"additionalProperties", false}};
+      if (step.name == "replace" || step.name == "extract" || step.name == "inline") {
+        schema["not"] = conflictingFields("id", "ids", "module");
+        Object requiredScope{{"expression_id", Array{"id"}}};
+        if (step.name != "inline") {
+          requiredScope["if_revision"] = Array{"id"};
+          Array selectors;
+          for (auto key :
+               {"pattern", "group", "operation", "target", "capability", "expression_id"})
+            selectors.emplace_back(Object{{"required", Array{key}}});
+          schema["anyOf"] = std::move(selectors);
+        }
+        schema["dependentRequired"] = std::move(requiredScope);
+      }
+      if (step.name == "signature")
+        schema["anyOf"] = Array{Object{{"required", Array{"params"}}},
+                                Object{{"required", Array{"result"}}}};
+      alternatives.emplace_back(std::move(schema));
+    }
+    result["minItems"] = 1;
+    result["maxItems"] = 32;
+    result["items"] = Object{{"oneOf", std::move(alternatives)}};
+  }
+  if (key == "ids" || key == "roots") {
+    result["items"] = property("id", selection);
+    result["uniqueItems"] = true;
+    result["minItems"] = 1;
+    result["maxItems"] = 16384;
+  }
+  if (key == "min_count" || key == "min_size") {
+    result["minimum"] = key == "min_size" ? 1 : 2;
+    result["maximum"] = key == "min_size" ? MaxExpressionOperations : 1'000'000'000u;
+  }
   if (key == "match")
     result["enum"] = Array{"text", "name", "id"};
   if (key == "suite")
@@ -253,6 +370,14 @@ const std::vector<Method> &methods() {
        {"id"},
        view({"operation", "target", "path", "expression_id", "site", "depth", "verbose"},
             true)},
+      {"graph.find",
+       "Find typed expressions across functions using patterns, operation or call target. "
+       "Group duplicates, trace callers or capability use, inspect impact and locate unused "
+       "declarations.",
+       {},
+       view({"mode", "pattern", "operation", "target", "type", "capability", "group", "ids",
+             "id", "module", "expression_id", "min_size", "min_count", "roots", "verbose"},
+            true)},
       {"graph.search",
        "Find a name substring or UUID prefix in text. Use match name for exact names, "
        "match id for UUID prefixes only. Optional kind filter.",
@@ -304,6 +429,14 @@ const std::vector<Method> &methods() {
        "send the changes again with if_review in graph.batch.",
        {"changes"},
        {"tx", "branch", "if_base", "if_review", "refs", "limit", "offset"}},
+      {"graph.refactor",
+       "Preview and verify ordered graph refactorings, with a paged diff and transitive "
+       "impact. "
+       "Use graph.stage_review or replay with tx, preview false and if_review. Commit "
+       "separately.",
+       {"steps"},
+       {"tx", "branch", "if_base", "if_review", "preview", "verify", "summary_only", "limit",
+        "offset"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
        "entry. A create or add_test ID $name declares a batch reference.",
@@ -311,7 +444,7 @@ const std::vector<Method> &methods() {
        {"if_review", "refs", "summary_only"}},
       {"graph.stage_review",
        "Stage the latest preview in this session using its review digest. Requires a "
-       "matching draft. Rechecks the batch. Returns a summary. Commit separately.",
+       "matching draft. Rechecks the batch or refactoring. Commit separately.",
        {"tx", "review"},
        {}},
       {"graph.verify",
@@ -401,19 +534,37 @@ const std::vector<Method> &methods() {
   return methods;
 }
 
-void validate(std::string_view op, const Value &args) {
-  auto entry = std::ranges::find(methods(), op, &Method::name);
-  if (entry == methods().end())
-    throw Error("operation", "unknown graph operation '" + std::string(op) + "'");
-  for (auto key : entry->required)
+static void checkFields(const Method &entry, const Value &args, bool step) {
+  for (auto key : entry.required)
     args.at(key);
   for (const auto &[key, value] : args.object()) {
-    if (std::ranges::find(entry->required, key) == entry->required.end() &&
-        std::ranges::find(entry->optional, key) == entry->optional.end())
+    if (step && key == "action")
+      continue;
+    if (std::ranges::find(entry.required, key) == entry.required.end() &&
+        std::ranges::find(entry.optional, key) == entry.optional.end())
       throw Error("field", "unexpected argument '" + key + "'");
     if (!matches(value, fieldType(key)))
       throw Error("type", "invalid argument '" + key + "'");
   }
+}
+
+void validateStep(const Value &step) {
+  const auto &action = step.at("action").string();
+  auto entry = std::ranges::find(steps(), action, &Method::name);
+  if (entry == steps().end())
+    throw Error("operation", "unknown refactoring '" + action + "'");
+  checkFields(*entry, step, true);
+  if (step.find("if_revision") && action != "inline" && !step.find("id"))
+    throw Error("field", "if_revision requires a function id");
+  if (auto *expect = step.find("expect"); expect && expect->integer() < 1)
+    throw Error("range", "expect must be positive");
+}
+
+void validate(std::string_view op, const Value &args) {
+  auto entry = std::ranges::find(methods(), op, &Method::name);
+  if (entry == methods().end())
+    throw Error("operation", "unknown graph operation '" + std::string(op) + "'");
+  checkFields(*entry, args, false);
   if (args.find("module") && args.find("id"))
     throw Error("field", "module and id are exclusive");
   if (args.find("entry") && args.find("id"))
@@ -470,6 +621,16 @@ Array toolList(const ToolSelection &selection) {
       schema["oneOf"] = expressionSelectors();
     if (method.name == "graph.expressions")
       schema["not"] = conflictingFields("path", "expression_id", "site");
+    if (method.name == "graph.find") {
+      schema["not"] = conflictingFields("id", "ids", "module");
+      schema["dependentRequired"] = Object{{"expression_id", Array{"id"}}};
+    }
+    if (method.name == "graph.refactor") {
+      schema["not"] = Object{{"required", Array{"tx", "branch"}}};
+      schema["if"] = Object{{"required", Array{"preview"}},
+                            {"properties", Object{{"preview", Object{{"const", false}}}}}};
+      schema["then"] = Object{{"required", Array{"tx"}}};
+    }
     if (method.name == "graph.execute")
       schema["not"] = Object{{"required", Array{"live", "replay"}},
                              {"properties", Object{{"live", Object{{"const", true}}}}}};
@@ -497,9 +658,13 @@ ToolSelection::ToolSelection(std::string_view text) {
   if ((includes("graph.batch") || includes("graph.preview")) &&
       std::ranges::none_of(api::BatchActions, [&](auto action) { return includes(action); }))
     throw Error("usage", "select at least one batch change operation");
-  if (includes("graph.stage_review") &&
+  if (includes("graph.stage_review") && !includes("graph.refactor") &&
       (!includes("graph.preview") || !includes("graph.batch")))
-    throw Error("usage", "graph.stage_review requires graph.preview and graph.batch");
+    throw Error(
+        "usage",
+        "graph.stage_review requires graph.refactor or both graph.preview and graph.batch");
+  if (includes("graph.refactor") && !includes("graph.mutate") && !includes("graph.remove"))
+    throw Error("usage", "graph.refactor requires graph.mutate or graph.remove");
   if (includes("graph.extract") && (!includes("graph.create") || !includes("graph.mutate")))
     throw Error("usage", "graph.extract requires graph.create and graph.mutate");
 }

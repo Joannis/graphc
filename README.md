@@ -1,7 +1,8 @@
 # GraphC
 
 GraphC is an out-of-tree C++20 compiler infrastructure for persistent, typed semantic graphs.
-Agents can [edit the same function on different branches](#merge-two-edits-to-one-function).
+Agents can [refactor a graph](#refactor-a-graph) or
+[edit the same function on different branches](#merge-two-edits-to-one-function).
 LLVM and MLIR handle compilation. A local SQLite store holds immutable program
 revisions and the evidence behind reusable work.
 
@@ -504,6 +505,27 @@ stores and real subprocesses. [Demo F](examples/agent.py) discovers a function, 
 a test together, repairs a failed verification and publishes the change
 through MCP. Run `python3 examples/agent.py --bin build/dev --structured-only --selected-tools`
 to try the same edits with a [smaller catalog](docs/rfcs/0038-selected-tools.md).
+
+## Refactor a graph
+
+The [temperature example](examples/temperature_refactor.py) finds the same
+conversion in a sensor reader and an ordinary calculation. It extracts one
+pure helper, leaves the external call in the sensor reader and verifies
+both functions using the original tests. No live provider is needed.
+
+```sh
+python3 examples/temperature_refactor.py --bin build/dev
+build/dev/graphc tools graph.find
+build/dev/graphc tools graph.refactor
+```
+
+Use `graph.find` for typed patterns, duplicate subtrees, transitive callers,
+capability use, unused parameters and unreachable functions. Send one or
+more `steps` to `graph.refactor` to extract a helper, inline calls, migrate
+a signature, replace expressions or remove unused declarations. It previews
+and verifies by default. Review affected functions, contracts, tests, exports
+and compilation units before staging. See the [CLI and MCP walkthrough](docs/agents.md#refactor-a-graph)
+and [design and safety rules](docs/rfcs/0045-structural-refactoring.md).
 
 ## Merge two edits to one function
 

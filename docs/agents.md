@@ -34,6 +34,8 @@ use `--branch=-draft`. Structured graph operations accept that name directly.
   snapshot number). Set `summary_only: true` to replace per-change rows with a count
   and keep assigned IDs. On failure no draft survives the process. See the
   [complete example](../examples/increment.json).
+- Preview and apply also accept a [refactoring plan](#refactor-a-graph)
+  containing `steps`. Omit `tx` and `preview` in these one-shot commands.
 - `graphc verify DB --policy tested --verbose` verifies an existing main branch.
 - `graphc run DB --entry NAME -- 42 true` invokes a named function in the
   isolated worker. `graphc build DB --entry NAME --exe NEW_FILE` produces
@@ -107,7 +109,7 @@ build/dev/graph-mcp --db "$db" --tools graph.search,graph.query,graph.dependenci
 ```
 
 Omit `--tools` for the full interface. A selected tool list controls the
-catalog, direct calls and nested batch edits. The launcher can combine it
+catalog, direct calls, nested batch edits and refactoring actions. The launcher can combine it
 with `--structured-only`. The modern protocol advertises a private catalog
 with zero TTL for this option. Use the same transaction and policy controls
 as with a full list. See [requirements for composed operations](rfcs/0038-selected-tools.md).
@@ -270,6 +272,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
 | graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `resolved_interface`, `layout`, `effects`, `capabilities`, `resolved_capabilities`, `contract`, `invariant`, `input`, `expected_output`, `replay`, `resources`, `dependencies` or `fingerprints` as needed. |
 | graph.expressions | Page through the typed expressions of function `id`. Select by `expression_id`, `path` or `site` with relative `depth`. Filter on `operation` or a call or constant `target`. Set `verbose` for the selected body, scope and full type. |
+| graph.find | [Search across functions](#refactor-a-graph) by typed `pattern`, `operation`, `target`, `type`, `capability` or duplicate `group`. Select an analysis with `mode`. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
 | graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
 | graph.begin, graph.abort | Begin on optional `branch`. Abort takes `tx`. |
@@ -279,6 +282,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. Include `replay` for an external subject. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.preview | Check `changes` with optional `refs` against an optional `tx` or `branch`. Supply `if_base` to require a local commit. Returns a [review digest and impact summary](rfcs/0031-batch-review.md) with paginated diff rows. Use `if_review` for later pages. |
+| graph.refactor | Preview and verify 1–32 ordered `steps` against a branch or draft. Inspect `affected`, `impact` and `verification`. Stage by `review` or pass `tx`, `preview: false` and an optional `if_review`. |
 | graph.stage_review | Recheck and stage the latest preview with `review` and `tx` in the same session. A draft preview requires the same handle. Call `graph.commit` separately. |
 | graph.batch | `tx`, optional `refs`, `summary_only` and `if_review`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. |
@@ -369,6 +373,97 @@ review the current body and scope before sending a replacement.
 If the ID no longer exists, inspect the new body. Reusing the old path can
 change a different expression. You can mix paths and IDs in one `edits`
 array. Each edit selects exactly one site in the original body.
+
+### Refactor a graph
+
+This example rewrites `x + 1` as `x - (-1)` in a program with two tests
+and two contracts. The CLI exposes the same selectors and refactorings as
+MCP and the native session.
+
+```sh
+work=$(mktemp -d)
+db="$work/review.sqlite"
+cli=build/dev/graphc
+"$cli" apply "$db" --policy critical < examples/release.json
+"$cli" call "$db" graph.find --args '{"pattern":["add",{"bind":"x","type":"i64"},1]}'
+cat > "$work/steps.json" <<'JSON'
+{"steps":[{
+  "action":"replace",
+  "pattern":["add",{"bind":"x","type":"i64"},1],
+  "replacement":["sub",{"use":"x"},-1],
+  "expect":1
+}]}
+JSON
+"$cli" preview "$db" --policy critical < "$work/steps.json" > "$work/preview.json"
+python3 -m json.tool "$work/preview.json"
+```
+
+Review `steps` for match counts and generated helper IDs. The `affected`
+page includes unchanged callers and obligations. `impact` reports separate
+compilation candidates and changes to cached evidence before verification.
+Here both functions depend on the change and only the increment function
+needs consideration for recompilation. `verified` reports the outcome of
+the program's existing checks. A successful check alone cannot establish
+equivalence. In particular a replacement can drop or duplicate effects.
+
+After review, pin both the base and review digest when publishing.
+
+```sh
+python3 - "$work" <<'PY' | "$cli" apply "$db" --policy critical
+import json, sys
+from pathlib import Path
+work = Path(sys.argv[1])
+plan = json.loads((work / "steps.json").read_text())
+review = json.loads((work / "preview.json").read_text())
+print(json.dumps(dict(plan, if_base=review["base"], if_review=review["review"])))
+PY
+```
+
+In an MCP session, pass the contents of `steps.json` to `graph.refactor`.
+A successful preview leaves the head and any open draft untouched. Send the
+returned `review` and a `tx` from `graph.begin` to `graph.stage_review`.
+Finish with `graph.commit`. If the preview used a draft, keep its original
+handle. A session remembers only the latest successful preview. Across
+sessions, send the same steps to `graph.refactor` with `preview: false`,
+`tx` and `if_review`. Publication always rechecks permissions, policy and
+the branch head.
+
+Use `graph.describe` with `{"topic":"refactor"}` for examples and the
+[temperature walkthrough](../examples/temperature_refactor.py) for a
+complete MCP client. Common `graph.find` arguments include the following.
+
+| Request | What to inspect |
+| --- | --- |
+| `{"operation":"call","target":"<UUID>"}` | Each call site with its owner UUID, revision, expression UUID and current path. |
+| `{"mode":"callers","target":"<UUID>"}` | Direct and indirect callers with shortest path distances. |
+| `{"mode":"capability","capability":"sensors.temperature"}` | Functions that read the sensor and all callers above them. |
+| `{"mode":"duplicates","min_size":3}` | Typed shapes. Pass a returned `group` to the default query mode or an extraction step. |
+| `{"mode":"unused_parameters","id":"<UUID>"}` | Unread parameter indices in this implementation. Predicates can still depend on them. |
+| `{"mode":"unreachable","roots":["<UUID>"]}` | Functions outside public and explicit roots. `mode: "unused"` also protects obligations, policy roots and other retained references. |
+| `{"mode":"impact","ids":["<UUID>","<UUID>"]}` | Joint impact on consumers and public names, even without cached evidence. |
+
+Use `id`, `ids` or `module` to scope expression searches. A pattern can use
+`{"any":true}` or `{"bind":"x"}` in any operand position. Additional
+constraints include `operation`, `target`, `type` and `capability`. Repeated
+names require the same structure and free local bindings. Literal payloads
+and descriptors are opaque. Add `verbose: true` for matched bodies.
+
+| Step | Behavior |
+| --- | --- |
+| `{"action":"extract","name":"double","pattern":["mul",{"bind":"x"},2]}` | Infer one helper and pass the matched `x` at each call. Specify `helper_id` to reference it in a later step. |
+| `{"action":"inline","target":"<UUID>"}` | Inline calls with ordered argument evaluation. Optionally select callers or one `id` and `expression_id`. |
+| `{"action":"signature","id":"<UUID>","params":[1,0,{"type":"bool","default":false}]}` | Reorder old indices and append a typed default. Omitting an old index drops it. Update callers, attached test inputs, predicates and public bindings. |
+| `{"action":"replace","pattern":["add",{"bind":"x"},0],"replacement":{"use":"x"}}` | Substitute captured syntax. Reject nested matches unless `overlap` selects `outermost` or `innermost`. |
+| `{"action":"prune","ids":["<UUID>"]}` | Remove selected unused declarations, including whole dead cycles. Without `ids`, require exports or explicit `roots`. |
+
+Steps execute in order on one private fork. A diagnostic or failed
+verification discards the entire attempt. Use `verify: false` to defer
+the full check while authoring new obligations. Type checking and
+authorization still apply. Changing a protected interface, adjusting
+specifications or removing declarations requires `--allow-spec-changes`.
+Refactoring never dispatches live provider requests. See
+[RFC 0045](rfcs/0045-structural-refactoring.md) for limits, signature
+conversions, selection restrictions and identity rules.
 
 ### Merge edits to the same function
 

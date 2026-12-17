@@ -4,6 +4,7 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
+target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
 set(graphc_unit_timeout 90)
 if(GRAPHC_SANITIZE)
@@ -124,6 +125,16 @@ add_test(NAME api.fixtures COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(api.fixtures PROPERTIES TIMEOUT 240)
 add_test(NAME api.semantic_merge COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/semantic_merge.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME example.refactor COMMAND ${Python3_EXECUTABLE}
+  ${PROJECT_SOURCE_DIR}/examples/temperature_refactor.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME api.refactor COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/refactor.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME invalidation.refactor COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Invalidation/refactor.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME api.structural_scale COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/structural_scale.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.structural_scale PROPERTIES TIMEOUT 240)
+set_tests_properties(example.refactor api.refactor invalidation.refactor PROPERTIES TIMEOUT 180)
 add_test(NAME api.expression_ids COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/expression_ids.py --bin $<TARGET_FILE_DIR:graphc>)
 add_test(NAME example.semantic_merge COMMAND ${Python3_EXECUTABLE}
