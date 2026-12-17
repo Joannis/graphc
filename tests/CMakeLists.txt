@@ -5,6 +5,7 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
 target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
+target_sources(graphc_tests PRIVATE Verification/Composition.cpp Verification/Equivalence.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
 set(graphc_unit_timeout 90)
 if(GRAPHC_SANITIZE)
@@ -129,6 +130,13 @@ add_test(NAME example.refactor COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples/temperature_refactor.py --bin $<TARGET_FILE_DIR:graphc>)
 add_test(NAME api.refactor COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/refactor.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME api.equivalence COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/equivalence.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME example.equivalence COMMAND ${Python3_EXECUTABLE}
+  ${PROJECT_SOURCE_DIR}/examples/equivalence.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME invalidation.equivalence COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Invalidation/equivalence.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.equivalence example.equivalence invalidation.equivalence PROPERTIES TIMEOUT 180)
 add_test(NAME invalidation.refactor COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Invalidation/refactor.py --bin $<TARGET_FILE_DIR:graphc>)
 add_test(NAME api.structural_scale COMMAND ${Python3_EXECUTABLE}

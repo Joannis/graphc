@@ -2,11 +2,25 @@
 #include "graphc/Verification/Verification.h"
 
 namespace graphc::detail {
+inline constexpr size_t FormulaSlots = 65536;
+inline constexpr unsigned FormulaDepth = 128;
+inline constexpr size_t CongruenceLimit = 64;
+inline constexpr size_t IndexInstances = 64;
+inline constexpr size_t IndexSlots = 4096;
+
 struct Specification {
   Expr pre;
   Expr post;
   bool output = false;
   std::optional<Expr> invariant{};
+};
+// Every listed case must be established independently. A call may use all
+// applicable cases, but must be covered by at least one of them.
+using Summaries = std::map<NodeID, std::vector<Specification>>;
+// Bound all retained cases before building a symbolic formula.
+struct SummaryBudget {
+  size_t remaining = FormulaSlots;
+  Specification read(const Value &contract, const Signature &sig);
 };
 Digest statementHash(const Value &payload);
 struct SolverResult {
@@ -14,11 +28,10 @@ struct SolverResult {
   Object details;
 };
 SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
-                   const Specification &spec, const std::map<NodeID, Specification> &callees,
+                   const Specification &spec, const Summaries &callees,
                    SolverOptions options);
 Value solverIdentity(SolverOptions options);
 Value smtIdentity();
-Object renderSMT(const Function &fn, const Specification &spec,
-                 const std::map<NodeID, Specification> &callees);
+Object renderSMT(const Function &fn, const Specification &spec, const Summaries &callees);
 void registerContracts(Engine &engine, SolverOptions options);
 } // namespace graphc::detail

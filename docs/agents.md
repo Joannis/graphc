@@ -282,7 +282,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. Include `replay` for an external subject. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.preview | Check `changes` with optional `refs` against an optional `tx` or `branch`. Supply `if_base` to require a local commit. Returns a [review digest and impact summary](rfcs/0031-batch-review.md) with paginated diff rows. Use `if_review` for later pages. |
-| graph.refactor | Preview and verify 1–32 ordered `steps` against a branch or draft. Inspect `affected`, `impact` and `verification`. Stage by `review` or pass `tx`, `preview: false` and an optional `if_review`. |
+| graph.refactor | Preview and verify 1–32 ordered `steps` against a branch or draft. Add `equivalence: true` to require a proof. Inspect `affected`, `impact`, `equivalence` and `verification`. Stage by `review` or pass `tx`, `preview: false` and an optional `if_review`. |
 | graph.stage_review | Recheck and stage the latest preview with `review` and `tx` in the same session. A draft preview requires the same handle. Call `graph.commit` separately. |
 | graph.batch | `tx`, optional `refs`, `summary_only` and `if_review`, `changes` array of 1–256 create, mutate, add_test or remove requests. Each entry has `op` and `args` without `tx`. Use a batch for forward references or recursion. |
 | graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. |
@@ -291,6 +291,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. External calls require `replay` or `live: true` with host grants. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
 | graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
+| graph.equivalence | Compare `id` with `target` or compare the same UUID with `from` or the draft base. Optional `requires`, `left_contracts`, `right_contracts` and `verbose`. Only `proven` sets `ok`. |
 | graph.smt | Render one contract or proof `id` without verification. Select `part` as `domain` or `violation` for script text and follow the returned `next` byte offset. |
 | graph.evidence | Read matching cached evidence for `id` without executing checks. Optional `verbose` includes details. Use `from` for a previous committed view. |
 | graph.explain | Inspect a query identity, cache status, origin and paginated dependency reads for `id`. Optional `query`, `triple` and `verbose`. |
@@ -319,7 +320,11 @@ specification access. A whole-snapshot policy still checks each contract.
 
 Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A contract
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
-The last field lists callee contract UUIDs. For one unconditional outer fold,
+The last field lists distinct callee contract UUIDs. Supply at least one per
+direct callee. Each must be proved, their preconditions must cover every
+reachable call, and overlapping cases contribute all their guarantees.
+For example, separate lower and upper bounds can establish an exact return.
+For one unconditional outer fold,
 an optional [loop invariant](rfcs/0026-loop-invariants.md) sits alongside `contract`.
 Use `["local",0]` for the accumulator and `["local",1]` for the completed count.
 A proof request has just a `contract` UUID.
@@ -374,6 +379,65 @@ If the ID no longer exists, inspect the new body. Reusing the old path can
 change a different expression. You can mix paths and IDs in one `edits`
 array. Each edit selects exactly one site in the original body.
 
+### Compare functions and revisions
+
+Run `python3 examples/equivalence.py --bin build/dev` for a complete MCP
+example. For a CLI comparison, create a store with two functions that
+increment a number once and twice, respectively.
+
+```sh
+db="$(mktemp -d)/compare.sqlite"
+cli=build/dev/graphc
+"$cli" apply "$db" < examples/release.json
+"$cli" call "$db" graph.equivalence --args '{
+  "id":"20000000-0000-4000-8000-000000000001",
+  "target":"20000000-0000-4000-8000-000000000002"
+}' || test "$?" -eq 2
+```
+
+Expect `disproven`, CLI exit code 2 and `details.counterexample.args`
+equal to `[0]`. The left function returns 1 and the right returns 2.
+Replay the arguments and any `input` using `graph.execute` on each view.
+For a guard, inspect that side's `node`, `site` and `location`. Use the
+returned `expression_id` and `revision` to target and pin the next edit.
+For a byte difference, inspect `offset`, `left_byte` and `right_byte`.
+Large buffers can be omitted from the witness.
+
+| What to compare | Arguments to `graph.equivalence` |
+| --- | --- |
+| Two functions in one view | `id` and `target`, optionally with `branch`, `snapshot` or `tx` |
+| A function before and after draft edits | `id` and `tx`, omitting `target` |
+| An older commit against a branch, commit or draft | `id` and `from`, plus the right view and an optional different `target` |
+
+By default the comparison covers every canonical argument tuple and every
+admissible byte input. To narrow the claim, supply a total, nonempty
+precondition such as `"requires":["ge",["arg",0],0]`. Equality covers
+successful typed returns and output, or the same first guard reason. The
+checker requires matching resolved signatures and effects. A proof may
+use a previously established equivalence through unchanged callers.
+
+When a rewrite changes a caller around a large, unchanged helper, the
+checker can prove the rewrite for any behavior of that helper. The
+`shared_calls` mode lists those helpers under `details.callees`. Each
+can still fail. If the solver needs to know what a helper returns or
+when it succeeds, the comparison may give `unknown`.
+
+For large computations, list contract UUIDs under `left_contracts` and
+`right_contracts`. Each list applies only to its own view. At each named
+subject, the checker proves the listed contracts and uses their guarantees
+in place of the implementation. A summary can describe the root itself.
+All selected subjects must be reachable before expansion stops. On
+`unknown`, a model with `abstract: true` may reflect a weak guarantee.
+Try exact expansion without summaries or strengthen the missing fact.
+`unsupported` and `timeout` leave the claim open. External capabilities
+are unsupported. The checker never starts a provider or execution worker.
+
+For native clients, construct `graphc::EquivalenceChecker` with a store
+and two snapshots, then call `compare(left, right)` or pass a precondition
+as the third argument. Inspect `result.proven()` before relying on the
+result. See [the C++ header](../include/graphc/Verification/Equivalence.h)
+and [RFC 0046](rfcs/0046-equivalence.md) for proof and resource limits.
+
 ### Refactor a graph
 
 This example rewrites `x + 1` as `x - (-1)` in a program with two tests
@@ -387,7 +451,7 @@ cli=build/dev/graphc
 "$cli" apply "$db" --policy critical < examples/release.json
 "$cli" call "$db" graph.find --args '{"pattern":["add",{"bind":"x","type":"i64"},1]}'
 cat > "$work/steps.json" <<'JSON'
-{"steps":[{
+{"equivalence":true,"steps":[{
   "action":"replace",
   "pattern":["add",{"bind":"x","type":"i64"},1],
   "replacement":["sub",{"use":"x"},-1],
@@ -402,9 +466,21 @@ Review `steps` for match counts and generated helper IDs. The `affected`
 page includes unchanged callers and obligations. `impact` reports separate
 compilation candidates and changes to cached evidence before verification.
 Here both functions depend on the change and only the increment function
-needs consideration for recompilation. `verified` reports the outcome of
-the program's existing checks. A successful check alone cannot establish
-equivalence. In particular a replacement can drop or duplicate effects.
+needs consideration for recompilation. The checker proves the arithmetic
+rewrite once and reuses it at the unchanged caller. The two successful rows
+appear in `equivalence.items`. Only `equivalence.status` of `proven` lets
+the program's existing checks run. `verified` is false if those checks
+fail or are skipped.
+
+Omit `equivalence` for an intentional behavior change. Set it to `true`
+to compare every affected existing function and transitive caller over
+the full domain, including when `verify` is false. To preserve selected
+entries while deliberately changing an internal interface, use
+`"equivalence":{"roots":["<entry UUID>"]}`. Only those roots are covered.
+This object can include `left_contracts` and `right_contracts` for use
+from each selected root. The gate accepts up to 256 roots.
+An unproved comparison returns `equivalence.failure` even outside the
+requested page. It leaves the draft unchanged and issues no review.
 
 After review, pin both the base and review digest when publishing.
 
@@ -424,7 +500,8 @@ A successful preview leaves the head and any open draft untouched. Send the
 returned `review` and a `tx` from `graph.begin` to `graph.stage_review`.
 Finish with `graph.commit`. If the preview used a draft, keep its original
 handle. A session remembers only the latest successful preview. Across
-sessions, send the same steps to `graph.refactor` with `preview: false`,
+sessions, send the same steps, verification choice and equivalence option
+to `graph.refactor` with `preview: false`,
 `tx` and `if_review`. Publication always rechecks permissions, policy and
 the branch head.
 

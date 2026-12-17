@@ -50,10 +50,11 @@ word, this establishes the property of the same execution for all words.
 The claim may ignore out-of-range words, but it must do so explicitly.
 
 A proved callee also satisfies its postcondition at the caller's word.
-The caller uses that instance of the callee statement. This can be
-insufficient if the caller needs facts at two distinct positions
-simultaneously. Such a countermodel using an abstract return or a loop
-checkpoint yields non-reusable `unknown`. Stronger specifications or
+[RFC 0046](0046-equivalence.md) adds bounded instantiation at direct
+element reads and output positions relative to a callee slice. The
+available facts can still be insufficient. A countermodel using an
+abstract return or a loop checkpoint yields non-reusable `unknown`.
+Stronger specifications or
 additional proof rules may be needed. No quantifier syntax or automatic
 induction over arbitrary recursive definitions is available.
 

@@ -3,6 +3,26 @@
 #include <algorithm>
 
 namespace graphc {
+static detail::Specification predicates(const Value &contract, const Signature &sig) {
+  return {checkPredicate(contract.at("requires"), sig, false, "contract.requires"),
+          checkPostcondition(contract.at("ensures"), sig), sig.effects.output};
+}
+
+detail::Specification detail::SummaryBudget::read(const Value &contract,
+                                                  const Signature &sig) {
+  auto checked = predicates(contract, sig);
+  auto charge = [&](auto &self, const Expr &expr) -> void {
+    if (expr.type.width() > remaining)
+      throw Error("unsupported", "contract summaries exceed 65536 expression slots");
+    remaining -= expr.type.width();
+    for (const auto &operand : expr.inputs)
+      self(self, operand);
+  };
+  charge(charge, checked.pre);
+  charge(charge, checked.post);
+  return checked;
+}
+
 namespace {
 using detail::Specification;
 static_assert(MaxCallDepth + 2 <= Engine::MaxActiveQueries);
@@ -27,11 +47,6 @@ std::vector<Dependency> edges(NodeID subject, const std::vector<NodeID> &assumpt
   std::sort(result.begin(), result.end());
   return result;
 }
-Specification predicates(const Value &contract, const Signature &sig) {
-  return {checkPredicate(contract.at("requires"), sig, false, "contract.requires"),
-          checkPostcondition(contract.at("ensures"), sig), sig.effects.output};
-}
-
 std::string outcome(NodeID subject, Status status, Object details) {
   return encode(Object{
       {"status", name(status)}, {"subject", subject.str()}, {"details", std::move(details)}});
@@ -40,14 +55,15 @@ std::string outcome(NodeID subject, Status status, Object details) {
 struct Claim {
   Function fn;
   Specification spec;
-  std::map<NodeID, Specification> callees;
+  detail::Summaries callees;
   std::vector<std::pair<NodeID, NodeID>> assumptions;
 };
 
 Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject) {
   auto assumptions = references(node.payload);
   if (edges(subject, assumptions) != node.dependencies ||
-      !std::is_sorted(assumptions.begin(), assumptions.end()))
+      !std::is_sorted(assumptions.begin(), assumptions.end()) ||
+      std::adjacent_find(assumptions.begin(), assumptions.end()) != assumptions.end())
     throw Error("contract", "contract edges or assumption order mismatch", id.str());
   auto fn = Function::deserialize(ctx.query("type_check", subject));
   auto spec = predicates(node.payload.at("contract"), fn.sig);
@@ -56,21 +72,23 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject)
   if (const auto *invariant = node.payload.find("invariant"))
     spec.invariant = detail::checkInvariant(*invariant, fn);
   Claim claim{std::move(fn), std::move(spec), {}, {}};
-  if (claim.fn.callees.size() != assumptions.size())
-    throw Error("unsupported", "supply one proved contract for each direct callee", id.str());
+  if (assumptions.size() > MaxExpressionOperations)
+    throw Error("unsupported", "more than 4096 contract assumptions", id.str());
+  detail::SummaryBudget budget;
   for (auto assumed : assumptions) {
     if (assumed == id || ctx.kind(assumed) != NodeKind::Contract)
       throw Error("unsupported", "invalid or recursive proof assumption", id.str());
     auto projection = ctx.facet(assumed, DependencyKind::Contract);
     auto callee = NodeID::parse(projection.at("subject").string());
-    if (callee == subject || !claim.fn.callees.contains(callee) ||
-        claim.callees.contains(callee))
+    if (callee == subject || !claim.fn.callees.contains(callee))
       throw Error("unsupported",
-                  "each assumption must describe a distinct non-recursive callee", id.str());
-    claim.callees.emplace(callee,
-                          predicates(projection.at("contract"), claim.fn.callees.at(callee)));
+                  "each assumption must describe a non-recursive direct callee", id.str());
+    claim.callees[callee].push_back(
+        budget.read(projection.at("contract"), claim.fn.callees.at(callee)));
     claim.assumptions.emplace_back(assumed, callee);
   }
+  if (claim.callees.size() != claim.fn.callees.size())
+    throw Error("unsupported", "supply a proved contract for each direct callee", id.str());
   return claim;
 }
 

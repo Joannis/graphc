@@ -1,0 +1,631 @@
+#include "Symbolic.h"
+#include "../Semantics/Invariant.h"
+#include "graphc/Lowering/GuardCodes.h"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+namespace graphc::detail::symbolic {
+z3::sort valueSort(z3::context &z, const Type &type) {
+  return type == Type::Bool ? z.bool_sort() : z.bv_sort(64 * type.width());
+}
+
+namespace {
+Term variable(z3::context &z, std::string name, const Type &type) {
+  return z.constant(name.c_str(), valueSort(z, type));
+}
+} // namespace
+
+Inputs::Inputs(const Signature &sig) : valid(z.bool_val(true)) {
+  if (sig.effects.input) {
+    input.emplace(z);
+    valid = z3::ule(input->length, z.bv_val(static_cast<unsigned>(MaxInputBytes), 64));
+  }
+  for (const auto &type : sig.parameters) {
+    args.push_back(variable(z, "arg_" + std::to_string(args.size()), type));
+    if (type != Type::Bool && type != Type::I64 && type != Type::U64)
+      valid = valid && slots::valid(args.back(), type);
+  }
+}
+
+const char *Inputs::logic(bool floating, bool writer) const {
+  if (floating)
+    return input || writer ? "ALL" : "QF_BVFP";
+  return input || writer ? "QF_AUFBV" : "QF_BV";
+}
+
+Object Inputs::witness(const z3::model &model, const Signature &sig) const {
+  Array values;
+  for (size_t i = 0; i < args.size(); ++i)
+    values.push_back(slots::concrete(model, args[i], sig.parameters[i]));
+  Object example{{"args", std::move(values)}};
+  if (input)
+    input->describe(example, model);
+  return example;
+}
+
+// 'live' is the set of executions that reached this expression without
+// an earlier violation. Evaluate strict operands left to right.
+Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, Term &live,
+                       bool record) {
+  // Limit host stack use independently of source and execution depth.
+  struct Level {
+    unsigned &depth;
+    ~Level() { --depth; }
+  } level{nesting};
+  if (++nesting > FormulaDepth)
+    throw Error("unsupported", "expanded expression nesting exceeds the solver limit");
+  size_t cost = expr.type.width();
+  if (expr.op == Op::At || expr.op == Op::Put)
+    cost += expr.inputs[0].type.width();
+  if (!expr.inputs.empty() &&
+      (expr.inputs.front().type.kind() == Kind::Float || expr.type.kind() == Kind::Float) &&
+      (expr.op == Op::Cast || expr.op == Op::Add || expr.op == Op::Sub ||
+       expr.op == Op::Mul || expr.op == Op::Div))
+    cost += std::max(expr.inputs.front().type.bits(), expr.type.bits());
+  if (budget < cost)
+    throw Error("unsupported", "expanded formula exceeds 65536 slots");
+  budget -= cost;
+  auto child = [&](size_t index) {
+    return eval(expr.inputs.at(index), args, result, live, record);
+  };
+  switch (expr.op) {
+  case Op::Integer:
+    return z.bv_val(expr.number, 64);
+  case Op::Boolean:
+    return z.bool_val(expr.number != 0);
+  case Op::Emit: {
+    auto value = child(0);
+    require(live, z3::ule(value, z.bv_val(255, 64)), "byte_range", record, expr);
+    append(live, z.bv_val(1, 64), value.extract(7, 0), expr);
+    return value;
+  }
+  case Op::OutputLength:
+    return observed->length;
+  case Op::OutputByte: {
+    auto index = child(0);
+    require(live, z3::ult(index, observed->length), "bounds", record, expr);
+    return observed == &emitted ? outputAt(index) : observed->at(index, budget);
+  }
+  case Op::InputLength:
+  case Op::Byte: {
+    if (!input)
+      throw Error("unsupported", "input operation in pure formula");
+    if (expr.op == Op::InputLength)
+      return input->length;
+    auto index = child(0);
+    require(live, z3::ult(index, input->length), "bounds", record, expr);
+    return z3::zext(z3::select(input->bytes, index), 56);
+  }
+  case Op::Argument:
+    return args.at(expr.number);
+  case Op::Local:
+    return locals.at(locals.size() - 1 - expr.number);
+  case Op::Constant:
+  case Op::Literal:
+  case Op::Record:
+  case Op::Array: {
+    if (expr.type.scalar())
+      return child(0);
+    Term words = slots::pack(child(0));
+    for (size_t i = 1; i < expr.inputs.size(); ++i)
+      words = z3::concat(words, slots::pack(child(i)));
+    return words;
+  }
+  case Op::Vector:
+  case Op::String: {
+    auto words = z.bv_val(static_cast<unsigned>(expr.inputs.size()), 64);
+    auto valid = z.bool_val(true);
+    for (size_t i = 0; i < expr.inputs.size(); ++i) {
+      auto item = slots::pack(child(i));
+      if (expr.op == Op::String)
+        valid = valid && slots::unicode(item);
+      words = z3::concat(words, item);
+    }
+    if (expr.op == Op::String)
+      require(live, valid, "unicode", record, expr);
+    auto tail = 64 * expr.type.width() - words.get_sort().bv_size();
+    return tail ? z3::concat(words, z.bv_val(0, tail)) : words;
+  }
+  case Op::At:
+  case Op::Put: {
+    const auto &type = expr.inputs[0].type;
+    auto values = child(0);
+    auto index = child(1);
+    if (expr.op == Op::At && !inSummary)
+      specialize(values, index);
+    std::optional<Term> replacement;
+    if (expr.op == Op::Put)
+      replacement = child(2);
+    auto length = type.sequence() ? slots::slice(values, 0, 1)
+                                  : z.bv_val(static_cast<unsigned>(type.length()), 64);
+    require(live, z3::ult(index, length), "bounds", record, expr);
+    if (replacement && type.kind() == Kind::String)
+      require(live, slots::unicode(*replacement), "unicode", record, expr);
+    // An unrolled fold has a literal index. Project that element directly
+    // while retaining every guard, including the dynamic length check.
+    if (index.is_numeral()) {
+      auto i = index.get_numeral_uint64();
+      if (i >= type.length())
+        i = 0; // The index guard made this path unreachable.
+      return replacement ? slots::change(values, type, i, *replacement)
+                         : slots::part(values, type, i);
+    }
+    auto read = [&] {
+      auto selected = slots::part(values, type, 0);
+      for (size_t i = 1; i < type.length(); ++i) {
+        auto matches = index == z.bv_val(static_cast<unsigned>(i), 64);
+        selected = z3::ite(matches, slots::part(values, type, i), selected);
+      }
+      return selected;
+    };
+    if (!replacement)
+      return read();
+    // Match symbolic terms after strict operand evaluation. Writing back
+    // the identical selection preserves the complete canonical frame.
+    if (expr.inputs[2].op == Op::At && z3::eq(*replacement, read()))
+      return values;
+    auto select = [&](unsigned i) {
+      return slots::pack(
+          z3::ite(index == z.bv_val(i, 64), *replacement, slots::part(values, type, i)));
+    };
+    auto words = select(0);
+    for (size_t i = 1; i < type.length(); ++i)
+      words = z3::concat(words, select(i));
+    return type.sequence() ? z3::concat(length, words) : words;
+  }
+  case Op::Length:
+  case Op::Capacity: {
+    auto value = child(0);
+    auto &type = expr.inputs.front().type;
+    if (expr.op == Op::Length && type.sequence())
+      return slots::slice(value, 0, 1);
+    return z.bv_val(static_cast<unsigned>(type.length()), 64);
+  }
+  case Op::Append:
+  case Op::Concat: {
+    auto left = child(0);
+    auto right = child(1);
+    bool append = expr.op == Op::Append;
+    auto count = append ? z.bv_val(1, 64) : slots::slice(right, 0, 1);
+    auto capacity = z.bv_val(static_cast<unsigned>(expr.type.length()), 64);
+    require(live, z3::ule(count, capacity - slots::slice(left, 0, 1)), "capacity", record,
+            expr);
+    if (append && expr.type.kind() == Kind::String)
+      require(live, slots::unicode(right), "unicode", record, expr);
+    auto data = append ? slots::pack(right) : slots::payload(right, expr.inputs[1].type);
+    return slots::join(left, expr.type, data, count);
+  }
+  case Op::Slice: {
+    auto value = child(0);
+    auto start = child(1);
+    auto count = child(2);
+    auto length = slots::slice(value, 0, 1);
+    require(live, z3::ule(start, length) && z3::ule(count, length - start), "bounds", record,
+            expr);
+    return slots::subrange(value, expr.type, start, count);
+  }
+  case Op::Cast:
+    return cast(expr, child(0), live, record);
+  case Op::With: {
+    auto original = child(0);
+    auto replacement = child(1);
+    return slots::change(original, expr.type, expr.number, replacement);
+  }
+  case Op::Ok:
+  case Op::Error:
+    return slots::result(expr.type, expr.op == Op::Ok, child(0));
+  case Op::IsOk:
+    return slots::isOk(child(0));
+  case Op::Field:
+  case Op::Unwrap:
+  case Op::UnwrapError: {
+    auto value = child(0);
+    if (expr.op != Op::Field) {
+      auto ok = slots::isOk(value);
+      require(live, expr.number ? !ok : ok, "variant", record, expr);
+    }
+    return slots::part(value, expr.inputs[0].type, expr.number);
+  }
+  case Op::Let: {
+    auto value = child(0);
+    locals.push_back(value);
+    auto body = child(1);
+    locals.pop_back();
+    return body;
+  }
+  case Op::Fold: {
+    if (&expr == loop)
+      return induction(expr, args, live);
+    if (expr.number > MaxProofIterations)
+      throw Error("unsupported", "SMT loop expansion is limited to 64 iterations");
+    auto count = child(0);
+    require(live, z3::ule(count, z.bv_val(expr.number, 64)), "bounds", record, expr);
+    auto state = child(1);
+    for (int64_t i = 0; i < expr.number; ++i) {
+      auto index = z.bv_val(i, 64);
+      auto more = z3::ult(index, count);
+      auto active = live && more;
+      locals.push_back(index);
+      locals.push_back(state);
+      auto step = eval(expr.inputs.at(2), args, result, active, record);
+      locals.pop_back();
+      locals.pop_back();
+      live = (live && !more) || active;
+      state = z3::ite(more, step, state);
+    }
+    return state;
+  }
+  case Op::ProofIndex:
+    // Keep the caller's arbitrary word fixed through all induction phases.
+    // Give each callee theorem a private substitution parameter.
+    if (!arbitrary)
+      arbitrary = z.bv_const("proof_index", 64);
+    if (inSummary) {
+      if (!parameter)
+        parameter = z.bv_const("callee_index", 64);
+      return *parameter;
+    }
+    return *arbitrary;
+  case Op::Result:
+    if (!result)
+      throw Error("contract", "unbound result");
+    return *result;
+  case Op::Assert: {
+    auto condition = child(0);
+    require(live, condition, "assertion", record, expr);
+    return child(1);
+  }
+  case Op::If: {
+    auto condition = child(0);
+    auto yesPath = live && condition;
+    auto noPath = live && !condition;
+    auto yes = eval(expr.inputs.at(1), args, result, yesPath, record);
+    auto no = eval(expr.inputs.at(2), args, result, noPath, record);
+    live = yesPath || noPath;
+    return z3::ite(condition, yes, no);
+  }
+  case Op::Not:
+    return !child(0);
+  case Op::Call: {
+    Terms actuals;
+    for (size_t i = 0; i < expr.inputs.size(); ++i)
+      actuals.push_back(child(i));
+    return apply(expr.target, expr, actuals, live);
+  }
+  default:
+    break;
+  }
+  auto lhs = child(0);
+  auto rhs = child(1);
+  switch (expr.op) {
+  case Op::Eq:
+    return lhs == rhs;
+  case Op::Ne:
+    return lhs != rhs;
+  case Op::And:
+    return lhs && rhs;
+  case Op::Or:
+    return lhs || rhs;
+  default:
+    return numeric(expr, lhs, rhs, live, record);
+  }
+}
+
+z3::sort Translation::floatSort(const Type &type) {
+  floating = true;
+  return type.bits() == 32 ? z.fpa_sort(8, 24) : z.fpa_sort(11, 53);
+}
+Term Translation::floatWord(const Expr &expr, const Term &value, Term &live, bool record) {
+  require(live, !value.mk_is_inf() && !value.mk_is_nan(), "numeric", record, expr);
+  auto word = slots::extend(value.mk_to_ieee_bv(), expr.type);
+  return z3::ite(value.mk_is_zero(), z.bv_val(0, 64), word);
+}
+Term Translation::cast(const Expr &expr, const Term &word, Term &live, bool record) {
+  const Type &from = expr.inputs.front().type, &to = expr.type;
+  if (from.kind() == Kind::Integer && to.kind() == Kind::Integer)
+    return slots::extend(slots::narrow(word, to), to);
+  auto bits = slots::narrow(word, from);
+  if (from.kind() == Kind::Integer) {
+    auto sort = floatSort(to);
+    auto converted =
+        from.isSigned() ? z3::sbv_to_fpa(bits, sort) : z3::ubv_to_fpa(bits, sort);
+    return floatWord(expr, converted, live, record);
+  }
+  auto value = bits.mk_from_ieee_bv(floatSort(from));
+  if (to.kind() == Kind::Float)
+    return floatWord(expr, z3::fpa_to_fpa(value, floatSort(to)), live, record);
+
+  // Both endpoints are exact powers of two. Check the truncated value
+  // before applying the SMT conversion, which is unspecified out of range.
+  auto rtz = z3::to_expr(z, Z3_mk_fpa_rtz(z));
+  auto truncated = z3::to_expr(z, Z3_mk_fpa_round_to_integral(z, rtz, value));
+  auto bound = [&](double number) {
+    auto raw = from.bits() == 32 ? z.bv_val(std::bit_cast<uint32_t>(float(number)), 32)
+                                 : z.bv_val(std::bit_cast<uint64_t>(number), 64);
+    return raw.mk_from_ieee_bv(value.get_sort());
+  };
+  auto limit = std::ldexp(1.0, to.bits() - (to.isSigned() ? 1 : 0));
+  require(live, truncated >= bound(to.isSigned() ? -limit : 0) && truncated < bound(limit),
+          "numeric", record, expr);
+  auto integer = to.isSigned() ? Z3_mk_fpa_to_sbv(z, rtz, truncated, to.bits())
+                               : Z3_mk_fpa_to_ubv(z, rtz, truncated, to.bits());
+  return slots::extend(z3::to_expr(z, integer), to);
+}
+Term Translation::numeric(const Expr &expr, const Term &left, const Term &right, Term &live,
+                          bool record) {
+  const auto &type = expr.inputs.front().type;
+  auto width = type.bits();
+  bool fp = type.kind() == Kind::Float;
+  auto operand = [&](const Term &word) {
+    auto bits = slots::narrow(word, type);
+    return fp ? bits.mk_from_ieee_bv(floatSort(type)) : bits;
+  };
+  auto finish = [&](const Term &value) {
+    return fp ? floatWord(expr, value, live, record) : slots::extend(value, type);
+  };
+  auto a = operand(left), b = operand(right);
+  switch (expr.op) {
+  case Op::Add:
+    return finish(a + b);
+  case Op::Sub:
+    return finish(a - b);
+  case Op::Mul:
+    return finish(a * b);
+  case Op::BitAnd:
+    return finish(a & b);
+  case Op::BitOr:
+    return finish(a | b);
+  case Op::BitXor:
+    return finish(a ^ b);
+  case Op::Shl:
+    return finish(z3::shl(a, b & z.bv_val(width - 1, width)));
+  case Op::LShr:
+    return finish(z3::lshr(a, b & z.bv_val(width - 1, width)));
+  case Op::AShr:
+    return finish(z3::ashr(a, b & z.bv_val(width - 1, width)));
+  case Op::Div:
+  case Op::Rem: {
+    auto defined = right != z.bv_val(0, 64);
+    if (type.isSigned()) {
+      auto minimum = z.bv_val(uint64_t{1} << (width - 1), width);
+      defined = defined && !(a == minimum && b == z.bv_val(-1, width));
+    }
+    require(live, defined, "division", record, expr);
+    if (expr.op == Op::Div)
+      return finish(fp || type.isSigned() ? a / b : z3::udiv(a, b));
+    return finish(type.isSigned() ? z3::srem(a, b) : z3::urem(a, b));
+  }
+  case Op::Lt:
+    return fp || type.isSigned() ? a < b : z3::ult(a, b);
+  case Op::Le:
+    return fp || type.isSigned() ? a <= b : z3::ule(a, b);
+  case Op::Gt:
+    return fp || type.isSigned() ? a > b : z3::ugt(a, b);
+  case Op::Ge:
+    return fp || type.isSigned() ? a >= b : z3::uge(a, b);
+  default:
+    throw Error("unsupported", "operation outside the numeric fragment");
+  }
+}
+
+Term Translation::induction(const Expr &expr, const Terms &args, Term &live) {
+  auto at = [&](const Expr &body, const Term &index, const Term &state, Term &path,
+                bool record = true) {
+    locals.push_back(index);
+    locals.push_back(state);
+    auto value = eval(body, args, nullptr, path, record);
+    locals.pop_back();
+    locals.pop_back();
+    return value;
+  };
+
+  // The bound and initial value are executable operations even for zero trips.
+  // Every reachable loop entry must satisfy a well-defined invariant.
+  auto count = eval(expr.inputs.at(0), args, nullptr, live);
+  require(live, z3::ule(count, z.bv_val(expr.number, 64)), "bounds", true, expr);
+  auto initial = eval(expr.inputs.at(1), args, nullptr, live);
+  auto starts = at(*invariant, z.bv_val(0, 64), initial, live);
+  require(live, starts, "invariant_initial", true, *invariant);
+
+  // Check an arbitrary valid checkpoint. Never assert its invariant globally:
+  // an inconsistent annotation would then hide initiation failures. The
+  // checkpoint only controls reachability of preservation and exit checks.
+  auto index = slots::boundedWord<MaxIterations>(z, "loop_index");
+  auto state = variable(z, "loop_state", expr.type);
+  auto path = live && z3::ule(index, count) && slots::valid(state, expr.type);
+  checkpoint.emplace(Checkpoint{count, index, state, {}});
+  std::optional<SymbolicOutput> prefix;
+  if (writer) {
+    prefix.emplace(z, "loop");
+    emitted = *prefix;
+    checkpoint->outputLength = emitted.length;
+    path = path && z3::ule(emitted.length, emitted.maximum());
+  }
+  auto holds = at(*invariant, index, state, path, false);
+  path = path && holds;
+
+  phase = "step";
+  auto active = path && z3::ult(index, count);
+  auto next = at(expr.inputs.at(2), index, state, active);
+  auto preserved = at(*invariant, index + z.bv_val(1, 64), next, active);
+  require(active, preserved, "invariant_step", true, *invariant);
+
+  // Exit from the checkpoint at count, without evaluating another step.
+  phase = "exit";
+  if (prefix)
+    emitted = std::move(*prefix);
+  live = path && index == count;
+  return state;
+}
+
+Term Translation::apply(NodeID id, const Expr &origin, const Terms &actuals, Term &live) {
+  if (shared) {
+    if (auto match = shared->find(id); match != shared->end()) {
+      z3::expr_vector args(z);
+      for (const auto &value : actuals)
+        args.push_back(value);
+      // Arguments have already been evaluated in order. Preserve a possible
+      // earlier failure, and propagate this call's guard before continuing.
+      auto zero = z.bv_val(0, 8);
+      auto code = match->second.guard(args);
+      sharedFailure = z3::ite(live, code, sharedFailure.value_or(zero));
+      live = live && code == zero;
+      auto value = match->second.result(args);
+      assumptions = assumptions && z3::implies(live, slots::valid(value, origin.type));
+      return value;
+    }
+  }
+  auto it = callees.find(id);
+  if (it == callees.end()) {
+    if (!bodies)
+      throw Error("unsupported", "missing callee contract", id.str());
+    // Function bodies are closed over their own arguments and lexical locals.
+    // The byte input, output cursor and path guards belong to the whole call.
+    return eval(bodies->at(id).body, actuals, nullptr, live);
+  }
+
+  const auto &cases = it->second;
+  application = &origin;
+  Terms applies;
+  for (const auto &spec : cases)
+    applies.push_back(eval(spec.pre, actuals, nullptr, live));
+  application = nullptr;
+  auto covered = applies.front();
+  for (size_t i = 1; i < applies.size(); ++i)
+    covered = covered || applies[i];
+  require(live, covered, "callee_precondition", true, origin);
+
+  // The graph language has no ambient mutable state. Repeated applications to
+  // identical terms in this execution have the same return and output slice.
+  CallKey key{id, {}};
+  for (const auto &arg : actuals)
+    key.second.push_back(arg.id());
+  auto found = invocations.find(key);
+  if (found == invocations.end()) {
+    auto suffix = prefix + std::to_string(calls++);
+    Invocation call{actuals, variable(z, "return_" + suffix, origin.type), {}};
+    if (cases.front().output)
+      call.chunk.emplace(z, suffix);
+    found = invocations.emplace(std::move(key), std::move(call)).first;
+  }
+  const auto &call = found->second;
+  relate(id, call, live);
+  auto valid = slots::valid(call.result, origin.type);
+  if (call.chunk) {
+    valid = valid && z3::ule(call.chunk->length, call.chunk->maximum());
+    observed = &*call.chunk;
+  }
+  // An inactive case may have a partial postcondition. Neither the guards
+  // nor the truth of that predicate can constrain values outside its domain.
+  for (size_t i = 0; i < cases.size(); ++i) {
+    auto defined = valid;
+    auto prior = budget;
+    inSummary = true;
+    auto post = eval(cases[i].post, actuals, &call.result, defined, false);
+    inSummary = false;
+    auto active = cases.size() == 1 ? live : live && applies[i];
+    auto guarantee = defined && post;
+    if (parameter) {
+      Indexed theorem{active, *parameter, guarantee, prior - budget};
+      parameter.reset();
+      indexed[call.result.id()].push_back(theorem);
+      if (call.chunk)
+        indexed[call.chunk->segments.front().bytes.id()].push_back(theorem);
+      guarantee = theorem.at(*arbitrary);
+    }
+    assumptions = assumptions && z3::implies(active, guarantee);
+  }
+  observed = &emitted;
+  if (call.chunk)
+    append(live, call.chunk->length, call.chunk->segments.front().bytes, origin);
+  return call.result;
+}
+
+void Translation::relate(NodeID id, const Invocation &call, const Term &live) {
+  // Two syntactically different argument tuples may coincide on a path.
+  // Generate bounded congruence implications in evaluation order. The
+  // invocations map owns the referenced records for this entire translation.
+  if (!congruences)
+    return;
+  auto &earlier = previous[id];
+  for (const auto &[other, reached] : earlier) {
+    if (other == &call)
+      continue;
+    auto equal = live && reached;
+    for (size_t i = 0; i < call.args.size(); ++i)
+      equal = equal && call.args[i] == other->args[i];
+    auto same = call.result == other->result;
+    if (call.chunk) {
+      // The unobservable tails can always be chosen equal. Each caller
+      // still pays for the bytes at its own position in the output.
+      same = same && call.chunk->length == other->chunk->length &&
+             call.chunk->segments.front().bytes == other->chunk->segments.front().bytes;
+    }
+    assumptions = assumptions && z3::implies(equal, same);
+    if (!--congruences)
+      break;
+  }
+  if (earlier.size() < CongruenceLimit)
+    earlier.emplace_back(&call, live);
+}
+
+Term Translation::Indexed::at(const Term &index) const {
+  z3::expr_vector from(index.ctx()), to(index.ctx());
+  from.push_back(parameter);
+  to.push_back(index);
+  auto copy = formula;
+  return copy.substitute(from, to);
+}
+
+void Translation::specialize(const Term &subject, const Term &index) {
+  if (!instances || !arbitrary || z3::eq(index, *arbitrary))
+    return;
+  auto found = indexed.find(subject.id());
+  if (found == indexed.end())
+    return;
+  for (const auto &theorem : found->second) {
+    // Extra instances only strengthen a previously established guarantee.
+    // Omitting one can cost a proof, never justify a new one.
+    if (!instances || theorem.cost > instanceBudget)
+      break;
+    --instances;
+    instanceBudget -= theorem.cost;
+    assumptions = assumptions && z3::implies(theorem.active, theorem.at(index));
+  }
+}
+
+Term Translation::outputAt(const Term &index) {
+  auto result = emitted.at(index, budget);
+  for (const auto &part : emitted.segments)
+    if (part.bytes.is_array() && indexed.contains(part.bytes.id())) {
+      // Output positions are local to the producing call. Its theorem is
+      // total even outside the slice, including modular subtraction here.
+      auto zero = part.begin.is_numeral() && part.begin.get_numeral_uint64() == 0;
+      specialize(part.bytes, zero ? index : index - part.begin);
+    }
+  return result;
+}
+
+Term Translation::failureCode() const {
+  auto code = sharedFailure.value_or(z.bv_val(0, 8));
+  for (const auto &failure : failures) {
+    if (failure.reason == "callee_precondition")
+      continue;
+    auto reason = guardCode(failure.reason);
+    if (!reason)
+      throw Error("unsupported", "unmodeled runtime guard " + failure.reason);
+    // Each condition already excludes every earlier failure on its path.
+    code = z3::ite(failure.condition, z.bv_val(reason, 8), code);
+  }
+  return code;
+}
+
+Term Translation::uncovered() const {
+  auto missing = z.bool_val(false);
+  for (const auto &failure : failures)
+    if (failure.reason == "callee_precondition")
+      missing = missing || failure.condition;
+  return missing;
+}
+} // namespace graphc::detail::symbolic

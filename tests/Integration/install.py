@@ -1,9 +1,10 @@
 """Build a C++ consumer from a relocated installation, then exercise both frontends."""
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+
 from native_program import native
 
 cmake, build, source, config, compiler, cxx = sys.argv[1:]
@@ -27,6 +28,9 @@ with tempfile.TemporaryDirectory() as tmp:
     for count in (1, 0):
         report = run(consumer / "increment", root / "increment.sqlite")
         assert report["result"] == 42
+        assert report["equivalence"]["status"] == "proven"
+        assert report["proof_stats"]["solver_checks"] == count, report
+        assert report["proof_stats"]["jit_links"] == 0
         for key in ("compilation_executions", "test_executions", "verification_executions"):
             assert report["stats"][key] == count, report
     assert run(sdk / "bin/graphc", "demo", root / "demo.sqlite")["result"] == 42

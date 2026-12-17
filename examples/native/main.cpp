@@ -1,4 +1,5 @@
 #include <graphc/API/JSON.h>
+#include <graphc/Verification/Equivalence.h>
 #include <graphc/Verification/Verification.h>
 #include <iostream>
 
@@ -26,9 +27,23 @@ int main(int argc, char **argv) {
       return 2;
     }
     auto answer = runner.execute(engine, id, {41});
+    // Check an alternative implementation without publishing it.
+    auto alternative = tx.fork();
+    alternative.put(
+        makeFunction(id, {{Type::I64}, Type::I64}, Array{"sub", Array{"arg", 0}, -1}));
+    EquivalenceChecker checker(store, tx.preview(), alternative.preview());
+    auto proof = checker.compare(id, id);
+    if (!proof.proven()) {
+      std::cerr << json(proof.value()) << '\n';
+      return 2;
+    }
     if (create)
       tx.commit();
-    std::cout << json(Object{{"result", answer}, {"stats", statistics(engine)}}) << '\n';
+    std::cout << json(Object{{"result", answer},
+                             {"stats", statistics(engine)},
+                             {"equivalence", proof.value()},
+                             {"proof_stats", checker.statistics()}})
+              << '\n';
     return 0;
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

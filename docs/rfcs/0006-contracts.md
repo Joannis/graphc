@@ -32,7 +32,8 @@ signed inputs, reason and the return value when available. SAT with abstract cal
 results is conservatively unknown. The contract may allow values the implementation
 never returns. Solver errors, resource exhaustion and timeout remain inconclusive.
 A nonzero timeout and resource limit apply per solver check. Expanded expression
-translation is capped at 65,536 operations. No independent proof certificates are emitted.
+translation has a budget of 65,536 slots. Composite values and some operations
+cost more than one slot. No independent proof certificates are emitted.
 
 ## Reproducible counterexamples
 
@@ -68,10 +69,11 @@ digest and final snapshot even if they use different solver versions.
 
 ## Composition
 
-Require exactly one proved contract per direct callee. Check each call's precondition
-on the active path. Only then substitute a fresh symbolic result constrained by the
-established postcondition. Distinct calls can receive distinct symbolic results.
-This conservative approximation can miss true theorems. Reject cyclic assumptions,
+[RFC 0046](0046-equivalence.md) extends the original one-contract rule.
+Supply one or more proved contracts per direct callee. Cover every reachable
+call with their preconditions and apply all applicable guarantees to a single
+result. Calls on equal inputs can share facts about results and output slices.
+The conservative approximation can miss true theorems. Reject cyclic assumptions,
 unproved dependencies and excessive call depth. Recursive termination proofs are
 outside this fragment.
 

@@ -254,6 +254,14 @@ Value Session::call(std::string_view op, const Value &args) {
     return std::move(entries).finish(std::move(header));
   }
   auto snapshot = view(args);
+  if (op == "graph.equivalence") {
+    auto before = snapshot;
+    if (args.find("from"))
+      before = store.snapshot(args.at("from").integer());
+    else if (!args.find("target"))
+      before = draft(args)->base();
+    return api::equivalence(store, options, before, snapshot, args);
+  }
   if (op == "graph.component") {
     auto root = api::id(args, "module");
     auto component = moduleSnapshot(snapshot, root);

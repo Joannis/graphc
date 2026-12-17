@@ -49,6 +49,16 @@
   Cross-compilation cannot turn a host test pass into foreign-target evidence.
 - A cached test pass is empirical evidence for its inputs. Only the formal verifier may
   report a proof, scoped to a property and assumptions. Inconclusive states fail closed.
+- Equivalence uses identical canonical inputs, equal resolved signatures,
+  the first guard reason and successful return and output bytes. Check both
+  transitive closures. A callee counterexample need not refute its caller.
+  Never lift a writer's empty-buffer proof through an arbitrary output prefix.
+- Verify every premise. Cover each reachable call and apply only guarantees
+  whose preconditions hold there. Specialize a callee's bound proof index
+  without substituting into caller paths or checkpoints. Abstract models
+  cannot establish a concrete difference.
+- Pin the requested equivalence scope to the refactoring review and recheck
+  it before staging. A restricted standalone proof cannot authorize a rewrite.
 - A loop invariant must hold at initialization and after every valid step. Constrain
   hypothetical states only on the paths that use them. A false invariant cannot
   hide an earlier guard failure or its own failed initialization.

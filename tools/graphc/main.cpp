@@ -58,7 +58,11 @@ Value help(std::string_view command = {}) {
   Object result{{"usage", std::move(selected->second)}};
   if (command == "preview" || command == "apply")
     result["input"] = "Read a graph.preview changes batch or a graph.refactor steps plan. "
+                      "Set equivalence to true on a plan to require a proof. "
                       "Pin the preview digest with if_review when applying.";
+  if (command == "call")
+    result["comparison"] = "Use graph.equivalence with id and target or a from commit. "
+                           "See graph.describe topic equivalence.";
   if (command == "verify" || command == "build" || command == "cache")
     result["targets"] = Target::triples();
   bool authoring =

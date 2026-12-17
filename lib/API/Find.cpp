@@ -292,6 +292,21 @@ Value find(Engine &engine, const EvidencePolicy &policy, const Value &args) {
   return std::move(page).finish(std::move(header));
 }
 
+std::set<NodeID> affectedFunctions(const Snapshot &before, const Snapshot &after,
+                                   const std::set<NodeID> &touched) {
+  std::set<NodeID> result;
+  for (auto *view : {&before, &after}) {
+    std::vector<NodeID> starts;
+    for (auto id : touched)
+      if (auto *node = view->find(id); node && node->kind == NodeKind::Function)
+        starts.push_back(id);
+    for (auto [id, distance] : dependents(*view, std::move(starts), true))
+      if (auto *original = before.find(id); original && original->kind == NodeKind::Function)
+        result.insert(id);
+  }
+  return result;
+}
+
 Value affected(const Snapshot &before, const Snapshot &after, const Value &args,
                const std::vector<NodeID> &changed, const std::set<NodeID> *units) {
   auto touched = dependents(before, changed, false);

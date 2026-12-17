@@ -10,7 +10,9 @@ The following boundaries describe the design. The README tracks implemented feat
 3. **Semantics** resolves shared layouts and typed constants and checks signatures, operations and effects
    before lowering or proof.
 4. **Verification** resolves test and contract obligations. Each record says what ran,
-   which assumptions it used and which status it established.
+   which assumptions it used and which status it established. Paired checks
+   compare two immutable views over shared inputs and may use proved callee
+   guarantees. They never dispatch native execution.
 5. **Dialect and lowering** materialize a snapshot as MLIR, verify it, lower to the LLVM
    dialect and translate to LLVM IR. Node UUIDs provide stable locations.
 6. **Runtime** emits target-specific objects. A separate bounded worker links and executes
@@ -71,3 +73,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0043 — Dynamic collections, Unicode strings and numeric types](rfcs/0043-dynamic-values.md)
 - [0044 — Typed external calls and recorded I/O](rfcs/0044-external-calls.md)
 - [0045 — Structural search and coordinated refactoring](rfcs/0045-structural-refactoring.md)
+- [0046 — Function equivalence and composition of proved guarantees](rfcs/0046-equivalence.md)

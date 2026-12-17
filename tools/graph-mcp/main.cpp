@@ -12,7 +12,8 @@ const Object Server{{"name", "graph-mcp"}, {"version", GRAPHC_VERSION}};
 const Object Capabilities{{"tools", Object{}}};
 const char *FullInstructions =
     "Use graph.search and graph.query for discovery. Find typed patterns with graph.find. "
-    "Preview coordinated edits with graph.refactor. Carry the tx from graph.begin "
+    "Compare functions with graph.equivalence. Use equivalence=true in graph.refactor "
+    "to require proof before staging. Carry the tx from graph.begin "
     "through staging, verification and graph.commit. A failed commit leaves the draft open.";
 
 Array supported() {

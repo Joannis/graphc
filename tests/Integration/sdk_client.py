@@ -220,20 +220,24 @@ async def exercise(binary, database):
             {"op": "graph.mutate", "args": {"id": subject, "body": ["add", ["arg", 0], 1]}}
         ])
         assert not plan["staged"] and plan["review"]
-    selected = ["graph.find", "graph.refactor", "graph.mutate", "graph.begin", "graph.stage_review"]
+    selected = ["graph.find", "graph.refactor", "graph.mutate", "graph.begin", "graph.stage_review",
+                "graph.equivalence"]
     async with connect(binary, database, True, selected=selected) as (client, _):
         call, subset = await tools(client, True)
         assert subset == len(selected)
         pattern = ["sub", {"bind": "x", "type": "i64"}, -1]
         match = await call("find", pattern=pattern)
         assert match["total"] == 1 and match["items"][0]["expression_id"] == root_id
-        plan = await call("refactor", steps=[{
+        plan = await call("refactor", equivalence={"roots": [subject]}, steps=[{
             "action": "replace", "pattern": pattern, "expect": 1,
             "replacement": ["add", {"use": "x"}, 1]}])
         assert plan["verified"] and not plan["staged"]
+        assert plan["equivalence"]["status"] == "proven"
         draft = (await call("begin"))["tx"]
         staged = await call("stage_review", tx=draft, review=plan["review"])
         assert staged["staged"] and staged["snapshot"] == plan["snapshot"]
+        check = await call("equivalence", tx=draft, id=subject, requires=["ge", ["arg", 0], 0])
+        assert check["status"] == "proven" and check["snapshot"] == plan["snapshot"]
         assert (await call("find", tx=draft, pattern=pattern))["total"] == 0
         assert (await call("find", pattern=pattern))["total"] == 1
     async with connect(binary, database, True, specification=True) as (client, _):

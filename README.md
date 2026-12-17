@@ -527,6 +527,30 @@ and verifies by default. Review affected functions, contracts, tests, exports
 and compilation units before staging. See the [CLI and MCP walkthrough](docs/agents.md#refactor-a-graph)
 and [design and safety rules](docs/rfcs/0045-structural-refactoring.md).
 
+## Prove a rewrite preserves behavior
+
+The [equivalence example](examples/equivalence.py) tries to replace
+`(x * 2) / 2` with `x`. An existing test passes. GraphC finds a difference
+at `x = 4611686018427387904`, where doubling wraps to the most negative
+signed 64-bit value. The example replays both results in the worker and
+proves that a pair of shifts preserves the original behavior for every
+input, including the overflow case.
+
+```sh
+python3 examples/equivalence.py --bin build/dev
+build/dev/graphc tools graph.equivalence
+```
+
+Use `graph.equivalence` to compare functions or revisions. Set
+`"equivalence": true` in a `graph.refactor` plan to require a proof for
+each affected existing function and caller before staging. Only `proven`
+passes the gate. The verifier compares successful returns and output
+bytes, and the first guard reason on failure. Two equivalent functions
+can both fail. Contracts can additionally require safe evaluation and
+combine multiple proved guarantees for the same callee.
+See the [comparison guide](docs/agents.md#compare-functions-and-revisions)
+and [proof scope and limits](docs/rfcs/0046-equivalence.md).
+
 ## Merge two edits to one function
 
 Run the [two-session example](examples/semantic_merge.py) in a temporary store.
@@ -690,7 +714,9 @@ cmake --build "$work/app"
 
 Link `GraphC::API` for the whole authoring and verification stack or a smaller
 component such as `GraphC::Graph` for storage alone. The example uses the trusted
-native transaction API. Use `graphc::Session` at an agent boundary to enforce
+native transaction API. It calls `graphc::EquivalenceChecker` on a private fork
+and reports the proof separately from the worker result. On the second run
+`proof_stats.solver_checks` is zero. Use `graphc::Session` at an agent boundary to enforce
 publication policy. The exported `GraphC::runner` target locates the worker when
 configuring the consumer. Reconfigure that application if you move the SDK.
 

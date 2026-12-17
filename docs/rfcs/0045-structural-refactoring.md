@@ -101,7 +101,8 @@ meaning.
 This action expresses an intentional program change. In particular copying
 a capture may duplicate a provider call, dropping one can remove a failure
 and reordering two may change output. Verification checks the program's
-declared obligations. It cannot establish general equivalence.
+declared obligations. To require preservation of observable behavior, add
+the [equivalence gate](0046-equivalence.md#transactional-gate).
 
 ### Extract
 
@@ -217,10 +218,13 @@ the publication gate. Native tests run only in the worker and external
 calls can only consume explicit replay data.
 
 A successful preview can be staged using [`graph.stage_review`](0035-staging-a-review.md).
-A cross-session client can replay the same steps and verification choice
-with `if_review`. The ordered operation digest is the hash in domain
+A cross-session client can replay the same steps, verification choice and
+equivalence setting with `if_review`. The ordered operation digest is the hash in domain
 `refactor-plan` of the encoding of `[1, {"steps": steps, "verify": verify}]`.
-Its hex string is the single operation in the ordinary review digest.
+When present, the optional `equivalence` field joins that inner object and
+the gate runs even when policy verification is deferred.
+The hex string of the plan digest is the single operation in the ordinary
+review digest.
 This pins the branch, base, semantic input and output and all touched
 binding data. A review of a draft can only be staged by handle in that
 draft. Replay recomputes permissions and validation on a fresh fork.

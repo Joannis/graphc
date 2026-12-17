@@ -415,6 +415,8 @@ Value Session::refactor(const Value &args) {
   Engine staging(store, snapshot, options.cache);
   validateStaged(store, options, before, staging, plan.touched);
   Object replay{{"steps", steps}, {"verify", check}};
+  if (auto *gate = args.find("equivalence"))
+    replay["equivalence"] = *gate;
   auto identity = hash("refactor-plan", encode(Array{1, replay}));
   auto review = reviewDigest(*current, snapshot, plan.touched, Array{identity.hex()});
   if (auto *expected = args.find("if_review");
@@ -437,7 +439,12 @@ Value Session::refactor(const Value &args) {
   result["staging_stats"] = statistics(staging);
   options.policy.identify(result);
   bool ok = true;
-  if (check) {
+  if (auto *gate = args.find("equivalence"); gate && *gate != Value(false)) {
+    auto proof = api::checkRefactoring(store, options, before, snapshot, plan.touched, args);
+    ok = proof.at("ok").boolean();
+    result["equivalence"] = std::move(proof);
+  }
+  if (ok && check) {
     Engine engine(store, snapshot, options.cache);
     registerVerification(engine, options.target, options.runner, options.solver);
     auto report = verify(engine, options.policy, options.jobs);

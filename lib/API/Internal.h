@@ -72,6 +72,11 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
            DiffDetail detail = DiffDetail::Changes);
 Value evidence(Store &store, const SessionOptions &options, const Snapshot &snapshot,
                const std::optional<Snapshot> &base, const Value &args);
+Value equivalence(Store &, const SessionOptions &, const Snapshot &before,
+                  const Snapshot &after, const Value &args);
+Value checkRefactoring(Store &, const SessionOptions &, const Snapshot &before,
+                       const Snapshot &after, const std::set<NodeID> &touched,
+                       const Value &args);
 Value paginate(Array rows, const Value &args, Object header = {});
 void boundReport(Object &result, const Value &args);
 Value run(Engine &engine, const SessionOptions &options, std::string_view op,

@@ -22,9 +22,9 @@ Value create(const Node &node, std::string label) {
 } // namespace
 
 Array topics() {
-  return {"overview", "function", "types",  "expressions",  "contract",
-          "test",     "policy",   "module", "example",      "input",
-          "constant", "batch",    "layout", "capabilities", "refactor"};
+  return {"overview", "function",     "types",    "expressions", "contract", "test",
+          "policy",   "module",       "example",  "input",       "constant", "batch",
+          "layout",   "capabilities", "refactor", "equivalence"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -70,6 +70,29 @@ Value describe(const SessionOptions &options, const Value &args) {
                    "graph.stage_review in this session. Use if_review across sessions."},
         {"example", "Use the example topic's changes with graph.batch on an empty store."}};
   }
+  if (topic == "equivalence") {
+    return Object{
+        {"compare", "Call graph.equivalence with id and target in one view. Supply from "
+                    "to resolve id at a prior commit. Omit target for the same UUID "
+                    "relative to from or the draft base."},
+        {"observations", "Equal resolved signatures, first guard reason, successful return "
+                         "and output bytes for every canonical argument and byte input. "
+                         "Failure locations and discarded partial output may differ."},
+        {"requires", "Optional total precondition with a nonempty domain. Only the "
+                     "standalone comparison accepts a restricted domain."},
+        {"contracts", "Optional left_contracts and right_contracts name contracts proved "
+                      "in each view. Replace the corresponding root or reachable callee "
+                      "with its guarantees. Cover each reachable application."},
+        {"limits", "Exact expansion supports acyclic calls and folds up to 64 iterations. "
+                   "For larger helpers, the checker can share unchanged non-writers or "
+                   "use supplied contracts. External capabilities have no formal model."},
+        {"results", "Only proven succeeds. Disproven includes a concrete counterexample in "
+                    "details. An abstract counterexample indicates unknown. Timeout and "
+                    "unsupported also block staging."},
+        {"refactor", "Set equivalence to true in graph.refactor to check all affected "
+                     "existing functions and callers. An object with roots checks only "
+                     "those functions and can include left_contracts and right_contracts."}};
+  }
   if (topic == "refactor") {
     auto x = Object{{"bind", "x"}, {"type", "i64"}};
     Array pattern{"mul", x, 2};
@@ -106,7 +129,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"safety",
          "Replacement templates control evaluation and may change behavior. "
          "Prefer explicit expect counts. Nested matches need overlap outermost "
-         "or innermost. Verification checks existing obligations, not equivalence."},
+         "or innermost. Set equivalence to true to require a proof of unchanged behavior. "
+         "See topic equivalence."},
         {"inline", "Set target to the callee UUID. The optional scope selects callers. "
                    "Each argument is evaluated once in order. The declaration remains."},
         {"signature", "Supply id and params in new order. Use old indices, {type,default} "
@@ -385,8 +409,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                       "[\"local\",0] is the accumulator and [\"local\",1] the completed "
                       "iteration count. Prove initiation, preservation and the exit claim. "
                       "SAT may describe an unreachable state and yields unknown."},
-        {"assumptions", "One proven contract UUID per distinct direct callee. Recursion is "
-                        "unsupported for proofs."},
+        {"assumptions", "One or more proved contract UUIDs per direct callee. The "
+                        "preconditions must cover each reachable call. All applicable "
+                        "guarantees hold together. Recursive proofs are unsupported."},
         {"scope",
          "Requires restricts the theorem. Runtime calls do not automatically check it."}};
   }

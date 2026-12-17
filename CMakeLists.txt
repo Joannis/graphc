@@ -100,7 +100,9 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Policy.cpp lib/Verification/Requirements.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
-  lib/Verification/Contracts.cpp lib/Verification/Solver.cpp lib/Verification/SMT.cpp
+  lib/Verification/Contracts.cpp lib/Verification/Solver.cpp lib/Verification/Symbolic.cpp
+  lib/Verification/Equivalence.cpp lib/Verification/Relation.cpp
+  lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)
 target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::Z3)
 
@@ -111,7 +113,7 @@ add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp
   lib/API/Session.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp
   lib/API/Structural.cpp lib/API/Find.cpp lib/API/Refactor.cpp
-  lib/API/Signature.cpp lib/API/Transform.cpp)
+  lib/API/Signature.cpp lib/API/Transform.cpp lib/API/Equivalence.cpp)
 target_link_libraries(graphc_api PUBLIC graphc_verification graphc_wire PRIVATE GraphC::LLVM)
 
 add_executable(graph-mcp tools/graph-mcp/main.cpp)

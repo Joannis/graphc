@@ -48,7 +48,8 @@ std::string_view fieldType(std::string_view key) {
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
       key == "fields" || key == "edits" || key == "ids" || key == "roots" ||
-      key == "params" || key == "steps")
+      key == "params" || key == "steps" || key == "left_contracts" ||
+      key == "right_contracts")
     return "array";
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
       key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
@@ -60,7 +61,7 @@ std::string_view fieldType(std::string_view key) {
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
       key == "expected_output" || key == "data" || key == "type" || key == "pattern" ||
-      key == "replacement" || key == "result")
+      key == "replacement" || key == "result" || key == "requires" || key == "equivalence")
     return "";
   return "string";
 }
@@ -130,6 +131,34 @@ Object property(std::string_view key, const ToolSelection &selection) {
   if (key == "verify")
     result["description"] = "Verify the candidate under launch policy before staging. "
                             "Defaults to true. Commit always enforces the policy.";
+  if (key == "requires") {
+    result["description"] = "Total Boolean precondition on arguments and immutable input. "
+                            "Defaults to true. Its domain must be nonempty.";
+    result["type"] = Array{"boolean", "array"};
+  }
+  if (key == "left_contracts" || key == "right_contracts") {
+    result["description"] = "Contract UUIDs to prove and use in place of function bodies "
+                            "on this side. Include only reachable boundaries.";
+    result["items"] = property("id", selection);
+    result["minItems"] = 1;
+    result["maxItems"] = 256;
+    result["uniqueItems"] = true;
+  }
+  if (key == "equivalence") {
+    result["description"] = "Require proof before review or staging, even with verify false. "
+                            "True checks every affected existing function. An object checks "
+                            "only the selected roots. Defaults to false.";
+    auto roots = property("roots", selection);
+    roots["maxItems"] = 256;
+    Object fields{{"roots", std::move(roots)},
+                  {"left_contracts", property("left_contracts", selection)},
+                  {"right_contracts", property("right_contracts", selection)}};
+    result["oneOf"] =
+        Array{Object{{"type", "boolean"}}, Object{{"type", "object"},
+                                                  {"required", Array{"roots"}},
+                                                  {"properties", std::move(fields)},
+                                                  {"additionalProperties", false}}};
+  }
   if (key == "expect")
     result["minimum"] = 1;
   if (key == "params") {
@@ -435,8 +464,8 @@ const std::vector<Method> &methods() {
        "Use graph.stage_review or replay with tx, preview false and if_review. Commit "
        "separately.",
        {"steps"},
-       {"tx", "branch", "if_base", "if_review", "preview", "verify", "summary_only", "limit",
-        "offset"}},
+       {"tx", "branch", "if_base", "if_review", "preview", "verify", "equivalence",
+        "summary_only", "limit", "offset"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
        "entry. A create or add_test ID $name declares a batch reference.",
@@ -453,6 +482,12 @@ const std::vector<Method> &methods() {
        "Use verbose to include successful results.",
        {},
        view({"id", "module", "policy", "verbose"}, true)},
+      {"graph.equivalence",
+       "Compare a function id to target in the selected view. Supply from for a historical "
+       "left side. Omit target to compare the same UUID from that commit or the draft base. "
+       "Checks returns, first guard and output bytes. Only proven sets ok.",
+       {"id"},
+       view({"target", "from", "requires", "left_contracts", "right_contracts", "verbose"})},
       {"graph.smt",
        "Render one contract or proof request as SMT-LIB. Select part domain or violation "
        "and a byte offset for text. Rendering never verifies the contract or assumptions.",
@@ -565,6 +600,17 @@ void validate(std::string_view op, const Value &args) {
   if (entry == methods().end())
     throw Error("operation", "unknown graph operation '" + std::string(op) + "'");
   checkFields(*entry, args, false);
+  if (op == "graph.equivalence") {
+    if (!args.find("target") && !args.find("from") && !args.find("tx"))
+      throw Error("field", "supply target, from or tx for comparison");
+    if (auto *from = args.find("from"); from && from->integer() < 1)
+      throw Error("range", "expected a positive from commit");
+  }
+  if (const auto *gate = args.find("equivalence");
+      gate && !std::holds_alternative<bool>(gate->data)) {
+    checkFields({"equivalence", "", {"roots"}, {"left_contracts", "right_contracts"}}, *gate,
+                false);
+  }
   if (args.find("module") && args.find("id"))
     throw Error("field", "module and id are exclusive");
   if (args.find("entry") && args.find("id"))
@@ -624,6 +670,12 @@ Array toolList(const ToolSelection &selection) {
     if (method.name == "graph.find") {
       schema["not"] = conflictingFields("id", "ids", "module");
       schema["dependentRequired"] = Object{{"expression_id", Array{"id"}}};
+    }
+    if (method.name == "graph.equivalence") {
+      schema["anyOf"] =
+          Array{Object{{"required", Array{"target"}}}, Object{{"required", Array{"from"}}},
+                Object{{"required", Array{"tx"}}}};
+      schema["not"] = conflictingFields("tx", "branch", "snapshot");
     }
     if (method.name == "graph.refactor") {
       schema["not"] = Object{{"required", Array{"tx", "branch"}}};

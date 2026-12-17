@@ -1,5 +1,52 @@
 # GraphC validation record
 
+## Equivalence and compositional proofs
+
+The [exhaustive comparison test](../tests/Invalidation/equivalence.py)
+generates pairs of programs with three Boolean parameters. It changes a
+callee between snapshots, leaves its caller untouched and runs every
+input tuple on both snapshots through `graph.execute`. It checks the
+return, first guard and any committed bytes. An exact refutation must
+select the first differing tuple and reproduce both worker observations.
+
+```sh
+python3 tests/Invalidation/equivalence.py --bin build/dev --rounds 64 --seed 7014
+python3 examples/equivalence.py --bin build/dev
+```
+
+The 64-pair run on ARM64 macOS made 1,024 worker observations. The
+checker proved 27 pairs equivalent and refuted 37. A restarted client
+reused the comparisons with zero solver checks. Cache-disabled evaluation
+agreed on all verdicts, witnesses and keys.
+
+The [contract tests](../tests/Verification/Composition.cpp) replay the
+exported SMT formulas in a fresh context. They exercise overlapping and
+disjoint cases, uncovered inputs, equal arguments, separate write positions
+and proof-index instantiation. The [comparison tests](../tests/Verification/Equivalence.cpp)
+check proof reuse across edits to both closures, changes of signedness
+in a shared type, large folds, guard order, current expression identities,
+byte input and output and unestablished assumptions.
+The [CLI and MCP tests](../tests/Integration/equivalence.py) check review
+pinning, paging, rollback, extraction, inlining, deletion, external calls,
+scoped signature migration, large shared helpers and solver limits.
+In a graph with one helper and 255 callers, the gate proved all 256 roots
+with one solver check while returning only the last row. Adding another
+caller exceeded the limit on the full gate. Explicitly selecting all 256
+callers then succeeded using the cached helper proof.
+
+The [official SDK exercise](../tests/Integration/sdk_client.py) on macOS
+ARM64 passed with both MCP Python SDK 1.30.0 and 2.3.0. Both clients read
+39 tool schemas, staged a scoped refactoring and checked a restricted
+claim on the draft. The [installed C++ example](../examples/native/main.cpp)
+also compared an alternative on a private fork. A second process loaded
+the proof without a solver check.
+
+On macOS ARM64 with LLVM and MLIR 22.1.8 and Z3 4.16.0, all 333 tests
+passed in each of the development, release and Clang 22 shared-library
+builds. All 332 tests enabled under AddressSanitizer and UndefinedBehaviorSanitizer
+passed with `UBSAN_OPTIONS=halt_on_error=1`. The sanitizer configuration
+omits the relocated installation test.
+
 ## Structural search and refactoring
 
 The [scale test](../tests/Integration/structural_scale.py) creates one

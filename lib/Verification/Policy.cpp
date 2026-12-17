@@ -85,7 +85,7 @@ Value statistics(const Engine &engine, bool verbose) {
       compilations += s.executions;
     if (name == "type_check" || name == "type_layout" || name == "constant_value" ||
         name == "check_module" || name == "verify_contract" || name == "verify_proof" ||
-        name == "reproduce")
+        name == "equivalence" || name == "reproduce")
       checks += s.executions;
     if (verbose) {
       Array nodes;

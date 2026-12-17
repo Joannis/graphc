@@ -94,6 +94,8 @@ struct Reachability {
 };
 
 Value find(Engine &, const EvidencePolicy &, const Value &);
+std::set<NodeID> affectedFunctions(const Snapshot &before, const Snapshot &after,
+                                   const std::set<NodeID> &touched);
 Value affected(const Snapshot &before, const Snapshot &after, const Value &,
                const std::vector<NodeID> &changed, const std::set<NodeID> *units = nullptr);
 } // namespace graphc::api::structural
