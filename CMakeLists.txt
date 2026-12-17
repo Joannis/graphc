@@ -83,7 +83,7 @@ add_library(graphc_wire lib/API/JSON.cpp lib/API/Parse.cpp)
 target_link_libraries(graphc_wire PUBLIC graphc_graph PRIVATE GraphC::LLVM)
 add_library(graphc_runtime lib/Runtime/Input.cpp lib/Runtime/Output.cpp lib/Runtime/Fixture.cpp
   lib/Runtime/Capabilities.cpp lib/Runtime/Broker.cpp lib/Runtime/Process.cpp
-  lib/Runtime/Runner.cpp lib/Runtime/Reply.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp
+  lib/Runtime/Runner.cpp lib/Runtime/Stream.cpp lib/Runtime/Reply.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp
   lib/Runtime/Library.cpp)
 target_include_directories(graphc_runtime PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE graphc_wire GraphC::LLVM)
@@ -107,12 +107,14 @@ endif()
 add_dependencies(graphc_runtime graph-runner)
 
 add_library(graphc_verification lib/Verification/Observation.cpp
+  lib/Packages/Manifest.cpp lib/Packages/Resolve.cpp lib/Packages/Package.cpp
+  lib/Packages/Upgrade.cpp
   lib/Verification/Policy.cpp lib/Verification/Requirements.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
   lib/Verification/Contracts.cpp lib/Verification/Solver.cpp lib/Verification/Symbolic.cpp
   lib/Verification/SymbolicMemory.cpp lib/Verification/SymbolicArena.cpp
-  lib/Verification/SymbolicTables.cpp
+  lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
   lib/Verification/Equivalence.cpp lib/Verification/Relation.cpp
   lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)
@@ -121,8 +123,9 @@ target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::
 add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
-add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp
+add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sources.cpp
   lib/API/Session.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
+  lib/API/Packages.cpp
   lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp
   lib/API/Structural.cpp lib/API/Find.cpp lib/API/Refactor.cpp
   lib/API/Signature.cpp lib/API/Transform.cpp lib/API/Equivalence.cpp)
@@ -133,7 +136,7 @@ target_link_libraries(graph-mcp PRIVATE graphc_api)
 target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
 add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
-  tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp)
+  tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp tools/graphc/Packages.cpp)
 target_link_libraries(graphc PRIVATE graphc_api graphc_exchange GraphC::LLVM SQLite::SQLite3
   GraphC::Z3 GraphC::Sodium)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")

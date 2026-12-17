@@ -5,6 +5,7 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
 target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
+target_sources(graphc_tests PRIVATE Unit/PackageTest.cpp)
 target_sources(graphc_tests PRIVATE Unit/MemoryTest.cpp Verification/Memory.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_memory)
 target_sources(graphc_tests PRIVATE Verification/Composition.cpp Verification/Equivalence.cpp)
@@ -104,6 +105,18 @@ add_test(NAME acceptance.telemetry COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples)
 add_test(NAME acceptance.base64 COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/base64_test.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME acceptance.group_jsonl COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/group_jsonl_test.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.group_jsonl PROPERTIES TIMEOUT 240)
+add_test(NAME collections.stream COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/stream.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(collections.stream PROPERTIES TIMEOUT 180)
+add_test(NAME collections.nested COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/nested.py --bin $<TARGET_FILE_DIR:graphc> --cc ${CMAKE_C_COMPILER})
+set_tests_properties(collections.nested PROPERTIES TIMEOUT 180)
+add_test(NAME acceptance.packages COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/packages.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.packages PROPERTIES TIMEOUT 240)
 add_test(NAME acceptance.group_records COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/group_records_test.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})

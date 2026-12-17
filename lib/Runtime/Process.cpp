@@ -213,14 +213,15 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
     if (response.size() > limit)
       throw Error(kind == ProcessKind::Provider ? "capability_response" : "worker",
                   "oversized child response");
-    if (onCall && response.starts_with(CallMagic)) {
+    if (onCall && (response.starts_with(CallMagic) || response.starts_with(StreamMagic))) {
       if (auto result = onCall(response)) {
         sendAll(*result);
         response.clear();
       }
     }
   }
-  if (response.starts_with(CallMagic) && kind == ProcessKind::Worker)
+  if ((response.starts_with(CallMagic) || response.starts_with(StreamMagic)) &&
+      kind == ProcessKind::Worker)
     throw Error("worker", "unexpected or truncated worker call");
   child.reap(deadline);
   return response;

@@ -23,11 +23,16 @@ void requireModeledMemory(const Function &fn, bool fresh) {
   auto reject = [&](std::string reason) {
     throw Error("unsupported", std::move(reason), fn.id.str());
   };
+  for (const auto &type : fn.sig.parameters)
+    if (type.nested())
+      reject("nested storage is outside the collection proof model");
   if (fn.sig.result.collection())
     reject("a returned allocation is outside the collection proof model");
   if (fresh && (fn.sig.hasCollections() || !fn.callees.empty()))
     reject("a local allocation proof needs an entry with inline arguments and no calls");
   eachExpression(fn.body, [&](const Expr &expr) {
+    if (expr.type.nested())
+      reject("nested storage is outside the collection proof model");
     if ((expr.op == Op::Fold || expr.op == Op::Each) && expr.type.indirect())
       reject("a symbolic loop requires an inline accumulator");
     if (expr.op == Op::Call && expr.type.collection())
@@ -49,10 +54,12 @@ void requireModeledMemory(const Function &fn, bool fresh) {
       if (fresh && expr.op == Op::Move)
         reject("a local allocation proof cannot transfer ownership");
       return;
+    case Op::Insert:
+    case Op::TryInsert:
+    case Op::Remove:
+    case Op::Sort:
+    case Op::SortBy:
     case Op::Allocate:
-      if (expr.type.kind() == Type::Kind::Map || expr.type.kind() == Type::Kind::Set)
-        reject("hash tables are outside the collection proof model");
-      [[fallthrough]];
     case Op::TryAllocate:
     case Op::Mut:
     case Op::Push:
@@ -183,6 +190,10 @@ Term Translation::element(const Type &source, const Term &view, const Term &inde
   std::optional<Term> chosen;
   if (arena)
     if (auto *block = arena->source(origin)) {
+      if (block->values.positions) {
+        auto row = block->tableRow(offset, budget);
+        return type.element() == Type::Bool ? row == z.bv_val(1, 64) : row;
+      }
       auto cost = block->values.writes.size() * type.element().width();
       if (cost > budget)
         throw Error("unsupported", "expanded collection reads exceed the solver limit");

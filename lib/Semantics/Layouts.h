@@ -20,9 +20,9 @@ template <class Read> Type resolveLayout(NodeID root, const Read &read) {
         throw Error("type", "recursive by-value layout", id.str());
       return *it->second;
     }
-    // A valid tree has one root and at most one node per scalar slot
-    // at each deeper level. Sharing can only decrease this count.
-    if (depth > MaxTypeDepth || seen.size() > 1 + MaxTypeDepth * MaxSlots)
+    // A loan can add a level around the root. Bound distinct declarations
+    // independently of the expanded byte cost charged by Type.
+    if (depth > MaxTypeDepth + 1 || seen.size() > 1 + MaxTypeDepth * MaxSlots)
       throw Error("limit", "shared type expansion exceeds structural limits", id.str());
     try {
       it->second = TypeDefinition::read(

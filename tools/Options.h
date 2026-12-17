@@ -1,6 +1,7 @@
 #pragma once
 #include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
+#include "graphc/Packages/Sources.h"
 #include <charconv>
 #include <filesystem>
 #include <fstream>
@@ -57,7 +58,7 @@ inline void collectOption(std::vector<char *> &common, int &index, int argc, cha
   std::string_view flag(argv[index]);
   common.push_back(argv[index]);
   if ((flag == "--policy" || flag == "--policy-file" || flag == "--capabilities" ||
-       numericOption(flag)) &&
+       flag == "--packages" || numericOption(flag)) &&
       index + 1 < argc)
     common.push_back(argv[++index]);
 }
@@ -67,7 +68,8 @@ struct MCPOptions {
 };
 
 inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verbose = nullptr,
-                                    MCPOptions *mcp = nullptr, bool allowGrants = false) {
+                                    MCPOptions *mcp = nullptr, bool allowGrants = false,
+                                    bool allowPackages = false) {
   SessionOptions options{Runner::sibling(argv[0])};
   bool selectedPolicy = false;
   for (int i = first; i < argc; ++i) {
@@ -80,8 +82,13 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       options.tools = ToolSelection(argv[++i]);
     else if (flag == "--allow-spec-changes" && !verbose)
       options.access = Access::Specification;
-    else if (flag == "--capabilities" && (allowGrants || mcp) && !options.grants &&
-             i + 1 < argc)
+    else if (flag == "--packages" && (mcp || allowPackages) && !options.sources &&
+             i + 1 < argc) {
+      auto file = pathArgument(argv[++i]);
+      options.sources = std::make_shared<packages::Sources>(packages::Sources::open(
+          optionDocument(file, "package_source"), std::filesystem::path(file).parent_path()));
+    } else if (flag == "--capabilities" && (allowGrants || mcp) && !options.grants &&
+               i + 1 < argc)
       options.grants = CapabilityGrants::parse(optionDocument(argv[++i], "grant"));
     else if (flag == "--no-cache")
       options.cache = CacheMode::Disabled;

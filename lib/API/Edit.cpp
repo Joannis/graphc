@@ -6,6 +6,7 @@
 #include "References.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Graph/Expressions.h"
+#include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
 #include <algorithm>
@@ -93,6 +94,8 @@ Node buildNode(NodeID uuid, NodeKind kind, Value payload, Value meta, const Valu
 NodeID applyOne(Transaction &tx, std::string_view op, const Value &args) {
   bool create = op == "graph.create" || op == "graph.add_test";
   auto uuid = args.find("id") ? id(args) : NodeID::random();
+  if (uuid == packages::lockID())
+    throw Error("protected", "the installation record is managed by package transactions");
   const auto *old = tx.find(uuid);
   if (create && old)
     throw Error("exists", "node already exists", uuid.str());
@@ -160,6 +163,9 @@ Digest reviewDigest(const Transaction &tx, const Snapshot &after,
 void validateStaged(Store &store, const SessionOptions &options, const Snapshot &before,
                     Engine &engine, const std::set<NodeID> &changed) {
   const auto &candidate = engine.view();
+  if (before.revisionOf(packages::lockID()) != candidate.revisionOf(packages::lockID()))
+    throw Error("protected", "use a package transaction to change the dependency lock");
+  (void)packages::installed(candidate);
   detail::authorizeEdit(before, candidate, options.access,
                         options.cache == CacheMode::Persistent ? &store : nullptr);
   registerSemantics(engine);
@@ -222,7 +228,8 @@ Value Session::stageReview(const Value &args) {
   auto request = lastReview->arguments;
   request["tx"] = token;
   request["if_review"] = pin.hex();
-  request["summary_only"] = true;
+  if (lastReview->operation == "graph.batch" || lastReview->operation == "graph.refactor")
+    request["summary_only"] = true;
   auto result = call(lastReview->operation, std::move(request));
   if (auto *ok = result.find("ok"); ok && !ok->boolean())
     return result;

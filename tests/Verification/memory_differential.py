@@ -5,6 +5,7 @@ import json
 import random
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples"))
@@ -99,10 +100,94 @@ def model(budget, stride, capacities, steps):
     return observations, used, 2
 
 
-def check(call, tx, fn, stride, caps, steps, wrong_at, cache):
+def table_program(rng, mapped):
+    kind = {"map": ["i64", "i64"]} if mapped else {"set": "i64"}
+    stride = 24 if mapped else 16
+    order = [0, -3, 4, 17]
+    rng.shuffle(order)
+    operations = [
+        ("try_insert", order[0]),
+        ("try_insert", order[1]),
+        ("try_insert", order[0]),  # replacement with no spare capacity
+        ("try_insert", order[2]),
+        ("sort", order[0]),
+        ("remove", order[1]),
+        ("try_insert", order[3]),
+        ("remove", order[1]),  # already absent
+        ("sort", order[3]),
+    ]
+    steps = [(op, key, rng.randint(-80, 80)) for op, key in operations]
+    table = ["local", 0]
+    element = ["local", 1]
+    key_at = ["field", element, "key"] if mapped else element
+    value_at = ["field", element, "value"] if mapped else 0
+    # Observe the dense row order as well as independent hashed lookups.
+    row = ["add", ["mul", key_at, 1000], value_at]
+    checksum = ["each", table, 0, ["add", ["mul", ["local", 0], 103], row]]
+    observations = []
+    for op, key, value in steps:
+        if op == "sort":
+            change = [op, table]
+        else:
+            action = [op, table, key]
+            if op == "try_insert" and mapped:
+                action.append(value)
+            change = ["if", action, 1, 0]
+        lookup = ["get_or", table, key, -999] if mapped else ["if", ["contains", table, key], 1, 0]
+        observations.extend([change, ["capacity", table], ["length", table], lookup, checksum])
+    observations.extend([["memory_peak"], ["memory_used"]])
+    result = {"array": "i64", "length": len(observations)}
+    failure = [-1] * len(observations)
+    body = [
+        "try_alloc",
+        ["alloc", kind, 0],
+        ["mut", table, ["array", *observations]],
+        ["literal", result, failure],
+    ]
+    fn = {"interface": {"params": [], "result": result}, "effects": ["memory"], "body": body}
+
+    def reference(budget):
+        if budget < 48:
+            return failure, 0, 0
+        keys, values, output = [], {}, []
+        capacity = 0
+        for op, key, value in steps:
+            if op == "sort":
+                keys.sort()
+                answer = len(keys)
+            elif op == "remove":
+                answer = int(key in keys)
+                if answer:
+                    keys[keys.index(key)] = keys[-1]
+                    keys.pop()
+                    del values[key]
+            else:
+                minimum = len(keys) + int(key not in keys)
+                available = (budget - 48) // stride
+                answer = int(minimum <= available)
+                if answer:
+                    if minimum > capacity:
+                        extra = available - capacity
+                        growth = capacity if extra >= capacity else (extra + 1) // 2
+                        capacity = max(minimum, capacity + growth)
+                    if key not in keys:
+                        keys.append(key)
+                    values[key] = value if mapped else 0
+            found = values.get(key, -999) if mapped else int(key in keys)
+            total = 0
+            for existing in keys:
+                total = total * 103 + existing * 1000 + values[existing]
+            output.extend([answer, capacity, len(keys), found, total])
+        peak = 48 + capacity * stride
+        return output + [peak, peak], peak, 1
+
+    return fn, reference
+
+
+def check(call, tx, fn, reference, wrong_at, cache):
     subject = call("create", tx=tx, kind="function", payload=fn)["id"]
     for budget in BUDGETS:
-        expected, peak, allocations = model(budget, stride, caps, steps)
+        expected, peak, allocations = reference(budget)
         observed = call("execute", tx=tx, id=subject, args=[], memory_bytes=budget)
         assert observed["result"] == expected, (budget, fn, observed, expected)
         assert observed["memory"] == {
@@ -158,15 +243,21 @@ def run(options):
         Client(options.bin / "graph-mcp", Path(work) / "checks.sqlite", *flags) as client,
     ):
         for i in range(options.programs):
-            kind, stride = KINDS[i % len(KINDS)]
-            caps, steps = generate(rng)
-            fn = graph(kind, caps, steps)
+            if options.tables:
+                fn, reference = table_program(rng, i % 2 == 0)
+            else:
+                kind, stride = KINDS[i % len(KINDS)]
+                caps, steps = generate(rng)
+                fn = graph(kind, caps, steps)
+
+                reference = partial(model, stride=stride, capacities=caps, steps=steps)
+
             tx = client.call("begin")["tx"]
             budget = BUDGETS[(i + 11) % len(BUDGETS)]
             try:
-                check(client.call, tx, fn, stride, caps, steps, budget, not options.no_cache)
+                check(client.call, tx, fn, reference, budget, not options.no_cache)
             except AssertionError as error:
-                raise AssertionError((options.seed, i, kind, caps, steps)) from error
+                raise AssertionError((options.seed, i, fn)) from error
             client.call("abort", tx=tx)
     cases = options.programs * len(BUDGETS)
     print(
@@ -188,6 +279,9 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=9713)
     parser.add_argument("--programs", type=int, default=9)
     parser.add_argument("--no-cache", action="store_true")
+    parser.add_argument(
+        "--tables", action="store_true", help="exercise mutable maps, sets and sorting"
+    )
     parser.add_argument("-O2", dest="optimize", action="store_true")
     arguments = parser.parse_args()
     if arguments.programs < 1:

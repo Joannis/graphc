@@ -193,6 +193,129 @@ TEST_F(Arena, HashTablesMatchReferenceAfterDeletesAndRehashes) {
   EXPECT_EQ(GC_MISSING_KEY, dispatch(GC_GET, {table, a, 0, UINT64_MAX, 1}));
 }
 
+TEST_F(Arena, StringMapMatchesReferenceAcrossRehashesReplacementAndRecursiveDrops) {
+  auto strings = Type::vector(Type::string());
+  auto groups = Type::map(Type::string(), strings);
+  auto format = groups.storageFormat();
+  auto import = [&](Type type, const Value &value) {
+    auto encoded = type.encodeCollection(value);
+    auto data = reinterpret_cast<const uint8_t *>(encoded.data());
+    uint64_t ticket = 0;
+    EXPECT_EQ(0, graphc_import(&m, type.storageFormat(), data, encoded.size(), &ticket));
+    return ticket;
+  };
+  std::vector<std::string> keys{
+      "", "a", std::string("a\0", 2), std::string("a\0b", 3), "å", "å", "🍎", "🍎中"};
+  for (size_t i = 0; i < 48; ++i)
+    keys.push_back("中" + std::to_string(i));
+  auto root = call(GC_ALLOC, {format, 0});
+  std::map<std::string, Array> expected;
+  std::mt19937_64 random(741);
+  for (size_t i = 1; i <= 1200; ++i) {
+    auto &key = keys[random() % keys.size()];
+    auto ticket = import(Type::string(), key);
+    if (random() % 3) {
+      Array words{key, std::to_string(i)};
+      auto child = import(strings, words);
+      auto inserted = expected.insert_or_assign(key, words).second;
+      ASSERT_EQ(inserted, call(GC_INSERT, {format, root, 0, UINT64_MAX, ticket, child}));
+    } else {
+      ASSERT_EQ(expected.erase(key),
+                call(GC_REMOVE, {format, root, 0, UINT64_MAX, ticket, 0, UINT64_MAX}));
+      ASSERT_EQ(0, graphc_release(&m, ticket));
+    }
+    // Each live group owns its key, its vector and two strings.
+    ASSERT_EQ(1 + 4 * expected.size(), m.live);
+    if (i % 60)
+      continue;
+    ASSERT_EQ(expected.size(), call(GC_SORT, {format, root, 0, UINT64_MAX, 0, GC_LEXICAL}));
+    Array rows;
+    for (const auto &[name, value] : expected) {
+      auto lookup = import(Type::string(), name);
+      EXPECT_TRUE(call(GC_CONTAINS, {format, root, 0, UINT64_MAX, lookup, 0, UINT64_MAX}));
+      ASSERT_EQ(0, graphc_release(&m, lookup));
+      rows.emplace_back(Object{{"key", name}, {"value", value}});
+    }
+    CollectionUsage usage;
+    auto encoded = groups.encodeCollection(rows, &usage);
+    std::string actual(encoded.size(), 0);
+    uint64_t length = 0;
+    ASSERT_EQ(0, graphc_export(&m, format, root, reinterpret_cast<uint8_t *>(actual.data()),
+                               actual.size(), &length));
+    ASSERT_EQ(encoded, actual);
+    auto capacity = call(GC_CAPACITY, {format, root, 0, UINT64_MAX});
+    EXPECT_EQ(usage.bytes + (capacity - rows.size()) * gc_cost(format), graphc_used(&m));
+    if (i == 600) {
+      EXPECT_EQ(0, call(GC_CLEAR, {format, root, 0, UINT64_MAX}));
+      EXPECT_EQ(1u, m.live);
+      expected.clear();
+    }
+  }
+  EXPECT_EQ(0, graphc_release(&m, root));
+  EXPECT_EQ(0u, graphc_used(&m));
+}
+
+TEST_F(Arena, TruncatedNestedTransfersRollbackEveryDescendant) {
+  auto record = Type::record({{"count", Type::I64}, {"items", Type::vector(Type::string())}});
+  auto type = Type::map(Type::string(), record);
+  EXPECT_EQ(type, Type::parse(type.value()));
+  EXPECT_EQ(type.element().readType(), Type::view(type.element()));
+  EXPECT_EQ(record.width(), 1u);
+  Value value = Array{Object{
+      {"key", "xy"}, {"value", Object{{"count", 3}, {"items", Array{"🌈", "", "中"}}}}}};
+  CollectionUsage charged;
+  auto bytes = type.encodeCollection(value, &charged);
+  auto data = reinterpret_cast<const uint8_t *>(bytes.data());
+  uint64_t ticket = 0, size = 0;
+  auto existing = call(GC_ALLOC, {text, 1});
+  for (size_t n = 0; n < bytes.size(); ++n) {
+    EXPECT_THROW(type.decodeCollection(std::string_view(bytes.data(), n)), Error);
+    EXPECT_NE(0, graphc_import(&m, type.storageFormat(), data, n, &ticket));
+    ASSERT_EQ(0, ticket);
+    ASSERT_EQ(52, graphc_used(&m));
+  }
+  ASSERT_EQ(0, graphc_import(&m, type.storageFormat(), data, bytes.size(), &ticket));
+  EXPECT_EQ(charged.bytes + 52, graphc_used(&m));
+  EXPECT_EQ(charged.allocations + 1, m.live);
+  EXPECT_EQ(8, m.live);
+  std::string returned(bytes.size(), 0);
+  auto out = reinterpret_cast<uint8_t *>(returned.data());
+  EXPECT_EQ(GC_OUTPUT_LIMIT,
+            graphc_export(&m, type.storageFormat(), ticket, out, bytes.size() - 1, &size));
+  EXPECT_EQ(0, graphc_export(&m, type.storageFormat(), ticket, out, bytes.size(), &size));
+  EXPECT_EQ(bytes, returned);
+  EXPECT_EQ(type.decodeCollection(returned), value);
+  size_t remaining = 4;
+  EXPECT_THROW(type.decodeCollection(returned, &remaining), Error);
+  EXPECT_EQ(0, graphc_release(&m, ticket));
+  EXPECT_EQ(52, graphc_used(&m));
+  EXPECT_EQ(0, graphc_release(&m, existing));
+  for (size_t i : {0, 8, 15, 16, 24}) {
+    bytes[i] ^= 0x40;
+    EXPECT_THROW(type.decodeCollection(bytes), Error);
+    EXPECT_NE(0, graphc_import(&m, type.storageFormat(), data, bytes.size(), &ticket));
+    EXPECT_EQ(0, graphc_used(&m));
+    bytes[i] ^= 0x40;
+  }
+}
+
+TEST_F(Arena, RecordAccessNeverTreatsATicketAsInlineData) {
+  auto child = call(GC_ALLOC, {bytes, 3});
+  auto format = gc_format(GC_RECORD, 3, 0);
+  EXPECT_EQ(GC_INVALID_OWNER, dispatch(GC_ALLOC, {format, 1}));
+  auto record = call(GC_RECORD_INIT, {format, 2, 7, child, 17});
+  EXPECT_EQ(GC_INVALID_OWNER, dispatch(GC_FIELD, {format, record, 0, 1, 1, 1}));
+  EXPECT_EQ(GC_INVALID_OWNER, dispatch(GC_FIELD, {format, record, 0, 1, 0, 3}));
+  EXPECT_EQ(GC_INVALID_OWNER, dispatch(GC_FIELD, {format, record, 0, 1, 2, 0}));
+  EXPECT_EQ(GC_INVALID_OWNER, dispatch(GC_PUT_FIELD, {format, record, 0, 1, 0, 1, 3}));
+  EXPECT_EQ(7, call(GC_FIELD, {format, record, 0, 1, 0, 1}));
+  EXPECT_EQ(child, call(GC_FIELD, {format, record, 0, 1, 1, 0}));
+  EXPECT_EQ(1, graphc_related(&m, child, record));
+  EXPECT_EQ(0, graphc_release(&m, record));
+  EXPECT_EQ(GC_INVALID_OWNER, graphc_release(&m, child));
+  EXPECT_EQ(0, graphc_used(&m));
+}
+
 TEST_F(Arena, ImportAndExportCanonicalBytes) {
   std::array<uint8_t, 32> data{};
   uint64_t ticket = 0, size = 0;

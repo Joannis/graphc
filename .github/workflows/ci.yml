@@ -35,7 +35,9 @@ jobs:
           python3 tests/Integration/base64_test.py --bin build/release --extended
           python3 tests/Integration/components_test.py --bin build/release --extended
           python3 tests/Integration/group_records_test.py --bin build/release --extended
+          python3 tests/Integration/group_jsonl_test.py --bin build/release --extended
           python3 tests/Verification/memory_differential.py --bin build/release --programs 27 -O2
+          python3 tests/Verification/memory_differential.py --bin build/release --tables --programs 4 -O2
       - name: Resolve release evidence for the example
         if: matrix.preset == 'release'
         run: |

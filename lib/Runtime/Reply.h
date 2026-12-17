@@ -18,8 +18,7 @@ struct MemoryReply {
   size_t budget = 0;
   const Type *collection = nullptr;
   std::vector<MemoryReport> reports;
-  std::vector<size_t> imported{};
-  size_t arguments = 0;
+  std::vector<CollectionUsage> imported{};
 };
 
 // Parse only a bounded, completed child response. The expected shape and

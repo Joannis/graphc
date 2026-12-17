@@ -16,6 +16,8 @@ bool needsViewCapture(const Expr &source, const Expr *parent, NodeID subject) {
     case Op::At:
     case Op::Slice:
     case Op::Borrow:
+    case Op::Field:
+    case Op::Utf8:
     case Op::Contains:
     case Op::Get:
     case Op::GetOr:

@@ -188,7 +188,11 @@ struct Checker {
         values.push_back(check(expr, depth + 1));
         fields.emplace(field, values.back().type);
       }
-      return {Op::Record, Type::record(std::move(fields)), 0, {}, std::move(values)};
+      auto record = Type::record(std::move(fields));
+      if (record.boxed() && (scope != Scope::Body || !sig.effects.memory))
+        throw Error("effects",
+                    "constructing an owned record requires memory in a function body");
+      return {Op::Record, record, 0, {}, std::move(values)};
     }
     if (op == "length" || op == "at" || op == "put" || op == "capacity" || op == "append" ||
         op == "concat" || op == "slice") {
@@ -246,10 +250,12 @@ struct Checker {
     if (op == "field" || op == "with") {
       arity(op == "field" ? 2 : 3);
       auto record = check(a[1], depth + 1);
-      expect(record.type.kind() == Kind::Record, "expected a record");
-      auto index = static_cast<int64_t>(record.type.index(a[2].string()));
+      auto layout = record.type.storage();
+      expect(layout.kind() == Kind::Record, "expected a record");
+      auto index = static_cast<int64_t>(layout.index(a[2].string()));
       if (op == "field")
-        return {Op::Field, record.type.part(index), index, {}, {std::move(record)}};
+        return {Op::Field, layout.part(index).readType(), index, {}, {std::move(record)}};
+      expect(!layout.boxed(), "use put_field on a mutable owned record");
       auto value = check(a[3], depth + 1);
       expect(value.type == record.type.part(index), "record replacement type mismatch");
       return {Op::With, record.type, index, {}, {std::move(record), std::move(value)}};
@@ -471,14 +477,16 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
   case Op::Allocate: {
     arity(2);
     auto type = Type::parse(a[1], resolve);
-    expect(type.owner(), "alloc requires an owned collection type");
+    expect(type.owner() && !type.boxed(), "alloc requires an owned collection type");
     number(2);
     return done(type);
   }
   case Op::TryAllocate: {
     arity(3);
     auto type = child(1);
-    expect(children.front().op == Op::Allocate, "try_alloc requires an alloc expression");
+    expect(children.front().op == Op::Allocate || children.front().op == Op::Utf8 ||
+               (children.front().op == Op::Record && type.boxed()),
+           "try_alloc requires alloc, utf8 or an owned record");
     locals.push_back(type);
     auto result = child(2);
     locals.pop_back();
@@ -500,13 +508,17 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
   auto range = kind == Kind::Range;
   auto table = kind == Kind::Set || kind == Kind::Map;
   expect(source.collection() || range, "expected a collection or range");
+  if (storage.boxed())
+    expect(op == Op::PutField || op == Op::Mut || op == Op::Borrow || op == Op::Move ||
+               op == Op::Drop,
+           "expected a collection, not an owned record");
   if (range)
     expect(op == Op::Length || op == Op::Each || op == Op::At || op == Op::Slice,
            "expected a collection");
-  if (op == Op::Push || op == Op::TryPush || op == Op::Put || op == Op::Insert ||
-      op == Op::Remove || op == Op::Reserve || op == Op::TryReserve || op == Op::Sort ||
-      op == Op::SortBy || op == Op::Clear || op == Op::Extend || op == Op::TryExtend ||
-      op == Op::TryInsert)
+  if (op == Op::PutField || op == Op::Push || op == Op::TryPush || op == Op::Put ||
+      op == Op::Insert || op == Op::Remove || op == Op::Reserve || op == Op::TryReserve ||
+      op == Op::Sort || op == Op::SortBy || op == Op::Clear || op == Op::Extend ||
+      op == Op::TryExtend || op == Op::TryInsert)
     expect(source.kind() == Kind::Mut, label + " requires an exclusive mutable borrow");
   switch (op) {
   case Op::Move:
@@ -516,11 +528,36 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
     return done(op == Op::Move ? source : Type(I64));
   case Op::Mut: {
     arity(2);
-    expect(source.owner(), "mut requires an owned binding");
-    locals.push_back(Type::mut(source));
+    const auto &place = children.front();
+    // Only a mutable parent can lend a child exclusively. A map lends
+    // the value of an indexed entry, never the entry or its key.
+    bool projection = source.kind() == Kind::View &&
+                      (place.op == Op::Get || place.op == Op::Field ||
+                       (place.op == Op::At &&
+                        place.inputs.at(0).type.storage().kind() == Kind::DynamicVector)) &&
+                      place.inputs.at(0).type.kind() == Kind::Mut;
+    if (place.op == Op::Field && place.number == 1 && source.kind() == Kind::View &&
+        place.inputs.front().op == Op::At) {
+      const auto &map = place.inputs.front().inputs.front().type;
+      projection |= map.kind() == Kind::Mut && map.storage().kind() == Kind::Map;
+    }
+    expect(source.owner() || projection,
+           "mut requires an owner or a child of a mutable borrow");
+    locals.push_back(Type::mut(storage));
     auto result = child(2);
     locals.pop_back();
     return done(result);
+  }
+  case Op::Utf8:
+    arity(1);
+    expect(kind == Kind::Bytes, "utf8 requires a byte buffer or view");
+    return done(Type::string());
+  case Op::PutField: {
+    arity(3);
+    expect(storage.boxed(), "put_field requires an owned record");
+    auto index = storage.index(a[2].string());
+    expect(child(3) == storage.part(index), "field replacement type mismatch");
+    return done(I64, index);
   }
   case Op::Borrow:
     arity(1);
@@ -546,7 +583,7 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
   case Op::At:
     arity(2);
     number(2);
-    return done(source.element());
+    return done(source.element().readType());
   case Op::Put:
     arity(3);
     expect(!table, "put requires a mutable sequence");
@@ -557,7 +594,7 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
     arity(3);
     auto initial = child(2);
     locals.push_back(I64);
-    locals.push_back(source.element());
+    locals.push_back(source.element().readType());
     locals.push_back(initial);
     auto step = child(3);
     locals.resize(locals.size() - 3);
@@ -578,6 +615,7 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
   case Op::Extend:
   case Op::TryExtend:
     arity(2);
+    expect(!storage.nested(), "extend cannot copy owners, push each moved element instead");
     expect(!table && child(2).storage() == storage,
            "extend requires matching sequence types");
     return done(op == Op::TryExtend ? Bool : I64);
@@ -593,10 +631,14 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
     bool value =
         ((op == Op::Insert || op == Op::TryInsert) && kind == Kind::Map) || op == Op::GetOr;
     arity(value ? 3 : 2);
-    expect(child(2) == storage.part(0), "key type mismatch");
+    auto key = child(2);
+    bool insert = op == Op::Insert || op == Op::TryInsert;
+    expect((insert ? key : key.storage()) == storage.part(0), "key type mismatch");
+    if (op == Op::GetOr)
+      expect(!storage.part(1).owner(), "get_or requires an inline value");
     if (value)
       expect(child(3) == storage.part(1), "map value type mismatch");
-    return done(lookup ? storage.part(1) : Type(Bool));
+    return done(lookup ? storage.part(1).readType() : Type(Bool));
   }
   case Op::Sort:
   case Op::SortBy: {
@@ -609,7 +651,8 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
       auto part = key.part(index);
       key = std::move(part);
     }
-    expect(key.scalar() || key.kind() == Kind::Enum, "sort requires a scalar or enum key");
+    expect(key.scalar() || key.kind() == Kind::Enum || key.kind() == Kind::Text,
+           "sort requires a scalar, string or enum key");
     return done(I64, index);
   }
   default:

@@ -51,10 +51,19 @@ struct Descriptors {
   std::string source;
   std::set<std::string> emitted;
 
-  std::string add(const Type &t) {
-    auto spec = "spec_" + descriptor(t);
+  std::string add(const Type &t, bool row = false) {
+    auto spec = (row ? "row_" : "spec_") + descriptor(t);
     if (!emitted.insert(spec).second)
       return "&" + spec;
+    if (t.owner() && !row) {
+      auto inner = t.boxed() ? add(t, true) : add(t.element(), t.kind() == Kind::Map);
+      source += "static const struct spec " + spec +
+                " = {RECORD,\"owner\",1,1,0,NULL,"
+                "(const struct spec *const[]){" +
+                inner + "}," + std::to_string(t.storageFormat()) + ",UINT64_C(" +
+                std::to_string(t.ownerMask()) + ")};\n";
+      return "&" + spec;
+    }
     std::string labels = "NULL", parts = "NULL";
     if (!t.labels().empty()) {
       labels = "(const char *const[]){";
@@ -68,10 +77,11 @@ struct Descriptors {
         parts += add(t.part(i)) + ",";
       parts += "}";
     }
+    auto width = row ? t.offset(t.length() - 1) + t.part(t.length() - 1).width() : t.width();
     source += "static const struct spec " + spec + " = {" + kind(t) + ",\"" +
-              std::string(name(t)) + "\"," + std::to_string(t.width()) + "," +
+              std::string(name(t)) + "\"," + std::to_string(width) + "," +
               std::to_string(t.length()) + "," + std::to_string(t.numeric() ? t.bits() : 0) +
-              "," + labels + "," + parts + "};\n";
+              "," + labels + "," + parts + ",0,0};\n";
     return "&" + spec;
   }
 };
@@ -136,10 +146,109 @@ struct Header {
            (indexed ? "GC_AT" : "GC_LENGTH") + location + ", frame);\n";
   }
 
+  std::string layout(const Type &t) {
+    auto name = "layout_" + descriptor(t);
+    if (!emitted.insert(name).second)
+      return "&" + name;
+    std::string children;
+    for (size_t i = 0; i < t.length(); ++i)
+      if (t.part(i).owner())
+        children += layout(t.part(i)) + ",";
+    if (!children.empty()) {
+      out += "static const GCLayout *const " + name + "_children[] = {" + children + "};\n";
+      children = name + "_children";
+    }
+    out += "static const GCLayout " + name + " = {" + std::to_string(t.storageFormat()) +
+           ",UINT64_C(" + std::to_string(t.ownerMask()) + ")," +
+           (children.empty() ? "NULL" : children) + "};\n";
+    return "&" + name;
+  }
+
   void validateDescriptor(const Type &type, const std::string &value) {
     out += "  {\n";
     access(type, value, false, "    ");
+    if (type.nested())
+      reject("    ",
+             "!graphc_matches(" + value + ".arena," + layout(type.storage()) + "," + value +
+                 ".ticket," +
+                 (type.kind() == Kind::View ? value + ".start," + value + ".count"
+                                            : "0,UINT64_MAX") +
+                 ")",
+             "invalid_owner");
     out += "  }\n";
+  }
+
+  // A nested import consumes packed values, never host tickets. Accessors
+  // produce typed read-only loans and cannot detach or duplicate a child.
+  void tree(const Type &t, const std::string &name) {
+    const auto &s = t.storage();
+    auto spec = layout(s);
+    auto format = std::to_string(s.storageFormat());
+    bool view = t.kind() == Kind::View;
+    out += "\ntypedef struct { GCMemory *arena; uint64_t ticket;";
+    if (view)
+      out += " uint64_t start, count;";
+    out += " } " + name + ";\n";
+    out += "static inline int " + name +
+           "_import(GCMemory *m, const uint8_t *bytes, uint64_t length, " + name +
+           " *value) {\n"
+           "  if (!m || !value) return GC_INVALID_OWNER;\n"
+           "  uint64_t ticket;\n"
+           "  int error = graphc_import(m," +
+           format +
+           ",bytes,length,&ticket);\n"
+           "  if (error) return error;\n"
+           "  if (!graphc_matches(m," +
+           spec +
+           ",ticket,0,UINT64_MAX)) {\n"
+           "    graphc_release(m,ticket);\n"
+           "    return GC_INVALID_OWNER;\n  }\n"
+           "  value->arena = m;\n  value->ticket = ticket;\n";
+    if (view)
+      out += "  uint64_t frame[GC_FRAME_WORDS] = {" + format +
+             ",ticket,0,UINT64_MAX};\n"
+             "  graphc_dispatch(m,GC_LENGTH,frame);\n"
+             "  value->start = 0;\n  value->count = frame[0];\n";
+    out += "  return 0;\n}\n";
+    if (!view)
+      out += "static inline int " + name + "_export(" + name +
+             " value, uint8_t *bytes, uint64_t capacity, uint64_t *size) {\n"
+             "  return graphc_export(value.arena," +
+             format + ",value.ticket,bytes,capacity,size);\n}\n";
+    if (!s.boxed()) {
+      out += "static inline uint64_t " + name + "_length(" + name + " value) {\n";
+      access(t, "value", false);
+      out += "  return frame[0];\n}\n";
+    }
+    for (size_t i = 0; i < (s.boxed() ? s.length() : 1); ++i) {
+      auto part = (s.boxed() ? s.part(i) : s.element()).readType();
+      declare(part);
+      auto item = cType(part);
+      auto method = s.boxed() ? "_get_" + s.labels()[i] : "_at";
+      out += "static inline " + item + " " + name + method + "(" + name + " value" +
+             (s.boxed() ? "" : ", uint64_t index") + ") {\n";
+      if (!s.boxed()) {
+        access(t, "value", true);
+      } else {
+        out += "  uint64_t frame[GC_FRAME_WORDS] = {" + format + ",value.ticket," +
+               (view ? "value.start,value.count" : "0,UINT64_MAX") + "," +
+               std::to_string(s.offset(i)) + "," +
+               std::to_string(part.borrowed() ? 0 : part.width()) +
+               "};\n"
+               "  graphc_memory(value.arena,GC_FIELD" +
+               location + ",frame);\n";
+      }
+      out += "  " + item + " result;\n";
+      if (part.borrowed()) {
+        out += "  result.arena = value.arena;\n  result.ticket = frame[0];\n"
+               "  result.start = frame[1];\n  result.count = frame[2];\n";
+      } else {
+        out += "  int64_t outputs[64];\n  memcpy(outputs,frame," +
+               std::to_string(part.width() * 8) + ");\n";
+        transfer(part, "result", 0, false);
+      }
+      out += "  return result;\n}\n";
+    }
   }
 
   // Host code can import native inline items into a caller-owned arena once,
@@ -148,6 +257,8 @@ struct Header {
   void collection(const Type &t, const std::string &name) {
     bool view = t.kind() == Kind::View;
     const auto &storage = t.storage();
+    if (storage.nested())
+      return tree(t, name);
     auto item = storage.kind() == Kind::Bytes  ? Type(Type::U8)
                 : storage.kind() == Kind::Text ? Type(Type::U32)
                                                : t.element();
@@ -215,7 +326,10 @@ struct Header {
     for (size_t j = 0; j < i; ++j) {
       const auto &prior = sig.parameters[j];
       if (prior.collection() && (!view || prior.kind() != Kind::View))
-        reject("  ", arg + ".ticket == a" + std::to_string(j) + ".ticket", "invalid_owner");
+        reject("  ",
+               "graphc_related(memory, " + arg + ".ticket, a" + std::to_string(j) +
+                   ".ticket)",
+               "invalid_owner");
     }
     validateDescriptor(type, arg);
     out += "  inputs[" + std::to_string(start) + "] = (int64_t)" + arg + ".ticket;\n";
@@ -396,7 +510,7 @@ std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBy
     std::string table = "static const struct spec *const signature[] = {";
     std::string layouts = "static const struct gc_argument layouts[] = {";
     auto addType = [&](const Type &type) {
-      table += types.add(type.collection() ? type.element() : type) + ",";
+      table += types.add(type.storage()) + ",";
       layouts += "{" + std::to_string(type.collection() ? type.storageFormat() : 0) + "," +
                  std::to_string(type.width()) + "," + (type.borrowed() ? "1" : "0") + "},";
     };
@@ -412,9 +526,10 @@ std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBy
       prefix += "#define GRAPHC_MAX_INPUT " + std::to_string(MaxInputBytes) + "\n";
     if (signature.effects.output)
       prefix += "#define GRAPHC_MAX_OUTPUT " + std::to_string(MaxOutputBytes) + "\n";
+    if (signature.effects.memory)
+      prefix += "#define GRAPHC_MEMORY_BYTES " + std::to_string(memoryBytes) + "\n";
     prefix.append(Guard).append(Frame).append(types.source).append(table);
     if (signature.effects.memory) {
-      prefix += "#define GRAPHC_MEMORY_BYTES " + std::to_string(memoryBytes) + "\n";
       prefix.append(cMemoryRuntime()).append(MemoryCommand).append(layouts);
     }
     return prefix.append(FrameCommand);

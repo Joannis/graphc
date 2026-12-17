@@ -4,9 +4,11 @@
 #include "graphc/Runtime/Capabilities.h"
 #include "graphc/Runtime/Input.h"
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <span>
 
 namespace graphc {
 struct GuardFailure : Error {
@@ -25,6 +27,36 @@ struct MemoryReport {
   Value value() const;
 };
 
+struct StreamOptions {
+  size_t chunkBytes = 4 * 1024 * 1024;
+  bool lines = false;
+  size_t inputLimit = 1024 * 1024 * 1024;
+  size_t outputLimit = 1024 * 1024 * 1024;
+};
+
+// Return the number of bytes read, or zero at EOF. The source must honor
+// the supplied deadline. Only the supervisor calls this function.
+using StreamReader =
+    std::function<size_t(std::span<char>, std::chrono::steady_clock::time_point)>;
+namespace detail {
+class StreamExchange;
+}
+class StreamResult {
+public:
+  MemoryReport memory;
+  size_t chunks = 0, drains = 0;
+  size_t inputBytes = 0, outputBytes = 0;
+  Digest inputDigest{}, outputDigest{};
+  Value value() const;
+  Value page(size_t offset = 0, size_t limit = 32768) const;
+  void copy(const std::function<void(std::string_view)> &sink) const;
+
+private:
+  friend class detail::StreamExchange;
+  std::shared_ptr<std::FILE> spool;
+  void read(std::span<char> bytes, size_t offset) const;
+};
+
 struct Runner {
   std::filesystem::path binary;
   std::chrono::milliseconds timeout{5000};
@@ -39,6 +71,10 @@ struct Runner {
   // When supplied, require a matching digest for every object in the
   // implementation closure before sending the request to the worker.
   using ObjectPins = std::map<NodeID, Digest>;
+  // One worker and one arena across bounded chunks. The entry accepts
+  // (mut<State>, page: i64, draining: bool) and returns whether to continue.
+  StreamResult stream(Engine &, NodeID, const Value &initialState, StreamReader,
+                      StreamOptions = {}, const ObjectPins *verified = nullptr) const;
   Value execute(Engine &engine, NodeID subject, const Array &arguments,
                 std::string *entryObject = nullptr, const Input *input = nullptr,
                 std::string *output = nullptr, const ObjectPins *verified = nullptr,

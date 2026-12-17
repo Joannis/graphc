@@ -90,6 +90,8 @@ constexpr auto Ops = std::to_array<std::string_view>({"integer",
                                                       "sort_by",
                                                       "clear",
                                                       "emit_bytes",
+                                                      "put_field",
+                                                      "utf8",
                                                       "memory_limit",
                                                       "memory_used",
                                                       "memory_peak"});
@@ -236,18 +238,25 @@ std::vector<Dependency> layoutEdges(const Value &descriptor) {
   });
   return {edges.begin(), edges.end()};
 }
-} // namespace
 
-Type TypeDefinition::parse(const Value &payload, const Type::Resolver &resolve) {
-  if (payload.object().size() != 2 || !reserved(payload))
+bool compositeLayout(const Value &payload) {
+  if (payload.object().size() != 2 || !TypeDefinition::reserved(payload))
     throw Error("type", "expected a type format and layout");
   const auto &layout = payload.at("layout");
   const auto &format = payload.at("format").string();
-  if (format == Format)
-    return Type::parse(layout);
-  if (format != Composite || layout.find("ref") || layoutEdges(layout).empty())
+  if (format == TypeDefinition::Format)
+    return false;
+  if (format != TypeDefinition::Composite || layout.find("ref") ||
+      layoutEdges(layout).empty())
     throw Error("type", "expected graphc.type/1 or graphc.type/2 with nested references");
-  return Type::parse(layout, resolve);
+  return true;
+}
+} // namespace
+
+Type TypeDefinition::parse(const Value &payload, const Type::Resolver &resolve) {
+  if (!compositeLayout(payload))
+    return Type::parse(payload.at("layout"));
+  return Type::parse(payload.at("layout"), resolve);
 }
 
 Type TypeDefinition::read(SemanticRead node, const Type::Resolver &resolve) {
@@ -262,19 +271,11 @@ Node typeNode(NodeID id, Value payload, Value metadata) try {
   // Check syntax and lower bounds on size before the whole batch is
   // available. Only resolution against the final snapshot checks the layout.
   const auto &layout = payload.at("layout");
-  const Value *borrowed = nullptr;
-  if (std::holds_alternative<Object>(layout.data)) {
-    borrowed = layout.find("view");
-    if (!borrowed)
-      borrowed = layout.find("mut");
-  }
-  // Only a reference immediately beneath a borrow must name an owner.
-  // References beneath an explicit collection constructor name inline items.
-  bool owner =
-      borrowed && std::holds_alternative<Object>(borrowed->data) && borrowed->find("ref");
-  (void)TypeDefinition::parse(
-      payload, [owner](NodeID) { return owner ? Type::bytes() : Type{Type::I64}; });
-  auto edges = layoutEdges(payload.at("layout"));
+  if (compositeLayout(payload))
+    detail::checkLayoutSyntax(layout);
+  else
+    (void)Type::parse(layout);
+  auto edges = layoutEdges(layout);
   return Node(id, NodeKind::Type, std::move(payload), std::move(edges), std::move(metadata));
 } catch (const Error &e) {
   throw e.atNode(id.str());

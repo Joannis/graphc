@@ -156,7 +156,7 @@ def embedding(db, root, main, fn):
     out = root / "objects"
     graph("build", db, "--root", main, "--out", out)
     header, *units = map(json.loads, (out / "manifest.jsonl").read_text().splitlines())
-    assert header["target"]["abi"] == 8
+    assert header["target"]["abi"] == 9
     exported = {u["id"]: u for u in units}
     assert exported[fn]["entry"].startswith("output_graphc_fn_")
     assert exported[main]["entry"].startswith("io_graphc_fn_")

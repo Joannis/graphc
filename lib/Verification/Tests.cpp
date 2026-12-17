@@ -128,7 +128,7 @@ bool compareOutput(const Output &expected, const Output &actual, Object &details
 // a 16 MiB byte result needs 32 MiB of hex before the evidence envelope.
 // Hash the canonical contents directly and keep diagnostics bounded.
 Value collectionIdentity(const Type &type, std::string_view packed) {
-  return Object{{"length", packed.size() / gc_stride(type.storageFormat())},
+  return Object{{"length", type.collectionCount(packed)},
                 {"bytes", packed.size()},
                 {"digest", hash("test-collection", packed).hex()}};
 }
@@ -285,7 +285,9 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
     generated = detail::samples(sig, seed, payload.at("cases").integer());
     cases = generated;
     details["seed"] = seed;
-    details["generator"] = sig.hasCollections() ? 3 : 2;
+    details["generator"] = std::ranges::any_of(sig.parameters, &Type::nested) ? 4
+                           : sig.hasCollections()                             ? 3
+                                                                              : 2;
     details["cases"] = cases.size();
     Array samples;
     for (const auto &row : cases)

@@ -166,15 +166,17 @@ ExportTable publicExports(Engine &engine) {
                  [&](const Node &node) { engine.run("check_module", node.id); });
 }
 
-ExportTable publicExports(const Snapshot &snapshot) {
+void validateModule(const Snapshot &snapshot, const Node &node) {
   auto read = [&](NodeID target) {
     const auto &n = snapshot.at(target);
     return SemanticRead{n.kind, n.payload, n.dependencies, n.revision};
   };
-  return collect(snapshot, [&](const Node &node) {
-    check(
-        node.id, read(node.id),
-        [&](NodeID target) { return readSignature(snapshot, target); }, read);
-  });
+  check(
+      node.id, {node.kind, node.payload, node.dependencies, node.revision},
+      [&](NodeID target) { return readSignature(snapshot, target); }, read);
+}
+
+ExportTable publicExports(const Snapshot &snapshot) {
+  return collect(snapshot, [&](const Node &node) { validateModule(snapshot, node); });
 }
 } // namespace graphc

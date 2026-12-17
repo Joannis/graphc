@@ -261,6 +261,45 @@ Value numeric(Op op, const Type &type, const Value &left, const Value &right) {
   }
 }
 
+// The dynamic shape has no fixed flattened width. Give a whole tree its
+// own stream and reserve disjoint words even for a shorter leaf sample.
+// Bound the expansion separately from the graph type depth.
+constexpr size_t TreeWords = 65536;
+Value sampleTree(const Type &type, int64_t seed, size_t i, size_t &cursor, size_t end) {
+  const auto &t = type.storage();
+  if (cursor >= end)
+    throw Error("limit", "nested sample exceeds 65536 generator words");
+  size_t start = cursor++;
+  if (!t.nested()) {
+    cursor += t.owner() ? CollectionWords : t.width() - 1;
+    if (cursor > end)
+      throw Error("limit", "nested sample exceeds 65536 generator words");
+    return sample(t, seed, i, start);
+  }
+  if (t.boxed()) {
+    Object row;
+    for (size_t field = 0; field < t.length(); ++field)
+      row.emplace(t.labels()[field], sampleTree(t.part(field), seed, i, cursor, end));
+    return row;
+  }
+  size_t count = (i < Boundaries ? boundaryIndex(i, start) : sampleBits(seed, i, start)) % 3;
+  auto element = t.element();
+  std::set<std::string> keys;
+  Array rows;
+  for (size_t n = 0; n < count; ++n) {
+    auto item = sampleTree(element, seed, i, cursor, end);
+    if (t.kind() == Kind::Map || t.kind() == Kind::Set) {
+      auto &k = t.kind() == Kind::Map ? item.at("key") : item;
+      auto key = t.part(0).owner() ? t.part(0).encodeCollection(k)
+                                   : encode(t.part(0).expand(t.part(0).flatten(k)));
+      if (!keys.insert(std::move(key)).second)
+        continue;
+    }
+    rows.push_back(std::move(item));
+  }
+  return rows;
+}
+
 struct Evaluation {
   const Array &args;
   const Value &result;
@@ -273,10 +312,23 @@ struct Evaluation {
   // Predicate views refer only to immutable host values. They never share
   // a ticket or a raw address with the execution worker. Encode text and
   // bytes at most once per source, even inside a quantified sample loop.
-  std::array<std::optional<std::string>, MaxParameters + 1> buffers{};
+  std::map<size_t, std::string> buffers{};
+  std::map<const Value *, size_t> references{};
+  std::vector<const Value *> children{};
 
   const Value &source(size_t index) const {
-    return index == args.size() ? result : args.at(index);
+    if (index < args.size())
+      return args.at(index);
+    return index == args.size() ? result : *children.at(index - args.size() - 2);
+  }
+
+  Value project(const Type &type, const Value &value) {
+    if (!type.collection())
+      return value;
+    auto [it, added] = references.emplace(&value, args.size() + 2 + children.size());
+    if (added)
+      children.push_back(&value);
+    return reference(type, it->second);
   }
 
   Value reference(const Type &type, size_t index) {
@@ -285,12 +337,12 @@ struct Evaluation {
       return v;
     auto kind = type.storage().kind();
     if (kind == Kind::Text || kind == Kind::Bytes) {
-      auto &bytes = buffers.at(index);
-      if (!bytes)
-        bytes = type.encodeCollection(v);
-      return Array{index, 0, bytes->size() / gc_stride(type.storageFormat())};
+      auto [it, added] = buffers.try_emplace(index);
+      if (added)
+        it->second = type.encodeCollection(v);
+      return Array{index, 0, it->second.size() / gc_stride(type.storageFormat())};
     }
-    return Array{index, 0, v.array().size()};
+    return Array{index, 0, type.storage().boxed() ? size_t{1} : v.array().size()};
   }
 
   Value collection(const Expr &expr) {
@@ -312,6 +364,8 @@ struct Evaluation {
          size = view.at(2).unsignedInteger();
     const auto &type = expr.inputs[0].type.storage();
     auto kind = type.kind();
+    if (expr.op == Op::Field)
+      return project(expr.type, source(index).at(type.labels().at(expr.number)));
     if (expr.op == Op::Length)
       return size;
     if (expr.op == Op::Slice) {
@@ -330,23 +384,36 @@ struct Evaluation {
         return position;
       if (kind == Kind::Bytes || kind == Kind::Text) {
         std::string_view bytes =
-            index == args.size() + 1 ? input : std::string_view(*buffers.at(index));
+            index == args.size() + 1 ? input : std::string_view(buffers.at(index));
         auto stride = gc_stride(type.storageFormat());
         uint64_t scalar = 0;
         for (unsigned char c : bytes.substr(position * stride, stride))
           scalar = scalar * 256 + c;
         return scalar;
       }
-      return source(index).array().at(position);
+      return project(expr.type, source(index).array().at(position));
     }
     if (expr.op == Op::Contains || expr.op == Op::Get || expr.op == Op::GetOr) {
-      auto key = type.part(0).flatten(operands[1]);
+      const Type &keyType = type.part(0);
+      bool stringKey = keyType.kind() == Kind::Text;
+      std::vector<int64_t> key;
+      std::string_view text;
+      if (stringKey) {
+        const auto &arg = operands.at(1).array();
+        text = std::string_view(buffers.at(arg[0].unsignedInteger()))
+                   .substr(4 * arg[1].unsignedInteger(), 4 * arg[2].unsignedInteger());
+      } else {
+        key = keyType.flatten(operands[1]);
+      }
       for (const auto &item : source(index).array()) {
-        if (remaining < key.size())
+        const auto &other = kind == Kind::Set ? item : item.at("key");
+        auto cost = stringKey ? 1 + other.string().size() : key.size();
+        if (remaining < cost)
           throw Error("predicate_limit", "map lookup exceeded predicate work limit");
-        remaining -= key.size();
-        if (key == type.part(0).flatten(kind == Kind::Set ? item : item.at("key")))
-          return expr.op == Op::Contains ? Value(true) : item.at("value");
+        remaining -= cost;
+        if (stringKey ? text == keyType.encodeCollection(other)
+                      : key == keyType.flatten(other))
+          return expr.op == Op::Contains ? Value(true) : project(expr.type, item.at("value"));
       }
       if (expr.op == Op::Contains)
         return false;
@@ -564,6 +631,12 @@ std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count) {
     inputs[i].reserve(sig.parameters.size());
     size_t offset = 0;
     for (const auto &type : sig.parameters) {
+      if (type.nested()) {
+        size_t cursor = offset;
+        inputs[i].push_back(sampleTree(type, seed, i, cursor, offset + TreeWords));
+        offset += TreeWords;
+        continue;
+      }
       inputs[i].push_back(sample(type, seed, i, offset));
       // The runtime descriptor width does not include its data. Reserve
       // distinct stream positions for the length and every possible leaf,

@@ -41,4 +41,7 @@ struct ExportTable {
 // does not prove guarantees. The verification policy checks those separately.
 ExportTable publicExports(Engine &engine);
 ExportTable publicExports(const Snapshot &snapshot);
+// Check a single module against a graph without putting its names in the
+// application's export namespace.
+void validateModule(const Snapshot &, const Node &module);
 } // namespace graphc

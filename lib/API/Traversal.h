@@ -25,14 +25,14 @@ void visit(V &raw, const Expr &expr, const std::string &path, size_t depth,
     if ((expr.op == Op::Let || expr.op == Op::TryAllocate) && position == 2)
       locals.push_back(expr.inputs.at(0).type);
     if (expr.op == Op::Mut && position == 2)
-      locals.push_back(Type::mut(expr.inputs.at(0).type));
+      locals.push_back(Type::mut(expr.inputs.at(0).type.storage()));
     if (expr.op == Op::Fold && position == 4) {
       locals.push_back(Type::I64);
       locals.push_back(expr.inputs.at(1).type);
     }
     if (expr.op == Op::Each && position == 3) {
       locals.push_back(Type::I64);
-      locals.push_back(expr.inputs.at(0).type.element());
+      locals.push_back(expr.inputs.at(0).type.element().readType());
       locals.push_back(expr.inputs.at(1).type);
     }
     if (child >= expr.inputs.size())

@@ -1,18 +1,40 @@
 #include "Build.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Library.h"
 #include "graphc/Runtime/Output.h"
 #include "graphc/Semantics/Module.h"
 #include <algorithm>
+#include <cerrno>
 #include <iostream>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FileUtilities.h>
 #include <llvm/Support/raw_ostream.h>
+#include <poll.h>
+#include <unistd.h>
 
 namespace graphc {
 namespace {
+size_t readStream(std::span<char> buffer, std::chrono::steady_clock::time_point deadline) {
+  using namespace std::chrono;
+  for (;;) {
+    auto wait = ceil<milliseconds>(deadline - steady_clock::now()).count();
+    if (wait <= 0)
+      throw Error("timeout", "stream input exceeded execution deadline");
+    pollfd input{STDIN_FILENO, POLLIN, 0};
+    int ready = ::poll(&input, 1, static_cast<int>(wait));
+    if (ready > 0) {
+      auto n = ::read(STDIN_FILENO, buffer.data(), buffer.size());
+      if (n >= 0)
+        return static_cast<size_t>(n);
+    }
+    if (ready && errno != EINTR && errno != EAGAIN)
+      throw Error("input", "cannot read stdin");
+  }
+}
+
 Input readInput() {
   std::string bytes;
   char chunk[16384];
@@ -150,6 +172,11 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   auto options = read.parse(argc, argv, 3, &build);
   if (!run && (build.standardInput || build.standardOutput || build.replay))
     throw Error("usage", "--stdin, --stdout and --replay require run");
+  if ((build.lines || build.chunkBytes) && !build.streaming)
+    throw Error("usage", "--lines and --chunk-bytes require --stream");
+  if (build.streaming &&
+      (!run || !build.standardInput || options.grants || build.replay || build.record))
+    throw Error("usage", "--stream requires run --stdin without external calls");
   if (options.grants && build.replay)
     throw Error("usage", "choose --capabilities or --replay");
   if (build.record && !options.grants)
@@ -165,6 +192,9 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     throw Error("database", "building requires an existing store");
   Store store(argv[2]);
   auto source = read.view.select(store);
+  // Full verification and module projection have their own integrity gates.
+  if (!read.requirePolicy && !read.view.module)
+    (void)packages::installed(source);
   Engine engine(store, read.view.project(source), options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
   auto exports = publicExports(engine);
@@ -199,6 +229,31 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                   build.root->str());
     if (build.standardOutput && !sig.effects.output)
       throw Error("effects", "--stdout requires the output effect", build.root->str());
+    if (build.streaming) {
+      if (arguments.size() != 1)
+        throw Error("arity", "supply one initial state after --");
+      StreamOptions settings;
+      if (build.chunkBytes)
+        settings.chunkBytes = *build.chunkBytes;
+      settings.lines = build.lines;
+      auto stream = options.runner.stream(engine, *build.root, arguments.front(), readStream,
+                                          settings, requireObjects ? &checked : nullptr);
+      engine.event("jit_link");
+      auto result = stream.value().object();
+      result["ok"] = true;
+      result["entry"] = build.root->str();
+      result["snapshot"] = engine.view().digest().hex();
+      result["stats"] = statistics(engine, read.verbose);
+      read.view.describe(result, source);
+      if (!exports.names.empty())
+        result["public_interface"] = exports.digest.hex();
+      if (read.requirePolicy)
+        options.policy.identify(result, "verified_policy");
+      if (raw)
+        stream.copy(
+            [](std::string_view page) { llvm::outs().write(page.data(), page.size()); });
+      return result;
+    }
     sig.validate(arguments);
     Value replay, recording;
     ExternalCalls calls;

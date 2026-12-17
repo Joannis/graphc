@@ -38,7 +38,7 @@ template <class V, class Visitor> void eachOperand(V &source, Visitor visit) {
            op == "string" || op == "cast" || op == "alloc")
     first = 2;
   for (size_t i = first; i < args->size(); ++i)
-    if (i != 2 || (op != "field" && op != "with" && op != "sort_by"))
+    if (i != 2 || (op != "field" && op != "with" && op != "sort_by" && op != "put_field"))
       visit((*args)[i], i, std::string_view{});
 }
 

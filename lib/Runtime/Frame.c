@@ -26,7 +26,12 @@ struct spec {
   unsigned width, count, bits;
   const char *const *names;
   const struct spec *const *parts;
+  uint64_t format, owners;
 };
+#ifdef GRAPHC_MEMORY_BYTES
+static int read_owner(const struct spec *, const char **, int64_t *);
+static int collection_result(const struct spec *, uint64_t, int);
+#endif
 
 static const char *skip(const char *p) {
   while (*p == ' ' || *p == '\n' || *p == '\t' || *p == '\r')
@@ -251,6 +256,10 @@ static unsigned offset(const struct spec *type, unsigned i) {
 }
 
 static int read_item(const struct spec *type, const char **cursor, int64_t *out) {
+#ifdef GRAPHC_MEMORY_BYTES
+  if (type->format)
+    return read_owner(type, cursor, out);
+#endif
   const char *p = skip(*cursor);
   switch (type->kind) {
   case INTEGER:
@@ -348,6 +357,10 @@ static int zero_words(const int64_t *words, unsigned count) {
 // Check the whole returned frame before printing any part of it. In
 // particular, no result-supplied length may extend a read past its slots.
 static int valid_item(const struct spec *type, const int64_t *words) {
+#ifdef GRAPHC_MEMORY_BYTES
+  if (type->format)
+    return collection_result(type, (uint64_t)*words, 0);
+#endif
   switch (type->kind) {
   case INTEGER:
   case UNSIGNED_INTEGER:
@@ -419,6 +432,12 @@ static void write_point(unsigned c) {
 }
 
 static void write_item(const struct spec *type, const int64_t *words) {
+#ifdef GRAPHC_MEMORY_BYTES
+  if (type->format) {
+    (void)collection_result(type, (uint64_t)*words, 1);
+    return;
+  }
+#endif
   switch (type->kind) {
   case INTEGER:
     printf("%" PRId64, *words);

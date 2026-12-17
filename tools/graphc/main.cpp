@@ -12,6 +12,7 @@
 
 namespace graphc {
 Value cacheCommand(int argc, char **argv);
+Value packageCommand(int argc, char **argv);
 Value snapshotCommand(int argc, char **argv);
 Value smtCommand(int argc, char **argv);
 Value oneShot(int argc, char **argv);
@@ -31,13 +32,25 @@ Value help(std::string_view command = {}) {
       {"run", "graphc run DB [--root UUID | --entry NAME] [--expect-interface DIGEST] "
               "[--module UUID] [view] "
               "[options] [--capabilities FILE [--record NEW_FILE] | --replay FILE] [--stdin] "
-              "[--stdout] [-- ARG ...]"},
+              "[--stream [--lines] [--chunk-bytes N]] [--stdout] [-- ARG ...]"},
       {"verify", "graphc verify DB [--target TRIPLE] [--module UUID] [view] [options]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"call", "graphc call DB graph.METHOD [--args JSON] [options] [< args.json]"},
       {"preview", "graphc preview DB [options] < changes.json"},
       {"apply", "graphc apply DB [options] < changes.json"},
+      {"package",
+       Array{"graphc package pack DB --manifest FILE --store DIR [view] [options]",
+             "graphc package index DIR [--config NEW_FILE]",
+             "graphc package fetch DIR_OR_HTTPS --index DIGEST --store DIR [--config "
+             "NEW_FILE] [--allow-loopback]",
+             "graphc package resolve --packages FILE [--manifest FILE] [--locked FILE] "
+             "[--out NEW_LOCK]",
+             "graphc package status DB [view]",
+             "graphc package lock DB [view] [--out NEW_LOCK]",
+             "graphc package install|update DB --packages FILE --allow-spec-changes "
+             "[--manifest FILE] "
+             "[--locked FILE] [--branch NAME] [--preview] [--if-review DIGEST] [options]"}},
       {"snapshot", Array{"graphc snapshot export DB NEW_FILE [--module UUID] [view]",
                          "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] "
                          "[--compose] [--allow-spec-changes] [options]"}},
@@ -60,21 +73,28 @@ Value help(std::string_view command = {}) {
     result["input"] = "Read a graph.preview changes batch or a graph.refactor steps plan. "
                       "Set equivalence to true on a plan to require a proof. "
                       "Pin the preview digest with if_review when applying.";
+  if (command == "run")
+    result["stream"] =
+        "Use --stream --stdin with one initial state argument. A (mut<State>, i64, bool) -> "
+        "bool entry receives page number and draining flag. Return true until the last "
+        "drain. --lines keeps LF-delimited records intact.";
   if (command == "call")
     result["comparison"] = "Use graph.equivalence with id and target or a from commit. "
                            "See graph.describe topic equivalence.";
   if (command == "verify" || command == "build" || command == "cache")
     result["targets"] = Target::triples();
-  bool authoring =
-      command == "session" || command == "call" || command == "apply" || command == "preview";
+  bool authoring = command == "session" || command == "call" || command == "apply" ||
+                   command == "preview" || command == "package";
   bool pinned = command == "build" || command == "run" || command == "verify" ||
                 command == "snapshot" || command == "cache";
-  if (pinned || command == "smt")
+  if (pinned || command == "smt" || command == "package")
     result["view"] = "--branch NAME | --branch=NAME | --snapshot N";
   if (authoring || pinned) {
     auto flags = launchFlags(authoring);
     if (command == "session" || command == "call")
       flags.emplace_back("--capabilities FILE");
+    if (command == "session" || command == "call" || command == "package")
+      flags.emplace_back("--packages FILE");
     if (command == "cache")
       std::erase(flags, Value("--no-cache"));
     result["options"] = std::move(flags);
@@ -158,6 +178,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"semantics", SemanticsVersion},
                   {"store_schema", Store::SchemaVersion},
                   {"worker_protocol", protocol::Version},
+                  {"package_format", packages::Manifest::Format},
+                  {"lock_format", packages::Lockfile::Format},
                   {"capability_format", CapabilityGrants::Format},
                   {"replay_format", ReplayFormat},
                   {"z3", Z3_get_full_version()},
@@ -175,6 +197,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
     return smtCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "snapshot")
     return snapshotCommand(argc, argv);
+  if (argc >= 2 && std::string_view(argv[1]) == "package")
+    return packageCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "cache")
     return cacheCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "demo")
@@ -195,7 +219,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
     return oneShot(argc, argv);
   throw Error("usage", "graphc version | tools | demo DB | run DB | build DB | verify DB | "
                        "session DB | call DB "
-                       "METHOD | preview DB | apply DB | smt | snapshot | cache");
+                       "METHOD | preview DB | apply DB | smt | snapshot | cache | package");
 }
 } // namespace
 

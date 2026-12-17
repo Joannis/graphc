@@ -1,5 +1,7 @@
 #include "graphc/Verification/Component.h"
 #include "../Semantics/Layouts.h"
+#include "Component.h"
+#include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Verification.h"
@@ -15,10 +17,20 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
   if (api.dependencies() != root.dependencies)
     throw Error("component", "inconsistent export edges", module.str());
 
-  std::set<NodeID> selected{module};
+  auto selected = detail::componentMembers(source, api, [](NodeID) { return true; });
+  selected.insert(module);
+  return {selected.begin(), selected.end()};
+}
+} // namespace
+
+std::set<NodeID> detail::componentMembers(const Snapshot &source, const Module &api,
+                                          const std::function<bool(NodeID)> &local) {
+  std::set<NodeID> selected;
   std::vector<NodeID> functions;
   std::set<NodeID> constants, layouts, fixtures;
   auto visit = [&](NodeID id) {
+    if (!local(id))
+      return;
     if (source.at(id).kind != NodeKind::Function)
       throw Error("component", "expected a function", id.str());
     if (selected.insert(id).second)
@@ -60,7 +72,7 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
       visit(edge.target);
     }
     for (auto incoming : source.incoming(id)) {
-      if (incoming.kind != DependencyKind::Implementation)
+      if (incoming.kind != DependencyKind::Implementation || !local(incoming.target))
         continue;
       auto kind = source.at(incoming.target).kind;
       if (kind == NodeKind::Test && selected.insert(incoming.target).second) {
@@ -80,16 +92,18 @@ std::vector<NodeID> members(const Snapshot &source, NodeID module) {
       if (kind == NodeKind::Contract) {
         selected.insert(incoming.target);
         for (auto back : source.incoming(incoming.target))
-          if (source.at(back.target).kind == NodeKind::Proof)
+          if (local(back.target) && source.at(back.target).kind == NodeKind::Proof)
             selected.insert(back.target);
       }
     }
   }
-  return {selected.begin(), selected.end()};
+  return selected;
 }
-} // namespace
 
 Snapshot moduleSnapshot(const Snapshot &source, NodeID module) {
+  // A projection omits the original lock, so check the source before
+  // copying any installed bindings into a standalone component.
+  (void)packages::installed(source);
   auto ids = members(source, module);
   return source.subset(ids);
 }

@@ -76,6 +76,15 @@ struct SymbolicArena {
   struct Block {
     SymbolicCollection values;
     Term capacity, alive;
+    // Conservative across both arms of conditionals and unrolled steps.
+    size_t maxLength = 0;
+    // Local tables have a bounded number of insertions. Keep their dense
+    // prefix as packed rows, avoiding arrays indexed by symbolic lookups.
+    Terms tableRows{};
+    Term find(const Term &packedKey, size_t &budget) const;
+    Term tableRow(const Term &index, size_t &budget) const;
+    void writeTable(const Term &index, const Term &row, const Term &active, size_t &budget);
+    void sort(const Expr &, const Term &live, size_t &budget);
   };
   std::map<size_t, Block> blocks;
   size_t next = MaxParameters + 1;

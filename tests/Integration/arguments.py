@@ -26,15 +26,15 @@ with tempfile.TemporaryDirectory() as work:
     assert catalog == run(cli, "-h") == run(cli, "help")
     assert set(catalog["commands"]) == {
         "version", "tools", "demo", "build", "run", "verify", "session", "preview", "apply",
-        "call", "snapshot", "cache", "smt"}
+        "call", "snapshot", "cache", "smt", "package"}
     for cmd in catalog["commands"]:
         assert run(cli, cmd, "--help")["usage"] == catalog["commands"][cmd]
     version = run(cli, "version")
     assert run(cli, "--version") == version
     assert run(mcp, "--version")["version"] == version["graphc"] == "0.2.0"
     assert version["llvm"] == version["mlir"] == "22.1.8"
-    assert version["semantics"] == 13 and version["object_abi"] == 8
-    assert version["store_schema"] == 7 and version["worker_protocol"] == 10
+    assert version["semantics"] == 14 and version["object_abi"] == 9
+    assert version["store_schema"] == 7 and version["worker_protocol"] == 11
     assert version["z3"] and version["libsodium"] and version["sqlite"]
     assert "--structured-only" in run(mcp, "--help")["options"]
     assert any(flag.startswith("--tools ") for flag in run(mcp, "--help")["options"])

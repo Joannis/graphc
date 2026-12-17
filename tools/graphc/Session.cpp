@@ -34,7 +34,7 @@ Value oneShot(int argc, char **argv) {
     }
   }
   auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, nullptr,
-                               nullptr, call);
+                               nullptr, call, call);
   Value args = Object{};
   if (inlineArgs)
     args = parseJSON(inlineArgs);
@@ -92,7 +92,7 @@ Value oneShot(int argc, char **argv) {
 }
 
 int serveCLI(int argc, char **argv) {
-  auto options = launchOptions(argc, argv, 3, nullptr, nullptr, true);
+  auto options = launchOptions(argc, argv, 3, nullptr, nullptr, true, true);
   Store store(argv[2]);
   Session session(store, options);
   std::string line;

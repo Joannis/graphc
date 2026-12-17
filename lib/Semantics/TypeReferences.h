@@ -2,11 +2,15 @@
 #include "graphc/Semantics/Type.h"
 
 namespace graphc::detail {
+// A forward declaration does not yet determine the width or ownership of
+// a record containing a reference. Only the resolved type may be used.
+void checkLayoutSyntax(const Value &layout);
+
 // Visit only reference slots in descriptors. Record field names, enum labels
 // and the data of a literal must never be treated as node references.
 template <class V, class Visitor>
 void eachTypeReference(V &type, const Visitor &visit, size_t depth = 0) {
-  if (depth > MaxTypeDepth)
+  if (depth > MaxTypeDepth + 1)
     throw Error("limit", "structural type nesting exceeds 8");
   auto *fields = std::get_if<Object>(&type.data);
   if (!fields)

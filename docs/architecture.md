@@ -79,3 +79,5 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0045 — Structural search and coordinated refactoring](rfcs/0045-structural-refactoring.md)
 - [0046 — Function equivalence and composition of proved guarantees](rfcs/0046-equivalence.md)
 - [0047 — Owned collections, borrowing and memory budgets](rfcs/0047-owned-collections.md)
+- [0048 — Nested storage and streamed execution](rfcs/0048-nested-storage.md)
+- [0049 — Versioned graph packages](rfcs/0049-versioned-packages.md)

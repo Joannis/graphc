@@ -1,5 +1,6 @@
 #include "graphc/Semantics/Type.h"
 #include "../Graph/Operands.h"
+#include "TypeReferences.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -101,42 +102,52 @@ std::string expandString(std::span<const int64_t> points) {
 bool Type::validLabel(std::string_view s) { return detail::validLabel(s); }
 
 namespace {
-Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve) {
-  if (depth > MaxTypeDepth)
+Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve,
+               size_t *pending = nullptr) {
+  if (depth > MaxTypeDepth + 1)
     throw Error("limit", "structural type nesting exceeds 8");
   if (auto *s = std::get_if<std::string>(&v.data))
     return type(*s);
   auto &fields = v.object();
   if (fields.size() == 1 && fields.contains("ref")) {
-    if (!resolve)
+    if (!resolve && !pending)
       throw Error("type", "expected a concrete type descriptor");
-    return resolve(NodeID::parse(v.at("ref").string()));
+    auto id = NodeID::parse(v.at("ref").string());
+    if (pending) {
+      ++*pending;
+      return Type::I64;
+    }
+    return resolve(id);
   }
+  auto child = [&](const Value &value) {
+    return parseType(value, depth + 1, resolve, pending);
+  };
+  size_t before = pending ? *pending : 0;
   if (fields.size() == 1 && fields.contains("vector"))
-    return Type::vector(parseType(v.at("vector"), depth + 1, resolve));
+    return Type::vector(child(v.at("vector")));
   if (fields.size() == 1 && fields.contains("set"))
-    return Type::set(parseType(v.at("set"), depth + 1, resolve));
+    return Type::set(child(v.at("set")));
   if (fields.size() == 1 && fields.contains("map")) {
     const auto &pair = v.at("map").array();
     require(pair.size() == 2, "expected map key and value types");
-    auto key = parseType(pair[0], depth + 1, resolve);
-    auto value = parseType(pair[1], depth + 1, resolve);
+    auto key = child(pair[0]);
+    auto value = child(pair[1]);
     return Type::map(std::move(key), std::move(value));
   }
-  if (fields.size() == 1 && fields.contains("view"))
-    return Type::view(parseType(v.at("view"), depth + 1, resolve));
-  if (fields.size() == 1 && fields.contains("mut"))
-    return Type::mut(parseType(v.at("mut"), depth + 1, resolve));
+  if (fields.size() == 1 && (fields.contains("view") || fields.contains("mut"))) {
+    auto owner = child(fields.begin()->second);
+    if (pending && *pending != before && owner == Type::I64)
+      owner = Type::bytes(); // A reference or an as yet unboxed record.
+    return fields.contains("view") ? Type::view(owner) : Type::mut(owner);
+  }
   if (fields.size() == 2 && fields.contains("array") && fields.contains("length")) {
     auto count = v.at("length").integer();
     require(count > 0 && count <= static_cast<int64_t>(MaxSlots),
             "array length must be 1..64");
-    return Type::array(parseType(v.at("array"), depth + 1, resolve),
-                       static_cast<size_t>(count));
+    return Type::array(child(v.at("array")), static_cast<size_t>(count));
   }
   if (fields.size() == 2 && fields.contains("vector") && fields.contains("capacity"))
-    return Type::vector(parseType(v.at("vector"), depth + 1, resolve),
-                        v.at("capacity").unsignedInteger());
+    return Type::vector(child(v.at("vector")), v.at("capacity").unsignedInteger());
   if (fields.size() == 1 && fields.contains("string"))
     return Type::string(v.at("string").unsignedInteger());
   if (fields.size() == 1 && fields.contains("record")) {
@@ -144,8 +155,11 @@ Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve) {
     require(!items.empty() && items.size() <= MaxSlots, "expected 1..64 fields");
     std::map<std::string, Type> members;
     for (auto &[key, item] : items)
-      members.emplace(key, parseType(item, depth + 1, resolve));
-    return Type::record(std::move(members));
+      members.emplace(key, child(item));
+    auto record = Type::record(std::move(members));
+    // A reference can make this record an owner. Reserve its minimum
+    // width in the enclosing shape until the declaration is available.
+    return pending && *pending != before ? Type{Type::I64} : record;
   }
   if (fields.size() == 1 && fields.contains("enum")) {
     auto &items = v.at("enum").array();
@@ -156,26 +170,32 @@ Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve) {
     return Type::enumeration(std::move(labels));
   }
   if (fields.size() == 2 && fields.contains("ok") && fields.contains("error")) {
-    auto success = parseType(v.at("ok"), depth + 1, resolve);
-    auto failure = parseType(v.at("error"), depth + 1, resolve);
+    auto success = child(v.at("ok"));
+    auto failure = child(v.at("error"));
     return Type::result(std::move(success), std::move(failure));
   }
   throw Error("type", "expected a scalar, structural value, collection or borrow type");
 }
 } // namespace
 
+void detail::checkLayoutSyntax(const Value &layout) {
+  size_t pending = 0;
+  (void)parseType(layout, 0, {}, &pending);
+}
+
 struct Type::Shape {
   size_t width, depth, count;
   std::vector<Type> parts;
   std::vector<std::string> labels;
   size_t cost = 48;
+  bool boxed = false;
   bool operator==(const Shape &) const = default;
 };
 
 Type::Type(Kind k, Shape layout) : tag(k) {
   if (!layout.width || layout.width > MaxSlots)
     throw Error("limit", "a value may contain at most 64 scalar slots");
-  if (layout.depth > MaxTypeDepth)
+  if (layout.depth > MaxTypeDepth + borrowed())
     throw Error("limit", "structural type nesting exceeds 8");
   // A conservative bound on a materialized descriptor. Arrays describe their
   // homogeneous element once. Repeating an enum expands all its labels.
@@ -186,11 +206,22 @@ Type::Type(Kind k, Shape layout) : tag(k) {
   for (const auto &part : layout.parts) {
     if (borrowed())
       require(part.owner(), "a borrow requires an owned collection type");
-    else
-      require(!part.indirect(),
-              "collection elements and structural fields must be inline values");
+    else if (part.indirect()) {
+      require(part.owner() && (k == Kind::Record || k == Kind::DynamicVector ||
+                               k == Kind::Set || k == Kind::Map),
+              "only dynamic containers and records can hold owned fields");
+      if (k == Kind::Record)
+        layout.boxed = true;
+    }
     layout.cost += part.descriptorCost();
+    // One slot can own an entire row. Bound the expanded descriptor
+    // before serializing repeated references to shared subtrees.
+    if (layout.cost > MaxDescriptorCost)
+      throw Error("limit", "expanded type descriptor exceeds 4 MiB");
   }
+  if (k == Kind::Set || k == Kind::Map)
+    require(!layout.parts.front().owner() || layout.parts.front().kind() == Kind::Text,
+            "a key must be inline or an owned string");
   shape = std::make_shared<const Shape>(std::move(layout));
 }
 
@@ -269,7 +300,22 @@ bool Type::operator==(const Type &other) const {
 }
 size_t Type::descriptorCost() const { return shape ? shape->cost : 16; }
 size_t Type::depth() const { return shape ? shape->depth : 0; }
-size_t Type::width() const { return shape ? shape->width : 1; }
+bool Type::boxed() const { return tag == Kind::Record && shape && shape->boxed; }
+bool Type::nested() const {
+  const auto &s = storage();
+  return s.boxed() ||
+         (s.owner() && (s.part(0).owner() || (s.kind() == Kind::Map && s.part(1).owner())));
+}
+uint64_t Type::ownerMask() const {
+  const auto &s = storage();
+  uint64_t mask = 0;
+  if (s.owner())
+    for (size_t i = 0; i < s.length(); ++i)
+      if (s.part(i).owner())
+        mask |= uint64_t{1} << s.offset(i);
+  return mask;
+}
+size_t Type::width() const { return shape && !boxed() ? shape->width : 1; }
 size_t Type::length() const { return shape ? shape->count : 0; }
 const std::vector<std::string> &Type::labels() const {
   static const std::vector<std::string> empty;
@@ -319,7 +365,7 @@ Value Type::value() const {
     return name(*this);
   if (tag == Kind::Map)
     return Object{{"map", Array{part(0).value(), part(1).value()}}};
-  if (collection())
+  if (collection() && !boxed())
     return Object{{std::string(name(*this)), part(0).value()}};
   if (tag == Kind::Array)
     return Object{{"array", part(0).value()}, {"length", length()}};

@@ -26,7 +26,15 @@ Value Session::receive(const Value &args) {
   if (auto *output = args.find("output_digest")) {
     if (args.object().size() != 1u + expected.has_value())
       throw Error("field", "output_digest is exclusive with upload fields");
-    auto it = outputs.find(Digest::parse(output->string()));
+    auto digest = Digest::parse(output->string());
+    if (streamOutput && streamOutput->outputDigest == digest) {
+      if (streamOutput->outputBytes > MaxInputBytes)
+        throw Error("limit", "stream output exceeds the single snapshot limit");
+      std::string bytes;
+      streamOutput->copy([&](std::string_view chunk) { bytes.append(chunk); });
+      return finish(std::move(bytes), expected);
+    }
+    auto it = outputs.find(digest);
     if (it == outputs.end())
       throw Error("output", "digest not present in the last execution of this session");
     return finish(std::string(it->second.bytes()), expected);

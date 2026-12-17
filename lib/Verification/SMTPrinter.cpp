@@ -85,6 +85,8 @@ std::string operation(const z3::func_decl &decl) {
     return "bvor";
   case Z3_OP_BXOR:
     return "bvxor";
+  case Z3_OP_BNOT:
+    return "bvnot";
   case Z3_OP_BSHL:
     return "bvshl";
   case Z3_OP_BLSHR:

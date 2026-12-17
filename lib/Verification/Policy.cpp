@@ -1,5 +1,6 @@
 #include "../Semantics/Functions.h"
 #include "Assertions.h"
+#include "graphc/Packages/Package.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
@@ -235,6 +236,12 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
   std::vector<QueryRequest> functions, obligations;
   std::optional<detail::CheckPlan> plan;
   const auto &snapshot = engine.view();
+  try {
+    (void)packages::installed(snapshot);
+  } catch (const Error &e) {
+    report.diagnostics.push_back(diagnostic(e));
+    return report;
+  }
   if (target) {
     if (TypeDefinition::accepts(snapshot.at(*target)))
       functions.push_back({"type_layout", *target});
@@ -380,6 +387,8 @@ void detail::authorizeEdit(const Snapshot &base, const Snapshot &candidate, Acce
     return;
   auto changed = candidate.changesFrom(base);
   for (auto id : changed) {
+    if (id == packages::lockID())
+      rejectChange(id, "package installation");
     auto *old = base.find(id);
     auto *node = candidate.find(id);
     if (!old) {

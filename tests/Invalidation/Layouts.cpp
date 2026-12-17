@@ -164,6 +164,68 @@ Node composite(NodeID id, Value shape) {
       id, Object{{"format", TypeDefinition::Composite}, {"layout", std::move(shape)}});
 }
 
+TEST(Layouts, ForwardReferenceCanGiveABorrowedRecordItsFirstOwnedField) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  Value record = Object{{"record", Object{{"items", typeRef(leaf)}, {"name", "i64"}}}};
+  tx.put(composite(S, Object{{"view", record}}));
+  tx.put(makeType(leaf, Type::vector(Type::I64)));
+  tx.put(functionNode(
+      F, Object{{"interface", Object{{"params", Array{typeRef(S)}}, {"result", "i64"}}},
+                {"effects", Array{"memory"}},
+                {"body", Array{"length", Array{"field", arg, "items"}}}}));
+  auto data = [](Array items) -> Value {
+    return Object{{"items", std::move(items)}, {"name", 1}};
+  };
+  tx.put(makeTest(T, F, {data({})}, 0));
+  auto start = tx.commit();
+  Engine initial(store, start);
+  registerVerification(initial, Target::native(), runner);
+  ASSERT_TRUE(verify(initial).ok());
+  EXPECT_EQ(runner.execute(initial, F, {data({1, 2})}), 2);
+
+  auto edit = store.begin();
+  edit.put(makeType(leaf, Type::vector(Type::string())));
+  auto changed = edit.commit();
+  auto check = [&](CacheMode mode, size_t executions) {
+    Engine engine(store, changed, mode);
+    registerVerification(engine, Target::native(), runner);
+    auto report = verify(engine);
+    EXPECT_TRUE(report.ok()) << json(report.value(engine, true));
+    EXPECT_EQ(engine.events("test_execution"), executions);
+    EXPECT_EQ(runner.execute(engine, F, {data({"a", "bc"})}), 2);
+    EXPECT_THROW(runner.execute(engine, F, {data({1, 2})}), Error);
+    return engine.run("compile", F).output;
+  };
+  auto after = check(CacheMode::Persistent, 1);
+  EXPECT_EQ(after, check(CacheMode::Persistent, 0));
+  EXPECT_EQ(after, check(CacheMode::Disabled, 1));
+
+  // With no owned field left, the record is inline and cannot be borrowed.
+  auto invalid = store.begin();
+  invalid.put(makeType(leaf, Type::I64));
+  for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+    Engine engine(store, invalid.preview(), mode);
+    registerVerification(engine, Target::native(), runner);
+    EXPECT_THROW(engine.run("compile", F), Error);
+    EXPECT_FALSE(verify(engine).ok());
+  }
+  EXPECT_EQ(runner.execute(initial, F, {data({3})}), 1);
+}
+
+TEST(Layouts, ABoxedRecordTakesOneLaneEvenBeforeItsFieldReferencesAreResolved) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  Object fields{{"nested", Object{{"record", Object{{"a", typeRef(leaf)}, {"b", "bool"}}}}}};
+  for (size_t i = 1; i < MaxSlots; ++i)
+    fields.emplace("field" + std::to_string(i), "i64");
+  tx.put(composite(S, Object{{"record", fields}}));
+  tx.put(makeType(leaf, Type::string()));
+  EXPECT_TRUE(readLayout(tx.preview(), S).owner());
+  tx.put(makeType(leaf, Type::Bool));
+  EXPECT_THROW(readLayout(tx.preview(), S), Error);
+}
+
 Snapshot seed(Store &store, bool paged, bool nested) {
   auto tx = store.begin();
   if (paged)
@@ -386,6 +448,11 @@ TEST(Layouts, LinkedDepthIsCheckedOnTheExpandedShape) {
   EXPECT_EQ(decode(engine.run("type_layout", id(8)).bytes), readLayout(graph, id(8)).value());
   tx.put(makeType(id(0), Type::array(Type::I64, 1)));
   EXPECT_THROW(readLayout(tx.preview(), id(8)), Error);
+
+  tx.put(makeType(id(0), Type::I64));
+  tx.put(composite(id(8), Object{{"vector", typeRef(id(7))}}));
+  tx.put(composite(id(9), Object{{"view", typeRef(id(8))}}));
+  EXPECT_EQ(readLayout(tx.preview(), id(9)).depth(), MaxTypeDepth + 1);
 }
 
 TEST(Layouts, EquivalentRedirectStopsAtLayoutOutputAndComponentFollowsNewEdges) {

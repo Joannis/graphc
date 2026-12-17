@@ -3,6 +3,7 @@
 #include "Broker.h"
 #include "HostObject.h"
 #include "Reply.h"
+#include "Stream.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Semantics/Storage.h"
 #include <llvm/ADT/SmallVector.h>
@@ -23,8 +24,7 @@ llvm::SmallVector<Runner::Row, 1> borrowRows(NodeID subject, std::span<const Arr
 // Each descriptor is created from checked data inside the worker.
 struct Arguments {
   Array inputs, lengths;
-  std::vector<size_t> imported;
-  size_t collections = 0;
+  std::vector<CollectionUsage> imported;
   Value memory;
   std::vector<std::string> transfers;
 
@@ -36,18 +36,15 @@ struct Arguments {
       if (args.size() != sig.parameters.size())
         throw Error("arity", "wrong number of arguments");
       Array words, row;
-      size_t cost = 0;
+      CollectionUsage cost;
       for (size_t i = 0; i < args.size(); ++i) {
         const auto &type = sig.parameters[i];
         try {
           if (type.collection()) {
-            auto encoded = type.encodeCollection(args[i]);
+            auto encoded = type.encodeCollection(args[i], &cost);
             if (encoded.size() > MaxCollectionBytes - transferred)
               throw Error("limit", "combined collection arguments exceed 16 MiB");
             row.emplace_back(encoded.size());
-            auto format = type.storageFormat();
-            cost +=
-                GC_DESCRIPTOR_BYTES + encoded.size() / gc_stride(format) * gc_cost(format);
             transferred += encoded.size();
             transfers.push_back(std::move(encoded));
             words.resize(words.size() + type.width(), Value(0));
@@ -65,7 +62,6 @@ struct Arguments {
       inputs.emplace_back(std::move(words));
       if (sig.effects.memory) {
         imported.push_back(cost);
-        collections = row.size();
         lengths.emplace_back(std::move(row));
       }
     }
@@ -95,12 +91,12 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      std::span<const Runner::Row> cases, const Input *input,
                      std::vector<std::string> *outputs, ExternalCalls calls,
                      std::vector<MemoryReport> *reports, detail::Broker::Event event,
-                     Read read, Compile compile) {
+                     Read read, Compile compile, detail::StreamExchange *stream = nullptr) {
   if (cases.empty() || cases.size() > MaxCases)
     throw Error("limit", "worker requires 1..256 cases", subject.str());
   if (sig.effects.output && !outputs)
     throw Error("effects", "missing output capture", subject.str());
-  if (sig.effects.input != (input != nullptr))
+  if (sig.effects.input != (input != nullptr || stream != nullptr))
     throw Error("effects",
                 sig.effects.input
                     ? "missing input snapshot"
@@ -164,6 +160,7 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                               {"framed", sig.framed()},
                               {"writes", sig.effects.output},
                               {"external", !sig.capabilities.empty()},
+                              {"stream", stream ? stream->options.chunkBytes : 0},
                               {"data", input ? Value(input->bytes().size()) : Value{}},
                               {"inputs", sig.inputWidth()},
                               {"outputs", sig.result.width()},
@@ -186,12 +183,13 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
   MemoryReply memory{runner.memoryBytes,
                      sig.result.owner() ? &sig.result : nullptr,
                      {},
-                     std::move(arguments.imported),
-                     arguments.collections};
+                     std::move(arguments.imported)};
   try {
     auto deadline = steady_clock::now() + runner.timeout;
     detail::OnCall onCall;
-    if (!sig.capabilities.empty())
+    if (stream)
+      onCall = [&](std::string_view bytes) { return stream->accept(bytes, deadline); };
+    else if (!sig.capabilities.empty())
       onCall = [&](std::string_view bytes) { return broker.accept(bytes, deadline); };
     auto response = detail::supervise(
         detail::ProcessKind::Worker, {runner.binary.string()}, packet, deadline,
@@ -305,12 +303,14 @@ Array Runner::executeMany(Engine &e, NodeID id, std::span<const Array> cases,
   return executeRows(e, id, borrowRows(id, cases), entryObject, input, outputs, verified,
                      calls, memory);
 }
-Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,
-                          std::string *entryObject, const Input *input,
-                          std::vector<std::string> *outputs, const ObjectPins *verified,
-                          ExternalCalls calls, std::vector<MemoryReport> *memory) const {
+namespace {
+Array runChecked(const Runner &runner, Engine &e, NodeID id,
+                 std::span<const Runner::Row> cases, std::string *entryObject,
+                 const Input *input, std::vector<std::string> *outputs,
+                 const Runner::ObjectPins *verified, ExternalCalls calls,
+                 std::vector<MemoryReport> *memory, detail::StreamExchange *stream) {
   return executeClosure(
-      *this, id, readSignature(e.view(), id), cases, input, outputs, calls, memory,
+      runner, id, readSignature(e.view(), id), cases, input, outputs, calls, memory,
       [&](std::string_view name) { e.event(name); },
       [&](NodeID n) -> const Node & { return e.view().at(n); },
       [&](NodeID n) {
@@ -324,8 +324,42 @@ Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,
         if (entryObject && id == n)
           *entryObject = object.bytes;
         return std::move(object.bytes);
-      });
+      },
+      stream);
 }
+} // namespace
+
+Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,
+                          std::string *entryObject, const Input *input,
+                          std::vector<std::string> *outputs, const ObjectPins *verified,
+                          ExternalCalls calls, std::vector<MemoryReport> *memory) const {
+  return runChecked(*this, e, id, cases, entryObject, input, outputs, verified, calls, memory,
+                    nullptr);
+}
+
+StreamResult Runner::stream(Engine &e, NodeID id, const Value &state, StreamReader read,
+                            StreamOptions settings, const ObjectPins *verified) const {
+  auto sig = readSignature(e.view(), id);
+  if (sig.parameters.size() != 3 || sig.parameters[0].kind() != Type::Kind::Mut ||
+      sig.parameters[1] != Type::I64 || sig.parameters[2] != Type::Bool ||
+      sig.result != Type::Bool || sig.effects != Effects{true, true, true} ||
+      !sig.capabilities.empty())
+    throw Error("signature",
+                "stream requires (mut<State>, i64, bool) -> bool with input, memory, output "
+                "and no external calls",
+                id.str());
+  detail::StreamExchange exchange(std::move(read), settings);
+  const Array row{state, 0, false};
+  const Row cases[]{row};
+  std::vector<std::string> outputs;
+  std::vector<MemoryReport> memory;
+  auto result = runChecked(*this, e, id, cases, nullptr, nullptr, &outputs, verified, {},
+                           &memory, &exchange);
+  if (result.at(0).boolean() || !outputs.at(0).empty())
+    throw Error("worker", "invalid final stream receipt");
+  return exchange.finish(memory.at(0));
+}
+
 Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases,
                           const Input *input, std::vector<std::string> *outputs,
                           const Value *replay, std::vector<MemoryReport> *memory) const {

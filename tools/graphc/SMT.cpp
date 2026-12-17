@@ -2,6 +2,7 @@
 #include "Build.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Packages/Package.h"
 
 namespace graphc {
 Value smtCommand(int argc, char **argv) {
@@ -26,6 +27,7 @@ Value smtCommand(int argc, char **argv) {
   Engine engine(store, view.select(store), mode);
   registerVerification(engine, Target::native(), Runner::sibling(argv[0]));
   const auto &snapshot = engine.view();
+  (void)packages::installed(snapshot);
   auto plan = smtPlan(engine, root);
   Object header{{"format", 1},
                 {"kind", "graphc-smt"},

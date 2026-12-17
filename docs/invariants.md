@@ -27,6 +27,14 @@
 - A portable component resolves dependencies within its own binding set.
   Never fill gaps from the destination. Composition cannot overwrite a
   local UUID. A draft cannot gain signing authority by projecting a subset.
+- Package selection requires a closed, acyclic lock with one immutable
+  release per name. Verify the bytes and public imports of each library.
+  Keep the lock and all its bindings in one graph transaction. Recheck
+  application policy and prove equivalence of affected existing exports
+  across both complete dependency graphs before permitting an upgrade.
+- A package cannot choose a registry or grant itself host services. Source
+  trust belongs to the launcher. Keep remote fetch separate from sessions,
+  verification and graph execution.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
 - Follow every by-value layout declaration to its leaves. Validate the exact
@@ -48,6 +56,15 @@
   one arena. Validate type, liveness and range before access, including
   after relocation. Never accept addresses or tickets from graph data.
   Import and export only checked contents across the process boundary.
+- An owned field or item is an edge in a forest. Moving into a parent
+  transfers that edge. Child loans protect every ancestor and may never
+  change an indexed key. Release all descendants, including replaced rows
+  and children consumed by a failed fallible write. A dense table entry
+  can only lend a view. Transfer recursive contents without tickets.
+- A stream activation can keep only its owned state across pages. Refill
+  input and reset output only after all transient loans have ended.
+  Check the implementation stamp, page sequence, sizes, aggregate limits,
+  EOF and final receipt before making any staged output available.
 - Charge descriptors, all reserved slots and hash buckets before growth.
   A failed growth leaves the collection intact. Reset the arena per case.
   Include the budget in execution evidence and publish accounting only

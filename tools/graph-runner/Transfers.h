@@ -63,12 +63,19 @@ public:
         throw Error("protocol", "incorrect argument transfer count");
       for (size_t i = 0; i < params.size(); ++i) {
         uint64_t length = row.array()[i].unsignedInteger();
-        if (length > MaxCollectionBytes - bytes || length % gc_stride(params[i].format))
+        if (length > MaxCollectionBytes - bytes ||
+            (gc_nested(params[i].format) ? length < 16
+                                         : length % gc_stride(params[i].format) != 0))
           throw Error("protocol", "invalid argument transfer length");
         spans.push_back({bytes, length});
         bytes += length;
       }
     }
+  }
+
+  bool streamState() const noexcept {
+    return active && !result && params.size() == 1 && params.front().slot == 0 &&
+           params.front().borrow && !params.front().view;
   }
 
   int import(GCMemory &m, size_t row, const uint8_t *data, int64_t *frame) const noexcept {
@@ -81,7 +88,10 @@ public:
       frame[p.slot] = static_cast<int64_t>(ticket);
       if (p.view) {
         frame[p.slot + 1] = 0;
-        frame[p.slot + 2] = static_cast<int64_t>(length / gc_stride(p.format));
+        uint64_t descriptor[GC_FRAME_WORDS] = {p.format, ticket, 0, UINT64_MAX};
+        if (int code = graphc_dispatch(&m, GC_LENGTH, descriptor))
+          return code;
+        frame[p.slot + 2] = static_cast<int64_t>(descriptor[0]);
       }
     }
     return 0;

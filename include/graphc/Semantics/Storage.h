@@ -11,6 +11,10 @@ enum {
   GC_BYTES = 3,
   GC_MAP = 4,
   GC_SET = 5,
+  GC_RECORD = 6,
+  GC_OWNS_KEY = 1 << 24,
+  GC_OWNS_ITEM = 1 << 25,
+  GC_MAX_DEPTH = 8,
   GC_MAX_LANES = 64,
   GC_FRAME_WORDS = GC_MAX_LANES + 8,
   GC_DESCRIPTOR_BYTES = 48,
@@ -23,17 +27,27 @@ static inline uint64_t gc_format(uint64_t kind, uint64_t lanes, uint64_t keys) {
 }
 static inline uint64_t gc_kind(uint64_t format) { return format & 255; }
 static inline uint64_t gc_lanes(uint64_t format) { return (format >> 8) & 255; }
-static inline uint64_t gc_keys(uint64_t format) { return format >> 16; }
+static inline uint64_t gc_keys(uint64_t format) { return (format >> 16) & 255; }
+static inline int gc_nested(uint64_t format) {
+  return gc_kind(format) == GC_RECORD || (format & (GC_OWNS_KEY | GC_OWNS_ITEM));
+}
+static inline uint64_t gc_owners(uint64_t format) {
+  return (uint64_t)!!(format & GC_OWNS_KEY) |
+         ((format & GC_OWNS_ITEM) ? UINT64_C(1) << gc_keys(format) : 0);
+}
 static inline int gc_valid_format(uint64_t format) {
   uint64_t n = gc_lanes(format), k = gc_keys(format);
-  if (!n || n > GC_MAX_LANES)
+  int key = !!(format & GC_OWNS_KEY), item = !!(format & GC_OWNS_ITEM);
+  if (!n || n > GC_MAX_LANES || format >> 26 || (key && k != 1) || (item && n != k + 1))
     return 0;
   switch (gc_kind(format)) {
+  case GC_RECORD:
+    return k == 0 && !item;
   case GC_VECTOR:
     return k == 0;
   case GC_BYTES:
   case GC_TEXT:
-    return n == 1 && k == 0;
+    return n == 1 && k == 0 && !item;
   case GC_MAP:
     return k && k < n;
   case GC_SET:
@@ -87,7 +101,13 @@ enum {
   GC_EMIT,
   GC_LIMIT,
   GC_USED,
-  GC_PEAK
+  GC_PEAK,
+  GC_RECORD_INIT,
+  GC_TRY_RECORD,
+  GC_FIELD,
+  GC_PUT_FIELD,
+  GC_UTF8,
+  GC_TRY_UTF8
 };
-enum { GC_UNSIGNED = 0, GC_SIGNED, GC_FLOAT32, GC_FLOAT64 };
+enum { GC_UNSIGNED = 0, GC_SIGNED, GC_FLOAT32, GC_FLOAT64, GC_LEXICAL, GC_BOXED = 8 };
 #endif

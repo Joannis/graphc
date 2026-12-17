@@ -132,21 +132,23 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     if (memory) {
       auto peak = word(), allocations = word();
       if (peak > memory->budget || allocations > INT64_MAX ||
-          allocations < memory->arguments ||
-          (!memory->imported.empty() && peak < memory->imported[i]) ||
+          (!memory->imported.empty() && (peak < memory->imported[i].bytes ||
+                                         allocations < memory->imported[i].allocations)) ||
           ((peak != 0) != (allocations != 0)) || (peak && peak < GC_DESCRIPTOR_BYTES))
         throw Error("worker", "invalid allocation accounting");
       reports.push_back({memory->budget, peak, allocations});
     }
     if (collection) {
       auto length = word();
-      auto format = collection->storageFormat();
-      if (row[0].integer() || length > remaining || length > bytes.size() ||
-          reports.back().peak <
-              GC_DESCRIPTOR_BYTES + length / gc_stride(format) * gc_cost(format))
+      if (row[0].integer() || length > remaining || length > bytes.size())
         throw Error("worker", "invalid worker collection result");
       try {
-        results.push_back(collection->decodeCollection(bytes.substr(0, length), &values));
+        CollectionUsage charged;
+        results.push_back(
+            collection->decodeCollection(bytes.substr(0, length), &values, &charged));
+        if (reports.back().peak < charged.bytes ||
+            reports.back().allocations < charged.allocations)
+          throw Error("worker", "invalid worker collection result");
       } catch (const Error &e) {
         throw Error(e.code == "limit" ? "limit" : "worker", e.what());
       }

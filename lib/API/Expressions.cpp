@@ -87,6 +87,7 @@ Value describeSite(const Site<const Value> &site, NodeID identity) {
     row["capability"] = expr.capability;
     break;
   case Op::Field:
+  case Op::PutField:
   case Op::SortBy:
   case Op::With:
     row["field"] = site.raw.array().at(2);

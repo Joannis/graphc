@@ -41,15 +41,27 @@ void SymbolicArena::release(Block &block, const Term &live) {
 // fail without wrapping an intermediate byte count.
 Term SymbolicArena::grow(Block &block, const Term &live, const Term &minimum, bool exact) {
   auto &z = limit.ctx();
-  auto cost = z.bv_val(gc_cost(block.values.type.storageFormat()), 64);
-  auto extra = z3::udiv(limit - used, cost);
+  auto stride = gc_cost(block.values.type.storageFormat());
+  auto cost = z.bv_val(stride, 64);
   auto &capacity = block.capacity;
-  auto fits = z3::ule(minimum, capacity + extra);
+  auto free = limit - used;
+  // Bound first. A division-free threshold makes non-power-of-two hash
+  // table strides as cheap to check as plain words.
+  auto fits = z3::ule(minimum, capacity) ||
+              (z3::ule(minimum, z.bv_val(MaxMemoryBytes / stride, 64)) &&
+               z3::ule((minimum - capacity) * cost, free));
   auto active = live && fits && z3::ugt(minimum, capacity);
   auto target = minimum;
   if (!exact) {
-    auto growth = z3::ite(z3::ule(capacity, extra), capacity, z3::lshr(extra + 1, 1));
-    target = z3::ite(z3::ult(minimum, capacity + growth), capacity + growth, minimum);
+    // For capacities 0 and 1 the minimum always wins on a growth.
+    uint64_t current;
+    if (!capacity.simplify().is_numeral_u64(current) || current > 1) {
+      constexpr auto bits = std::bit_width(MaxMemoryBytes);
+      auto extra =
+          z3::zext(z3::udiv(free.extract(bits - 1, 0), z.bv_val(stride, bits)), 64 - bits);
+      auto growth = z3::ite(z3::ule(capacity, extra), capacity, z3::lshr(extra + 1, 1));
+      target = z3::ite(z3::ult(minimum, capacity + growth), capacity + growth, minimum);
+    }
   }
   charge(active, (target - capacity) * cost);
   capacity = z3::ite(active, target, capacity);
@@ -64,8 +76,11 @@ Term Translation::allocationScope(const Expr &expr, const Terms &args, const Ter
   auto capacity = eval(allocation.inputs.at(0), args, result, live, record);
   auto free = arena->limit - arena->used;
   auto header = z.bv_val(GC_DESCRIPTOR_BYTES, 64);
-  auto cost = z.bv_val(gc_cost(allocation.type.storageFormat()), 64);
-  auto fits = z3::uge(free, header) && z3::ule(capacity, z3::udiv(free - header, cost));
+  auto stride = gc_cost(allocation.type.storageFormat());
+  auto cost = z.bv_val(stride, 64);
+  auto fits =
+      z3::ule(capacity, z.bv_val((MaxMemoryBytes - GC_DESCRIPTOR_BYTES) / stride, 64)) &&
+      z3::ule(header + capacity * cost, free);
   bool attempt = expr.op == Op::TryAllocate;
   if (!attempt)
     require(live, fits, "allocation", record, allocation);
@@ -125,6 +140,11 @@ Term Translation::mutate(const Expr &expr, const Terms &args, const Term *result
     return arena->used;
   case Op::MemoryPeak:
     return arena->peak;
+  case Op::Insert:
+  case Op::TryInsert:
+  case Op::Remove:
+  case Op::Sort:
+  case Op::SortBy:
   case Op::Drop:
   case Op::Clear:
   case Op::Push:
@@ -142,6 +162,16 @@ Term Translation::mutate(const Expr &expr, const Terms &args, const Term *result
   auto &block = arena->resolve(child(0));
   auto &seq = block.values;
   auto zero = z.bv_val(0, 64);
+  // A single update can add at most one row. When every possible prefix
+  // fits the reserved space, omit growth (including its bit-vector divide)
+  // from the formula. Larger bounds can be saturated by a bulk copy.
+  auto growOne = [&](const Term &minimum) {
+    uint64_t capacity;
+    if (block.maxLength <= MaxProofIterations &&
+        block.capacity.simplify().is_numeral_u64(capacity) && block.maxLength < capacity)
+      return z.bool_val(true);
+    return arena->grow(block, live, minimum, false);
+  };
   if (expr.op == Op::Drop) {
     arena->release(block, live);
     return zero;
@@ -149,6 +179,41 @@ Term Translation::mutate(const Expr &expr, const Terms &args, const Term *result
   if (expr.op == Op::Clear) {
     seq.length = z3::ite(live, zero, seq.length);
     return zero;
+  }
+  if (expr.op == Op::Sort || expr.op == Op::SortBy) {
+    block.sort(expr, live, budget);
+    return seq.length;
+  }
+  if (expr.op == Op::Insert || expr.op == Op::TryInsert || expr.op == Op::Remove) {
+    auto key = slots::pack(child(1));
+    auto row = key;
+    if (expr.inputs.size() == 3)
+      row = z3::concat(key, slots::pack(child(2)));
+    // A strict value expression may have changed the table.
+    auto index = block.find(key, budget);
+    auto found = z3::ult(index, seq.length);
+    if (expr.op == Op::Remove) {
+      auto erase = live && found;
+      auto last = seq.length - 1;
+      auto replacement = block.tableRow(last, budget);
+      block.writeTable(index, replacement, erase, budget);
+      seq.length = z3::ite(erase, last, seq.length);
+      return found;
+    }
+    auto size = z3::ite(found, seq.length, seq.length + 1);
+    auto fits = growOne(size);
+    if (expr.op == Op::Insert)
+      require(live, fits, "allocation", record, expr);
+    auto write = live && fits;
+    if (block.maxLength >= MaxProofIterations)
+      throw Error("unsupported", "local table proofs allow at most 64 insertions");
+    block.writeTable(index, row, write, budget);
+    // This new slot is only observable if this insertion appends at the
+    // old upper bound, or a later write initializes the slot first.
+    block.tableRows.push_back(row);
+    seq.length = z3::ite(write, size, seq.length);
+    ++block.maxLength;
+    return expr.op == Op::TryInsert ? fits : !found;
   }
   if (expr.op == Op::Reserve || expr.op == Op::TryReserve) {
     auto minimum = child(1);
@@ -168,6 +233,13 @@ Term Translation::mutate(const Expr &expr, const Terms &args, const Term *result
     auto fits = arena->grow(block, live, seq.length + count, false);
     if (expr.op == Op::Extend)
       require(live, fits, "allocation", record, expr);
+    uint64_t upper;
+    if (count.simplify().is_numeral_u64(upper))
+      block.maxLength += std::min<uint64_t>(upper, MaxProofIterations + 1);
+    else if (source)
+      block.maxLength += std::min<size_t>(source->maxLength, MaxProofIterations + 1);
+    else
+      block.maxLength = MaxProofIterations + 1;
     if (source)
       seq.extend(live && fits, offset, count, source->values.data, source->values.writes,
                  budget);
@@ -194,7 +266,7 @@ Term Translation::mutate(const Expr &expr, const Terms &args, const Term *result
     require(live, slots::unicode(value), "unicode", record, expr);
     packed = value.extract(20, 0);
   }
-  auto fits = push ? arena->grow(block, live, seq.length + 1, false) : z.bool_val(true);
+  auto fits = push ? growOne(seq.length + 1) : z.bool_val(true);
   if (expr.op == Op::Push)
     require(live, fits, "allocation", record, expr);
   auto write = live && fits;
@@ -205,8 +277,10 @@ Term Translation::mutate(const Expr &expr, const Terms &args, const Term *result
       throw Error("unsupported", "expanded collection writes exceed 4096 spans");
     seq.writes.push_back({index, z3::ite(write, index + 1, index), packed, zero});
   }
-  if (push)
+  if (push) {
+    ++block.maxLength;
     seq.length = z3::ite(write, seq.length + 1, seq.length);
+  }
   return expr.op == Op::TryPush ? fits : seq.length;
 }
 } // namespace graphc::detail::symbolic

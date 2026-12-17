@@ -82,6 +82,18 @@ Term Translation::lookup(const Expr &expr, const Terms &args, const Term *result
   if (expr.op == Op::GetOr)
     fallback = child(2); // strict even when the key is present
   const auto &type = expr.inputs.front().type.storage();
+  if (arena) {
+    auto &block = arena->resolve(table);
+    auto index = block.find(key, budget);
+    auto found = z3::ult(index, block.values.length);
+    if (expr.op == Op::Contains)
+      return found;
+    auto value = slots::part(block.tableRow(index, budget), type.element(), 1);
+    if (fallback)
+      return z3::ite(found, value, *fallback);
+    require(live, found, "missing_key", record, expr);
+    return value;
+  }
   // Outside a live path a guarded operand may produce an invalid bit
   // pattern. Never require an impossible key in the table's domain.
   key = z3::ite(slots::valid(key, type.part(0)), key, z.bv_val(0, key.get_sort().bv_size()));

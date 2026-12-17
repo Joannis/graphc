@@ -1,5 +1,7 @@
 #include "../../lib/Runtime/Reply.h"
+#include "../../lib/Runtime/Stream.h"
 #include "graphc/Runtime/Protocol.h"
+#include <algorithm>
 #include <gtest/gtest.h>
 
 namespace graphc::protocol {
@@ -19,7 +21,7 @@ TEST(WorkerReply, CollectionPacketsContainOnlyCanonicalElementsAndCredibleUsage)
   auto header = prefix + std::string("\0\0\1", 3);
   auto packet = header + word(0) + word(56) + word(1) + word(8) + word(1);
   auto type = Type::vector(Type::Bool);
-  MemoryReply memory{56, &type, {}, {56}, 1};
+  MemoryReply memory{56, &type, {}, {{56, 1}}};
   auto read = [&](std::string_view input) {
     return parseReply(input, "stamp", 1, 1, nullptr, &memory);
   };
@@ -44,6 +46,143 @@ TEST(WorkerReply, CollectionPacketsContainOnlyCanonicalElementsAndCredibleUsage)
   EXPECT_THROW(read(header + word(0) + word(56) + word(1) + word(8) + word(1)), Error);
   EXPECT_TRUE(memory.reports.empty());
   EXPECT_THROW(parse(packet, 1), Error);
+}
+
+TEST(WorkerReply, NestedAllocationCountsIncludeAllImportedAndReturnedChildren) {
+  auto type = Type::vector(Type::string());
+  CollectionUsage charge;
+  Value values = Array{"x", "y"};
+  auto bytes = type.encodeCollection(values, &charge);
+  EXPECT_EQ(charge.allocations, 3u);
+  auto packet = [&](uint64_t allocations) {
+    auto output = prefix + std::string("\0\0\1", 3);
+    for (uint64_t word : std::array<uint64_t, 4>{0, charge.bytes, allocations, bytes.size()})
+      for (int i = 56; i >= 0; i -= 8)
+        output.push_back(static_cast<char>(word >> i));
+    return output + bytes;
+  };
+  MemoryReply memory{charge.bytes, &type, {}};
+  auto read = [&](uint64_t n) {
+    return parseReply(packet(n), "stamp", 1, 1, nullptr, &memory);
+  };
+  EXPECT_THROW(read(2), Error);
+  EXPECT_TRUE(memory.reports.empty());
+  EXPECT_EQ(read(3), Array{values});
+  memory.imported = {{charge.bytes, 4}};
+  EXPECT_THROW(read(3), Error);
+  EXPECT_EQ(read(4), Array{values});
+}
+
+std::string streamPacket(StreamPhase phase, size_t index, std::string_view bytes = {}) {
+  auto packet = std::string(StreamMagic) +
+                Runner{GRAPHC_RUNNER}.identity().at("implementation").string();
+  packet.push_back(static_cast<char>(phase));
+  for (uint64_t word : {index, bytes.size()})
+    for (int i = 56; i >= 0; i -= 8)
+      packet.push_back(static_cast<char>(word >> i));
+  packet += bytes;
+  return packet;
+}
+
+TEST(StreamExchange, ChecksPartialPagesAndOnlyPublishesAfterEofAndCompletion) {
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  std::string_view input = "a\nbcd\n";
+  auto reader = [&](std::span<char> target, auto) -> size_t {
+    if (input.empty())
+      return 0;
+    target.front() = input.front();
+    input.remove_prefix(1);
+    return 1;
+  };
+  detail::StreamExchange stream(reader, {.chunkBytes = 4, .lines = true});
+  auto accept = [&](std::string_view s) { return stream.accept(s, deadline); };
+  auto pull = streamPacket(Pull, 0);
+  EXPECT_THROW(accept("invalid"), Error);
+  EXPECT_THROW(accept(streamPacket(Drain, 0)), Error);
+  EXPECT_THROW(accept(streamPacket(Pull, 1)), Error);
+  EXPECT_THROW(accept(streamPacket(Pull, 0, "unexpected")), Error);
+  auto forged = pull;
+  forged[StreamMagic.size()] ^= 1;
+  EXPECT_THROW(accept(forged), Error);
+  auto first = accept(pull);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->substr(PageMagic.size() + 8), "a\n");
+  auto second = streamPacket(Pull, 1, "one");
+  for (size_t i = StreamMagic.size(); i < second.size(); ++i)
+    EXPECT_FALSE(accept(std::string_view(second).substr(0, i)));
+  EXPECT_THROW(accept(second + "extra"), Error);
+  auto page = accept(second);
+  ASSERT_TRUE(page);
+  EXPECT_EQ(page->substr(PageMagic.size() + 8), "bcd\n");
+  EXPECT_THROW(accept(streamPacket(Complete, 0)), Error);
+  EXPECT_TRUE(accept(streamPacket(Pull, 2, "two")));
+  EXPECT_THROW(accept(streamPacket(Pull, 3)), Error);
+  EXPECT_TRUE(accept(streamPacket(Drain, 0, "-")));
+  EXPECT_THROW(stream.finish({}), Error);
+  EXPECT_THROW(accept(streamPacket(Complete, 0)), Error);
+  EXPECT_TRUE(accept(streamPacket(Complete, 1, "done")));
+  EXPECT_THROW(accept(streamPacket(Complete, 2)), Error);
+  auto result = stream.finish({});
+  EXPECT_EQ(result.inputDigest, hash("input-bytes", "a\nbcd\n"));
+  EXPECT_EQ(result.outputDigest, hash("output-bytes", "onetwo-done"));
+  EXPECT_EQ(result.page(2, 4).at("data"), "etwo");
+  EXPECT_EQ(result.page(2, 4).at("next"), 6);
+  EXPECT_THROW(result.page(12), Error);
+  EXPECT_THROW(result.page(0, 0), Error);
+  EXPECT_EQ(result.chunks, 2u);
+  EXPECT_EQ(result.drains, 2u);
+}
+
+TEST(StreamExchange, LimitsReadAheadEvenWhenTheWindowIsMuchLargerThanTheInputBudget) {
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  std::string_view input = "a\nbc and more";
+  auto reader = [&](std::span<char> target, auto) {
+    auto n = input.copy(target.data(), target.size());
+    input.remove_prefix(n);
+    return n;
+  };
+  detail::StreamExchange limited(reader, {.inputLimit = 3});
+  EXPECT_THROW(limited.accept(streamPacket(Pull, 0), deadline), Error);
+  EXPECT_EQ(input, " and more");
+
+  input = "a\nbc";
+  detail::StreamExchange exact(reader, {.chunkBytes = 3, .lines = true, .inputLimit = 4});
+  auto pull = [&](size_t i) {
+    return exact.accept(streamPacket(Pull, i), deadline).value().substr(PageMagic.size() + 8);
+  };
+  EXPECT_EQ(pull(0), "a\n");
+  EXPECT_EQ(pull(1), "bc");
+  EXPECT_EQ(pull(2), "");
+  ASSERT_TRUE(exact.accept(streamPacket(Complete, 0), deadline));
+  EXPECT_EQ(exact.finish({}).inputBytes, 4u);
+
+  // Also validate the reader's result on the final one-byte EOF probe.
+  auto bad = [](std::span<char> target, auto) {
+    if (target.size() > 1)
+      std::fill(target.begin(), target.end(), 'x');
+    return size_t{2};
+  };
+  detail::StreamExchange invalid(bad, {.chunkBytes = 2, .lines = true});
+  try {
+    (void)invalid.accept(streamPacket(Pull, 0), deadline);
+    FAIL() << "expected an invalid read length";
+  } catch (const Error &e) {
+    EXPECT_EQ(e.code, "input");
+  }
+}
+
+TEST(StreamExchange, RejectsInvalidReaderLengthsDeadlinesAndOutputOutsideBudget) {
+  auto bad = [](std::span<char> target, auto) { return target.size() + 1; };
+  detail::StreamExchange reader(bad, {.chunkBytes = 16});
+  auto later = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  EXPECT_THROW(reader.accept(streamPacket(Pull, 0), later), Error);
+  EXPECT_THROW(reader.accept(streamPacket(Pull, 0), detail::Deadline{}), Error);
+  detail::StreamExchange stream([](auto, auto) { return 0; },
+                                {.chunkBytes = 1, .outputLimit = 1});
+  ASSERT_TRUE(stream.accept(streamPacket(Pull, 0), later));
+  EXPECT_TRUE(stream.accept(streamPacket(Drain, 0, "a"), later));
+  EXPECT_THROW(stream.accept(streamPacket(Complete, 1, "b"), later), Error);
+  EXPECT_THROW(stream.finish({}), Error);
 }
 
 TEST(WorkerReply, ParentChecksMagicStampShapeBoundsAndEveryTruncation) {

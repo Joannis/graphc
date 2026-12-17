@@ -54,6 +54,47 @@ void word(char *out, uint64_t bits) noexcept {
     out[i] = static_cast<char>(bits >> (56 - 8 * i));
 }
 
+void readExact(char *cursor, size_t remaining) noexcept {
+  while (remaining) {
+    auto n = read(STDIN_FILENO, cursor, remaining);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0 || static_cast<size_t>(n) > remaining)
+      std::_Exit(2);
+    cursor += n;
+    remaining -= static_cast<size_t>(n);
+  }
+}
+
+// Input is pulled only after the previous graph activation and all of
+// its transient loans are gone. The supervisor stages output privately.
+size_t page(StreamPhase phase, size_t index, GCMemory &m, std::string &data) noexcept {
+  if (*m.written > m.capacity || index > MaxStreamPages)
+    std::_Exit(2);
+  static_assert(StreamMagic.size() == ReplyMagic.size());
+  char request[tag + StreamHeader];
+  std::copy(StreamMagic.begin(), StreamMagic.end(), request);
+  std::copy(implementation.begin(), implementation.end(), request + StreamMagic.size());
+  request[tag] = static_cast<char>(phase);
+  word(request + tag + 1, index);
+  word(request + tag + 9, *m.written);
+  sendBytes({request, sizeof request});
+  sendBytes({reinterpret_cast<const char *>(m.sink), *m.written});
+  *m.written = 0;
+  char header[PageMagic.size() + 8];
+  readExact(header, sizeof header);
+  if (!std::string_view(header, sizeof header).starts_with(PageMagic))
+    std::_Exit(2);
+  size_t size = 0;
+  for (size_t j = PageMagic.size(); j < sizeof header; ++j)
+    size = (size << 8) | static_cast<unsigned char>(header[j]);
+  if (size > data.size() || (phase != Pull && size))
+    std::_Exit(2);
+  readExact(data.data(), size);
+  m.length = size;
+  return size;
+}
+
 // In addition to guards and the arena bridge, external objects may import
 // this bridge. No system allocation, resolution or provider code after filtering.
 extern "C" void graphc_external(uint64_t hi, uint64_t lo, uint64_t site, uint64_t in,
@@ -83,17 +124,7 @@ extern "C" void graphc_external(uint64_t hi, uint64_t lo, uint64_t site, uint64_
 
   constexpr auto prefix = ResultMagic.size() + 1;
   char reply[prefix + MaxSlots * 8];
-  size_t remaining = prefix + out * 8;
-  auto *cursor = reply;
-  while (remaining) {
-    auto n = read(STDIN_FILENO, cursor, remaining);
-    if (n < 0 && errno == EINTR)
-      continue;
-    if (n <= 0 || static_cast<size_t>(n) > remaining)
-      std::_Exit(2);
-    cursor += n;
-    remaining -= static_cast<size_t>(n);
-  }
+  readExact(reply, prefix + out * 8);
   if (std::string_view(reply, ResultMagic.size()) != ResultMagic ||
       static_cast<unsigned char>(reply[prefix - 1]) != out)
     std::_Exit(2);
@@ -135,7 +166,15 @@ void limit(int resource, rlim_t amount) {
     throw Error("isolation", "cannot set process resource limit " + std::to_string(resource));
 }
 void restrictWorker() {
-  limit(RLIMIT_CPU, 3);
+  // Keep the ordinary three-second soft limit until the validated
+  // request selects a (still bounded) multi-activation stream.
+  rlimit cpu{};
+  if (getrlimit(RLIMIT_CPU, &cpu) < 0)
+    throw Error("isolation", "cannot read worker CPU limit");
+  cpu.rlim_max = std::min<rlim_t>(cpu.rlim_cur, 30);
+  cpu.rlim_cur = std::min<rlim_t>(cpu.rlim_max, 3);
+  if (setrlimit(RLIMIT_CPU, &cpu) < 0)
+    throw Error("isolation", "cannot restrict worker CPU");
   limit(RLIMIT_CORE, 0);
   limit(RLIMIT_FSIZE, 0);
   limit(RLIMIT_NOFILE, 64);
@@ -189,11 +228,17 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   if (cases.empty() || cases.size() > MaxCases || sizes.empty() || sizes.size() > MaxUnits)
     throw Error("protocol", "invalid worker header");
   const bool framed = request.at("framed").boolean();
-  const bool reads = !request.at("data").isNull();
+  const size_t stream = request.at("stream").unsignedInteger();
+  const bool reads = stream || !request.at("data").isNull();
   const bool writes = request.at("writes").boolean();
   const bool external = request.at("external").boolean();
   std::string data;
-  if (reads) {
+  if (stream) {
+    if (stream > MaxInputBytes || !request.at("data").isNull() || !writes || external ||
+        !framed || cases.size() != 1)
+      throw Error("protocol", "invalid stream mode");
+    data.resize(stream);
+  } else if (reads) {
     auto size = static_cast<uint64_t>(request.at("data").integer());
     if (!framed || size > MaxInputBytes)
       throw Error("protocol", "invalid input snapshot length");
@@ -201,7 +246,7 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   }
   auto in = static_cast<uint64_t>(request.at("inputs").integer());
   auto out = static_cast<uint64_t>(request.at("outputs").integer());
-  if (request.object().size() != 12 ||
+  if (request.object().size() != 13 ||
       ((writes || external || !request.at("memory").isNull()) && !framed) ||
       in > (framed ? MaxSlots : MaxParameters) || !out || out > (framed ? MaxSlots : 1))
     throw Error("protocol", "invalid worker frame");
@@ -213,6 +258,17 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   }
 
   worker::Transfers transfers(request.at("memory"), cases, in, out);
+  if (stream && (!transfers.streamState() || in != 3 || out != 1))
+    throw Error("protocol", "invalid stream state");
+  rlimit cpu{};
+  if (getrlimit(RLIMIT_CPU, &cpu) < 0)
+    throw Error("isolation", "cannot read execution CPU limit");
+  if (stream)
+    cpu.rlim_cur = cpu.rlim_max;
+  else
+    cpu.rlim_max = cpu.rlim_cur;
+  if (setrlimit(RLIMIT_CPU, &cpu) < 0)
+    throw Error("isolation", "cannot restrict execution CPU");
   auto arguments = receive(transfers.bytes);
   std::unique_ptr<uint8_t[]> region;
   if (transfers.budget) {
@@ -287,7 +343,7 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     for (size_t j = 0; j < in; ++j)
       inputs[i][j] = cases[i].array()[j].integer();
 
-  if (!worker::restrictExecution(external))
+  if (!worker::restrictExecution(external || stream))
     fail(Error("isolation", "cannot install worker syscall filter"));
   for (currentCase = 0; currentCase < inputs.size(); ++currentCase) {
     // Full frames keep a mismatched request width within the allocation.
@@ -301,8 +357,37 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
                           buffer.get(), writes ? MaxOutputBytes : 0, &written));
       require(transfers.import(
           m, currentCase, reinterpret_cast<const uint8_t *>(arguments.data()), input.data()));
-      address.toPtr<WithMemory>()(input.data(), output.data(), m.input, m.length, m.sink,
-                                  m.capacity, m.written, &m);
+      auto invoke = [&]() noexcept {
+        address.toPtr<WithMemory>()(input.data(), output.data(), m.input, m.length, m.sink,
+                                    m.capacity, m.written, &m);
+      };
+      if (stream) {
+        size_t bytes = 0;
+        for (size_t n = 0; page(Pull, n, m, data); ++n) {
+          if (n >= MaxStreamPages || m.length > MaxStreamBytes - bytes)
+            std::_Exit(2);
+          bytes += m.length;
+          input[1] = static_cast<int64_t>(n);
+          input[2] = 0;
+          invoke();
+          if (output[0] != 1)
+            require(guardCode("assertion"));
+        }
+        for (size_t n = 0;; ++n) {
+          if (n >= MaxStreamPages)
+            require(GC_OUTPUT_LIMIT);
+          input[1] = static_cast<int64_t>(n);
+          input[2] = 1;
+          invoke();
+          if (output[0] != 0 && output[0] != 1)
+            std::_Exit(2);
+          page(output[0] ? Drain : Complete, n, m, data);
+          if (!output[0])
+            break;
+        }
+      } else {
+        invoke();
+      }
     } else if (reads && writes)
       address.toPtr<WithIO>()(input.data(), output.data(),
                               reinterpret_cast<const uint8_t *>(data.data()), data.size(),

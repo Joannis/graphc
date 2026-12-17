@@ -84,6 +84,19 @@ Set `--memory-bytes` on the launcher to reproduce a particular budget.
 Regenerate native packages. A format 2 manifest names the additional C11
 memory runtime to compile alongside the guard implementation.
 
+[Nested ownership and streams](rfcs/0048-nested-storage.md) require rebuilding
+all workers and native clients. Generated layout masks and stream framing
+are part of the private ABI. Flat graph signatures retain their meaning.
+
+[Versioned packages](rfcs/0049-versioned-packages.md) use an environment
+binding in schema 7. A full snapshot includes the installed graph, lock
+and receipts. Keep a portable copy of the lock with `graphc package lock DB
+--out graphc.lock`. To resolve or change dependencies, configure the launcher
+with `--packages FILE` containing independently reviewed source index pins.
+Running an installed graph works offline. An artifact must match the new
+compiler's semantics version. Repack from verified sources on a semantics
+change and review the new digests.
+
 ## Install matched tools together
 
 Run `graphc version` to see the build's compatibility settings.
@@ -92,9 +105,9 @@ Run `graphc version` to see the build's compatibility settings.
 | --- | --- | --- |
 | `llvm`, `mlir` | 22.1.8 | Exact upstream toolchain |
 | `store_schema` | 7 | SQLite schema after migration |
-| `semantics` | 13 | Typed operation and effect semantics |
-| `object_abi` | 8 | Generated code calling conventions |
-| `worker_protocol` | 10 | Compiler to execution worker messages |
+| `semantics` | 14 | Typed operation and effect semantics |
+| `object_abi` | 9 | Generated code calling conventions |
+| `worker_protocol` | 11 | Compiler to execution worker messages |
 | `capability_format` | `graphc.capabilities/1` | Trusted provider configuration |
 | `replay_format` | `graphc.replay/1` | Typed external call recording |
 | `protocol` | 2 | GraphC JSON protocol |

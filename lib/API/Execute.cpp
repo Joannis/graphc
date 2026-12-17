@@ -1,10 +1,12 @@
 #include "Internal.h"
+#include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Runtime/Protocol.h"
 
 namespace graphc {
 Value Session::execute(const Value &args) {
   outputs.clear();
+  streamOutput.reset();
   auto runner = options.runner;
   if (auto *budget = args.find("memory_bytes")) {
     auto amount = budget->unsignedInteger();
@@ -13,6 +15,7 @@ Value Session::execute(const Value &args) {
     runner.memoryBytes = amount;
   }
   Engine engine(store, view(args), options.cache);
+  (void)packages::installed(engine.view());
   registerVerification(engine, options.target, runner, options.solver);
   auto subject = api::selectedFunction(engine, args);
   auto *inputs = args.find("inputs");
@@ -32,6 +35,60 @@ Value Session::execute(const Value &args) {
     const auto &stored = requireInput(*digest);
     input = &stored.snapshot;
     result["input"] = stored.identity;
+  }
+
+  if (auto *stream = args.find("stream")) {
+    if (inputs || args.at("args").array().size() != 1 || args.find("live") ||
+        args.find("replay"))
+      throw Error("arguments", "a stream requires one initial state and no external calls");
+    StreamOptions settings;
+    std::vector<FixtureRef> fixtures;
+    for (const auto &[key, value] : stream->object()) {
+      if (key == "chunk_bytes")
+        settings.chunkBytes = value.unsignedInteger();
+      else if (key == "lines")
+        settings.lines = value.boolean();
+      else if (key == "input_limit")
+        settings.inputLimit = value.unsignedInteger();
+      else if (key == "output_limit")
+        settings.outputLimit = value.unsignedInteger();
+      else if (key == "fixtures") {
+        if (input || value.array().size() > protocol::MaxStreamPages)
+          throw Error("arguments", "use a single input or up to 65536 ordered fixtures");
+        for (const auto &entry : value.array()) {
+          auto ref = FixtureRef::parse(entry);
+          if (!ref)
+            throw Error("arguments", "expected a pinned fixture reference");
+          fixtures.push_back(*ref);
+        }
+      } else {
+        throw Error("field", "unknown stream option " + key);
+      }
+    }
+    if (!input && !stream->find("fixtures"))
+      throw Error("effects", "supply input, input_digest or stream.fixtures");
+    std::string storage;
+    std::string_view bytes = input ? input->bytes() : std::string_view{};
+    size_t index = 0;
+    auto read = [&](std::span<char> buffer, auto deadline) {
+      while (bytes.empty() && index < fixtures.size()) {
+        if (std::chrono::steady_clock::now() >= deadline)
+          throw Error("timeout", "stream fixture deadline reached");
+        storage = fixtures[index++].read(engine);
+        bytes = storage;
+      }
+      size_t count = std::min(buffer.size(), bytes.size());
+      bytes.copy(buffer.data(), count);
+      bytes.remove_prefix(count);
+      return count;
+    };
+    streamOutput =
+        runner.stream(engine, subject, args.at("args").array().front(), read, settings);
+    engine.event("jit_link");
+    auto response = streamOutput->value().object();
+    response["id"] = subject.str();
+    response["stats"] = statistics(engine, api::flag(args, "verbose"));
+    return response;
   }
 
   std::vector<Runner::Row> cases;

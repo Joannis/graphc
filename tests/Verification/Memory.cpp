@@ -19,9 +19,10 @@ constexpr Effects memory{.memory = true};
 constexpr Effects input{.input = true, .memory = true};
 const auto view = Type::view(Type::bytes());
 
-void replay(Engine &engine, NodeID obligation, z3::check_result expected) {
+void replay(Engine &engine, NodeID obligation, z3::check_result expected,
+            std::string_view logic = "QF_AUFBV") {
   auto scripts = smtObligation(engine, obligation);
-  EXPECT_EQ(scripts.logic, "QF_AUFBV");
+  EXPECT_EQ(scripts.logic, logic);
   z3::context fresh;
   z3::solver solver(fresh);
   solver.set("timeout", 10000u);
@@ -712,6 +713,299 @@ TEST(MemoryProof, BulkCopyClipsAndSnapshotsPriorWritesInOrder) {
   EXPECT_EQ(output, Output::parse(example.at("output")).bytes());
   EXPECT_EQ(output.substr(0, 2), "AB");
   EXPECT_NE(output[2], 75);
+}
+
+TEST(MemoryProof, LocalTableUpdatesReplaceInPlaceAndFailedGrowthIsAtomic) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  const auto table = Type::map(Type::I64, Type::I64);
+  const Value m = Array{"local", 1}, p = Array{"local", 2};
+  Value first = Array{"insert", local, x, 7};
+  Value second = Array{"try_insert", m, y, 9};
+  Value value = Array{"get", p, x};
+  Value other = Array{"get_or", p, y, 11};
+  Value info = Array{"record", Object{{"accepted", local},
+                                      {"before", value},
+                                      {"after", other},
+                                      {"count", Array{"length", p}}}};
+  auto type = Type::record({{"accepted", Type::Bool},
+                            {"before", Type::I64},
+                            {"after", Type::I64},
+                            {"count", Type::I64}});
+  Value body = Array{"let", Array{"alloc", table.value(), 1},
+                     Array{"mut", local, Array{"let", first, Array{"let", second, info}}}};
+  tx.put(makeFunction(F, {{Type::I64, Type::I64}, type, memory}, body));
+  Value equal = Array{"eq", x, y}, enough = Array{"ge", limit, 96};
+  Value accepted = Array{"or", equal, enough};
+  Value expected =
+      Array{"record", Object{{"accepted", accepted},
+                             {"before", Array{"if", equal, 9, 7}},
+                             {"after", Array{"if", accepted, 9, 11}},
+                             {"count", Array{"if", equal, 1, Array{"if", enough, 2, 1}}}}};
+  Value pre = Array{"ge", limit, 72};
+  Value post = Array{"and", Array{"eq", used, 0}, Array{"eq", result, expected}};
+  tx.put(makeContract(C, F, pre, post));
+  tx.put(makeContract(D, F, pre, Array{"field", result, "accepted"}));
+  Engine engine(store, tx.commit());
+  registerVerification(engine, Target::native(), runner);
+  auto law = decode(engine.run("verify_contract", C).bytes);
+  ASSERT_EQ(law.at("status"), "proven") << json(law);
+  // Bounded local tables have no unknown backing array. Exporting one
+  // forces the replaying solver to prove that arbitrary rows are dead.
+  EXPECT_EQ(smtObligation(engine, C).violation.find("view_data_"), std::string::npos);
+  replay(engine, C, z3::unsat);
+  auto bad = decode(engine.run("verify_contract", D).bytes);
+  ASSERT_EQ(bad.at("status"), "disproven") << json(bad);
+  auto &example = bad.at("details").at("counterexample");
+  Runner worker = runner;
+  worker.memoryBytes = example.at("memory_bytes").unsignedInteger();
+  EXPECT_EQ(worker.memoryBytes, 72u);
+  auto actual = worker.execute(engine, F, example.at("args").array());
+  EXPECT_EQ(actual, example.at("actual"));
+  EXPECT_EQ(actual.at("accepted"), false);
+}
+
+TEST(MemoryProof, LocalSetRemoveUsesLastDenseRowAndIterationSkipsDuplicates) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto set = Type::set(Type::I64);
+  auto actions = Array{"array", Array{"insert", local, x}, Array{"insert", local, y},
+                       Array{"insert", local, x}, Array{"remove", local, x}};
+  Value m = Array{"local", 1};
+  Value remain = Array{"each", m, 0, Array{"add", local, m}};
+  Value check = Array{"and", Array{"not", Array{"contains", m, x}},
+                      Array{"eq", Array{"contains", m, y}, Array{"ne", x, y}}};
+  Value body =
+      Array{"let", Array{"alloc", set.value(), 2},
+            Array{"mut", local, Array{"let", actions, Array{"assert", check, remain}}}};
+  tx.put(makeFunction(F, {{Type::I64, Type::I64}, Type::I64, memory}, body));
+  tx.put(makeContract(C, F, Array{"ge", limit, 80},
+                      Array{"eq", result, Array{"if", Array{"eq", x, y}, 0, y}}));
+  Engine engine(store, tx.commit());
+  registerVerification(engine, Target::native(), runner);
+  auto law = decode(engine.run("verify_contract", C).bytes);
+  ASSERT_EQ(law.at("status"), "proven") << json(law);
+  replay(engine, C, z3::unsat);
+  EXPECT_EQ(runner.execute(engine, F, {4, 4}), 0);
+  EXPECT_EQ(runner.execute(engine, F, {3, -7}), -7);
+}
+
+TEST(MemoryProof, ConditionalSetRowsSurviveRemovalReinsertionAndSorting) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto set = Type::set(Type::Bool);
+  Value actions = Array{"array", Array{"if", x, Array{"insert", local, false}, false},
+                        Array{"insert", local, true}, Array{"remove", local, false},
+                        Array{"insert", local, false}};
+  Value m = Array{"local", 1}, p = Array{"local", 2};
+  Value sorted = Array{"and", Array{"not", Array{"at", p, 0}}, Array{"at", p, 1}};
+  Value read = Array{"let", actions, Array{"let", Array{"sort", m}, sorted}};
+  Value body = Array{"let", Array{"alloc", set.value(), 2}, Array{"mut", local, read}};
+  tx.put(makeFunction(F, {{Type::Bool}, Type::Bool, memory}, body));
+  tx.put(makeContract(C, F, Array{"ge", limit, 80}, result));
+  auto snapshot = tx.commit();
+  for (auto mode : {CacheMode::Persistent, CacheMode::Persistent, CacheMode::Disabled}) {
+    Engine engine(store, snapshot, mode);
+    registerVerification(engine, Target::native(), runner);
+    auto law = decode(engine.run("verify_contract", C).bytes);
+    ASSERT_EQ(law.at("status"), "proven") << json(law);
+    replay(engine, C, z3::unsat);
+    EXPECT_EQ(runner.execute(engine, F, {false}), true);
+    EXPECT_EQ(runner.execute(engine, F, {true}), true);
+  }
+}
+
+TEST(MemoryProof, CheckedHeapsortProvesAnExtremumAndReplaysAFalseClaim) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  const auto v = Type::vector(Type::I64);
+  Value actions = Array{"array", Array{"push", local, x}, Array{"push", local, 0},
+                        Array{"push", local, y}, Array{"sort", local}};
+  Value m = Array{"local", 1};
+  auto at = [&](int i) -> Value { return Array{"at", m, i}; };
+  Value ordered = Array{"and", Array{"le", at(0), at(1)}, Array{"le", at(1), at(2)}};
+  Value body =
+      Array{"let", Array{"alloc", v.value(), 3},
+            Array{"mut", local, Array{"let", actions, Array{"assert", ordered, at(2)}}}};
+  tx.put(makeFunction(F, {{Type::I64, Type::I64}, Type::I64, memory}, body));
+  Value pre = Array{"ge", limit, 72};
+  Value max = Array{"if", Array{"ge", x, y}, x, y};
+  tx.put(
+      makeContract(C, F, pre, Array{"eq", result, Array{"if", Array{"gt", max, 0}, max, 0}}));
+  tx.put(makeContract(D, F, pre, Array{"eq", result, 0}));
+  auto snapshot = tx.commit();
+  auto check = [&](CacheMode mode) {
+    Engine engine(store, snapshot, mode);
+    registerVerification(engine, Target::native(2), runner);
+    auto law = decode(engine.run("verify_contract", C).bytes);
+    EXPECT_EQ(law.at("status"), "proven") << json(law);
+    return law;
+  };
+  auto cold = check(CacheMode::Persistent);
+  EXPECT_EQ(cold, check(CacheMode::Persistent));
+  EXPECT_EQ(cold, check(CacheMode::Disabled));
+  Engine engine(store, snapshot);
+  registerVerification(engine, Target::native(2), runner);
+  replay(engine, C, z3::unsat);
+  auto falseClaim = decode(engine.run("verify_contract", D).bytes);
+  ASSERT_EQ(falseClaim.at("status"), "disproven") << json(falseClaim);
+  auto &example = falseClaim.at("details").at("counterexample");
+  EXPECT_EQ(runner.execute(engine, F, example.at("args").array()), example.at("actual"));
+}
+
+TEST(MemoryProof, SortingRecordKeysPreservesTiesAndTableLookups) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  const auto item = Type::record({{"order", Type::I64}, {"payload", Type::I64}});
+  auto v = Type::vector(item);
+  auto push = [&](Value order, int tag) -> Value {
+    return Array{"push", local, Array{"record", Object{{"order", order}, {"payload", tag}}}};
+  };
+  Value actions = Array{"array", push(x, 17), push(y, 18), Array{"sort_by", local, "order"}};
+  Value first = Array{"at", Array{"local", 1}, 0};
+  Value body =
+      Array{"let", Array{"alloc", v.value(), 2},
+            Array{"mut", local, Array{"let", actions, Array{"field", first, "payload"}}}};
+  tx.put(makeFunction(F, {{Type::I64, Type::I64}, Type::I64, memory}, body));
+  // With two equal keys the final heap extraction swaps both rows.
+  tx.put(makeContract(C, F, Array{"ge", limit, 80},
+                      Array{"eq", result, Array{"if", Array{"lt", x, y}, 17, 18}}));
+
+  auto table = Type::map(Type::I64, Type::I64);
+  Value add = Array{"array", Array{"insert", local, x, 1}, Array{"insert", local, y, 2}};
+  Value m = Array{"local", 1}, p = Array{"local", 2};
+  Value entries = Array{"let", add, Array{"let", Array{"sort", m}, Array{"get", p, x}}};
+  tx.put(makeFunction(
+      G, {{Type::I64, Type::I64}, Type::I64, memory},
+      Array{"let", Array{"alloc", table.value(), 2}, Array{"mut", local, entries}}));
+  tx.put(makeContract(D, G, Array{"ge", limit, 96},
+                      Array{"eq", result, Array{"if", Array{"eq", x, y}, 2, 1}}));
+  Engine engine(store, tx.commit());
+  registerVerification(engine, Target::native(), runner);
+  for (auto id : {C, D}) {
+    auto law = decode(engine.run("verify_contract", id).bytes);
+    ASSERT_EQ(law.at("status"), "proven") << json(law);
+    // Both rows fit the initial capacity. The symbolic heap must not
+    // force a replaying solver to reason about table growth and division.
+    auto script = smtObligation(engine, id).violation;
+    EXPECT_EQ(script.find("bvudiv"), std::string::npos);
+    if (id == D) {
+      EXPECT_EQ(script.find("view_data_"), std::string::npos);
+    }
+    replay(engine, id, z3::unsat);
+  }
+  EXPECT_EQ(runner.execute(engine, F, {9, 9}), 18);
+  EXPECT_EQ(runner.execute(engine, F, {-1, 1}), 17);
+  EXPECT_EQ(runner.execute(engine, G, {11, 7}), 1);
+}
+
+TEST(MemoryProof, SortingAMapUsesTheSelectedSignedKeyLaneAndKeepsBooleanValues) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto key = Type::record({{"id", Type::I64}, {"rank", Type::I8}});
+  auto table = Type::map(key, Type::Bool);
+  Value a = Array{"cast", "i8", x}, b = Array{"cast", "i8", y};
+  Value first = Array{"record", Object{{"id", 7}, {"rank", a}}};
+  Value second = Array{"record", Object{{"id", 1}, {"rank", b}}};
+  Value insert = Array{"array", Array{"insert", local, first, true},
+                       Array{"insert", local, second, false}};
+  Value m = Array{"local", 1}, sorted = Array{"local", 2};
+  Value index =
+      Array{"and", Array{"get", sorted, first}, Array{"not", Array{"get", sorted, second}}};
+  Value top = Array{"field", Array{"at", sorted, 0}, "value"};
+  Value read = Array{"let", insert,
+                     Array{"let", Array{"sort_by", m, "rank"}, Array{"assert", index, top}}};
+  Value body = Array{"let", Array{"alloc", table.value(), 2}, Array{"mut", local, read}};
+  tx.put(makeFunction(F, {{Type::I64, Type::I64}, Type::Bool, memory}, body));
+  // Equal ranks exchange places during the final extraction.
+  tx.put(makeContract(C, F, Array{"ge", limit, 112}, Array{"eq", result, Array{"lt", a, b}}));
+  Engine engine(store, tx.commit());
+  registerVerification(engine, Target::native(2), runner);
+  auto law = decode(engine.run("verify_contract", C).bytes);
+  ASSERT_EQ(law.at("status"), "proven") << json(law);
+  replay(engine, C, z3::unsat);
+  EXPECT_EQ(runner.execute(engine, F, {255, 0}), true);
+  EXPECT_EQ(runner.execute(engine, F, {1, 128}), false);
+  EXPECT_EQ(runner.execute(engine, F, {1, 257}), false);
+}
+
+TEST(MemoryProof, FloatingOrderMatchesNumericComparisonForBothPrecisions) {
+  Store store(":memory:");
+  for (Type scalar : {Type::F32, Type::F64}) {
+    auto tx = store.begin();
+    auto values = Type::vector(scalar);
+    Value operations = Array{"array", Array{"push", local, x}, Array{"push", local, y},
+                             Array{"sort", local}};
+    Value first = Array{"at", Array{"local", 1}, 0};
+    Value body = Array{"let", Array{"alloc", values.value(), 2},
+                       Array{"mut", local, Array{"let", operations, first}}};
+    tx.put(makeFunction(F, {{scalar, scalar}, scalar, memory}, body));
+    tx.put(makeContract(C, F, Array{"ge", limit, 64},
+                        Array{"eq", result, Array{"if", Array{"lt", x, y}, x, y}}));
+    auto snapshot = tx.commit();
+    Engine engine(store, snapshot);
+    registerVerification(engine, Target::native(2), runner);
+    auto law = decode(engine.run("verify_contract", C).bytes);
+    ASSERT_EQ(law.at("status"), "proven") << json(law);
+    replay(engine, C, z3::unsat, "ALL");
+    // The expression and contract are unchanged when precision changes.
+    // The exported ordering formula must follow the new scalar type.
+    EXPECT_EQ(engine.stats("smt").executions, 1u);
+    auto script = smtObligation(engine, C).violation;
+    for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+      Engine repeat(store, snapshot, mode);
+      registerVerification(repeat, Target::native(2), runner);
+      EXPECT_EQ(smtObligation(repeat, C).violation, script);
+      EXPECT_EQ(repeat.stats("smt").executions, mode == CacheMode::Persistent ? 0u : 1u);
+    }
+    // Test both sides of the sign bit and the smallest subnormal.
+    double tiny = scalar == Type::F32 ? 0x1p-149 : 0x1p-1074;
+    EXPECT_EQ(runner.execute(engine, F, {-1.25, -2.0}), Value(-2.0));
+    EXPECT_EQ(runner.execute(engine, F, {tiny, 0.0}), Value(0.0));
+    EXPECT_EQ(runner.execute(engine, F, {-tiny, tiny}), Value(-tiny));
+  }
+}
+
+TEST(MemoryProof, UnboundedSortAndNestedStorageCannotSupplyTheorems) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  Value body = Array{"let", Array{"alloc", "bytes", 0},
+                     Array{"mut", local,
+                           Array{"let", Array{"extend", local, Array{"input_view"}},
+                                 Array{"sort", Array{"local", 1}}}}};
+  tx.put(makeFunction(F, {{}, Type::I64, input}, body));
+  tx.put(makeContract(C, F, true, true));
+  tx.put(makeFunction(G, {{Type::vector(Type::string())}, Type::I64, memory}, length));
+  tx.put(makeContract(D, G, true, true));
+  Engine engine(store, tx.commit());
+  registerVerification(engine, Target::native(), runner);
+  for (auto id : {C, D}) {
+    auto law = engine.run("verify_contract", id);
+    EXPECT_EQ(decode(law.bytes).at("status"), "unsupported");
+    EXPECT_FALSE(law.reusable);
+    EXPECT_THROW(smtObligation(engine, id), Error);
+  }
+}
+
+TEST(MemoryEvidence, SampledNestedTableProjectionsPreserveKeyAndValueLoans) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto type = Type::map(Type::string(), Type::vector(Type::string()));
+  tx.put(makeFunction(F, {{type}, type, memory}, Array{"move", x}));
+  Value first = Array{"at", result, 0};
+  Value key = Array{"field", first, "key"};
+  Value value = Array{"field", first, "value"};
+  Value read = Array{"get", x, key};
+  Value property = Array{"if", Array{"gt", length, 0},
+                         Array{"and", Array{"contains", result, key},
+                               Array{"eq", Array{"length", value}, Array{"length", read}}},
+                         Array{"eq", Array{"length", result}, 0}};
+  tx.put(makePropertyTest(P, F, 42, 24, property));
+  Engine engine(store, tx.commit());
+  registerVerification(engine, Target::native(), runner);
+  auto law = decode(engine.run("run_test", P).bytes);
+  ASSERT_EQ(law.at("status"), "passed") << json(law);
+  EXPECT_EQ(law.at("details").at("generator"), 4);
 }
 
 TEST(MemoryEvidence, MultiMegabyteArgumentsAndOwnedResultsStayOutsideTheHeader) {

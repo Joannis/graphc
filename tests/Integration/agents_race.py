@@ -1,16 +1,17 @@
 """Independent MCP processes race to publish on a shared SQLite branch head."""
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 import json
-from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
+from pathlib import Path
 from threading import Barrier
 
 cli, server, examples = sys.argv[1:]
 sys.path.insert(0, examples)
-from agent import Client, ARG, RESULT, function, contract
+from agent import ARG, RESULT, Client, contract, function
 
 agents = 4
 
@@ -30,10 +31,28 @@ with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(agents) as pool, 
 
     def open_store(_):
         response = subprocess.run([cli, "call", db, "graph.history"], capture_output=True,
-                                  check=True, timeout=30)
+                                  check=False, timeout=30)
+        assert response.returncode == 0, response.stderr
         return json.loads(response.stdout)["items"]
 
     assert race(pool, open_store) == [[1]] * agents
+    # Hold the last initialization writer's reservation while a second
+    # connection tries to switch a rollback-journal store into WAL mode.
+    with closing(sqlite3.connect(db)) as writer:
+        assert writer.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+        writer.execute("BEGIN IMMEDIATE")
+        with subprocess.Popen([cli, "call", db, "graph.history"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as opener:
+            try:
+                opener.wait(timeout=0.25)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                writer.rollback()
+            out, err = opener.communicate(timeout=10)
+            assert opener.returncode == 0 and json.loads(out)["items"] == [1], err
+    with closing(sqlite3.connect(db)) as check:
+        assert check.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     clients = [stack.enter_context(Client(server, db, "--policy", "critical", "--jobs", "2"))
                for _ in range(agents)]
     seed = clients[0].call
@@ -53,16 +72,16 @@ with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(agents) as pool, 
         bodies = [["sub", ["add", ARG, n], n] for n in
                   ([1] * agents if turn == 0 else range(turn * agents, (turn + 1) * agents))]
 
-        def stage(i):
+        def stage(i, drafts=drafts, bodies=bodies, revision=before["revision"]):
             return clients[i].call("mutate", id=fn, tx=drafts[i]["tx"],
-                                   if_revision=before["revision"], body=bodies[i])
+                                   if_revision=revision, body=bodies[i])
 
         staged = race(pool, stage)
         for i, client in enumerate(clients):
             assert client.call("query", id=fn) == before
             assert client.call("query", tx=drafts[i]["tx"], id=fn, fields=["body"])["body"] == bodies[i]
 
-        def publish(i):
+        def publish(i, drafts=drafts):
             return clients[i].rpc("tools/call", {
                 "name": "graph.commit", "arguments": {"tx": drafts[i]["tx"]}})
 

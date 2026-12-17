@@ -3,10 +3,16 @@
 #include <string_view>
 
 namespace graphc::protocol {
-inline constexpr int Version = 10;
-inline constexpr std::string_view ReplyMagic = "GCR\x0a";
-inline constexpr std::string_view CallMagic = "GCX\x0a";
-inline constexpr std::string_view ResultMagic = "GCY\x0a";
+inline constexpr int Version = 11;
+inline constexpr std::string_view ReplyMagic = "GCR\x0b";
+inline constexpr std::string_view CallMagic = "GCX\x0b";
+inline constexpr std::string_view ResultMagic = "GCY\x0b";
+inline constexpr std::string_view StreamMagic = "GCS\x0b";
+inline constexpr std::string_view PageMagic = "GCP\x0b";
+enum StreamPhase : unsigned char { Pull = 0, Drain, Complete };
+inline constexpr size_t StreamHeader = 17; // phase, page number, output size
+inline constexpr size_t MaxStreamPages = 65536;
+inline constexpr size_t MaxStreamBytes = 1024 * 1024 * 1024;
 // Byte offsets after CallMagic and the implementation stamp.
 inline constexpr size_t CallCase = 0;
 inline constexpr size_t CallNode = CallCase + 1;

@@ -6,12 +6,11 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 13;
+inline constexpr int SemanticsVersion = 14;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr size_t MaxCapabilities = 32;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionSlots = 32768;
-inline constexpr size_t MaxDescriptorCost = 4 * 1024 * 1024;
 inline constexpr int64_t MaxIterations = 16 * 1024 * 1024;
 inline constexpr int64_t MaxProofIterations = 64;
 
@@ -179,6 +178,8 @@ enum class Op {
   SortBy,
   Clear,
   EmitBytes,
+  PutField,
+  Utf8,
   MemoryLimit,
   MemoryUsed,
   MemoryPeak
@@ -195,9 +196,10 @@ struct Expr {
   bool literal() const { return op == Op::Literal || op == Op::Constant; }
   bool hasTarget() const { return op == Op::Call || op == Op::Constant; }
   bool memoryOperation() const {
-    return op >= Op::Allocate || ((op == Op::At || op == Op::Put || op == Op::Slice ||
-                                   op == Op::Length || op == Op::Capacity) &&
-                                  inputs.at(0).type.indirect());
+    return op >= Op::Allocate || (op == Op::Record && type.boxed()) ||
+           ((op == Op::Field || op == Op::At || op == Op::Put || op == Op::Slice ||
+             op == Op::Length || op == Op::Capacity) &&
+            inputs.at(0).type.indirect());
   }
   Value pack() const;
   static Expr unpack(const Value &);

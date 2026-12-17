@@ -73,7 +73,8 @@ the equivalent JSON text. A rejected operation, unmet verification policy or mer
 conflict sets `isError`. Transport and request errors are JSON-RPC errors.
 
 The server processes calls serially, limits calls to 256 per second and caps structured
-tool responses at 1 MiB. It implements no streaming, subscriptions or mid-call
+tool responses at 1 MiB. Each tool call returns a single response, including when
+`graph.execute` processes a stream. The transport has no subscriptions or mid-call
 cancellation. Use separate processes for concurrent agents. Each draft handle is a
 random UUID valid only within one running process. A process may hold 16 drafts.
 EOF drops all uncommitted changes. See [the executable client](../examples/agent.py).
@@ -188,15 +189,46 @@ still applies to inline JSON arguments and return values. See the
 [operation reference](rfcs/0047-owned-collections.md) and
 [working parser and aggregator](../examples/group_records.py).
 
+For input larger than a single snapshot, pass `stream` with ordered
+`fixtures` and `args: [initial_state]`. Each fixture reference pins a UUID
+and digest. A worker retains the mutable state across chunks, including
+lines that cross fixture boundaries. Use `lines: true` for complete lines
+and handle the final drain calls to serialize results in pages. After
+success, read `graph.output` with the returned digest and byte offsets.
+Only outputs up to 16 MiB can become a single `graph.input` snapshot.
+The [JSON Lines example](../examples/group_jsonl.py) groups by runtime
+strings and borrows nested vectors for in-place sorting.
+
 Contracts can check bounds, slices and reads through immutable helpers,
 including consistency between a table's keys, lookups and iteration.
-For local sequence allocations in a call-free entry with inline arguments
+For local allocations in a call-free entry with inline arguments
 and result, use `["memory_limit"]` in `requires` or `ensures` and check
 `["memory_used"]` or `["memory_peak"]` in `ensures`. A proof with
 `memory_scope: "fresh_arena"` starts empty and ranges over budgets.
 Use `counterexample.memory_bytes` to replay it. Keep these obligations
-out of callee assumptions. Use tests for sorting, table updates
-and owned returns. See the [proof example](rfcs/0047-owned-collections.md#local-allocation-proofs).
+out of callee assumptions. Local table updates, iteration and sorting
+have [bounded models](rfcs/0048-nested-storage.md). Use tests for
+nested storage, larger sorts and owned returns. See the
+[proof example](rfcs/0047-owned-collections.md#local-allocation-proofs).
+
+### Use graph packages
+
+Call `graph.packages` to list installed releases and public UUIDs. Use
+`name` to select one package, `verbose` to inspect signatures, guarantees
+and imports, and `include_lock` to retrieve its exact dependency lock.
+Call public functions from direct dependencies with `["call",uuid,...]`.
+Keep changes to the application's own bindings.
+
+With a configured launcher, `graph.package_catalog` lists available releases.
+Pass a [manifest](../examples/packages/app.json) to `graph.package_resolve`.
+Preview `graph.package_install` with its `lock`. For an existing installation
+use `graph.package_update`. Inspect the changes, verification and compatibility
+results. A successful preview returns a `review` digest. In a session with
+specification access, repeat the same request with `tx`, `preview: false` and
+`if_review` set to that digest. Or send `tx` and `review` to
+`graph.stage_review` in the same session. Publish with `graph.commit`. See the
+[workflow](../README.md#install-a-versioned-graph-package) and
+[package formats](rfcs/0049-versioned-packages.md).
 
 ### Work with inline sequences and numbers
 
@@ -312,6 +344,10 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | --- | --- |
 | graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
 | graph.requirements | Inspect the launch policy. Lists subject rules and pinned test or contract revisions. Optional `id` filters that list. Global rules always apply. |
+| graph.packages | List installed libraries and public functions. Optional `name`, `verbose` and `include_lock`. |
+| graph.package_catalog | List releases in trusted sources. Optional `name`. |
+| graph.package_resolve | Resolve a `manifest` or check an exact `lock` against the catalog. Returns the lock and its digest. |
+| graph.package_install, graph.package_update | Preview linking a `manifest` or `lock` under the launch policy. Installation preserves pins. An update checks affected public functions for equivalence. With specification access, stage using `tx`, `preview: false` and optional `if_review` or use `graph.stage_review`. |
 | graph.search | Optional `text` matches a case-sensitive display name substring or canonical UUID prefix. Set `match` to `name` for exact display names or `id` for UUID prefixes only. Filter by `kind`. Returns stable IDs and local revisions. |
 | graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects, capabilities and pinned contract revisions. External entries have `requires_worker`. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
@@ -333,7 +369,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. |
 | graph.input | Start with total `bytes` and `data` up to 256 KiB. Continue with `upload`, `offset` and `data`. Or pass `output_digest` to copy a previous output. Optionally pin `expect_digest` at the start. |
 | graph.fixture | Stage the completed upload by `tx` and `input_digest`. Optional root `id`, `name`, `metadata`. Returns a durable `reference` with fixture UUID and byte digest. |
-| graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. External calls require `replay` or `live: true` with host grants. A batch shares a worker and deadline. Optional `memory_bytes` limits the fresh arena for each case. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
+| graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. External calls require `replay` or `live: true` with host grants. A batch shares a worker and deadline. For [streams](rfcs/0048-nested-storage.md#session-protocol), use `args: [initial_state]` with `stream` and either inline input, `input_digest` or `stream.fixtures`. Optional `memory_bytes` limits the fresh arena for each case. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
 | graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.equivalence | Compare `id` with `target` or compare the same UUID with `from` or the draft base. Optional `requires`, `left_contracts`, `right_contracts` and `verbose`. Only `proven` sets `ok`. |

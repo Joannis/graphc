@@ -54,21 +54,166 @@ uint64_t Type::storageFormat() const {
     return gc_format(GC_BYTES, 1, 0);
   case Kind::Text:
     return gc_format(GC_TEXT, 1, 0);
+  case Kind::Record:
+    if (!t.boxed())
+      throw Error("type", "expected an owned record");
+    return gc_format(GC_RECORD, t.offset(t.length() - 1) + t.part(t.length() - 1).width(), 0);
   case Kind::DynamicVector:
-    return gc_format(GC_VECTOR, t.part(0).width(), 0);
+    return gc_format(GC_VECTOR, t.part(0).width(), 0) |
+           (t.part(0).owner() ? GC_OWNS_ITEM : 0);
   case Kind::Map:
-    return gc_format(GC_MAP, t.part(0).width() + t.part(1).width(), t.part(0).width());
+    return gc_format(GC_MAP, t.part(0).width() + t.part(1).width(), t.part(0).width()) |
+           (t.part(0).owner() ? GC_OWNS_KEY : 0) | (t.part(1).owner() ? GC_OWNS_ITEM : 0);
   case Kind::Set:
-    return gc_format(GC_SET, t.part(0).width(), t.part(0).width());
+    return gc_format(GC_SET, t.part(0).width(), t.part(0).width()) |
+           (t.part(0).owner() ? GC_OWNS_KEY : 0);
   default:
     throw Error("type", "expected a collection descriptor");
   }
 }
 
-std::string Type::encodeCollection(const Value &value) const {
+size_t Type::collectionCount(std::string_view bytes) const {
+  if (!nested())
+    return bytes.size() / gc_stride(storageFormat());
+  if (bytes.size() < 16)
+    throw Error("type", "truncated collection header");
+  auto count = read(bytes.substr(0, 8));
+  if (count > (bytes.size() - 16) / gc_stride(storageFormat()) ||
+      (storage().boxed() && count != 1) || read(bytes.substr(8, 8)) != ownerMask())
+    throw Error("type", "invalid nested collection layout");
+  return count;
+}
+
+namespace {
+void account(CollectionUsage *usage, size_t count, uint64_t format) {
+  if (usage) {
+    usage->bytes += GC_DESCRIPTOR_BYTES + count * gc_cost(format);
+    ++usage->allocations;
+  }
+}
+
+// A nested transfer is a tree of lengths and canonical values. The mask
+// only describes which physical slots contain children. Every type and
+// every offset is checked again against the graph on the receiving side.
+std::string encodeTree(const Type &t, const Value &value, CollectionUsage *charged) {
+  auto format = t.storageFormat();
+  size_t count = t.boxed() ? 1 : value.array().size();
+  bound(count, gc_stride(format));
+  account(charged, count, format);
+  std::string bytes;
+  appendWord(bytes, count, 8);
+  appendWord(bytes, t.ownerMask(), 8);
+  auto append = [&](const Type &part, const Value &v) {
+    if (part.owner()) {
+      auto contents = part.encodeCollection(v, charged);
+      bound(bytes.size() + 16 + contents.size(), 1);
+      appendWord(bytes, part.storageFormat(), 8);
+      appendWord(bytes, contents.size(), 8);
+      bytes += contents;
+    } else {
+      bound(bytes.size() + 8 * part.width(), 1);
+      for (auto word : part.flatten(v))
+        appendWord(bytes, static_cast<uint64_t>(word), 8);
+    }
+  };
+  std::set<std::string> keys;
+  for (size_t i = 0; i < count; ++i) {
+    const auto &row = t.boxed() ? value : value.array()[i];
+    if (t.boxed()) {
+      if (row.object().size() != t.length())
+        throw Error("type", "unexpected record fields");
+      for (size_t field = 0; field < t.length(); ++field)
+        append(t.part(field), row.at(t.labels()[field]));
+    } else {
+      bool map = t.kind() == Kind::Map;
+      if (map && row.object().size() != 2)
+        throw Error("type", "expected key and value");
+      auto start = bytes.size();
+      append(t.part(0), map ? row.at("key") : row);
+      if (gc_keys(format) && !keys.insert(bytes.substr(start)).second)
+        throw Error("type", "duplicate map or set key");
+      if (map)
+        append(t.part(1), row.at("value"));
+    }
+  }
+  return bytes;
+}
+
+Value decodeTree(const Type &t, std::string_view bytes, size_t &available,
+                 CollectionUsage *charged) {
+  size_t count = t.collectionCount(bytes);
+  bytes.remove_prefix(16);
+  auto format = t.storageFormat();
+  account(charged, count, format);
+  auto take = [&](size_t n) {
+    if (bytes.size() < n)
+      throw Error("type", "truncated collection member");
+    auto result = bytes.substr(0, n);
+    bytes.remove_prefix(n);
+    return result;
+  };
+  auto spend = [&](size_t amount) {
+    if (amount > available)
+      throw Error("limit", "too many expanded host values, serialize with the output effect");
+    available -= amount;
+  };
+  auto next = [&](const Type &part) {
+    if (part.owner()) {
+      spend(1);
+      if (read(take(8)) != part.storageFormat())
+        throw Error("type", "incorrect nested collection format");
+      auto n = read(take(8));
+      return part.decodeCollection(take(n), &available, charged);
+    }
+    spend(expansion(part));
+    std::array<int64_t, MaxSlots> words;
+    for (size_t i = 0; i < part.width(); ++i)
+      words[i] = std::bit_cast<int64_t>(read(take(8)));
+    return part.expand(std::span(words).first(part.width()));
+  };
+  Value result;
+  if (t.boxed()) {
+    Object fields;
+    for (size_t i = 0; i < t.length(); ++i)
+      fields.emplace(t.labels()[i], next(t.part(i)));
+    result = std::move(fields);
+  } else {
+    Array items;
+    std::set<std::string_view> keys;
+    for (size_t i = 0; i < count; ++i) {
+      auto start = bytes;
+      auto item = next(t.part(0));
+      if (gc_keys(format) &&
+          !keys.insert(start.substr(0, start.size() - bytes.size())).second)
+        throw Error("type", "duplicate map or set key");
+      if (t.kind() == Kind::Map) {
+        spend(1);
+        Object pair;
+        pair.emplace("key", std::move(item));
+        pair.emplace("value", next(t.part(1)));
+        items.emplace_back(std::move(pair));
+      } else {
+        items.push_back(std::move(item));
+      }
+    }
+    result = std::move(items);
+  }
+  if (!bytes.empty())
+    throw Error("type", "trailing nested collection bytes");
+  return result;
+}
+} // namespace
+
+std::string Type::encodeCollection(const Value &value, CollectionUsage *charged) const {
+  if (nested())
+    return encodeTree(storage(), value, charged);
   auto format = storageFormat();
   auto stride = gc_stride(format);
   std::string bytes;
+  auto complete = [&]() {
+    account(charged, bytes.size() / stride, format);
+    return std::move(bytes);
+  };
   if (gc_kind(format) == GC_BYTES) {
     if (value.object().size() != 1 || !value.find("hex"))
       throw Error("type", "expected a byte buffer with a hex field");
@@ -83,12 +228,12 @@ std::string Type::encodeCollection(const Value &value) const {
         throw Error("type", "invalid hexadecimal byte");
       bytes.push_back(static_cast<char>(a * 16 + b));
     }
-    return bytes;
+    return complete();
   }
   if (gc_kind(format) == GC_TEXT) {
     const auto &text = value.string();
     if (text.empty())
-      return {};
+      return complete();
     bound(text.size(), 1);
     // Transcode in fixed chunks. No second UTF-32 buffer proportional to
     // the input is needed alongside the big-endian transfer.
@@ -106,7 +251,7 @@ std::string Type::encodeCollection(const Value &value) const {
       for (auto *p = points.data(); p != end; ++p)
         appendWord(bytes, *p, 4);
     }
-    return bytes;
+    return complete();
   }
   auto item = element();
   const auto &values = value.array();
@@ -120,13 +265,19 @@ std::string Type::encodeCollection(const Value &value) const {
     for (size_t i = 0; i < bytes.size(); i += stride)
       unique(keys, std::string_view(bytes).substr(i, stride), format);
   }
-  return bytes;
+  return complete();
 }
 
-Value Type::decodeCollection(std::string_view bytes, size_t *remaining) const {
+Value Type::decodeCollection(std::string_view bytes, size_t *remaining,
+                             CollectionUsage *charged) const {
   auto format = storageFormat();
   auto stride = gc_stride(format);
   bound(bytes.size(), 1);
+  size_t local = MaxHostValues;
+  auto &available = remaining ? *remaining : local;
+  if (nested())
+    return decodeTree(storage(), bytes, available, charged);
+  account(charged, bytes.size() / stride, format);
   if (bytes.size() % stride)
     throw Error("type", "partial collection element");
   if (gc_kind(format) == GC_BYTES)
@@ -146,8 +297,6 @@ Value Type::decodeCollection(std::string_view bytes, size_t *remaining) const {
   }
   auto item = element();
   auto count = bytes.size() / stride;
-  size_t local = MaxHostValues;
-  auto &available = remaining ? *remaining : local;
   auto cost = expansion(item);
   if (count > available / cost)
     throw Error("limit", "too many expanded host values, serialize with the output effect");

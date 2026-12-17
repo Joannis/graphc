@@ -1,0 +1,6 @@
+{
+  "format": "graphc.package/1",
+  "name": "demo.app",
+  "version": "1.0.0",
+  "dependencies": {"demo.math": "^1.0.0"}
+}

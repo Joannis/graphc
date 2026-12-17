@@ -1,10 +1,32 @@
 #include "Database.h"
 #include "graphc/Graph/Identity.h"
 #include "graphc/Graph/Store.h"
+#include <algorithm>
+#include <chrono>
 
 namespace graphc::detail {
 namespace {
 constexpr int Application = 0x47524331; // GRC1
+constexpr int BusyTimeoutMs = 5000;
+
+// Changing journal mode upgrades a read lock. SQLite can skip its busy
+// handler to avoid deadlock if another opener already has a reservation.
+// Finish the statement (releasing the read lock) before retrying. This is
+// the only statement to retry and runs outside all migration transactions.
+void enableWAL(Database &db) {
+  using Clock = std::chrono::steady_clock;
+  const auto deadline = Clock::now() + std::chrono::milliseconds(BusyTimeoutMs);
+  sqlite3_busy_timeout(db.get(), 0);
+  for (int delay = 1;; delay = std::min(delay * 2, 50)) {
+    int rc = sqlite3_exec(db.get(), "PRAGMA journal_mode=WAL", nullptr, nullptr, nullptr);
+    if (rc == SQLITE_OK)
+      break;
+    if (rc != SQLITE_BUSY || Clock::now() >= deadline)
+      db.fail();
+    sqlite3_sleep(delay);
+  }
+  sqlite3_busy_timeout(db.get(), BusyTimeoutMs);
+}
 
 void createSchema(Database &db) {
   db.execute(R"sql(
@@ -93,7 +115,7 @@ Database::Database(const std::string &path, Mode mode) {
   handle.reset(raw);
   if (rc != SQLITE_OK)
     fail();
-  sqlite3_busy_timeout(get(), 5000);
+  sqlite3_busy_timeout(get(), BusyTimeoutMs);
   execute("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF");
   if (mode == Mode::CacheReader) {
     // The coordinator already owns a fully initialized store. Readers
@@ -160,10 +182,11 @@ Database::Database(const std::string &path, Mode mode) {
   }
   if (scalar(*this, "PRAGMA user_version") != Store::SchemaVersion)
     throw Error("schema", "not a supported GraphC store");
+  enableWAL(*this);
   // Keep hot index pages across batched cache writes. These are connection
   // settings. They do not relax durable commits or change the store format.
-  execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;"
-          "PRAGMA cache_size=-32768; PRAGMA wal_autocheckpoint=8192");
+  execute(
+      "PRAGMA synchronous=FULL; PRAGMA cache_size=-32768; PRAGMA wal_autocheckpoint=8192");
 }
 void Database::execute(const char *sql) const {
   if (sqlite3_exec(get(), sql, nullptr, nullptr, nullptr) != SQLITE_OK)

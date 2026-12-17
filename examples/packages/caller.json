@@ -1,0 +1,26 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "90000000-0000-4000-8000-000000000001",
+        "name": "compute",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": ["i64"], "result": "i64"},
+          "effects": [],
+          "body": ["call", "20000000-0000-4000-8000-000000000002", ["arg", 0]]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "90000000-0000-4000-8000-000000000002",
+        "subject": "90000000-0000-4000-8000-000000000001",
+        "args": [40],
+        "expected": 42
+      }
+    }
+  ]
+}

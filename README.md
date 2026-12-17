@@ -6,6 +6,18 @@ Agents can [refactor a graph](#refactor-a-graph) or
 LLVM and MLIR handle compilation. A local SQLite store holds immutable program
 revisions and the evidence behind reusable work.
 
+The CLI and MCP use JSON to exchange graph data. For example, this function
+body computes an increment once and uses the result twice.
+
+```json
+["let", ["add", ["arg", 0], 1], ["mul", ["local", 0], ["local", 0]]]
+```
+
+`let` is a [graph operation](docs/rfcs/0015-local-values-and-folds.md).
+Its first operand supplies a value to its second operand. Both `local`
+expressions refer to the same value by scope depth. With argument `4`,
+the result is `25`. The graph needs no variable name or source file.
+
 This tree builds the **0.2.0 development version**. Opening an older store
 upgrades it to schema 7. [Back up the store first](docs/upgrade.md).
 `graphc version` reports the pinned compiler, runtime libraries, targets,
@@ -273,6 +285,70 @@ preview membership with `graph.component`, then use `--module UUID` with
 as a trusted editor to stage and verify an additive import into an existing
 store. UUID conflicts stop the import.
 
+## Install a versioned graph package
+
+The [math manifest](examples/packages/math.json) selects one export
+module. Pack it from a verified graph and create a local index. The
+[consumer manifest](examples/packages/app.json) accepts compatible
+releases in the 1.x line. Here the producer and consumer share a trusted
+local directory.
+
+```sh
+work=$(mktemp -d)
+cli=build/dev/graphc
+lib="$work/math.sqlite"
+app="$work/app.sqlite"
+"$cli" apply "$lib" < examples/release.json
+"$cli" apply "$lib" --allow-spec-changes < examples/release-api.json
+"$cli" package pack "$lib" --manifest examples/packages/math.json --store "$work/packages"
+"$cli" package index "$work/packages" --config "$work/sources.json"
+"$cli" package resolve --packages "$work/sources.json" \
+  --manifest examples/packages/app.json --out "$work/graphc.lock"
+"$cli" package install "$app" --packages "$work/sources.json" \
+  --locked "$work/graphc.lock" --allow-spec-changes
+"$cli" call "$app" graph.packages
+"$cli" apply "$app" < examples/packages/caller.json
+"$cli" run "$app" --root 90000000-0000-4000-8000-000000000001 -- 40
+```
+
+The [consumer](examples/packages/caller.json) calls the exported `twice`
+function by UUID. The worker returns `42`. Library names and default
+entries stay scoped to the package. The installed snapshot is self-contained.
+
+For a remote source, obtain a reviewed index digest independently and
+run `graphc package fetch HTTPS_BASE --index DIGEST --store DIR --config NEW_FILE`.
+Only the fetch command contacts a registry. Pass `--packages FILE` to
+`graph-mcp` to use the same local catalog. See `graph.describe` topic
+`packages` and the [source trust model](docs/rfcs/0049-versioned-packages.md).
+
+### Review a dependency upgrade
+
+Continue in the same shell. Version 1.1.0 [rewrites the increment
+function](examples/packages/increment-rewrite.json) from `x + 1` to
+`x - (-1)`. The original lock still selects 1.0.0. Previewing an update
+checks the full application and compares both `inc` and its caller
+`twice` with their previous implementations.
+
+```sh
+"$cli" apply "$lib" < examples/packages/increment-rewrite.json
+"$cli" package pack "$lib" --manifest examples/packages/math-1.1.0.json --store "$work/packages"
+"$cli" package index "$work/packages" --config "$work/next.json"
+"$cli" package update "$app" --packages "$work/next.json" --allow-spec-changes --preview
+```
+
+Inspect `changes`, `verification` and `compatibility.comparisons`. Both
+comparisons should be `proven`. To accept the reviewed plan, substitute
+the returned `review` digest for `DIGEST`. A stale review or an
+inconclusive proof leaves the application on its last committed version.
+
+```sh
+"$cli" package update "$app" --packages "$work/next.json" --allow-spec-changes --if-review DIGEST
+"$cli" package lock "$app" --out "$work/updated.lock"
+```
+
+The graph and its dependency pins advance in a single commit. Keep the
+exported portable lock in version control to reproduce that selection.
+
 ## Compile a checksum tool
 
 The [Adler-32 graph](examples/adler32.json) takes a read-only snapshot of
@@ -290,7 +366,8 @@ printf Wikipedia | "$work/adler32"
 The checksum of `Wikipedia` is `300286872`. The contract proves input safety
 and bounds on the two result words. The tests compare the computed checksum
 with known values. The [input effect](docs/rfcs/0017-input-snapshots.md)
-supports arbitrary bytes up to 16 MiB per invocation. MCP takes explicit data
+supports arbitrary bytes up to 16 MiB per invocation. For larger inputs use
+[streaming](#group-a-json-lines-stream-by-string-key). MCP takes explicit data
 in a tool call. It has no graph operation for opening a local file.
 
 The [CRC-32 example](examples/crc32.py) creates two functions and a
@@ -456,6 +533,38 @@ zero-copy reads, `mut` for exclusive writes and `move` for ownership
 transfer. Owners are released at scope exit. `try_alloc`, `try_reserve`,
 `try_push`, `try_extend` and `try_insert` let a graph recover when the
 region fills.
+
+## Group a JSON Lines stream by string key
+
+[This graph](examples/group_jsonl.py) reads JSON Lines, groups integers
+in a map of string keys to owned vectors, sorts the keys and each vector,
+and emits one line per key. Python constructs the graph. The worker does the
+parsing and processing.
+
+```sh
+work=$(mktemp -d)
+db="$work/jsonl.sqlite"
+python3 examples/group_jsonl.py | build/dev/graphc apply "$db"
+printf '%s\n' '{"key":"δ","value":7}' '{"key":"δ","value":-2}' |
+  build/dev/graphc run "$db" -O2 --entry group_jsonl --stdin --stream --lines \
+    --memory-bytes 9437184 --stdout -- '[]'
+```
+
+The result is `{"key":"δ","values":[-2,7]}`. Each object has exactly two
+fields, `"key"` and `"value"`, in either order. Whitespace between tokens
+is optional. Keys accept JSON escapes and UTF-8. Values are decimal
+integers in the full signed 64-bit range. A record must fit in one chunk
+and a serialized group in one 16 MiB output page.
+
+For statistics and a preview, omit `--stdout`. The 9 MiB budget covers
+the graph arena. Input and output windows, temporary output storage and the
+worker's own memory are separate. See [nested ownership, streaming and
+proof limits](docs/rfcs/0048-nested-storage.md). Run the full 100 MiB
+differential test with the release build.
+
+```sh
+python3 tests/Integration/group_jsonl_test.py --bin build/release --extended
+```
 
 ## Call a host service and replay its result
 

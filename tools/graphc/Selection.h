@@ -62,6 +62,9 @@ struct ExportSelection : Selection {
 
 struct BuildSelection {
   bool standardInput = false;
+  bool streaming = false;
+  bool lines = false;
+  std::optional<size_t> chunkBytes;
   bool standardOutput = false;
   bool library = false;
   const char *replay = nullptr;
@@ -91,7 +94,19 @@ struct ReadOptions {
         triple = argv[++i];
       } else if (build && flag == "--stdin" && !build->standardInput)
         build->standardInput = true;
-      else if (build && flag == "--stdout" && !build->standardOutput)
+      else if (build && flag == "--stream" && !build->streaming)
+        build->streaming = true;
+      else if (build && flag == "--lines" && !build->lines)
+        build->lines = true;
+      else if (build && flag == "--chunk-bytes" && !build->chunkBytes && i + 1 < argc) {
+        std::string_view value(argv[++i]);
+        size_t bytes = 0;
+        auto end = value.data() + value.size();
+        auto parsed = std::from_chars(value.data(), end, bytes);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !bytes || bytes > MaxInputBytes)
+          throw Error("usage", "--chunk-bytes requires 1..16777216");
+        build->chunkBytes = bytes;
+      } else if (build && flag == "--stdout" && !build->standardOutput)
         build->standardOutput = true;
       else if (build && flag == "--replay" && i + 1 < argc && !build->replay)
         build->replay = pathArgument(argv[++i]);

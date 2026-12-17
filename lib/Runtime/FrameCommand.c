@@ -120,17 +120,17 @@ int main(int argc, char **argv) {
   }
   const struct spec *result = signature[GRAPHC_COUNT];
   uint64_t format = layouts[GRAPHC_COUNT].format;
-  if (arena.live != (format != 0))
+  if (!format && arena.live)
     return 3;
   if (format) {
-    if (!collection_result(result, format, (uint64_t)outputs[0], 0))
+    if (!collection_result(result, (uint64_t)outputs[0], 0))
       return 3;
 #ifndef GRAPHC_MAX_OUTPUT
-    if (!collection_result(result, format, (uint64_t)outputs[0], 1))
+    if (!collection_result(result, (uint64_t)outputs[0], 1))
       return 3;
     putchar('\n');
 #endif
-    if (graphc_release(&arena, (uint64_t)outputs[0]))
+    if (graphc_release(&arena, (uint64_t)outputs[0]) || arena.live)
       return 3;
 #ifdef GRAPHC_MAX_OUTPUT
     if (written > sizeof(sink) || fwrite(sink, 1, written, stdout) != written)

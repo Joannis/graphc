@@ -1,5 +1,6 @@
 #include "Internal.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Packages/Sources.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Semantics/Storage.h"
@@ -25,11 +26,32 @@ Value create(const Node &node, std::string label) {
 Array topics() {
   return {"overview", "function",     "types",    "expressions", "contract", "test",
           "policy",   "module",       "example",  "input",       "constant", "batch",
-          "layout",   "capabilities", "refactor", "equivalence", "memory"};
+          "layout",   "capabilities", "refactor", "equivalence", "memory",   "packages"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "packages")
+    return Object{
+        {"manifest", Object{{"format", packages::Manifest::Format},
+                            {"name", "demo.app"},
+                            {"version", "1.0.0"},
+                            {"dependencies", Object{{"demo.math", "^1.0.0"}}}}},
+        {"lock_format", packages::Lockfile::Format},
+        {"trusted_releases", options.sources ? options.sources->catalog().size() : 0},
+        {"versions", "Use full semantic versions, *, ^, ~ or space-separated comparators. "
+                     "Use || between alternatives. Releases can be pinned with a lock."},
+        {"trust",
+         "Only the launcher configures local index digests. No request can fetch a URL, "
+         "install a provider or change an execution grant."},
+        {"workflow", "Inspect graph.package_catalog, then graph.package_resolve. Preview "
+                     "graph.package_install or graph.package_update. Use graph.stage_review, "
+                     "or repeat the request with tx, preview=false and if_review. Publish "
+                     "with graph.commit."},
+        {"calls", "Use graph.packages for function UUIDs. Call direct dependencies' exported "
+                  "functions by UUID. Installed bindings are immutable."},
+        {"upgrade", "Specification access required. Preserve exports, verify the full graph "
+                    "and prove equivalence of affected existing exports before staging."}};
   if (topic == "memory")
     return Object{
         {"effect", "Declare memory in the sorted effects list for collection types and "
@@ -39,7 +61,16 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"parameters", Array{Object{{"view", "bytes"}}, Object{{"mut", "string"}}}},
         {"values", "Pass a JSON array for a vector or set, key/value records for a map, a "
                    "UTF-8 string for string or {\"hex\":\"00ff\"} for bytes. Keys are "
-                   "unique. Elements, keys and values must be inline."},
+                   "unique and either inline or owned strings. Vectors, map values and "
+                   "records may own other collections."},
+        {"nested", "Use move when inserting an existing child. Lookup accepts a string "
+                   "owner or view. At, field and get lend owned children. Mut may reborrow "
+                   "a child of an exclusive parent. Map keys are always read-only. "
+                   "Replace record fields with put_field. Extend only copies inline items."},
+        {"stream", "Use graph.execute with args [state], stream {chunk_bytes, lines} and "
+                   "input, input_digest or stream.fixtures. The entry takes mut<State>, "
+                   "i64 page and bool draining, with input, memory and output effects. "
+                   "Return true until the last drain. Use graph.output for the result."},
         {"ownership", "Bind an owner with let. Use move to transfer it once. Unmoved owners "
                       "are released at scope exit. Drop releases early. Borrow and slice "
                       "create immutable views for a lexical scope. Mut binds an exclusive "
@@ -51,17 +82,19 @@ Value describe(const SessionOptions &options, const Value &args) {
                      Array{"move", Array{"local", 1}}}}},
         {"allocation",
          Array{Array{"alloc", "type", "reserve"},
-               Array{"try_alloc", "alloc expression", "success with local 0", "fallback"},
+               Array{"try_alloc", "alloc, utf8 or owned record", "success with local 0",
+                     "fallback"},
                Array{"reserve", "mut", "capacity"}, Array{"try_reserve", "mut", "capacity"},
                Array{"try_push", "mut", "item"}}},
         {"iteration", Array{Array{"range", "start", "exclusive end"},
                             Array{"each", "collection or range", "initial",
                                   "step with accumulator 0, item 1, index 2"}}},
-        {"access", operations({Op::InputView, Op::Borrow, Op::Length, Op::Capacity, Op::At,
-                               Op::Slice, Op::Contains, Op::Get, Op::GetOr, Op::EmitBytes})},
+        {"access",
+         operations({Op::InputView, Op::Borrow, Op::Length, Op::Capacity, Op::At, Op::Slice,
+                     Op::Contains, Op::Get, Op::GetOr, Op::EmitBytes, Op::Utf8})},
         {"exclusive",
-         operations({Op::Push, Op::Extend, Op::TryExtend, Op::Put, Op::Insert, Op::TryInsert,
-                     Op::Remove, Op::Sort, Op::SortBy, Op::Clear})},
+         operations({Op::Push, Op::Extend, Op::TryExtend, Op::Put, Op::PutField, Op::Insert,
+                     Op::TryInsert, Op::Remove, Op::Sort, Op::SortBy, Op::Clear})},
         {"accounting", operations({Op::MemoryUsed, Op::MemoryPeak, Op::MemoryLimit})},
         {"memory_bytes", options.runner.memoryBytes},
         {"default_memory_bytes", DefaultMemoryBytes},
@@ -73,8 +106,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                  "Input views and slices consume no arena bytes."},
         {"proofs", "Contracts and equivalence support read-only sequences, ranges, slices, "
                    "maps and sets. Contracts on call-free entries with inline parameters and "
-                   "results can also check local sequence allocations, writes, reads, "
-                   "and recovery for every budget. Use memory_limit in requires or ensures "
+                   "results can also check local sequence and table mutations, allocation "
+                   "recovery, and sorting up to 32 statically bounded rows. Nested ownership "
+                   "uses runtime checks and tests. Use memory_limit in requires or ensures "
                    "and memory_used or memory_peak in ensures. A fresh_arena proof "
                    "cannot be used as a callee assumption."},
         {"max_collection_bytes", MaxCollectionBytes},

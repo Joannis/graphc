@@ -44,7 +44,8 @@ const std::vector<Method> &steps() {
   return actions;
 }
 std::string_view fieldType(std::string_view key) {
-  if (key == "payload" || key == "metadata" || key == "refs" || key == "replay")
+  if (key == "payload" || key == "metadata" || key == "refs" || key == "replay" ||
+      key == "stream" || key == "manifest" || key == "lock")
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
       key == "fields" || key == "edits" || key == "ids" || key == "roots" ||
@@ -57,7 +58,7 @@ std::string_view fieldType(std::string_view key) {
       key == "min_count" || key == "expect" || key == "memory_bytes")
     return "integer";
   if (key == "verbose" || key == "preview" || key == "summary_only" || key == "live" ||
-      key == "verify")
+      key == "verify" || key == "include_lock")
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
       key == "expected_output" || key == "data" || key == "type" || key == "pattern" ||
@@ -109,8 +110,37 @@ Object property(std::string_view key, const ToolSelection &selection) {
   if (key == "if_source" || key == "if_base")
     result["minimum"] = 1;
   if (key == "if_review")
-    result["description"] =
-        "Review digest from graph.preview or graph.refactor. Reuse the reviewed request.";
+    result["description"] = "Review digest from a batch, refactoring or package preview. "
+                            "Reuse the reviewed request.";
+  if (key == "manifest") {
+    result["required"] = Array{"format", "name", "version", "dependencies"};
+    result["additionalProperties"] = false;
+    result["properties"] = Object{
+        {"format", Object{{"const", "graphc.package/1"}}},
+        {"name", Object{{"type", "string"}, {"maxLength", 96}}},
+        {"version", Object{{"type", "string"}, {"maxLength", 128}}},
+        {"module", property("module", selection)},
+        {"dependencies",
+         Object{{"type", "object"},
+                {"maxProperties", 64},
+                {"additionalProperties", Object{{"type", "string"}, {"maxLength", 256}}}}}};
+  }
+  if (key == "lock") {
+    result["required"] = Array{"format", "root", "packages"};
+    result["additionalProperties"] = false;
+    result["properties"] = Object{
+        {"format", Object{{"const", "graphc.lock/1"}}},
+        {"root", property("manifest", selection)},
+        {"packages", Object{{"type", "object"},
+                            {"maxProperties", 256},
+                            {"additionalProperties",
+                             Object{{"type", "object"},
+                                    {"required", Array{"manifest", "digest"}},
+                                    {"additionalProperties", false},
+                                    {"properties",
+                                     Object{{"manifest", property("manifest", selection)},
+                                            {"digest", property("digest", selection)}}}}}}}};
+  }
   if (key == "summary_only")
     result["description"] =
         "Return change_count and assigned IDs without per-change revisions.";
@@ -311,6 +341,28 @@ Object property(std::string_view key, const ToolSelection &selection) {
                                        {"digest", property("digest", selection)}}}});
     result["oneOf"] = std::move(formats);
   }
+  if (key == "stream") {
+    Object limit{{"type", "integer"}, {"minimum", 0}, {"maximum", protocol::MaxStreamBytes}};
+    result["properties"] = Object{
+        {"chunk_bytes",
+         Object{{"type", "integer"}, {"minimum", 1}, {"maximum", MaxInputBytes}}},
+        {"input_limit", limit},
+        {"output_limit", limit},
+        {"lines", Object{{"type", "boolean"}}},
+        {"fixtures",
+         Object{{"type", "array"},
+                {"maxItems", protocol::MaxStreamPages},
+                {"items",
+                 Object{{"type", "object"},
+                        {"required", Array{"fixture", "digest"}},
+                        {"properties", Object{{"fixture", property("id", selection)},
+                                              {"digest", property("digest", selection)}}},
+                        {"additionalProperties", false}}}}}};
+    result["additionalProperties"] = false;
+    result["description"] =
+        "One worker across chunks. With lines=true split only after LF. Supply input, "
+        "input_digest or ordered fixtures. See graph.describe topic memory.";
+  }
   if (key == "inputs") {
     result["minItems"] = 1;
     result["maxItems"] = 256;
@@ -381,6 +433,30 @@ const std::vector<Method> &methods() {
        {},
        {"branch"}},
       {"graph.abort", "Discard a draft.", {"tx"}, {}},
+      {"graph.packages",
+       "List installed packages and exported function UUIDs. Use verbose for interfaces "
+       "and imports, include_lock for the exact portable lock.",
+       {},
+       view({"name", "verbose", "include_lock"}, true)},
+      {"graph.package_catalog",
+       "Page through releases trusted by the launcher. Filter by package name.",
+       {},
+       {"name", "limit", "offset"}},
+      {"graph.package_resolve",
+       "Resolve a manifest against trusted releases, or validate an exact lock.",
+       {},
+       {"manifest", "lock"}},
+      {"graph.package_install",
+       "Preview installation from a manifest or exact lock. To stage supply tx and "
+       "preview=false. "
+       "Requires specification access. Existing pins stay fixed.",
+       {},
+       {"tx", "branch", "manifest", "lock", "if_base", "if_review", "preview"}},
+      {"graph.package_update",
+       "Preview a checked dependency upgrade. Optionally replace the root manifest or supply "
+       "a lock. To stage supply tx and preview=false. Requires specification access.",
+       {},
+       {"tx", "branch", "manifest", "lock", "if_base", "if_review", "preview"}},
       {"graph.query",
        "Inspect one node. Optional fields include body, interface, resolved_interface, "
        "layout, resolved_layout, effects, capabilities, resolved_capabilities, replay, "
@@ -479,7 +555,7 @@ const std::vector<Method> &methods() {
        {"if_review", "refs", "summary_only"}},
       {"graph.stage_review",
        "Stage the latest preview in this session using its review digest. Requires a "
-       "matching draft. Rechecks the batch or refactoring. Commit separately.",
+       "matching draft. Rechecks the batch, refactoring or package plan. Commit separately.",
        {"tx", "review"},
        {}},
       {"graph.verify",
@@ -534,10 +610,12 @@ const std::vector<Method> &methods() {
        "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker. "
        "Choose id or a public entry. Writers include output or outputs. Use graph.output for "
        "further bytes. Supply input inline or input_digest from graph.input. External calls "
-       "require replay or live=true with host grants. Live calls can have side effects.",
+       "require replay or live=true with host grants. Live calls can have side effects. "
+       "Use stream with one initial state and input or ordered stream.fixtures for chunked "
+       "I/O.",
        {},
        view({"id", "entry", "expect_interface", "args", "inputs", "input", "input_digest",
-             "live", "replay", "memory_bytes", "verbose"})},
+             "live", "replay", "memory_bytes", "stream", "verbose"})},
       {"graph.output",
        "Retrieve up to 32768 bytes at an offset by digest from the last graph.execute in "
        "this session. Data is UTF-8 or a hex object.",
@@ -606,6 +684,9 @@ void validate(std::string_view op, const Value &args) {
   if (entry == methods().end())
     throw Error("operation", "unknown graph operation '" + std::string(op) + "'");
   checkFields(*entry, args, false);
+  if ((op == "graph.package_resolve" || op == "graph.package_install") &&
+      !args.find("manifest") && !args.find("lock"))
+    throw Error("field", "supply a package manifest or a lockfile");
   if (op == "graph.equivalence") {
     if (!args.find("target") && !args.find("from") && !args.find("tx"))
       throw Error("field", "supply target, from or tx for comparison");
@@ -683,7 +764,11 @@ Array toolList(const ToolSelection &selection) {
                 Object{{"required", Array{"tx"}}}};
       schema["not"] = conflictingFields("tx", "branch", "snapshot");
     }
-    if (method.name == "graph.refactor") {
+    if (method.name == "graph.package_resolve" || method.name == "graph.package_install")
+      schema["anyOf"] =
+          Array{Object{{"required", Array{"manifest"}}}, Object{{"required", Array{"lock"}}}};
+    if (method.name == "graph.refactor" || method.name == "graph.package_install" ||
+        method.name == "graph.package_update") {
       schema["not"] = Object{{"required", Array{"tx", "branch"}}};
       schema["if"] = Object{{"required", Array{"preview"}},
                             {"properties", Object{{"preview", Object{{"const", false}}}}}};
@@ -717,10 +802,10 @@ ToolSelection::ToolSelection(std::string_view text) {
       std::ranges::none_of(api::BatchActions, [&](auto action) { return includes(action); }))
     throw Error("usage", "select at least one batch change operation");
   if (includes("graph.stage_review") && !includes("graph.refactor") &&
+      !includes("graph.package_install") && !includes("graph.package_update") &&
       (!includes("graph.preview") || !includes("graph.batch")))
-    throw Error(
-        "usage",
-        "graph.stage_review requires graph.refactor or both graph.preview and graph.batch");
+    throw Error("usage", "graph.stage_review requires a package transition, graph.refactor, "
+                         "or both graph.preview and graph.batch");
   if (includes("graph.refactor") && !includes("graph.mutate") && !includes("graph.remove"))
     throw Error("usage", "graph.refactor requires graph.mutate or graph.remove");
   if (includes("graph.extract") && (!includes("graph.create") || !includes("graph.mutate")))

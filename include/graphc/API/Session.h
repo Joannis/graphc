@@ -5,6 +5,9 @@
 #include <set>
 
 namespace graphc {
+namespace packages {
+class Sources;
+}
 
 // A named subset of graph operations. This controls dispatch and discovery
 // in one session. Each enabled operation retains its full semantics.
@@ -30,6 +33,7 @@ struct SessionOptions {
   unsigned jobs = 1;
   ToolSelection tools{};
   std::optional<CapabilityGrants> grants{};
+  std::shared_ptr<const packages::Sources> sources{};
 };
 
 // Handles are private to a Session. Closing it discards all open transactions.
@@ -47,6 +51,7 @@ private:
   SessionOptions options;
   std::map<std::string, std::unique_ptr<Transaction>, std::less<>> drafts;
   std::map<Digest, Output> outputs;
+  std::optional<StreamResult> streamOutput;
   struct ReviewedEdit {
     Digest digest;
     std::string sourceTransaction;
@@ -71,6 +76,7 @@ private:
   Value receive(const Value &args);
   const ReadyInput &requireInput(const Value &digest) const;
   Value execute(const Value &args);
+  Value package(std::string_view operation, const Value &args);
   std::unique_ptr<Transaction> &draft(const Value &args);
   Snapshot view(const Value &args);
   Value edit(std::string_view operation, const Value &args);

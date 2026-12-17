@@ -45,15 +45,15 @@ class Ownership {
   }
 
   void borrow(const Expr &expr, Loans &loans, bool exclusive = false) {
-    if (!exclusive) {
-      if (expr.op == Op::InputView)
-        return;
-      if (expr.op == Op::Slice || expr.op == Op::Borrow) {
-        borrow(expr.inputs.at(0), loans);
-        for (size_t i = 1; i < expr.inputs.size(); ++i)
-          evaluate(expr.inputs[i]);
-        return;
-      }
+    if (!exclusive && expr.op == Op::InputView)
+      return;
+    if (expr.op == Op::Slice || expr.op == Op::Borrow || expr.op == Op::At ||
+        expr.op == Op::Get || expr.op == Op::Field) {
+      // A projection keeps the entire parent tree live. In particular a
+      // mutable sub-loan suspends its parent until the body returns.
+      borrow(expr.inputs.at(0), loans, exclusive);
+      readOperands(expr);
+      return;
     }
     auto index = binding(expr, exclusive);
     if (exclusive)
@@ -70,6 +70,18 @@ class Ownership {
       else
         --states[index].readers;
     }
+  }
+
+  // Lookup consumes a key's contents, never its ownership. Finish those
+  // reads at the lookup, even when the result lives much longer.
+  void readOperands(const Expr &expr) {
+    Loans loans;
+    for (size_t i = 1; i < expr.inputs.size(); ++i)
+      if (expr.inputs[i].type.collection())
+        borrow(expr.inputs[i], loans);
+      else
+        evaluate(expr.inputs[i]);
+    release(loans);
   }
 
   void scope(const Expr &site, const Type &type, const Expr &body) {
@@ -143,7 +155,7 @@ class Ownership {
     case Op::Mut: {
       Loans loans;
       borrow(args[0], loans, true);
-      scope(expr, Type::mut(args[0].type), args[1]);
+      scope(expr, Type::mut(args[0].type.storage()), args[1]);
       release(loans);
       return;
     }
@@ -174,13 +186,20 @@ class Ownership {
       release(loans);
       return;
     }
+    case Op::Remove: {
+      Loans loans;
+      borrow(args[0], loans, true);
+      readOperands(expr);
+      release(loans);
+      return;
+    }
+    case Op::PutField:
     case Op::Push:
     case Op::TryPush:
     case Op::Reserve:
     case Op::TryReserve:
     case Op::Insert:
     case Op::TryInsert:
-    case Op::Remove:
     case Op::Sort:
     case Op::SortBy:
     case Op::Clear:
@@ -195,18 +214,19 @@ class Ownership {
         return;
       }
       break;
+    case Op::Field:
     case Op::Length:
     case Op::Capacity:
     case Op::At:
     case Op::Contains:
     case Op::Get:
     case Op::GetOr:
+    case Op::Utf8:
     case Op::EmitBytes:
       if (args[0].type.collection()) {
         Loans loans;
         borrow(args[0], loans);
-        for (size_t i = 1; i < args.size(); ++i)
-          evaluate(args[i]);
+        readOperands(expr);
         release(loans);
         return;
       }

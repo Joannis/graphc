@@ -275,8 +275,13 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     auto count =
         each ? slots::slice(source, type.collection() ? 2 : 1, 1).simplify() : source;
     uint64_t limit = expr.number;
-    if (each && !count.is_numeral_u64(limit))
-      throw Error("unsupported", "supply an invariant for runtime-sized each");
+    if (each && !count.is_numeral_u64(limit)) {
+      auto *block =
+          arena && type.collection() ? arena->source(slots::slice(source, 0, 1)) : nullptr;
+      if (!block)
+        throw Error("unsupported", "supply an invariant for runtime-sized each");
+      limit = block->maxLength;
+    }
     if (limit > MaxProofIterations)
       throw Error("unsupported", "SMT loop expansion is limited to 64 iterations");
     require(live, z3::ule(count, z.bv_val(limit, 64)), "bounds", record, expr);

@@ -1,5 +1,72 @@
 # GraphC validation record
 
+## Milestones 6.5 and 7
+
+The following full suites passed using the standalone LLVM and MLIR
+22.1.8 packages. Both hosts were ARM64. The sanitizer builds enabled
+ASan and UBSan.
+
+| Host | C++ compiler | Preset | Tests passed |
+| --- | --- | --- | --- |
+| macOS | Apple Clang 21 | dev | 412 |
+| macOS | Apple Clang 21 | release | 412 |
+| macOS | Apple Clang 21 | sanitize | 411 |
+| Ubuntu 24.04 | GCC 13.3 | release | 414 |
+| Ubuntu 24.04 | Clang 22.1.8 | sanitize | 413 |
+
+An additional GCC 13.3 sanitizer run on the Ubuntu VM timed out in two
+editor tests under load. In isolation `api.structural_scale` passed in
+228 seconds. The `api.semantic_merge` script passed directly in 143
+seconds, exceeding CTest's 120-second limit. The identical script on a
+clean build of milestone 6 (`c12169f`) also took 143 seconds on that VM.
+
+## Versioned packages
+
+Run `ctest --preset dev -R '^Package|acceptance.packages'`. The
+[unit tests](../tests/Unit/PackageTest.cpp) check deterministic
+backtracking, version ordering, artifact validation, cross-package
+upgrades and rollback. The [integration test](../tests/Integration/packages.py)
+creates a temporary local registry, fetches from a loopback server and
+checks the CLI, MCP, warm and cache-disabled proofs, historical locks
+and archive restoration. It also installs the JSON Lines graph into a
+second store, runs it offline, accepts a metadata-only update and checks
+that a change outside the equivalence model leaves the previous version
+runnable. Two MCP sessions stage a removal and an upgrade from the same
+head. Once the upgrade commits with a new caller, the removal fails with
+a conflict and remains available only in the losing draft. These tests
+need no external registry or credentials.
+
+On ARM64 macOS and Ubuntu 24.04, independently packing the two versions
+in the [upgrade walkthrough](../README.md#review-a-dependency-upgrade)
+produced byte-identical artifacts and indexes. Both systems resolved
+the same lock for an exact 1.0.0 requirement. Ubuntu installed the macOS
+artifacts from that lock, upgraded a separate branch to 1.1.0 and ran
+the unchanged consumer with result `42`. The main branch retained 1.0.0.
+
+In a separate Ubuntu check, a temporary HTTPS registry served the
+1.0.0 release. The release CLI rejected an unknown certificate issuer
+and a hostname mismatch before making an HTTP request. With the test CA
+trusted only inside a temporary filesystem root and the correct hostname,
+the fetch returned a byte-identical index and artifact. After stopping
+the registry, an offline install and run of the consumer returned `42`.
+
+## Streaming JSON Lines
+
+Run `python3 tests/Integration/group_jsonl_test.py --bin build/release --extended`.
+The [graph](../examples/group_jsonl.py) decodes JSON lines, groups
+signed integers by Unicode key, sorts the keys and each group's values, and
+emits one line per group. The driver checks every output byte against an
+independent implementation and compares cold, warm and fresh runs. It
+also checks that a 6 MiB budget fails without publishing a partial result.
+
+On ARM64, macOS dev and release and Ubuntu 24.04 release processed
+104,857,600 input bytes (819,200 rows in 50 chunks). All three produced
+the same 7,844,608 output bytes in 512 groups and reported 846,913
+allocations with 8,640,376 peak live bytes under a 9,437,184 byte
+arena budget. The budget covers graph allocations.
+Worker overhead, I/O staging and the reference computation are separate.
+The default `acceptance.group_jsonl` test uses 4 MiB.
+
 ## Memory and scalable collections
 
 The [grouping test](../tests/Integration/group_records_test.py) loads
@@ -14,6 +81,7 @@ independently computes the expected output.
 ctest --preset dev -R 'acceptance.group_records|api.memory|^Memory|^Arena'
 python3 tests/Integration/group_records_test.py --bin build/release --extended
 python3 tests/Verification/memory_differential.py --bin build/release --programs 27 -O2
+python3 tests/Verification/memory_differential.py --bin build/release --tables --programs 4 -O2
 python3 tests/Verification/memory_differential.py --bin build/dev --programs 27 --no-cache
 ```
 
@@ -49,7 +117,9 @@ the cache-disabled run compiled all five. It also checks MCP upload,
 output paging, an independent native executable and a C11 client with a
 caller-owned region. The [runtime tests](../tests/Unit/MemoryTest.cpp)
 compare 20,000 deterministic table updates and removals against a reference
-map and check stale tickets, view relocation and exact accounting.
+map and check stale tickets, view relocation and exact accounting. Another
+1,200 operations on a map of string keys to vectors of strings check
+recursive reclamation, dense order after sorting, lookups and live charges.
 The [verification tests](../tests/Verification/Memory.cpp) replay
 exported formulas with an independent Z3 context and replay concrete
 budget and bounds witnesses in the worker. They also compare evidence
@@ -69,6 +139,19 @@ The verifier refuted 27 opposite claims with witnesses matching the worker.
 The 459 warm repeats ran no solver checks. An unoptimized cache-disabled
 run reproduced all verdicts. Seed 7278 under the macOS sanitizers added
 204 predictions and 12 refutations.
+
+With `--tables --programs 4 -O2`, the same seed 9713 checks maps and sets
+through insertion, replacement, deletion, sorting and lookup. All 68
+predictions were proven and all four opposite claims were refuted. The
+68 warm repeats needed zero solver checks and `--no-cache` reproduced
+every verdict.
+
+On macOS, Z3 4.16.0 and cvc5 1.5.0 independently replayed five
+fresh-arena contracts from the same regenerated SMT-LIB manifest.
+They covered the minimum of two sorted `i64`, `f32` and `f64` elements,
+map lookup after replacement and sorting, and set membership after
+removal and sorting. Both solvers found all five domains satisfiable
+and all five violation queries unsatisfiable.
 
 With `--programs 96 --seed 41809` the default solver work limit was
 insufficient for some sequences of bulk copies. The differential test
@@ -505,7 +588,10 @@ passed three more times at that setting with the original deadlines.
   rows. [Parallel tests](../tests/Invalidation/Parallel.cpp) exercise concurrent
   readers, changed heads, wait cycles and deep proof dependencies.
 - [Competing MCP processes](../tests/Integration/agents_race.py) race to
-  publish on one head. [Recovery tests](../tests/Integration/recovery.py)
+  publish on one head. The test also holds a SQLite write reservation
+  while another opener switches to WAL mode. After the reservation is
+  released, the new connection sees the initial history and the store
+  persists WAL mode. [Recovery tests](../tests/Integration/recovery.py)
   kill test servers before and after publication and abort a final root update
   with a SQLite trigger. They check graph bindings, foreign keys, signed export
   contents and recovery of reusable results after reconstructing the draft.

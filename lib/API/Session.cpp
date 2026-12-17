@@ -1,5 +1,6 @@
 #include "Internal.h"
 #include "Structural.h"
+#include "graphc/Packages/Package.h"
 #include "graphc/Verification/Component.h"
 #include "graphc/Verification/SMT.h"
 #include <algorithm>
@@ -14,6 +15,7 @@ Target selectedTarget(const SessionOptions &options, const Value &args) {
 }
 
 Value compile(Engine &engine, const Target &target, unsigned jobs, const Value &args) {
+  (void)packages::installed(engine.view());
   registerCompiler(engine, target);
   auto emit = text(args, "emit", "object");
   bool verbose = flag(args, "verbose");
@@ -64,6 +66,7 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     return compile(engine, selectedTarget(options, args), options.jobs, args);
   registerVerification(engine, options.target, options.runner, options.solver);
   if (op == "graph.smt") {
+    (void)packages::installed(engine.view());
     auto part = text(args, "part");
     if (args.find("part") && part != "domain" && part != "violation")
       throw Error("field", "select domain or violation");
@@ -139,12 +142,18 @@ Value Session::call(std::string_view op, const Value &args) {
   if (!options.tools.all() && !options.tools.includes(op))
     throw Error("operation", "graph operation unavailable in this session");
   api::validate(op, args);
+  if (op == "graph.packages" || op.starts_with("graph.package_"))
+    return package(op, args);
   if (op == "graph.input")
     return receive(args);
   if (op == "graph.execute")
     return execute(args);
   if (op == "graph.output") {
-    auto output = outputs.find(Digest::parse(args.at("digest").string()));
+    auto digest = Digest::parse(args.at("digest").string());
+    if (streamOutput && streamOutput->outputDigest == digest)
+      return streamOutput->page(args.find("offset") ? args.at("offset").unsignedInteger()
+                                                    : 0);
+    auto output = outputs.find(digest);
     if (output == outputs.end())
       throw Error("output", "digest not present in the last execution of this session");
     return output->second.page(args.find("offset") ? args.at("offset").integer() : 0);
@@ -255,11 +264,15 @@ Value Session::call(std::string_view op, const Value &args) {
   }
   auto snapshot = view(args);
   if (op == "graph.equivalence") {
+    (void)packages::installed(snapshot);
     auto before = snapshot;
-    if (args.find("from"))
-      before = store.snapshot(args.at("from").integer());
-    else if (!args.find("target"))
-      before = draft(args)->base();
+    if (args.find("from") || !args.find("target")) {
+      before =
+          args.find("from") ? store.snapshot(args.at("from").integer()) : draft(args)->base();
+      // Separate commits can share a semantic digest and differ in
+      // metadata covered by the artifact digest. Check both snapshots.
+      (void)packages::installed(before);
+    }
     return api::equivalence(store, options, before, snapshot, args);
   }
   if (op == "graph.component") {

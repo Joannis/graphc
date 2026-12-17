@@ -10,6 +10,18 @@ namespace {
 using Words = std::vector<int64_t>;
 using enum Type::Scalar;
 
+TEST(ValueShapes, SharedOwnedFieldsCannotExpandIntoAnUnboundedDescriptor) {
+  auto wide = [](Type item) {
+    std::map<std::string, Type> fields;
+    for (size_t i = 0; i < MaxSlots; ++i)
+      fields.emplace("field" + std::to_string(i), item);
+    return Type::record(std::move(fields));
+  };
+  auto row = wide(wide(Type::string()));
+  EXPECT_EQ(row.width(), 1u);
+  EXPECT_THROW(wide(row), Error);
+}
+
 TEST(ValueShapes, OnlyTheOriginalScalarPairsUseTheDirectABI) {
   for (Type t : {I8, I16, I32, I64, U8, U16, U32, U64, F32, F64, Bool}) {
     EXPECT_TRUE(t.scalar());
@@ -144,7 +156,7 @@ TEST(ValueShapes, CapacityAndDepthAreCheckedBeforeExpansion) {
   EXPECT_THROW(Type::string(SIZE_MAX), Error);
   EXPECT_THROW(Type::vector(U16, 0), Error);
   for (auto &v : Array{Object{{"string", -1}}, Object{{"string", 64}}, Object{{"string", 0}},
-                       Object{{"string", 1.0}}, Object{{"vector", "bytes"}},
+                       Object{{"string", 1.0}}, Object{{"vector", Object{{"view", "bytes"}}}},
                        Object{{"vector", "u8"}, {"capacity", UINT64_MAX}},
                        Object{{"vector", "bool"}, {"capacity", 1}, {"length", 1}}})
     EXPECT_THROW(Type::parse(v), Error);

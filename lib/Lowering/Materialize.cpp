@@ -478,7 +478,7 @@ private:
     if (each) {
       if (type.collection()) {
         args.push_back(index);
-        locals.push_back(dispatch(GC_AT, args, type.element(), &expr));
+        locals.push_back(dispatch(GC_AT, args, type.element().readType(), &expr));
       } else
         locals.push_back({arith::AddIOp::create(b, loc, source[0], index)});
     }
@@ -492,11 +492,26 @@ private:
     return Values(loop.getResults());
   }
 
+  Values allocate(const Expr &expr, bool recover) {
+    if (expr.op == Op::Utf8) {
+      Values input{integer(expr.inputs[0].type.storageFormat())};
+      descriptor(input, expression(expr.inputs[0]));
+      return dispatch(recover ? GC_TRY_UTF8 : GC_UTF8, input, expr.type, &expr);
+    }
+    Values args{integer(expr.type.storageFormat())};
+    bool record = expr.op == Op::Record;
+    if (record)
+      args.push_back(integer(expr.type.ownerMask()));
+    for (const auto &operand : expr.inputs)
+      args.append(expression(operand));
+    unsigned cmd = record ? (recover ? GC_TRY_RECORD : GC_RECORD_INIT)
+                          : (recover ? GC_TRY_ALLOC : GC_ALLOC);
+    return dispatch(cmd, args, expr.type, &expr);
+  }
+
   Values tryAllocate(const Expr &expr) {
     const auto &allocation = expr.inputs[0];
-    auto format = integer(allocation.type.storageFormat());
-    auto count = expression(allocation.inputs[0]).front();
-    auto owner = dispatch(GC_TRY_ALLOC, {format, count}, allocation.type, &allocation);
+    auto owner = allocate(allocation, true);
     auto success = compare(Predicate::ne, owner.front(), integer(0));
     auto branch = scf::IfOp::create(b, loc, types(expr.type), success, true);
     mlir::OpBuilder::InsertionGuard restore(b);
@@ -514,6 +529,10 @@ private:
 
   static unsigned command(Op op) {
     switch (op) {
+    case Op::Field:
+      return GC_FIELD;
+    case Op::PutField:
+      return GC_PUT_FIELD;
     case Op::Drop:
       return GC_DROP;
     case Op::Borrow:
@@ -578,7 +597,7 @@ private:
     case Op::Move:
       return operand(0);
     case Op::Mut: {
-      locals.push_back(operand(0));
+      locals.push_back({operand(0).front()});
       auto body = operand(1);
       locals.pop_back();
       return body;
@@ -586,8 +605,9 @@ private:
     case Op::Each:
       return iterate(expr);
     case Op::Allocate:
-      return dispatch(GC_ALLOC, {integer(expr.type.storageFormat()), operand(0).front()},
-                      expr.type, &expr);
+    case Op::Utf8:
+    case Op::Record:
+      return allocate(expr, false);
     case Op::TryAllocate:
       return tryAllocate(expr);
     case Op::Range: {
@@ -624,16 +644,30 @@ private:
     descriptor(args, source);
     if (expr.op == Op::Extend || expr.op == Op::TryExtend)
       descriptor(args, operand(1));
-    else if (expr.op == Op::Sort || expr.op == Op::SortBy) {
+    else if (expr.op == Op::Field || expr.op == Op::PutField) {
+      const auto &layout = type.storage();
+      const auto &part = layout.part(expr.number);
+      args.push_back(integer(layout.offset(expr.number)));
+      args.push_back(integer(part.owner() ? 0 : part.width()));
+      if (expr.op == Op::PutField)
+        args.append(operand(1));
+    } else if ((expr.op == Op::Get || expr.op == Op::Contains || expr.op == Op::Remove ||
+                expr.op == Op::GetOr) &&
+               type.storage().part(0).owner()) {
+      descriptor(args, operand(1));
+      if (expr.op == Op::GetOr)
+        args.append(operand(2));
+    } else if (expr.op == Op::Sort || expr.op == Op::SortBy) {
       const auto &item = type.storage().part(0);
       bool field = expr.op == Op::SortBy;
       const auto &key = field ? item.part(expr.number) : item;
-      unsigned order = key == Type::F32   ? GC_FLOAT32
-                       : key == Type::F64 ? GC_FLOAT64
-                       : key.isSigned()   ? GC_SIGNED
-                                          : GC_UNSIGNED;
+      unsigned order = key.kind() == Type::Kind::Text ? GC_LEXICAL
+                       : key == Type::F32             ? GC_FLOAT32
+                       : key == Type::F64             ? GC_FLOAT64
+                       : key.isSigned()               ? GC_SIGNED
+                                                      : GC_UNSIGNED;
       args.push_back(integer(field ? item.offset(expr.number) : 0));
-      args.push_back(integer(order));
+      args.push_back(integer(order | (item.boxed() ? GC_BOXED : 0)));
     } else {
       for (size_t i = 1; i < expr.inputs.size(); ++i)
         args.append(operand(i));

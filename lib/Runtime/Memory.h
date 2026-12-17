@@ -12,7 +12,8 @@ extern "C" {
 // Runtime-private scratch for one command. The source and destination may
 // both need resolution during a bulk copy. No address survives relocation.
 typedef struct {
-  uint64_t ticket, format, offset, count, capacity, size;
+  uint64_t ticket, format, offset, count, capacity,
+      owners; // Bit i marks an owned child at lane i.
 } GCBlock;
 typedef struct {
   GCBlock block;
@@ -44,6 +45,15 @@ int graphc_init(GCMemory *, uint8_t *region, uint64_t bytes, const uint8_t *inpu
                 uint64_t length, uint8_t *sink, uint64_t capacity, uint64_t *written);
 uint64_t graphc_used(const GCMemory *);
 int graphc_release(GCMemory *, uint64_t ticket);
+// Host-generated physical layouts are trusted constants. Children are in
+// ascending order of the set bits in owners.
+typedef struct GCLayout {
+  uint64_t format, owners;
+  const struct GCLayout *const *children;
+} GCLayout;
+int graphc_matches(const GCMemory *, const GCLayout *, uint64_t ticket, uint64_t start,
+                   uint64_t count);
+int graphc_related(const GCMemory *, uint64_t first, uint64_t second);
 // Host transport uses packed bytes, big-endian scalar values for text and
 // big-endian 64-bit graph words for each lane of inline collection elements.
 int graphc_import(GCMemory *, uint64_t format, const uint8_t *data, uint64_t size,
