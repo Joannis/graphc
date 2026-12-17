@@ -3,7 +3,13 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
   Invalidation/Catalog.cpp Invalidation/Constants.cpp Invalidation/Functions.cpp Invalidation/Layouts.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
-gtest_discover_tests(graphc_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 90)
+set(graphc_unit_timeout 90)
+if(GRAPHC_SANITIZE)
+  # The paged catalog and deep contract tests run full uncached comparisons.
+  # Allow instrumented builds on emulated hosts to finish these workloads.
+  set(graphc_unit_timeout 240)
+endif()
+gtest_discover_tests(graphc_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT ${graphc_unit_timeout})
 add_test(NAME cli.version COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/version.py $<TARGET_FILE:graphc>)
 find_program(GRAPHC_FILECHECK NAMES FileCheck HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)

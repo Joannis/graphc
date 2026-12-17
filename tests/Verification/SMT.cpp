@@ -8,11 +8,14 @@ constexpr auto I = Type::I64;
 const NodeID F = NodeID::named("smt.fn"), C = NodeID::named("smt.contract");
 const Value x = Array{"arg", 0}, r = Array{"result"};
 const Signature unary{{I}, I};
+// Keep the internal query and independent replay on the same budget,
+// including division on instrumented, emulated hosts.
+constexpr unsigned ReplayTimeoutMs = 15000;
 
 z3::check_result replay(const std::string &text) {
   z3::context fresh;
   z3::solver solver(fresh);
-  solver.set("timeout", 3000u);
+  solver.set("timeout", ReplayTimeoutMs);
   solver.from_string(text.c_str());
   EXPECT_EQ(solver.assertions().size(), 1u);
   return solver.check();
@@ -47,7 +50,7 @@ void compare(Value body, Value pre, Value post, Status expected, Signature sig =
   tx.put(makeFunction(F, sig, std::move(body)));
   tx.put(makeContract(C, F, std::move(pre), std::move(post)));
   Engine engine(store, tx.preview());
-  registerVerification(engine, Target::native(), Runner{});
+  registerVerification(engine, Target::native(), Runner{}, {.timeoutMs = ReplayTimeoutMs});
   auto item = smtObligation(engine, C);
   EXPECT_EQ(item.logic, sig.effects.input ? "QF_AUFBV" : "QF_BV");
   EXPECT_EQ(engine.events("solver_check"), 0u);

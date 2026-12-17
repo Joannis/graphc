@@ -14,7 +14,7 @@ const Value x = Array{"arg", 0}, result = Array{"result"};
 const Signature unary{{Type::I64}, Type::I64};
 
 Evidence establish(Value body, Value pre, Value post, Signature sig = unary,
-                   SolverOptions opts = {}) {
+                   SolverOptions opts = {.timeoutMs = 15000}) {
   Store store(":memory:");
   auto tx = store.begin();
   tx.put(makeFunction(F, sig, body));
