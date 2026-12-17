@@ -57,10 +57,13 @@ std::vector<NodeID> functions(const Snapshot &snapshot, const Value &args,
 }
 
 size_t bindings(const Expression &source, size_t operand) {
-  if (source.tag() == "let" && operand == 1)
+  if ((source.tag() == "let" || source.tag() == "mut" || source.tag() == "try_alloc") &&
+      operand == 1)
     return 1;
   if (source.tag() == "fold" && operand == 2)
     return 2;
+  if (source.tag() == "each" && operand == 2)
+    return 3;
   return 0;
 }
 
@@ -155,7 +158,7 @@ Filter::Filter(const Snapshot &snapshot, const Value &args)
     : operation(text(args, "operation")), capability(text(args, "capability")) {
   if (args.find("operation")) {
     bool found = false;
-    for (int i = 0; i <= static_cast<int>(Op::External); ++i)
+    for (int i = 0; i <= static_cast<int>(Op::MemoryPeak); ++i)
       found |= operation == name(static_cast<Op>(i));
     if (!found)
       throw Error("operation", "unknown expression operation " + operation);

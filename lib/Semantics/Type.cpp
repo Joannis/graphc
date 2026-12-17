@@ -112,6 +112,21 @@ Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve) {
       throw Error("type", "expected a concrete type descriptor");
     return resolve(NodeID::parse(v.at("ref").string()));
   }
+  if (fields.size() == 1 && fields.contains("vector"))
+    return Type::vector(parseType(v.at("vector"), depth + 1, resolve));
+  if (fields.size() == 1 && fields.contains("set"))
+    return Type::set(parseType(v.at("set"), depth + 1, resolve));
+  if (fields.size() == 1 && fields.contains("map")) {
+    const auto &pair = v.at("map").array();
+    require(pair.size() == 2, "expected map key and value types");
+    auto key = parseType(pair[0], depth + 1, resolve);
+    auto value = parseType(pair[1], depth + 1, resolve);
+    return Type::map(std::move(key), std::move(value));
+  }
+  if (fields.size() == 1 && fields.contains("view"))
+    return Type::view(parseType(v.at("view"), depth + 1, resolve));
+  if (fields.size() == 1 && fields.contains("mut"))
+    return Type::mut(parseType(v.at("mut"), depth + 1, resolve));
   if (fields.size() == 2 && fields.contains("array") && fields.contains("length")) {
     auto count = v.at("length").integer();
     require(count > 0 && count <= static_cast<int64_t>(MaxSlots),
@@ -145,8 +160,7 @@ Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve) {
     auto failure = parseType(v.at("error"), depth + 1, resolve);
     return Type::result(std::move(success), std::move(failure));
   }
-  throw Error("type",
-              "expected a scalar, array, vector, string, record, enum or result type");
+  throw Error("type", "expected a scalar, structural value, collection or borrow type");
 }
 } // namespace
 
@@ -169,8 +183,14 @@ Type::Type(Kind k, Shape layout) : tag(k) {
     require(validLabel(key), "field and case labels must match [A-Za-z][A-Za-z0-9_]{0,62}");
     layout.cost += 8 + key.size();
   }
-  for (const auto &part : layout.parts)
+  for (const auto &part : layout.parts) {
+    if (borrowed())
+      require(part.owner(), "a borrow requires an owned collection type");
+    else
+      require(!part.indirect(),
+              "collection elements and structural fields must be inline values");
     layout.cost += part.descriptorCost();
+  }
   shape = std::make_shared<const Shape>(std::move(layout));
 }
 
@@ -187,6 +207,26 @@ Type Type::vector(Type item, size_t capacity) {
 Type Type::string(size_t capacity) {
   require(capacity && capacity < MaxSlots, "string capacity must be 1..63");
   return {Kind::String, {1 + capacity, 1, capacity, {I64}, {}}};
+}
+Type Type::vector(Type item) {
+  return {Kind::DynamicVector, {1, item.depth() + 1, 1, {item}, {}}};
+}
+Type Type::string() { return {Kind::Text, {1, 1, 1, {I64}, {}}}; }
+Type Type::bytes() { return {Kind::Bytes, {1, 1, 1, {I64}, {}}}; }
+Type Type::map(Type key, Type value) {
+  require(key.width() + value.width() <= MaxSlots, "map entry exceeds 64 inline slots");
+  return {Kind::Map, {1, std::max(key.depth(), value.depth()) + 1, 2, {key, value}, {}}};
+}
+Type Type::set(Type key) { return {Kind::Set, {1, key.depth() + 1, 1, {key}, {}}}; }
+Type Type::view(Type owner) { return {Kind::View, {3, owner.depth() + 1, 1, {owner}, {}}}; }
+Type Type::mut(Type owner) { return {Kind::Mut, {1, owner.depth() + 1, 1, {owner}, {}}}; }
+Type Type::range() { return {Kind::Range, {2, 1, 1, {I64}, {}}}; }
+
+Type Type::element() const {
+  const auto &store = storage();
+  if (store.kind() == Kind::Map)
+    return record({{"key", store.part(0)}, {"value", store.part(1)}});
+  return store.part(0);
 }
 Type Type::record(std::map<std::string, Type> fields) {
   require(!fields.empty() && fields.size() <= MaxSlots, "expected 1..64 fields");
@@ -257,6 +297,8 @@ size_t Type::offset(size_t n) const {
   return position;
 }
 std::vector<Type::Scalar> Type::slots() const {
+  if (indirect())
+    return std::vector<Scalar>(width(), I64);
   if (scalar() || tag == Kind::Enum)
     return {tag == Kind::Boolean ? Bool : I64};
   std::vector<Scalar> slots;
@@ -273,8 +315,12 @@ std::vector<Type::Scalar> Type::slots() const {
 }
 
 Value Type::value() const {
-  if (scalar())
+  if (scalar() || tag == Kind::Text || tag == Kind::Bytes || tag == Kind::Range)
     return name(*this);
+  if (tag == Kind::Map)
+    return Object{{"map", Array{part(0).value(), part(1).value()}}};
+  if (collection())
+    return Object{{std::string(name(*this)), part(0).value()}};
   if (tag == Kind::Array)
     return Object{{"array", part(0).value()}, {"length", length()}};
   if (tag == Kind::Vector)
@@ -293,6 +339,8 @@ Value Type::value() const {
 
 void Type::append(const Value &v, std::vector<int64_t> &out) const {
   switch (tag) {
+  default:
+    throw Error("type", "a memory descriptor cannot be constructed from inline words");
   case Kind::Integer: {
     auto word = isSigned() ? v.integer() : std::bit_cast<int64_t>(v.unsignedInteger());
     checkInteger(*this, word);
@@ -344,7 +392,9 @@ void Type::append(const Value &v, std::vector<int64_t> &out) const {
 }
 
 void Type::validate(const Value &v) const {
-  if (*this == I64 || *this == Bool)
+  if (collection())
+    (void)encodeCollection(v);
+  else if (*this == I64 || *this == Bool)
     require(scalarType(v) == *this, "expected " + std::string(name(*this)));
   else
     (void)flatten(v);
@@ -356,6 +406,7 @@ std::vector<int64_t> Type::flatten(const Value &v) const {
   return slots;
 }
 Value Type::expand(std::span<const int64_t> slots) const {
+  require(!indirect(), "a memory descriptor cannot be expanded as inline words");
   require(slots.size() == width(), "incorrect value slot count");
   if (tag == Kind::Integer) {
     checkInteger(*this, slots[0]);
@@ -418,9 +469,23 @@ std::string_view name(const Type &type) {
   case Kind::Float:
     return info(type.primitive).name;
   case Kind::Vector:
+  case Kind::DynamicVector:
     return "vector";
   case Kind::String:
+  case Kind::Text:
     return "string";
+  case Kind::Bytes:
+    return "bytes";
+  case Kind::Map:
+    return "map";
+  case Kind::Set:
+    return "set";
+  case Kind::View:
+    return "view";
+  case Kind::Mut:
+    return "mut";
+  case Kind::Range:
+    return "range";
   case Kind::Array:
     return "array";
   case Kind::Record:
@@ -433,6 +498,12 @@ std::string_view name(const Type &type) {
   throw Error("type", "invalid type");
 }
 Type type(std::string_view s) {
+  if (s == "bytes")
+    return Type::bytes();
+  if (s == "string")
+    return Type::string();
+  if (s == "range")
+    return Type::range();
   for (auto &scalar : Scalars)
     if (s == scalar.name)
       return scalar.tag;

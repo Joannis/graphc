@@ -105,17 +105,30 @@ def run(server, db):
     pairs = [pair(i) for i in range(settings.rounds)]
     with Client(server, db, "--allow-spec-changes", "--structured-only") as client:
         call = client.call
-        tx = call("begin")["tx"]
-        for helper, root, leaf, caller, _ in pairs:
-            call("create", tx=tx, id=helper, kind="function", payload=leaf)
-            call("create", tx=tx, id=root, kind="function", payload=caller)
-        old = call("commit", tx=tx)["committed"]
+
+        def publish(changes):
+            # Keep setup within the session's call limit even on fast hosts.
+            # Each phase still publishes exactly one snapshot.
+            tx = call("begin")["tx"]
+            for start in range(0, len(changes), 128):
+                call("batch", tx=tx, changes=changes[start : start + 128], summary_only=True)
+            return call("commit", tx=tx)["committed"]
+
+        old = publish(
+            [
+                {"op": "graph.create", "args": {"id": node, "kind": "function", "payload": payload}}
+                for helper, root, leaf, caller, _ in pairs
+                for node, payload in ((helper, leaf), (root, caller))
+            ]
+        )
         for _, root, *_ in pairs:
             assert call("equivalence", id=root, target=root)["status"] == "proven"
-        tx = call("begin")["tx"]
-        for helper, _, _, _, body in pairs:
-            call("mutate", tx=tx, id=helper, body=body)
-        new = call("commit", tx=tx)["committed"]
+        new = publish(
+            [
+                {"op": "graph.mutate", "args": {"id": helper, "body": body}}
+                for helper, _, _, _, body in pairs
+            ]
+        )
         answers = {}
         for _, root, *_ in pairs:
             before = observe(client, root, old)

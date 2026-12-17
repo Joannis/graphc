@@ -221,6 +221,43 @@ TEST(External, OnlyRecordingsEnterTestEvidenceAndChangesMatchFreshVerification) 
   EXPECT_EQ(run(restored, true, 0).value(), pass.value());
 }
 
+TEST(External, CollectionsShareOnlyInlineElementsWithRecordedCalls) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  const Effects effects{.output = true, .memory = true};
+  Signature buffer{{Type::bytes()}, Type::bytes(), effects, {{"host.read", unary}}};
+  Value local = Array{"local", 0};
+  Value request = Array{"external", "host.read", Array{"at", local, 0}};
+  Value write = Array{"mut", arg, Array{"push", local, request}};
+  Value finish = Array{"let", Array{"emit_bytes", arg}, Array{"move", arg}};
+  tx.put(makeFunction(read, buffer, Array{"let", write, finish}));
+  auto snapshot = tx.commit();
+  auto tape =
+      recording(buffer, {row(0, "host.read", {65}, 66), row(1, "host.read", {67}, 68)});
+  std::vector<Array> cases{{Object{{"hex", "41"}}}, {Object{{"hex", "43"}}}};
+  for (auto level : {0, 2}) {
+    Engine engine(store, snapshot);
+    registerCompiler(engine, Target::native(level));
+    Runner worker = runner;
+    worker.memoryBytes = 50;
+    std::vector<std::string> output;
+    std::vector<MemoryReport> reports;
+    Value recorded;
+    auto values = worker.executeMany(engine, read, cases, nullptr, nullptr, &output, nullptr,
+                                     {.replay = &tape, .recording = &recorded}, &reports);
+    EXPECT_TRUE(recorded.isNull());
+    EXPECT_EQ(values, (Array{Object{{"hex", "4142"}}, Object{{"hex", "4344"}}}));
+    EXPECT_EQ(output, (std::vector<std::string>{"AB", "CD"}));
+    ASSERT_EQ(reports.size(), 2u);
+    for (const auto &report : reports) {
+      EXPECT_EQ(report.peak, 50u);
+      EXPECT_EQ(report.allocations, 1u);
+    }
+    EXPECT_EQ(engine.events("external_replayed"), 2u);
+    EXPECT_EQ(engine.events("external_call"), 0u);
+  }
+}
+
 TEST(External, OrderedNestedCallsInLoopsPreserveLazyBranchesAndBatchIsolation) {
   Store store(":memory:");
   auto tx = store.begin();

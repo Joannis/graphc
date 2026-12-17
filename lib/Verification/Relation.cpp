@@ -106,7 +106,7 @@ SolverResult Comparison::solve(const Expr &pre) {
     if (!z3::eq(domain, frame.valid)) {
       z3::solver defined(z, logic);
       configure(defined, options);
-      defined.add(frame.valid && !domain);
+      defined.add(frame.valid && predicate.constraints() && !domain);
       ctx.event("solver_check");
       auto check = defined.check();
       if (check == z3::unknown)
@@ -120,7 +120,7 @@ SolverResult Comparison::solve(const Expr &pre) {
             {{"reason", "undefined precondition"}, {"invalid_input", std::move(example)}}};
       }
     }
-    domain = domain && condition;
+    domain = domain && condition && predicate.constraints();
     z3::solver nonempty(z, logic);
     configure(nonempty, options);
     nonempty.add(domain);
@@ -193,8 +193,7 @@ SolverResult Comparison::search(const SharedCalls *shared) {
 
   auto model = solver.get_model();
   bool abstract = !left.summaries.empty() || !right.summaries.empty();
-  bool canonical =
-      !abstract && selectWitness(ctx, solver, frame.args, frame.input, index, model, options);
+  bool canonical = !abstract && selectWitness(ctx, solver, frame, index, model, options);
   if (!canonical)
     ctx.nonReusable();
   auto example = frame.witness(model, sig);

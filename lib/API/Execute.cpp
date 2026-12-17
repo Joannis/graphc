@@ -5,8 +5,15 @@
 namespace graphc {
 Value Session::execute(const Value &args) {
   outputs.clear();
+  auto runner = options.runner;
+  if (auto *budget = args.find("memory_bytes")) {
+    auto amount = budget->unsignedInteger();
+    if (amount > runner.memoryBytes)
+      throw Error("limit", "memory_bytes exceeds the session budget");
+    runner.memoryBytes = amount;
+  }
   Engine engine(store, view(args), options.cache);
-  registerVerification(engine, options.target, options.runner, options.solver);
+  registerVerification(engine, options.target, runner, options.solver);
   auto subject = api::selectedFunction(engine, args);
   auto *inputs = args.find("inputs");
   if (bool(args.find("args")) == bool(inputs))
@@ -27,16 +34,16 @@ Value Session::execute(const Value &args) {
     result["input"] = stored.identity;
   }
 
-  std::vector<Array> cases;
+  std::vector<Runner::Row> cases;
   if (inputs) {
     const auto &rows = inputs->array();
     if (rows.empty() || rows.size() > protocol::MaxCases)
       throw Error("limit", "expected 1..256 input arrays", subject.str());
     cases.reserve(rows.size());
-    for (auto &row : rows)
-      cases.push_back(row.array());
+    for (const auto &row : rows)
+      cases.emplace_back(row.array());
   } else {
-    cases.push_back(args.at("args").array());
+    cases.emplace_back(args.at("args").array());
   }
 
   std::vector<std::string> captured;
@@ -45,8 +52,19 @@ Value Session::execute(const Value &args) {
     throw Error("capability_denied", "this session has no live grants", subject.str());
   Value recording;
   ExternalCalls calls{live ? &*options.grants : nullptr, args.find("replay"), &recording};
-  auto values = options.runner.executeMany(engine, subject, cases, nullptr, input, &captured,
-                                           nullptr, calls);
+  std::vector<MemoryReport> memory;
+  auto values = runner.executeRows(engine, subject, cases, nullptr, input, &captured, nullptr,
+                                   calls, &memory);
+  if (!memory.empty()) {
+    if (inputs) {
+      Array reports;
+      for (const auto &report : memory)
+        reports.emplace_back(report.value());
+      result["memory"] = std::move(reports);
+    } else {
+      result["memory"] = memory.front().value();
+    }
+  }
   calls.describe(result);
   engine.event("jit_link");
   if (inputs)

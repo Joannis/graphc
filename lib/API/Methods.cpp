@@ -54,7 +54,7 @@ std::string_view fieldType(std::string_view key) {
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
       key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
       key == "site" || key == "bytes" || key == "if_base" || key == "min_size" ||
-      key == "min_count" || key == "expect")
+      key == "min_count" || key == "expect" || key == "memory_bytes")
     return "integer";
   if (key == "verbose" || key == "preview" || key == "summary_only" || key == "live" ||
       key == "verify")
@@ -96,6 +96,12 @@ Object property(std::string_view key, const ToolSelection &selection) {
   if (key == "bytes") {
     result["minimum"] = 0;
     result["maximum"] = MaxInputBytes;
+  }
+  if (key == "memory_bytes") {
+    result["minimum"] = 0;
+    result["maximum"] = MaxMemoryBytes;
+    result["description"] = "Lower the per-case allocation budget for this execution. See "
+                            "graph.describe topic memory for the session ceiling.";
   }
   if (key == "digest" || key == "expect_digest" || key == "input_digest" ||
       key == "output_digest" || key == "if_review" || key == "review" || key == "group")
@@ -531,7 +537,7 @@ const std::vector<Method> &methods() {
        "require replay or live=true with host grants. Live calls can have side effects.",
        {},
        view({"id", "entry", "expect_interface", "args", "inputs", "input", "input_digest",
-             "live", "replay", "verbose"})},
+             "live", "replay", "memory_bytes", "verbose"})},
       {"graph.output",
        "Retrieve up to 32768 bytes at an offset by digest from the last graph.execute in "
        "this session. Data is UTF-8 or a hex object.",

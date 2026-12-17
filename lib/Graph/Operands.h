@@ -35,10 +35,10 @@ template <class V, class Visitor> void eachOperand(V &source, Visitor visit) {
   if (op == "vector")
     first = 3;
   else if (op == "call" || op == "external" || op == "fold" || op == "ok" || op == "error" ||
-           op == "string" || op == "cast")
+           op == "string" || op == "cast" || op == "alloc")
     first = 2;
   for (size_t i = first; i < args->size(); ++i)
-    if (i != 2 || (op != "field" && op != "with"))
+    if (i != 2 || (op != "field" && op != "with" && op != "sort_by"))
       visit((*args)[i], i, std::string_view{});
 }
 

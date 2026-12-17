@@ -31,6 +31,8 @@ const char *kind(const Type &t) {
     return "ENUMERATION";
   case Kind::Result:
     return "RESULT";
+  default:
+    break;
   }
   throw Error("type", "unknown command adapter type");
 }
@@ -78,6 +80,7 @@ struct Header {
   std::string out;
   std::string location;
   std::set<std::string> emitted;
+  bool memoryABI = false;
 
   void declare(const Type &t) {
     if (t.scalar())
@@ -85,6 +88,8 @@ struct Header {
     auto name = cType(t);
     if (!emitted.insert(name).second)
       return;
+    if (t.collection())
+      return collection(t, name);
     for (size_t i = 0; i < children(t); ++i)
       declare(t.part(i));
     if (t.kind() == Kind::Enum) {
@@ -111,6 +116,114 @@ struct Header {
   void reject(const std::string &indent, const std::string &test, std::string_view reason) {
     out += indent + "if (" + test + ") graphc_fail(" + std::to_string(guardCode(reason)) +
            location + ");\n";
+  }
+
+  // Only the compiler may request the input or whole-owner sentinels.
+  // Emit validation at the call site so that a bad descriptor identifies
+  // the current function even if another function declared the type first.
+  void access(const Type &type, const std::string &value, bool indexed,
+              const std::string &indent = "  ") {
+    reject(indent, value + ".ticket > INT64_MAX", "invalid_owner");
+    bool view = type.kind() == Kind::View;
+    if (view)
+      reject(indent, value + ".start > INT64_MAX || " + value + ".count > INT64_MAX",
+             "bounds");
+    out += indent + "uint64_t frame[GC_FRAME_WORDS] = {" +
+           std::to_string(type.storageFormat()) + ", " + value + ".ticket, " +
+           (view ? value + ".start, " + value + ".count" : "0, UINT64_MAX") +
+           (indexed ? ", index" : "") + "};\n";
+    out += indent + "graphc_memory(" + value + ".arena, " +
+           (indexed ? "GC_AT" : "GC_LENGTH") + location + ", frame);\n";
+  }
+
+  void validateDescriptor(const Type &type, const std::string &value) {
+    out += "  {\n";
+    access(type, value, false, "    ");
+    out += "  }\n";
+  }
+
+  // Host code can import native inline items into a caller-owned arena once,
+  // pass the resulting descriptor across calls and read it without copying
+  // the backing allocation. The graph sees only invocation-local words.
+  void collection(const Type &t, const std::string &name) {
+    bool view = t.kind() == Kind::View;
+    const auto &storage = t.storage();
+    auto item = storage.kind() == Kind::Bytes  ? Type(Type::U8)
+                : storage.kind() == Kind::Text ? Type(Type::U32)
+                                               : t.element();
+    declare(item);
+    auto element = cType(item);
+    auto format = std::to_string(t.storageFormat());
+    bool table = storage.kind() == Kind::Map || storage.kind() == Kind::Set;
+    out += "\ntypedef struct { GCMemory *arena; uint64_t ticket;";
+    if (view)
+      out += " uint64_t start, count;";
+    out += " } " + name + ";\n";
+    out += "static inline int " + name + "_init(GCMemory *memory, const " + element +
+           " *items, uint64_t count, " + name +
+           " *value) {\n"
+           "  if (!memory || !value || (!items && count)) return GC_INVALID_OWNER;\n"
+           "  uint64_t init[GC_FRAME_WORDS] = {" +
+           format +
+           ", count};\n"
+           "  int error = graphc_dispatch(memory, GC_ALLOC, init);\n"
+           "  if (error) return error;\n"
+           "  for (uint64_t i = 0; i < count; ++i) {\n"
+           "    int64_t inputs[64] = {0};\n";
+    transfer(item, "items[i]", 0, true, "    ");
+    out += "    uint64_t frame[GC_FRAME_WORDS] = {" + format +
+           ", init[0], 0, UINT64_MAX};\n"
+           "    memcpy(frame + 4, inputs, " +
+           std::to_string(item.width() * 8) +
+           ");\n"
+           "    error = graphc_dispatch(memory, " +
+           (table ? "GC_INSERT" : "GC_PUSH") +
+           ", frame);\n"
+           "    if (error || !frame[0]) {\n"
+           "      graphc_release(memory, init[0]);\n"
+           "      return error ? error : GC_INVALID_OWNER;\n"
+           "    }\n"
+           "  }\n"
+           "  value->arena = memory;\n"
+           "  value->ticket = init[0];\n";
+    if (view)
+      out += "  value->start = 0;\n  value->count = count;\n";
+    out += "  return 0;\n}\n";
+    out += "static inline uint64_t " + name + "_length(" + name + " value) {\n";
+    access(t, "value", false);
+    out += "  return frame[0];\n}\n";
+    out += "static inline " + element + " " + name + "_at(" + name +
+           " value, uint64_t index) {\n";
+    access(t, "value", true);
+    out += "  int64_t outputs[64];\n"
+           "  memcpy(outputs, frame, " +
+           std::to_string(item.width() * 8) +
+           ");\n"
+           "  " +
+           element + " result;\n";
+    transfer(item, "result", 0, false);
+    out += "  return result;\n}\n";
+  }
+
+  void parameter(const Signature &sig, size_t i, size_t start) {
+    const auto &type = sig.parameters[i];
+    auto arg = "a" + std::to_string(i);
+    if (!type.collection())
+      return transfer(type, arg, start, true);
+    bool view = type.kind() == Kind::View;
+    reject("  ", arg + ".arena != memory", "invalid_owner");
+    for (size_t j = 0; j < i; ++j) {
+      const auto &prior = sig.parameters[j];
+      if (prior.collection() && (!view || prior.kind() != Kind::View))
+        reject("  ", arg + ".ticket == a" + std::to_string(j) + ".ticket", "invalid_owner");
+    }
+    validateDescriptor(type, arg);
+    out += "  inputs[" + std::to_string(start) + "] = (int64_t)" + arg + ".ticket;\n";
+    if (view)
+      out += "  inputs[" + std::to_string(start + 1) + "] = (int64_t)" + arg +
+             ".start;\n"
+             "  inputs[" +
+             std::to_string(start + 2) + "] = (int64_t)" + arg + ".count;\n";
   }
 
   // Only active inputs are read. Zero initialization canonicalizes the
@@ -144,6 +257,8 @@ struct Header {
       return;
     }
     if (t.scalar() || t.kind() == Kind::Enum) {
+      if (input && t.kind() == Kind::Enum)
+        reject(indent, "(uint64_t)" + path + " >= " + std::to_string(t.length()), "variant");
       if (input)
         out += indent + slot + " = (int64_t)" + path + ";\n";
       else
@@ -203,6 +318,10 @@ struct Header {
       return ", UINT64_C(" + std::to_string(bits) + ")";
     };
     location = word(0) + word(8) + ", 0";
+    if (sig.effects.memory && !memoryABI) {
+      out.append(host::MemoryABI);
+      memoryABI = true;
+    }
     declare(sig.result);
     for (const auto &param : sig.parameters)
       declare(param);
@@ -214,13 +333,18 @@ struct Header {
       capabilities += declaration;
       pass += ", " + names;
     };
-    if (sig.effects.input)
+    if (sig.effects.memory)
+      add("GCMemory *memory", "memory->input, memory->length, memory->sink, "
+                              "memory->capacity, memory->written, memory");
+    else if (sig.effects.input)
       add("const uint8_t *data, uint64_t size", "data, size");
-    if (sig.effects.output)
+    if (!sig.effects.memory && sig.effects.output)
       add("uint8_t *sink, uint64_t capacity, uint64_t *written", "sink, capacity, written");
     if (sig.framed()) {
       out += "\nvoid " + entry + "(const int64_t *inputs, int64_t *outputs";
-      if (!capabilities.empty())
+      if (sig.effects.memory)
+        out += ", const uint8_t *, uint64_t, uint8_t *, uint64_t, uint64_t *, GCMemory *";
+      else if (!capabilities.empty())
         out += ", " + capabilities;
       out += ");\n";
     } else {
@@ -244,28 +368,43 @@ struct Header {
       return;
     }
     out += ") {\n  int64_t inputs[64] = {0}, outputs[64] = {0};\n";
+    if (sig.effects.memory)
+      reject("  ", sig.effects.output ? "!memory || !memory->written" : "!memory",
+             "invalid_owner");
     size_t start = 0;
     for (size_t i = 0; i < sig.parameters.size(); ++i) {
-      transfer(sig.parameters[i], "a" + std::to_string(i), start, true);
+      parameter(sig, i, start);
       start += sig.parameters[i].width();
     }
     out += "  " + entry + "(inputs, outputs" + pass + ");\n";
     out += "  " + cType(sig.result) + " result;\n";
-    transfer(sig.result, "result", 0, false);
+    if (sig.result.collection()) {
+      out += "  result.arena = memory;\n  result.ticket = (uint64_t)outputs[0];\n";
+      validateDescriptor(sig.result, "result");
+    } else
+      transfer(sig.result, "result", 0, false);
     out += "  return result;\n}\n";
   }
 };
 } // namespace
 
-std::string host::adapter(NodeID id, const Signature &signature) {
+std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBytes) {
   if (!signature.capabilities.empty())
     throw Error("capability", "external calls require the execution worker", id.str());
   if (signature.framed()) {
     Descriptors types;
     std::string table = "static const struct spec *const signature[] = {";
+    std::string layouts = "static const struct gc_argument layouts[] = {";
+    auto addType = [&](const Type &type) {
+      table += types.add(type.collection() ? type.element() : type) + ",";
+      layouts += "{" + std::to_string(type.collection() ? type.storageFormat() : 0) + "," +
+                 std::to_string(type.width()) + "," + (type.borrowed() ? "1" : "0") + "},";
+    };
     for (const auto &param : signature.parameters)
-      table += types.add(param) + ",";
-    table += types.add(signature.result) + "};\n";
+      addType(param);
+    addType(signature.result);
+    table += "};\n";
+    layouts += "};\n";
     auto name = hostSymbol(id, true, signature.effects);
     auto prefix = "#define GRAPHC_ENTRY " + name + "\n#define GRAPHC_COUNT " +
                   std::to_string(signature.parameters.size()) + "\n";
@@ -273,11 +412,12 @@ std::string host::adapter(NodeID id, const Signature &signature) {
       prefix += "#define GRAPHC_MAX_INPUT " + std::to_string(MaxInputBytes) + "\n";
     if (signature.effects.output)
       prefix += "#define GRAPHC_MAX_OUTPUT " + std::to_string(MaxOutputBytes) + "\n";
-    return prefix.append(Guard)
-        .append(Frame)
-        .append(types.source)
-        .append(table)
-        .append(FrameCommand);
+    prefix.append(Guard).append(Frame).append(types.source).append(table);
+    if (signature.effects.memory) {
+      prefix += "#define GRAPHC_MEMORY_BYTES " + std::to_string(memoryBytes) + "\n";
+      prefix.append(cMemoryRuntime()).append(MemoryCommand).append(layouts);
+    }
+    return prefix.append(FrameCommand);
   }
   std::string parameters;
   for (auto type : signature.parameters)
@@ -295,6 +435,7 @@ std::string cExportName(std::string_view label) {
   return "graphc_export_" + std::string(label);
 }
 std::string_view cFailureHandler() { return host::Guard; }
+std::string cMemoryRuntime() { return std::string(host::MemoryABI).append(host::Memory); }
 std::string cType(const Type &t) {
   if (t.kind() == Kind::Integer)
     return std::string(t.isSigned() ? "int" : "uint") + std::to_string(t.bits()) + "_t";

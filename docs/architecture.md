@@ -18,6 +18,10 @@ The following boundaries describe the design. The README tracks implemented feat
 6. **Runtime** emits target-specific objects. A separate bounded worker links and executes
    an explicit set of objects. The CLI can also export linkable archives or native
    executables. Agents cannot supply arbitrary native objects as graph data.
+   The checker tracks moves and loans. Lowering inserts releases on normal
+   scope exit. The worker reserves a byte region before installing its
+   filter and imports each case into a fresh arena. Graph code sees typed
+   collections. Only the runtime resolves their tickets to storage.
    A supervisor validates external calls against the linked graph and
    explicit launcher grants or a test recording. Only the supervisor can
    start a configured provider. A provider receives one typed JSON request.
@@ -74,3 +78,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0044 — Typed external calls and recorded I/O](rfcs/0044-external-calls.md)
 - [0045 — Structural search and coordinated refactoring](rfcs/0045-structural-refactoring.md)
 - [0046 — Function equivalence and composition of proved guarantees](rfcs/0046-equivalence.md)
+- [0047 — Owned collections, borrowing and memory budgets](rfcs/0047-owned-collections.md)

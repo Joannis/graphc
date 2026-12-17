@@ -1,6 +1,7 @@
 #include "Reply.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Protocol.h"
+#include "graphc/Semantics/Storage.h"
 #include <algorithm>
 #include <bit>
 
@@ -52,8 +53,14 @@ std::string resultPacket(std::span<const int64_t> slots) {
 }
 
 Array parseReply(std::string_view bytes, std::string_view implementation, size_t count,
-                 size_t width, std::vector<std::string> *outputs) {
-  auto maximum = MaxResponse + (outputs ? MaxOutputBytes : 0);
+                 size_t width, std::vector<std::string> *outputs, MemoryReply *memory) {
+  const auto *collection = memory ? memory->collection : nullptr;
+  if ((memory && (memory->budget > MaxMemoryBytes ||
+                  (!memory->imported.empty() && memory->imported.size() != count))) ||
+      (collection && (width != 1 || !collection->owner())))
+    throw Error("worker", "invalid worker memory request");
+  auto maximum =
+      MaxResponse + (outputs ? MaxOutputBytes : 0) + (collection ? MaxCollectionBytes : 0);
   if (!count || count > MaxCases || !width || width > MaxSlots || bytes.size() > maximum)
     throw Error("worker", "invalid worker reply shape");
   // Only setup failures use the canonical diagnostic encoding. In particular
@@ -75,10 +82,16 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
   bytes.remove_prefix(1);
   if (code == BatchOutputLimit && outputs && count > 1 && bytes.empty())
     throw Error("limit", "combined output exceeds 16 MiB, use smaller batches");
+  if (code == BatchCollectionLimit && collection && bytes.empty())
+    throw Error("limit", "collection results exceed 16 MiB, serialize with the output effect "
+                         "or use smaller batches");
   if (code) {
     auto name = guardReason(code);
     NodeID id;
-    if (name.empty() || (!outputs && (name == "byte_range" || name == "output_limit")) ||
+    if (name.empty() || (!outputs && name == "output_limit") ||
+        (!outputs && !memory && name == "byte_range") ||
+        (!memory &&
+         (name == "allocation" || name == "invalid_owner" || name == "missing_key")) ||
         bytes.size() != 3 + id.bytes.size() ||
         static_cast<unsigned char>(bytes.front()) >= count)
       throw Error("worker", "invalid worker guard reply");
@@ -99,6 +112,8 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
   Array results;
   results.reserve(count);
   size_t available = MaxOutputBytes;
+  size_t remaining = MaxCollectionBytes, values = MaxHostValues;
+  std::vector<MemoryReport> reports;
   std::vector<std::string> captured;
   auto word = [&]() {
     if (bytes.size() < 8)
@@ -114,7 +129,32 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     row.reserve(width);
     for (size_t j = 0; j < width; ++j)
       row.emplace_back(std::bit_cast<int64_t>(word()));
-    results.emplace_back(std::move(row));
+    if (memory) {
+      auto peak = word(), allocations = word();
+      if (peak > memory->budget || allocations > INT64_MAX ||
+          allocations < memory->arguments ||
+          (!memory->imported.empty() && peak < memory->imported[i]) ||
+          ((peak != 0) != (allocations != 0)) || (peak && peak < GC_DESCRIPTOR_BYTES))
+        throw Error("worker", "invalid allocation accounting");
+      reports.push_back({memory->budget, peak, allocations});
+    }
+    if (collection) {
+      auto length = word();
+      auto format = collection->storageFormat();
+      if (row[0].integer() || length > remaining || length > bytes.size() ||
+          reports.back().peak <
+              GC_DESCRIPTOR_BYTES + length / gc_stride(format) * gc_cost(format))
+        throw Error("worker", "invalid worker collection result");
+      try {
+        results.push_back(collection->decodeCollection(bytes.substr(0, length), &values));
+      } catch (const Error &e) {
+        throw Error(e.code == "limit" ? "limit" : "worker", e.what());
+      }
+      bytes.remove_prefix(length);
+      remaining -= length;
+    } else {
+      results.emplace_back(std::move(row));
+    }
     if (outputs) {
       auto length = word();
       if (length > bytes.size() || length > available)
@@ -128,6 +168,8 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     throw Error("worker", "trailing worker bytes");
   if (outputs)
     *outputs = std::move(captured);
+  if (memory)
+    memory->reports = std::move(reports);
   return results;
 }
 } // namespace graphc::protocol

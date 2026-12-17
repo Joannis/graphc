@@ -1,4 +1,5 @@
 #include "Filter.h"
+#include "Transfers.h"
 #include "graphc/Lowering/Compiler.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Protocol.h"
@@ -22,7 +23,7 @@ using namespace graphc;
 using namespace graphc::protocol;
 
 void sendBytes(std::string_view remaining) noexcept {
-  if (remaining.size() > MaxResponse + MaxOutputBytes)
+  if (remaining.size() > MaxResponse + MaxOutputBytes + MaxCollectionBytes)
     std::_Exit(2);
   while (!remaining.empty()) {
     auto n = write(STDOUT_FILENO, remaining.data(), remaining.size());
@@ -42,9 +43,9 @@ void sendBytes(std::string_view remaining) noexcept {
 // buffer and bypass JIT and allocator teardown.
 constexpr std::string_view implementation = GRAPHC_WORKER_VERSION;
 constexpr size_t tag = ReplyMagic.size() + implementation.size();
-static_assert(tag + 3 + MaxCases * (MaxSlots + 1) * 8 <= MaxResponse);
+static_assert(tag + 3 + MaxCases * (MaxSlots + 4) * 8 <= MaxResponse);
 static_assert(MaxCases <= 256 && tag + 20 <= MaxResponse && MaxExpressionOperations < 65536);
-char response[MaxResponse + MaxOutputBytes];
+char response[MaxResponse + MaxOutputBytes + MaxCollectionBytes];
 size_t currentCase = 0;
 size_t calls = 0;
 
@@ -53,8 +54,8 @@ void word(char *out, uint64_t bits) noexcept {
     out[i] = static_cast<char>(bits >> (56 - 8 * i));
 }
 
-// Only this bridge (and the guard handler) can be imported by generated
-// objects. No allocation, symbol resolution or provider code after filtering.
+// In addition to guards and the arena bridge, external objects may import
+// this bridge. No system allocation, resolution or provider code after filtering.
 extern "C" void graphc_external(uint64_t hi, uint64_t lo, uint64_t site, uint64_t in,
                                 uint64_t out, int64_t *frame) noexcept {
   // Send the first over-budget request for a located diagnostic. The
@@ -200,7 +201,8 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   }
   auto in = static_cast<uint64_t>(request.at("inputs").integer());
   auto out = static_cast<uint64_t>(request.at("outputs").integer());
-  if (request.object().size() != 11 || ((writes || external) && !framed) ||
+  if (request.object().size() != 12 ||
+      ((writes || external || !request.at("memory").isNull()) && !framed) ||
       in > (framed ? MaxSlots : MaxParameters) || !out || out > (framed ? MaxSlots : 1))
     throw Error("protocol", "invalid worker frame");
   for (const auto &row : cases) {
@@ -210,6 +212,14 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
       (void)item.integer();
   }
 
+  worker::Transfers transfers(request.at("memory"), cases, in, out);
+  auto arguments = receive(transfers.bytes);
+  std::unique_ptr<uint8_t[]> region;
+  if (transfers.budget) {
+    region.reset(new (std::nothrow) uint8_t[transfers.budget]);
+    if (!region)
+      throw Error("allocation", "cannot reserve worker memory", entry.str());
+  }
   if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter())
     throw Error("jit", "native target initialization failed");
   auto jit = unwrap(llvm::orc::LLJITBuilder()
@@ -221,6 +231,10 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   runtime[jit->mangleAndIntern("graphc_fail")] = llvm::orc::ExecutorSymbolDef(
       llvm::orc::ExecutorAddr::fromPtr(&graphc_fail),
       llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+  if (transfers.active)
+    runtime[jit->mangleAndIntern("graphc_memory")] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr::fromPtr(&graphc_memory),
+        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
   if (external)
     runtime[jit->mangleAndIntern("graphc_external")] = llvm::orc::ExecutorSymbolDef(
         llvm::orc::ExecutorAddr::fromPtr(&graphc_external),
@@ -234,7 +248,8 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     auto bytes = receive(size.integer());
     check(jit->addObjectFile(llvm::MemoryBuffer::getMemBufferCopy(bytes, "graphc-unit")));
   }
-  auto address = unwrap(jit->lookup(hostSymbol(entry, framed, {reads, writes})));
+  auto address =
+      unwrap(jit->lookup(hostSymbol(entry, framed, {reads, writes, transfers.active})));
   using Entry =
       int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
   using Framed = void (*)(const int64_t *, int64_t *);
@@ -242,12 +257,25 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   using WithOutput = void (*)(const int64_t *, int64_t *, uint8_t *, uint64_t, uint64_t *);
   using WithIO = void (*)(const int64_t *, int64_t *, const uint8_t *, uint64_t, uint8_t *,
                           uint64_t, uint64_t *);
+  using WithMemory = void (*)(const int64_t *, int64_t *, const uint8_t *, uint64_t,
+                              uint8_t *, uint64_t, uint64_t *, GCMemory *);
   // No result or captured output is sent before the entire batch succeeds.
   // Give every case the full semantic capacity even near the batch limit.
   std::unique_ptr<uint8_t[]> buffer;
   if (writes)
     buffer = std::make_unique<uint8_t[]>(MaxOutputBytes);
   size_t available = MaxOutputBytes;
+  size_t collectionBytes = MaxCollectionBytes;
+  auto require = [&](int code) noexcept {
+    if (!code)
+      return;
+    uint64_t high = 0, low = 0;
+    for (size_t i = 0; i < 8; ++i) {
+      high = (high << 8) | entry.bytes[i];
+      low = (low << 8) | entry.bytes[i + 8];
+    }
+    graphc_fail(code, high, low, 0);
+  };
   std::copy(ReplyMagic.begin(), ReplyMagic.end(), response);
   std::copy(implementation.begin(), implementation.end(), response + ReplyMagic.size());
   response[tag] = 0;
@@ -263,10 +291,19 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     fail(Error("isolation", "cannot install worker syscall filter"));
   for (currentCase = 0; currentCase < inputs.size(); ++currentCase) {
     // Full frames keep a mismatched request width within the allocation.
-    const auto &input = inputs[currentCase];
+    auto &input = inputs[currentCase];
     std::array<int64_t, MaxSlots> output{};
     uint64_t written = 0;
-    if (reads && writes)
+    GCMemory m{};
+    if (transfers.active) {
+      require(graphc_init(&m, region.get(), transfers.budget,
+                          reinterpret_cast<const uint8_t *>(data.data()), data.size(),
+                          buffer.get(), writes ? MaxOutputBytes : 0, &written));
+      require(transfers.import(
+          m, currentCase, reinterpret_cast<const uint8_t *>(arguments.data()), input.data()));
+      address.toPtr<WithMemory>()(input.data(), output.data(), m.input, m.length, m.sink,
+                                  m.capacity, m.written, &m);
+    } else if (reads && writes)
       address.toPtr<WithIO>()(input.data(), output.data(),
                               reinterpret_cast<const uint8_t *>(data.data()), data.size(),
                               buffer.get(), MaxOutputBytes, &written);
@@ -284,8 +321,30 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
       output[0] = std::apply(address.toPtr<Entry>(), scalars);
     }
     for (size_t j = 0; j < out; ++j) {
-      word(cursor, static_cast<uint64_t>(output[j]));
+      // The private return ticket is never sent back.
+      word(cursor, transfers.result ? 0 : static_cast<uint64_t>(output[j]));
       cursor += 8;
+    }
+    if (transfers.active) {
+      word(cursor, m.peak);
+      word(cursor + 8, m.allocations);
+      cursor += 16;
+      if (transfers.result) {
+        uint64_t size = 0;
+        int code =
+            graphc_export(&m, transfers.result, output[0],
+                          reinterpret_cast<uint8_t *>(cursor + 8), collectionBytes, &size);
+        if (code == GC_OUTPUT_LIMIT) {
+          response[tag] = static_cast<char>(BatchCollectionLimit);
+          sendReply({response, tag + 1});
+        }
+        require(code);
+        require(graphc_release(&m, output[0]));
+        collectionBytes -= size;
+        word(cursor, size);
+        cursor += 8 + size;
+      }
+      require(transfers.finish(m, input.data()));
     }
     if (writes) {
       if (written > MaxOutputBytes)

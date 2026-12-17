@@ -9,6 +9,9 @@ struct SMTObligation {
   Digest revision, implementation, statement;
   std::vector<NodeID> assumptions;
   std::string logic, domain, violation;
+  // An entry theorem over an empty arena cannot be imported as a lemma
+  // about a call with existing reservations.
+  bool freshArena = false;
   Object summary() const;
 };
 

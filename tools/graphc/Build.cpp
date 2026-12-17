@@ -5,6 +5,7 @@
 #include "graphc/Runtime/Library.h"
 #include "graphc/Runtime/Output.h"
 #include "graphc/Semantics/Module.h"
+#include <algorithm>
 #include <iostream>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FileUtilities.h>
@@ -53,6 +54,13 @@ Object emit(const std::filesystem::path &directory, bool library,
                 {"target", target.identity()},
                 {"units", units.size()}};
   Object packaged;
+  bool memory = std::any_of(units.begin(), units.end(), [&](const CompiledUnit &unit) {
+    return readSignature(snapshot, unit.id).effects.memory;
+  });
+  if (memory) {
+    header["format"] = 2;
+    header["memory_runtime"] = "graphc_memory.c";
+  }
   if (library) {
     auto archive = staticLibrary(target, units);
     writeExclusive(directory / "libgraphc.a", archive);
@@ -78,9 +86,11 @@ Object emit(const std::filesystem::path &directory, bool library,
       writeExclusive(directory / filename, unit.object);
     auto signature = readSignature(snapshot, unit.id);
     Array parameters;
-    if (signature.effects.input)
+    if (signature.effects.memory)
+      parameters = Array{"GCMemory *"};
+    else if (signature.effects.input)
       parameters = Array{"const uint8_t *", "uint64_t"};
-    if (signature.effects.output)
+    if (!signature.effects.memory && signature.effects.output)
       parameters.insert(parameters.end(), {"uint8_t *", "uint64_t", "uint64_t *"});
     for (const auto &param : signature.parameters)
       parameters.emplace_back(cType(param));
@@ -101,6 +111,8 @@ Object emit(const std::filesystem::path &directory, bool library,
   }
   writeExclusive(directory / "graphc.h", declarations);
   writeExclusive(directory / "graphc_guards.c", cFailureHandler());
+  if (memory)
+    writeExclusive(directory / "graphc_memory.c", cMemoryRuntime());
   // An interrupted export does not have a complete manifest.
   writeExclusive(directory / "manifest.jsonl", manifest);
   return packaged;
@@ -219,9 +231,11 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       cleanup.setFile(build.record);
     }
     std::string output;
-    auto answer = options.runner.execute(
-        engine, *build.root, arguments, nullptr, input ? &*input : nullptr,
-        sig.effects.output ? &output : nullptr, requireObjects ? &checked : nullptr, calls);
+    MemoryReport memory;
+    auto answer = options.runner.execute(engine, *build.root, arguments, nullptr,
+                                         input ? &*input : nullptr,
+                                         sig.effects.output ? &output : nullptr,
+                                         requireObjects ? &checked : nullptr, calls, &memory);
     engine.event("jit_link");
     Object result{{"ok", true},
                   {"entry", build.root->str()},
@@ -229,6 +243,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                   {"snapshot", engine.view().digest().hex()},
                   {"stats", statistics(engine, read.verbose)}};
     calls.describe(result);
+    if (sig.effects.memory)
+      result["memory"] = memory.value();
     if (file) {
       *file << json(recording) << '\n';
       file->close();
@@ -281,7 +297,10 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     result.merge(
         emit(*build.output, build.library, units, engine, options.target, digest, exports));
   if (build.executable) {
-    auto executable = linkExecutable(engine.view(), *build.root, units, *build.executable);
+    auto executable = linkExecutable(engine.view(), *build.root, units, *build.executable,
+                                     options.runner.memoryBytes);
+    if (readSignature(engine.view(), *build.root).effects.memory)
+      result["memory_bytes"] = options.runner.memoryBytes;
     result["executable"] = executable.digest.hex();
     result["bytes"] = executable.bytes;
     result["link_executions"] = 1;

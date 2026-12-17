@@ -109,6 +109,7 @@ private:
     frame.reserved = checked.bytes.size();
     remaining -= frame.reserved;
     auto fn = Function::deserialize(checked.bytes);
+    detail::requireModeledMemory(fn);
     if (!fn.sig.capabilities.empty())
       throw Error("unsupported", "external calls have no formal model", id.str());
 

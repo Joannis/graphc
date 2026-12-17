@@ -2,6 +2,7 @@
 #include "graphc/API/JSON.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Semantics/Storage.h"
 
 namespace graphc::api {
 namespace {
@@ -24,11 +25,63 @@ Value create(const Node &node, std::string label) {
 Array topics() {
   return {"overview", "function",     "types",    "expressions", "contract", "test",
           "policy",   "module",       "example",  "input",       "constant", "batch",
-          "layout",   "capabilities", "refactor", "equivalence"};
+          "layout",   "capabilities", "refactor", "equivalence", "memory"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "memory")
+    return Object{
+        {"effect", "Declare memory in the sorted effects list for collection types and "
+                   "operations. Use input for input_view and output for emit_bytes as well."},
+        {"owners", Array{Object{{"vector", "i64"}}, "string", "bytes",
+                         Object{{"map", Array{"i64", "u64"}}}, Object{{"set", "i64"}}}},
+        {"parameters", Array{Object{{"view", "bytes"}}, Object{{"mut", "string"}}}},
+        {"values", "Pass a JSON array for a vector or set, key/value records for a map, a "
+                   "UTF-8 string for string or {\"hex\":\"00ff\"} for bytes. Keys are "
+                   "unique. Elements, keys and values must be inline."},
+        {"ownership", "Bind an owner with let. Use move to transfer it once. Unmoved owners "
+                      "are released at scope exit. Drop releases early. Borrow and slice "
+                      "create immutable views for a lexical scope. Mut binds an exclusive "
+                      "local 0 for its body. Views cannot escape or overlap writes."},
+        {"example",
+         Array{"let", Array{"alloc", "bytes", 16},
+               Array{"let",
+                     Array{"mut", Array{"local", 0}, Array{"push", Array{"local", 0}, 65}},
+                     Array{"move", Array{"local", 1}}}}},
+        {"allocation",
+         Array{Array{"alloc", "type", "reserve"},
+               Array{"try_alloc", "alloc expression", "success with local 0", "fallback"},
+               Array{"reserve", "mut", "capacity"}, Array{"try_reserve", "mut", "capacity"},
+               Array{"try_push", "mut", "item"}}},
+        {"iteration", Array{Array{"range", "start", "exclusive end"},
+                            Array{"each", "collection or range", "initial",
+                                  "step with accumulator 0, item 1, index 2"}}},
+        {"access", operations({Op::InputView, Op::Borrow, Op::Length, Op::Capacity, Op::At,
+                               Op::Slice, Op::Contains, Op::Get, Op::GetOr, Op::EmitBytes})},
+        {"exclusive",
+         operations({Op::Push, Op::Extend, Op::TryExtend, Op::Put, Op::Insert, Op::TryInsert,
+                     Op::Remove, Op::Sort, Op::SortBy, Op::Clear})},
+        {"accounting", operations({Op::MemoryUsed, Op::MemoryPeak, Op::MemoryLimit})},
+        {"memory_bytes", options.runner.memoryBytes},
+        {"default_memory_bytes", DefaultMemoryBytes},
+        {"max_memory_bytes", MaxMemoryBytes},
+        {"descriptor_bytes", static_cast<size_t>(GC_DESCRIPTOR_BYTES)},
+        {"cost", "Each owner costs one descriptor plus reserved capacity times the "
+                 "element size. A byte costs 1 byte, a Unicode scalar 4, and an inline "
+                 "word 8. Add 8 bytes per reserved map or set entry for the index. "
+                 "Input views and slices consume no arena bytes."},
+        {"proofs", "Contracts and equivalence support read-only sequences, ranges, slices, "
+                   "maps and sets. Contracts on call-free entries with inline parameters and "
+                   "results can also check local sequence allocations, writes, reads, "
+                   "and recovery for every budget. Use memory_limit in requires or ensures "
+                   "and memory_used or memory_peak in ensures. A fresh_arena proof "
+                   "cannot be used as a callee assumption."},
+        {"max_collection_bytes", MaxCollectionBytes},
+        {"execution",
+         "graph.execute may lower memory_bytes per case. The memory report includes "
+         "budget_bytes, peak_bytes and allocations. Try operations recover from a failed "
+         "allocation. Other allocation failures abort the batch."}};
   if (topic == "capabilities") {
     Object caps{{"sensors.temperature", Object{{"params", Array{"u32"}}, {"result", "f64"}}}};
     return Object{
@@ -212,6 +265,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"critical", "Default plus a proven contract for each function."},
         {"release", "Default plus an integration test and reproducible native objects."},
         {"worker_timeout_ms", options.runner.timeout.count()},
+        {"memory_bytes", options.runner.memoryBytes},
         {"worker_isolation", Runner::isolation()},
         {"solver_timeout_ms", options.solver.timeoutMs},
         {"solver_resource_limit", options.solver.resourceLimit},
@@ -239,8 +293,9 @@ Value describe(const SessionOptions &options, const Value &args) {
     return Object{
         {"payload", makeFunction(fn, sig, body).payload},
         {"types",
-         Array{"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool",
-               "array", "vector", "string", "record", "enum", "result", "ref"}},
+         Array{"i8",     "i16", "i32",   "i64",   "u8",     "u16",    "u32",    "u64",
+               "f32",    "f64", "bool",  "array", "vector", "string", "record", "enum",
+               "result", "ref", "bytes", "map",   "set",    "view",   "mut",    "range"}},
         {"max_parameters", MaxParameters},
         {"max_call_depth", MaxCallDepth},
         {"max_expression_depth", MaxExpressionDepth},
@@ -250,7 +305,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"max_iterations", MaxIterations},
         {"max_proof_iterations", MaxProofIterations},
         {"effects",
-         "Use a sorted subset of [\"input\",\"output\"]. Use [] for pure "
+         "Use a sorted subset of [\"input\",\"memory\",\"output\"]. Use [] for pure "
          "functions. Callers must declare the effects and capabilities of their callees."},
         {"capabilities",
          "Optional map from operation name to interface. See topic capabilities."},
@@ -296,7 +351,7 @@ Value describe(const SessionOptions &options, const Value &args) {
                    "copies the high bit."},
         {"evaluation",
          "Strict left to right with lazy if and assert. Binary numeric operands require "
-         "matching types. See topic types for collection operations."}};
+         "matching types. See topics types and memory for collection operations."}};
   }
   if (topic == "types") {
     return Object{
@@ -310,13 +365,16 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"max_slots", MaxSlots},
         {"max_type_depth", MaxTypeDepth},
         {"limits",
-         "Up to 64 scalar slots per input list or result, 1..64 members. A result "
+         "Up to 64 inline slots per input list or result, 1..64 members. A result "
          "occupies its tag and both variants. Labels match [A-Za-z][A-Za-z0-9_]{0,62}."},
         {"values", "Use JSON numbers, arrays, Unicode strings, exact record fields, quoted "
                    "enum labels and objects with "
                    "a single ok or error field. Indices start at zero."},
+        {"memory", "For runtime-sized collections with the memory effect, see topic memory. "
+                   "An owner uses one slot and a view uses three."},
         {"sequences",
-         "Vectors and strings reserve one length slot and 1..63 elements. Strings index "
+         "Bounded vectors and strings reserve one length slot and 1..63 elements. Strings "
+         "index "
          "Unicode scalar values as i64. Length counts active elements. Append and concat "
          "fail if the result exceeds the left capacity. Slice preserves the source "
          "capacity and requires a valid start and count. Length, at and put also work "

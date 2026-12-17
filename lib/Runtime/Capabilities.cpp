@@ -14,6 +14,8 @@ CapabilityGrants CapabilityGrants::parse(const Value &document) try {
     if (!validCapability(name) || value.object().size() != 4)
       throw Error("grant", "invalid grant name or fields");
     auto sig = CallInterface::parse(value.at("interface"));
+    if (sig.hasCollections())
+      throw Error("grant", "external calls require inline values");
     const auto &command = value.at("command").array();
     auto limit = value.at("max_calls").unsignedInteger();
     auto timeout = value.at("timeout_ms").unsignedInteger();

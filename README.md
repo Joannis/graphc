@@ -176,12 +176,17 @@ GraphC installation at runtime. For C++ compile the guard file as C, or
 provide a non-returning `graphc_fail` matching the generated header. Only
 link trusted code into your application.
 
-Generated wrappers pass composite arguments by value. Initialize the
+Generated wrappers pass inline composite arguments by value. Initialize the
 whole struct before setting its active fields (`T value = {0}` in C or
-`T value{}` in C++). For a [vector or string](docs/rfcs/0043-dynamic-values.md),
+`T value{}` in C++). For a [bounded vector or string](docs/rfcs/0043-dynamic-values.md),
 set `length` and fill that many `items`. A string item is a Unicode scalar
 stored as `uint32_t`. Keep the default IEEE floating-point environment
 for calls, including any code reached through other graph functions.
+
+For [owned collections](docs/rfcs/0047-owned-collections.md#native-applications),
+compile the package's `graphc_memory.c` as C11 too. Supply a memory region
+to `graphc_init`. The generated wrappers pass descriptors and check their
+arena, bounds and aliases. Release returned owners with `graphc_release`.
 
 ## Build a data processing application through MCP
 
@@ -410,6 +415,48 @@ reserves nine frame words including the length. `{"string":12}` holds up
 to 12 Unicode scalar values. The [operation and encoding rules](docs/rfcs/0043-dynamic-values.md)
 cover indexing, slicing, conversion, capacity failures and C interoperability.
 
+## Group and sort records within a memory budget
+
+The [grouping example](examples/group_records.py) generates five GraphC
+functions. The compiled graph reads unsigned decimal `key,value` rows,
+grows a vector of records, accumulates counts and sums in a hash map,
+sorts by numeric key and writes `key,count,sum` rows to a byte buffer.
+Each input field takes one to nine digits. End each row with LF.
+
+```sh
+work=$(mktemp -d)
+db="$work/groups.sqlite"
+python3 examples/group_records.py | build/dev/graphc apply "$db"
+printf '9,5\n2,1\n9,7\n' |
+  build/dev/graphc run "$db" --entry report -O2 --stdin --stdout --memory-bytes 9437184
+```
+
+The output is
+
+```text
+2,1,1
+9,2,12
+```
+
+Omit `--stdout` to inspect the JSON result, output preview and `memory`
+report. The 9 MiB budget covers live collection storage, including spare
+capacity and indexing. The input snapshot, output capture, native stack
+and compiler have separate limits. Run the
+[multi-megabyte acceptance test](tests/Integration/group_records_test.py)
+with `ctest --preset dev -R acceptance.group_records`. The larger
+`python3 tests/Integration/group_records_test.py --bin build/release --extended`
+case fills the 16 MiB input window and tests a budget one byte below the
+required amount.
+
+Declare `"memory"` in the function's effects for
+[owned allocations and borrowing](docs/rfcs/0047-owned-collections.md).
+`{"vector":"i64"}`, `"string"`, `"bytes"`, `{"map":["i64","u64"]}`
+and `{"set":"u32"}` can grow at runtime. Use `borrow` and `slice` for
+zero-copy reads, `mut` for exclusive writes and `move` for ownership
+transfer. Owners are released at scope exit. `try_alloc`, `try_reserve`,
+`try_push`, `try_extend` and `try_insert` let a graph recover when the
+region fills.
+
 ## Call a host service and replay its result
 
 [The sensor graph](examples/sensor.json) requests `sensors.temperature`
@@ -449,8 +496,9 @@ Functions support wrapping signed and unsigned 8-, 16-, 32- and 64-bit
 integers, finite `f32` and `f64` arithmetic, Booleans, comparisons, lazy
 conditionals, assertions, calls, [local values, bounded iteration and bit operations](docs/rfcs/0015-local-values-and-folds.md).
 [Structural types](docs/rfcs/0016-structural-values.md) include arrays, records,
-enumerations and results. [Vectors and strings](docs/rfcs/0043-dynamic-values.md)
-have a runtime length and a declared capacity. A function can declare [input](docs/rfcs/0017-input-snapshots.md)
+enumerations and results. Choose a [declared capacity](docs/rfcs/0043-dynamic-values.md)
+for short inline sequences or [owned storage](docs/rfcs/0047-owned-collections.md)
+for runtime-sized collections. A function can declare [input](docs/rfcs/0017-input-snapshots.md)
 and [output](docs/rfcs/0023-output.md) byte capabilities and
 [typed external operations](docs/rfcs/0044-external-calls.md). A worker failure or
 counterexample can identify the [exact expression](docs/rfcs/0022-guard-sites.md).

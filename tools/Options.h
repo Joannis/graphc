@@ -19,6 +19,7 @@ inline Array launchFlags(bool authoring) {
           "--policy-file FILE",
           "--jobs 1..16",
           "--timeout-ms 1..60000",
+          "--memory-bytes 0..134217728",
           "--solver-ms 1..60000",
           "--solver-rlimit 1..100000000",
           "-O2",
@@ -47,7 +48,7 @@ inline EvidencePolicy readPolicy(const char *file) {
 
 inline bool numericOption(std::string_view flag) {
   return flag == "--timeout-ms" || flag == "--solver-ms" || flag == "--solver-rlimit" ||
-         flag == "--jobs";
+         flag == "--jobs" || flag == "--memory-bytes";
 }
 
 // Keep option/value pairs together while extracting command-specific flags.
@@ -98,14 +99,19 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       auto end = number.data() + number.size();
       auto result = std::from_chars(number.data(), end, value);
       auto limit = flag == "--jobs"            ? Engine::MaxJobs
+                   : flag == "--memory-bytes"  ? MaxMemoryBytes
                    : flag == "--solver-rlimit" ? 100'000'000u
                                                : 60000u;
-      if (result.ec != std::errc{} || result.ptr != end || !value || value > limit)
-        throw Error("options", std::string(flag) + " must be 1.." + std::to_string(limit));
+      unsigned minimum = flag == "--memory-bytes" ? 0u : 1u;
+      if (result.ec != std::errc{} || result.ptr != end || value < minimum || value > limit)
+        throw Error("options", std::string(flag) + " must be " + std::to_string(minimum) +
+                                   ".." + std::to_string(limit));
       if (flag == "--jobs")
         options.jobs = value;
       else if (flag == "--timeout-ms")
         options.runner.timeout = std::chrono::milliseconds{value};
+      else if (flag == "--memory-bytes")
+        options.runner.memoryBytes = value;
       else if (flag == "--solver-rlimit")
         options.solver.resourceLimit = value;
       else

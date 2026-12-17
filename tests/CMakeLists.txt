@@ -5,6 +5,8 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
 target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
+target_sources(graphc_tests PRIVATE Unit/MemoryTest.cpp Verification/Memory.cpp)
+target_link_libraries(graphc_tests PRIVATE graphc_memory)
 target_sources(graphc_tests PRIVATE Verification/Composition.cpp Verification/Equivalence.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
 set(graphc_unit_timeout 90)
@@ -102,6 +104,10 @@ add_test(NAME acceptance.telemetry COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples)
 add_test(NAME acceptance.base64 COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/base64_test.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME acceptance.group_records COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/group_records_test.py --bin $<TARGET_FILE_DIR:graphc>
+  --cc ${CMAKE_C_COMPILER})
+set_tests_properties(acceptance.group_records PROPERTIES TIMEOUT 240)
 add_test(NAME acceptance.components COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/components_test.py --bin $<TARGET_FILE_DIR:graphc>)
 add_test(NAME acceptance.crc32 COMMAND ${Python3_EXECUTABLE}
@@ -168,6 +174,10 @@ add_test(NAME api.values_host COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
 add_test(NAME api.extended_values COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/extended_values.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME api.memory COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/memory.py --bin $<TARGET_FILE_DIR:graphc>
+  --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER})
+set_tests_properties(api.memory PROPERTIES TIMEOUT 240)
 add_test(NAME api.capabilities COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/capabilities.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.capabilities PROPERTIES TIMEOUT 180)

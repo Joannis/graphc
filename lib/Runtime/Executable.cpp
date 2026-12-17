@@ -153,15 +153,17 @@ NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
 }
 
 NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
-                                std::span<const CompiledUnit> units,
-                                const Path &destination) {
+                                std::span<const CompiledUnit> units, const Path &destination,
+                                size_t memoryBytes) {
+  if (memoryBytes > MaxMemoryBytes)
+    throw Error("limit", "memory budget exceeds 128 MiB");
   if (destination.empty() || destination.string().find('\0') != std::string::npos)
     throw Error("file", "invalid executable destination");
   auto output = std::filesystem::absolute(destination);
   if (std::filesystem::symlink_status(output).type() != std::filesystem::file_type::not_found)
     throw Error("file", "output path already exists");
   Workspace work(output.parent_path());
-  work.write("driver.c", host::adapter(entry, readSignature(snapshot, entry)));
+  work.write("driver.c", host::adapter(entry, readSignature(snapshot, entry), memoryBytes));
   std::string list;
   for (auto &unit : units) {
     if (unit.object.empty() || unit.object.size() != unit.size ||

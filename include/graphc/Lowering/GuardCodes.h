@@ -8,8 +8,9 @@ namespace graphc {
 // Indices are part of both the object ABI and the worker protocol. The
 // standalone C failure handler in lib/Runtime/Guard.c mirrors this table.
 inline constexpr std::string_view GuardReasons[]{
-    "",           "division",     "assertion", "depth",   "bounds", "variant",
-    "byte_range", "output_limit", "capacity",  "unicode", "numeric"};
+    "",        "division",   "assertion",     "depth",      "bounds",
+    "variant", "byte_range", "output_limit",  "capacity",   "unicode",
+    "numeric", "allocation", "invalid_owner", "missing_key"};
 
 constexpr std::string_view guardReason(int64_t code) {
   if (code < 1 || static_cast<uint64_t>(code) >= std::size(GuardReasons))

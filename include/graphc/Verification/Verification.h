@@ -82,6 +82,7 @@ struct AssertionChanges {
   size_t added = 0;
   size_t removed = 0;
 };
-AssertionChanges assertionChanges(const Value &oldBody, const Value &newBody);
+AssertionChanges assertionChanges(const Value &oldBody, const Value &newBody,
+                                  bool memory = false);
 void authorize(const Snapshot &base, const Snapshot &candidate, Access access);
 } // namespace graphc

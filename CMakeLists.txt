@@ -49,8 +49,8 @@ target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3 T
 add_library(graphc_exchange lib/Cache/Exchange.cpp lib/Cache/Directory.cpp lib/Cache/Signing.cpp)
 target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 GraphC::Sodium)
 
-add_library(graphc_semantics lib/Semantics/Type.cpp lib/Semantics/Function.cpp
-  lib/Semantics/Check.cpp lib/Semantics/Functions.cpp lib/Semantics/Module.cpp)
+add_library(graphc_semantics lib/Semantics/Type.cpp lib/Semantics/Collections.cpp lib/Semantics/Function.cpp
+  lib/Semantics/Check.cpp lib/Semantics/Ownership.cpp lib/Semantics/Functions.cpp lib/Semantics/Module.cpp)
 target_link_libraries(graphc_semantics PUBLIC graphc_query PRIVATE GraphC::LLVM)
 
 add_subdirectory(include/graphc/Dialect/Semantic)
@@ -67,7 +67,13 @@ target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE
 add_dependencies(graphc_compiler GraphCSemIncGen)
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  include/graphc/Semantics/Storage.h lib/Runtime/Memory.h lib/Runtime/Memory.c
+  lib/Runtime/MemoryCommand.c
   lib/Runtime/Guard.c lib/Runtime/Command.c lib/Runtime/Frame.c lib/Runtime/FrameCommand.c)
+file(READ include/graphc/Semantics/Storage.h GRAPHC_STORAGE_H)
+file(READ lib/Runtime/Memory.h GRAPHC_MEMORY_H)
+file(READ lib/Runtime/Memory.c GRAPHC_MEMORY_C)
+file(READ lib/Runtime/MemoryCommand.c GRAPHC_MEMORY_COMMAND_C)
 file(READ lib/Runtime/Guard.c GRAPHC_GUARD_C)
 file(READ lib/Runtime/Command.c GRAPHC_COMMAND_C)
 file(READ lib/Runtime/Frame.c GRAPHC_FRAME_C)
@@ -81,7 +87,11 @@ add_library(graphc_runtime lib/Runtime/Input.cpp lib/Runtime/Output.cpp lib/Runt
   lib/Runtime/Library.cpp)
 target_include_directories(graphc_runtime PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE graphc_wire GraphC::LLVM)
+add_library(graphc_memory STATIC lib/Runtime/Memory.c)
+target_link_libraries(graphc_memory PRIVATE graphc_options)
+set_target_properties(graphc_memory PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
 add_executable(graph-runner tools/graph-runner/main.cpp tools/graph-runner/Filter.cpp)
+target_link_libraries(graph-runner PRIVATE graphc_memory)
 target_link_libraries(graph-runner PRIVATE graphc_abi GraphC::LLVM)
 if(GRAPHC_SECCOMP)
   target_compile_definitions(graph-runner PRIVATE GRAPHC_SECCOMP)
@@ -101,6 +111,8 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
   lib/Verification/Contracts.cpp lib/Verification/Solver.cpp lib/Verification/Symbolic.cpp
+  lib/Verification/SymbolicMemory.cpp lib/Verification/SymbolicArena.cpp
+  lib/Verification/SymbolicTables.cpp
   lib/Verification/Equivalence.cpp lib/Verification/Relation.cpp
   lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)

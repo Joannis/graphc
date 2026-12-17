@@ -7,5 +7,9 @@ inline constexpr std::string_view Guard = R"grc(@GRAPHC_GUARD_C@)grc";
 inline constexpr std::string_view Command = R"grc(@GRAPHC_COMMAND_C@)grc";
 inline constexpr std::string_view Frame = R"grc(@GRAPHC_FRAME_C@)grc";
 inline constexpr std::string_view FrameCommand = R"grc(@GRAPHC_FRAME_COMMAND_C@)grc";
-std::string adapter(NodeID id, const Signature &signature);
+inline constexpr std::string_view MemoryABI = R"grc(@GRAPHC_STORAGE_H@
+@GRAPHC_MEMORY_H@)grc";
+inline constexpr std::string_view Memory = R"grc(@GRAPHC_MEMORY_C@)grc";
+inline constexpr std::string_view MemoryCommand = R"grc(@GRAPHC_MEMORY_COMMAND_C@)grc";
+std::string adapter(NodeID id, const Signature &signature, size_t memoryBytes);
 } // namespace graphc::host

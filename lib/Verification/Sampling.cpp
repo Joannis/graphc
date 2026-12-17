@@ -1,11 +1,13 @@
 #include "Sampling.h"
 #include "../Semantics/Sites.h"
 #include "graphc/Runtime/Protocol.h"
+#include "graphc/Semantics/Storage.h"
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <span>
 #include <type_traits>
 
@@ -13,6 +15,7 @@ namespace graphc::detail {
 namespace {
 using Kind = Type::Kind;
 constexpr size_t Boundaries = 5;
+constexpr size_t CollectionWords = 128;
 
 uint64_t mask(const Type &type) { return UINT64_MAX >> (64 - type.bits()); }
 int64_t signedValue(const Type &type, uint64_t bits) {
@@ -63,6 +66,41 @@ Value sample(const Type &type, int64_t seed, size_t i, size_t j) {
   auto flag = [&] { return boundary ? (i + j) % 2 != 0 : (bits() & 1) != 0; };
   auto nested = [&](size_t n) { return sample(type.part(n), seed, i, j + type.offset(n)); };
   switch (type.kind()) {
+  case Kind::Mut:
+  case Kind::View:
+    return sample(type.storage(), seed, i, j);
+  case Kind::Range:
+    throw Error("type", "ranges are local iteration values");
+  case Kind::Text:
+    return sample(Type::string(32), seed, i, j);
+  case Kind::DynamicVector:
+  case Kind::Bytes:
+  case Kind::Map:
+  case Kind::Set: {
+    const auto item = type.element();
+    const size_t limit = std::min<size_t>(65, CollectionWords / item.width());
+    std::array<size_t, Boundaries> sizes{0, 1, limit / 2, limit - 1, limit};
+    auto count = boundary ? sizes[position] : bits() % (limit + 1);
+    if (type.kind() == Kind::Bytes) {
+      std::string bytes;
+      for (size_t n = 0; n < count; ++n)
+        bytes.push_back(
+            static_cast<char>(sample(Type::U8, seed, i, j + n + 1).unsignedInteger()));
+      return type.decodeCollection(bytes);
+    }
+    Array values;
+    std::set<std::vector<int64_t>> keys;
+    for (size_t n = 0; n < count; ++n) {
+      auto element = sample(item, seed, i, j + 1 + n * item.width());
+      if (type.kind() == Kind::Map || type.kind() == Kind::Set) {
+        const auto &key = type.kind() == Kind::Map ? element.at("key") : element;
+        if (!keys.insert(type.part(0).flatten(key)).second)
+          continue;
+      }
+      values.push_back(std::move(element));
+    }
+    return values;
+  }
   case Kind::Integer: {
     if (!boundary)
       return integer(type, bits());
@@ -232,6 +270,93 @@ struct Evaluation {
 
   const Expr *failed = nullptr;
 
+  // Predicate views refer only to immutable host values. They never share
+  // a ticket or a raw address with the execution worker. Encode text and
+  // bytes at most once per source, even inside a quantified sample loop.
+  std::array<std::optional<std::string>, MaxParameters + 1> buffers{};
+
+  const Value &source(size_t index) const {
+    return index == args.size() ? result : args.at(index);
+  }
+
+  Value reference(const Type &type, size_t index) {
+    const auto &v = source(index);
+    if (!type.collection())
+      return v;
+    auto kind = type.storage().kind();
+    if (kind == Kind::Text || kind == Kind::Bytes) {
+      auto &bytes = buffers.at(index);
+      if (!bytes)
+        bytes = type.encodeCollection(v);
+      return Array{index, 0, bytes->size() / gc_stride(type.storageFormat())};
+    }
+    return Array{index, 0, v.array().size()};
+  }
+
+  Value collection(const Expr &expr) {
+    if (expr.op == Op::InputView)
+      return Array{args.size() + 1, 0, input.size()};
+    Array operands;
+    for (const auto &child : expr.inputs)
+      operands.push_back(evaluate(child));
+    if (expr.op == Op::Range) {
+      int64_t lo = operands[0].integer(), hi = operands[1].integer();
+      if (lo < 0 || hi < lo)
+        throw Error("predicate_bounds", "invalid range in property predicate");
+      return Array{0, lo, hi - lo};
+    }
+    if (expr.op == Op::Borrow)
+      return operands.at(0);
+    auto &view = operands.at(0).array();
+    auto index = view.at(0).unsignedInteger(), base = view.at(1).unsignedInteger(),
+         size = view.at(2).unsignedInteger();
+    const auto &type = expr.inputs[0].type.storage();
+    auto kind = type.kind();
+    if (expr.op == Op::Length)
+      return size;
+    if (expr.op == Op::Slice) {
+      auto start = static_cast<uint64_t>(operands[1].integer());
+      auto count = static_cast<uint64_t>(operands[2].integer());
+      if (start > size || count > size - start)
+        throw Error("predicate_bounds", "invalid slice in property predicate");
+      return Array{index, base + start, count};
+    }
+    if (expr.op == Op::At) {
+      auto offset = static_cast<uint64_t>(operands[1].integer());
+      if (offset >= size)
+        throw Error("predicate_bounds", "invalid element index in property predicate");
+      auto position = base + offset;
+      if (kind == Kind::Range)
+        return position;
+      if (kind == Kind::Bytes || kind == Kind::Text) {
+        std::string_view bytes =
+            index == args.size() + 1 ? input : std::string_view(*buffers.at(index));
+        auto stride = gc_stride(type.storageFormat());
+        uint64_t scalar = 0;
+        for (unsigned char c : bytes.substr(position * stride, stride))
+          scalar = scalar * 256 + c;
+        return scalar;
+      }
+      return source(index).array().at(position);
+    }
+    if (expr.op == Op::Contains || expr.op == Op::Get || expr.op == Op::GetOr) {
+      auto key = type.part(0).flatten(operands[1]);
+      for (const auto &item : source(index).array()) {
+        if (remaining < key.size())
+          throw Error("predicate_limit", "map lookup exceeded predicate work limit");
+        remaining -= key.size();
+        if (key == type.part(0).flatten(kind == Kind::Set ? item : item.at("key")))
+          return expr.op == Op::Contains ? Value(true) : item.at("value");
+      }
+      if (expr.op == Op::Contains)
+        return false;
+      if (expr.op == Op::GetOr)
+        return operands[2];
+      throw Error("predicate_missing_key", "missing map key in property predicate");
+    }
+    throw Error("predicate", "invalid collection operation in property predicate");
+  }
+
   Value sequence(const Expr &expr) {
     // Work in code points for strings and in complete element frames for
     // nested vectors. Evaluate every operand before the operation's guards.
@@ -290,6 +415,8 @@ struct Evaluation {
     if (remaining < expr.type.width())
       throw Error("predicate_limit", "property predicate exceeded 65536 scalar slots");
     remaining -= expr.type.width();
+    if (expr.memoryOperation())
+      return collection(expr);
     auto child = [&](size_t index) { return evaluate(expr.inputs.at(index)); };
     switch (expr.op) {
     case Op::Boolean:
@@ -297,7 +424,7 @@ struct Evaluation {
     case Op::Integer:
       return expr.number;
     case Op::Result:
-      return result;
+      return reference(expr.type, args.size());
     case Op::OutputLength:
       return output.size();
     case Op::InputLength:
@@ -311,7 +438,7 @@ struct Evaluation {
       return static_cast<unsigned char>(data[index]);
     }
     case Op::Argument:
-      return args.at(expr.number);
+      return reference(expr.type, expr.number);
     case Op::Local:
       return locals.at(locals.size() - 1 - expr.number);
     case Op::Constant:
@@ -438,7 +565,10 @@ std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count) {
     size_t offset = 0;
     for (const auto &type : sig.parameters) {
       inputs[i].push_back(sample(type, seed, i, offset));
-      offset += type.width();
+      // The runtime descriptor width does not include its data. Reserve
+      // distinct stream positions for the length and every possible leaf,
+      // even when a short sample leaves most of them unused.
+      offset += type.collection() ? 1 + CollectionWords : type.width();
     }
   }
   return inputs;

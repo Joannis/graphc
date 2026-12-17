@@ -20,7 +20,14 @@ void eachTypeReference(V &type, const Visitor &visit, size_t depth = 0) {
         eachTypeReference(child, visit, depth + 1);
   } else if (fields->size() == 2 && fields->contains("array")) {
     eachTypeReference(fields->at("array"), visit, depth + 1);
-  } else if (fields->size() == 2 && fields->contains("vector")) {
+  } else if (fields->size() == 1 && fields->contains("map")) {
+    if (auto *types = std::get_if<Array>(&fields->at("map").data))
+      for (auto &item : *types)
+        eachTypeReference(item, visit, depth + 1);
+  } else if (fields->size() == 1 && (fields->contains("view") || fields->contains("mut") ||
+                                     fields->contains("set"))) {
+    eachTypeReference(fields->begin()->second, visit, depth + 1);
+  } else if (fields->size() <= 2 && fields->contains("vector")) {
     eachTypeReference(fields->at("vector"), visit, depth + 1);
   } else if (fields->size() == 2 && fields->contains("ok") && fields->contains("error")) {
     eachTypeReference(fields->at("ok"), visit, depth + 1);
@@ -60,7 +67,7 @@ void eachConstructorReference(V &expr, const Visitor &visit) {
     return;
   auto &name = args->front().string();
   if (name == "literal" || name == "ok" || name == "error" || name == "vector" ||
-      name == "cast")
+      name == "cast" || name == "alloc")
     eachTypeReference((*args)[1], visit);
 }
 } // namespace graphc::detail

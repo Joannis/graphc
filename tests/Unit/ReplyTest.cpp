@@ -9,6 +9,43 @@ Array parse(std::string_view packet, size_t count = 2, size_t width = 1) {
   return parseReply(packet, "stamp", count, width);
 }
 
+TEST(WorkerReply, CollectionPacketsContainOnlyCanonicalElementsAndCredibleUsage) {
+  auto word = [](uint64_t n) {
+    std::string bytes;
+    for (int i = 56; i >= 0; i -= 8)
+      bytes.push_back(static_cast<char>(n >> i));
+    return bytes;
+  };
+  auto header = prefix + std::string("\0\0\1", 3);
+  auto packet = header + word(0) + word(56) + word(1) + word(8) + word(1);
+  auto type = Type::vector(Type::Bool);
+  MemoryReply memory{56, &type, {}, {56}, 1};
+  auto read = [&](std::string_view input) {
+    return parseReply(input, "stamp", 1, 1, nullptr, &memory);
+  };
+  EXPECT_EQ(read(packet), (Array{Array{true}}));
+  ASSERT_EQ(memory.reports.size(), 1u);
+  EXPECT_EQ(memory.reports[0].peak, 56u);
+  memory.reports.clear();
+  for (size_t n = 0; n < packet.size(); ++n)
+    EXPECT_THROW(read(std::string_view(packet).substr(0, n)), Error);
+  for (auto [index, value] :
+       {std::pair{0, 1}, {1, 0}, {1, 55}, {1, 57}, {2, 0}, {3, 7}, {3, 9}, {4, 2}}) {
+    auto forged = packet;
+    forged.replace(header.size() + index * 8, 8, word(value));
+    EXPECT_THROW(read(forged), Error);
+  }
+  EXPECT_THROW(read(packet + "!"), Error);
+  EXPECT_THROW(read(header + word(0) + word(56) + word(1) + word(UINT64_MAX)), Error);
+  auto keys = Type::set(Type::I64);
+  memory = {80, &keys, {}};
+  EXPECT_THROW(read(header + word(0) + word(80) + word(1) + word(16) + word(1) + word(1)),
+               Error);
+  EXPECT_THROW(read(header + word(0) + word(56) + word(1) + word(8) + word(1)), Error);
+  EXPECT_TRUE(memory.reports.empty());
+  EXPECT_THROW(parse(packet, 1), Error);
+}
+
 TEST(WorkerReply, ParentChecksMagicStampShapeBoundsAndEveryTruncation) {
   auto packet = prefix + std::string("\x00\x01\x01", 3) + std::string(8, '\xff') +
                 std::string("\x80", 1) + std::string(7, '\0');

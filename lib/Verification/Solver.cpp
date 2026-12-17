@@ -67,32 +67,63 @@ bool canonicalize(Context &ctx, z3::solver &solver, const Terms &args, z3::model
   return true;
 }
 
-bool selectWitness(Context &ctx, z3::solver &solver, const Terms &args,
-                   const std::optional<SymbolicInput> &input,
+bool selectWitness(Context &ctx, z3::solver &solver, const Inputs &frame,
                    const std::optional<Term> &proofIndex, z3::model &model,
                    SolverOptions options) {
+  const auto &args = frame.args;
+  const auto &input = frame.input;
   // Select the smallest proof index after fixing the concrete case.
-  if (!input) {
+  if (!input && frame.collections.empty() && !frame.memoryBytes) {
     if (!proofIndex)
       return canonicalize(ctx, solver, args, model, options);
     auto tuple = args;
     tuple.push_back(*proofIndex);
     return canonicalize(ctx, solver, tuple, model, options);
   }
-  // First minimize the byte count, then the ordinary arguments. Lock that
-  // prefix before selecting the lexicographically smallest concrete bytes.
-  Terms prefix{input->length};
+  // Minimize the arena budget (when modeled), input length, then arguments
+  // including sequence lengths. Lock this prefix before choosing contents.
+  Terms prefix;
+  if (frame.memoryBytes)
+    prefix.push_back(*frame.memoryBytes);
+  if (input)
+    prefix.push_back(input->length);
   prefix.insert(prefix.end(), args.begin(), args.end());
   if (!canonicalize(ctx, solver, prefix, model, options))
     return false;
-  auto size = input->size(model);
+  auto size = input ? input->size(model) : 0;
   if (size > 256)
     return false;
   for (const auto &term : prefix)
     solver.add(term == model.eval(term, true));
   Terms bytes;
+  bool completeTables = false;
   for (unsigned i = 0; i < size; ++i)
     bytes.push_back(input->at(i));
+  for (const auto &[index, collection] : frame.collections) {
+    auto count = model.eval(collection.length, true).get_numeral_uint64();
+    if (count > (256 - size) / collection.type.element().width())
+      return false;
+    size += count * collection.type.element().width();
+    for (unsigned i = 0; i < count; ++i) {
+      auto index = collection.length.ctx().bv_val(i, 64);
+      if (collection.positions) {
+        completeTables = true;
+        solver.add(collection.inverse(index));
+      }
+      bytes.push_back(collection.at(index));
+    }
+  }
+  // All unobserved table rows now need real, distinct keys as well. Solve
+  // before canonicalizing so the candidate model satisfies these facts.
+  if (completeTables) {
+    ctx.event("solver_check");
+    auto status = solver.check();
+    if (status == z3::unknown)
+      return false;
+    if (status == z3::unsat)
+      throw Error("unsupported", "cannot reconstruct the table witness");
+    model = solver.get_model();
+  }
   if (proofIndex)
     bytes.push_back(*proofIndex);
   return canonicalize(ctx, solver, bytes, model, options);
@@ -116,12 +147,12 @@ struct Problem : Inputs {
   Term domain, returned;
 
   Problem(const Function &fn, const Specification &spec, const Summaries &callees)
-      : Inputs(fn.sig), writer(fn.sig.effects.output), translation(*this, callees),
-        domain(valid), returned(z.bool_val(false)) {
+      : Inputs(fn.sig, needsFreshArena(fn, spec)), writer(fn.sig.effects.output),
+        translation(*this, callees), domain(valid), returned(z.bool_val(false)) {
     if (spec.invariant)
       translation.induct(fn, *spec.invariant);
     auto pre = translation.eval(spec.pre, args, nullptr, domain);
-    domain = domain && pre;
+    domain = domain && pre && translation.constraints();
   }
 
   const char *logic() const { return Inputs::logic(translation.usesFloat(), writer); }
@@ -182,6 +213,7 @@ Value smtIdentity() {
                 {"semantics", SemanticsVersion},
                 {"max_input", MaxInputBytes},
                 {"max_output", MaxOutputBytes},
+                {"max_memory", MaxMemoryBytes},
                 {"induction", 1},
                 {"max_loop", MaxProofIterations}};
 }
@@ -192,6 +224,7 @@ Object renderSMT(const Function &fn, const Specification &spec, const Summaries 
     problem.evaluate(fn, spec);
     auto logic = problem.logic();
     return Object{{"domain", script(problem.domain, logic)},
+                  {"fresh_arena", problem.memoryBytes.has_value()},
                   {"logic", logic},
                   {"violation", script(problem.translation.violation(), logic)}};
   } catch (const z3::exception &error) {
@@ -211,10 +244,11 @@ Value solverIdentity(SolverOptions options) {
                 {"floating_io_logic", "ALL"},
                 {"max_input", MaxInputBytes},
                 {"max_output", MaxOutputBytes},
+                {"max_memory", MaxMemoryBytes},
                 {"timeout_ms", options.timeoutMs},
                 {"rlimit", options.resourceLimit},
                 {"seed", 0},
-                {"witness_order", "unsigned-lex-v2"},
+                {"witness_order", "unsigned-lex-v3"},
                 {"semantics", SemanticsVersion},
                 {"induction", 1},
                 {"max_loop", MaxProofIterations},
@@ -227,8 +261,6 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
   try {
     Problem problem(fn, spec, callees);
     auto &z = problem.z;
-    auto &args = problem.args;
-    auto &input = problem.input;
     auto &translation = problem.translation;
     // Empty domains should not silently discharge arbitrary properties.
     if (spec.pre.op != Op::Boolean || !spec.pre.number) {
@@ -261,7 +293,7 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
       bool abstract = !callees.empty() || spec.invariant.has_value();
       auto &proofIndex = translation.proofIndex();
       bool canonical =
-          !abstract && selectWitness(ctx, solver, args, input, proofIndex, model, options);
+          !abstract && selectWitness(ctx, solver, problem, proofIndex, model, options);
       // SAT already supplied a valid witness. Exhausting the additional
       // selection budget must not put an arbitrary choice in the shared cache.
       if (!canonical)

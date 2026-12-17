@@ -2,6 +2,7 @@
 #include "Body.h"
 #include "Invariant.h"
 #include "Layouts.h"
+#include "Ownership.h"
 #include "graphc/Semantics/Function.h"
 #include "graphc/Semantics/Module.h"
 #include <algorithm>
@@ -57,7 +58,7 @@ struct Checker {
     size_t cost = expr.type.width();
     // A dynamic shift selects one candidate per payload slot at each
     // power-of-two step. Charge the network even if a later pass folds it.
-    if (expr.op == Op::Concat || expr.op == Op::Slice)
+    if (expr.op == Op::Concat || (expr.op == Op::Slice && !expr.type.indirect()))
       cost += (cost - 1) * std::bit_width(expr.type.length());
     if (cost > slots)
       throw Error("limit", "expression exceeds 32768 scalar slots");
@@ -71,6 +72,7 @@ struct Checker {
   }
 
   static Expr literal(const Type &type, const Value &v, std::optional<NodeID> id = {}) {
+    expect(!type.indirect(), "use alloc for owned storage, not an inline literal");
     auto values = type.flatten(v);
     auto lanes = type.slots();
     Expr expr{id ? Op::Constant : Op::Literal, type, 0, id.value_or(NodeID{})};
@@ -79,6 +81,8 @@ struct Checker {
                                values[i]);
     return expr;
   }
+
+  Expr memory(Op op, const Array &a, size_t depth, std::optional<Expr> first = {});
 
   Expr infer(const Value &v, size_t depth) {
     if (depth > MaxExpressionDepth || !remaining)
@@ -98,6 +102,9 @@ struct Checker {
       expect(a.size() == n + 1, "invalid operand count for " + op);
     };
     using Kind = Type::Kind;
+    for (int i = static_cast<int>(Op::Allocate); i <= static_cast<int>(Op::MemoryPeak); ++i)
+      if (op == name(static_cast<Op>(i)))
+        return memory(static_cast<Op>(i), a, depth);
     if (op == "input_length" || op == "byte") {
       arity(op == "byte" ? 1 : 0);
       if (!sig.effects.input)
@@ -187,6 +194,16 @@ struct Checker {
         op == "concat" || op == "slice") {
       arity(op == "length" || op == "capacity" ? 1 : op == "put" || op == "slice" ? 3 : 2);
       auto array = check(a[1], depth + 1);
+      if (array.type.indirect()) {
+        expect(op != "append" && op != "concat",
+               "use push or extend on a mutable collection");
+        auto tag = op == "length"     ? Op::Length
+                   : op == "at"       ? Op::At
+                   : op == "capacity" ? Op::Capacity
+                   : op == "put"      ? Op::Put
+                                      : Op::Slice;
+        return memory(tag, a, depth, std::move(array));
+      }
       if (op == "length" || op == "at" || op == "put")
         expect(array.type.kind() == Kind::Array || array.type.sequence(),
                "expected an array, vector or string");
@@ -351,6 +368,8 @@ struct Checker {
         throw Error("effects", "call to " + target.str() + " requires the input effect");
       if (callee.effects.output && !sig.effects.output)
         throw Error("effects", "call to " + target.str() + " requires the output effect");
+      if (callee.effects.memory && !sig.effects.memory)
+        throw Error("effects", "call to " + target.str() + " requires the memory effect");
       arity(1 + callee.parameters.size());
       Expr call{Op::Call, callee.result, 0, target};
       for (size_t i = 0; i < callee.parameters.size(); ++i) {
@@ -389,6 +408,7 @@ struct Checker {
       arity(2);
       auto lhs = check(a[1], depth + 1), rhs = check(a[2], depth + 1);
       expect(lhs.type == rhs.type, "mismatched operand types for " + op);
+      expect(!lhs.type.indirect(), "opaque descriptors cannot be compared as values");
       if (tag == Op::And || tag == Op::Or)
         expect(lhs.type == Bool, op + " requires bool");
       else if (tag == Op::Rem || (tag >= Op::BitAnd && tag <= Op::AShr))
@@ -404,6 +424,198 @@ struct Checker {
     throw Error("operation", "unknown operation '" + op + "'");
   }
 };
+
+Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> first) {
+  if (!sig.effects.memory)
+    throw Error("effects", "collection operations require the memory effect");
+  using Kind = Type::Kind;
+  const auto &label = a[0].string();
+  auto arity = [&](size_t n) {
+    expect(a.size() == n + 1, "invalid operand count for " + label);
+  };
+  if (scope != Scope::Body) {
+    expect(
+        op == Op::Length || op == Op::At || op == Op::Slice || op == Op::Borrow ||
+            op == Op::Range || op == Op::InputView || op == Op::Contains || op == Op::Get ||
+            op == Op::GetOr ||
+            (op == Op::MemoryLimit &&
+             (scope == Scope::Precondition || scope == Scope::Postcondition)) ||
+            (scope == Scope::Postcondition && (op == Op::MemoryPeak || op == Op::MemoryUsed)),
+        "memory mutation and allocation are only allowed in function bodies");
+  }
+  std::vector<Expr> children;
+  auto child = [&](size_t i) {
+    if (i == 1 && first)
+      children.push_back(std::move(*first));
+    else
+      children.push_back(check(a.at(i), depth + 1));
+    return children.back().type;
+  };
+  auto number = [&](size_t i) {
+    expect(child(i) == I64, label + " requires an i64 index or count");
+  };
+  auto done = [&](Type result, int64_t attr = 0) {
+    return Expr{op, std::move(result), attr, {}, std::move(children)};
+  };
+  switch (op) {
+  case Op::MemoryLimit:
+  case Op::MemoryUsed:
+  case Op::MemoryPeak:
+    arity(0);
+    return done(I64);
+  case Op::InputView:
+    arity(0);
+    if (!sig.effects.input)
+      throw Error("effects", "input_view requires the input effect");
+    return done(Type::view(Type::bytes()));
+  case Op::Allocate: {
+    arity(2);
+    auto type = Type::parse(a[1], resolve);
+    expect(type.owner(), "alloc requires an owned collection type");
+    number(2);
+    return done(type);
+  }
+  case Op::TryAllocate: {
+    arity(3);
+    auto type = child(1);
+    expect(children.front().op == Op::Allocate, "try_alloc requires an alloc expression");
+    locals.push_back(type);
+    auto result = child(2);
+    locals.pop_back();
+    expect(result == child(3), "try_alloc requires matching success and fallback types");
+    return done(result);
+  }
+  case Op::Range:
+    arity(2);
+    number(1);
+    number(2);
+    return done(Type::range());
+  default:
+    break;
+  }
+  expect(a.size() >= 2, "missing collection for " + label);
+  auto source = child(1);
+  const auto &storage = source.storage();
+  auto kind = storage.kind();
+  auto range = kind == Kind::Range;
+  auto table = kind == Kind::Set || kind == Kind::Map;
+  expect(source.collection() || range, "expected a collection or range");
+  if (range)
+    expect(op == Op::Length || op == Op::Each || op == Op::At || op == Op::Slice,
+           "expected a collection");
+  if (op == Op::Push || op == Op::TryPush || op == Op::Put || op == Op::Insert ||
+      op == Op::Remove || op == Op::Reserve || op == Op::TryReserve || op == Op::Sort ||
+      op == Op::SortBy || op == Op::Clear || op == Op::Extend || op == Op::TryExtend ||
+      op == Op::TryInsert)
+    expect(source.kind() == Kind::Mut, label + " requires an exclusive mutable borrow");
+  switch (op) {
+  case Op::Move:
+  case Op::Drop:
+    arity(1);
+    expect(source.owner(), label + " requires an owner");
+    return done(op == Op::Move ? source : Type(I64));
+  case Op::Mut: {
+    arity(2);
+    expect(source.owner(), "mut requires an owned binding");
+    locals.push_back(Type::mut(source));
+    auto result = child(2);
+    locals.pop_back();
+    return done(result);
+  }
+  case Op::Borrow:
+    arity(1);
+    return done(Type::view(storage));
+  case Op::Length:
+  case Op::Capacity:
+  case Op::Clear:
+    arity(1);
+    return done(I64);
+  case Op::EmitBytes:
+    arity(1);
+    if (!sig.effects.output)
+      throw Error("effects", "emit_bytes requires the output effect");
+    expect(kind == Kind::Bytes || kind == Kind::Text,
+           "emit_bytes requires bytes or a string");
+    return done(I64);
+  case Op::Slice:
+    arity(3);
+    expect(!table, "slice requires an ordered sequence");
+    number(2);
+    number(3);
+    return done(range ? source : Type::view(storage));
+  case Op::At:
+    arity(2);
+    number(2);
+    return done(source.element());
+  case Op::Put:
+    arity(3);
+    expect(!table, "put requires a mutable sequence");
+    number(2);
+    expect(child(3) == source.element(), "replacement type mismatch");
+    return done(I64);
+  case Op::Each: {
+    arity(3);
+    auto initial = child(2);
+    locals.push_back(I64);
+    locals.push_back(source.element());
+    locals.push_back(initial);
+    auto step = child(3);
+    locals.resize(locals.size() - 3);
+    expect(step == initial, "each must preserve the accumulator type");
+    return done(initial);
+  }
+  case Op::Reserve:
+  case Op::TryReserve:
+    arity(2);
+    number(2);
+    return done(op == Op::TryReserve ? Bool : I64);
+  case Op::Push:
+  case Op::TryPush:
+    arity(2);
+    expect(!table && child(2) == source.element(),
+           "push requires a matching sequence element");
+    return done(op == Op::TryPush ? Bool : I64);
+  case Op::Extend:
+  case Op::TryExtend:
+    arity(2);
+    expect(!table && child(2).storage() == storage,
+           "extend requires matching sequence types");
+    return done(op == Op::TryExtend ? Bool : I64);
+  case Op::Insert:
+  case Op::TryInsert:
+  case Op::Remove:
+  case Op::Contains:
+  case Op::Get:
+  case Op::GetOr: {
+    bool lookup = op == Op::Get || op == Op::GetOr;
+    expect(table && (!lookup || kind == Kind::Map),
+           label + " requires a compatible map or set");
+    bool value =
+        ((op == Op::Insert || op == Op::TryInsert) && kind == Kind::Map) || op == Op::GetOr;
+    arity(value ? 3 : 2);
+    expect(child(2) == storage.part(0), "key type mismatch");
+    if (value)
+      expect(child(3) == storage.part(1), "map value type mismatch");
+    return done(lookup ? storage.part(1) : Type(Bool));
+  }
+  case Op::Sort:
+  case Op::SortBy: {
+    arity(op == Op::Sort ? 1 : 2);
+    auto key = storage.part(0);
+    size_t index = 0;
+    if (op == Op::SortBy) {
+      expect(key.kind() == Kind::Record, "sort_by requires a record element or key");
+      index = key.index(a[2].string());
+      auto part = key.part(index);
+      key = std::move(part);
+    }
+    expect(key.scalar() || key.kind() == Kind::Enum, "sort requires a scalar or enum key");
+    return done(I64, index);
+  }
+  default:
+    throw Error("operation", "invalid collection operation");
+  }
+}
 
 Type layout(Context &ctx, NodeID id) {
   return Type::parse(decode(ctx.query("type_layout", id)));
@@ -438,8 +650,10 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     std::sort(expected.begin(), expected.end());
     expect(node.dependencies == expected,
            "declared edges do not match calls, constants and layouts");
-    return Function{id, std::move(sig), std::move(body), std::move(checker.calls)}
-        .serialize();
+    Function fn{id, std::move(sig), std::move(body), std::move(checker.calls)};
+    if (fn.sig.effects.memory)
+      detail::checkOwnership(fn, &node.payload.at("body"));
+    return fn.serialize();
   } catch (const Error &e) {
     if (!e.location)
       throw e.atNode(id.str());
@@ -490,18 +704,19 @@ Expr checkPostcondition(const Value &predicate, const Signature &sig) {
 const Expr &detail::inductionFold(const Expr &body) {
   const Expr *target = nullptr;
   auto visit = [&](auto &self, const Expr &expr, bool conditional) -> void {
-    if (expr.op == Op::Fold) {
+    if (expr.op == Op::Fold || expr.op == Op::Each) {
       if (target || conditional)
-        throw Error("unsupported", "invariant requires one unconditional outer fold");
+        throw Error("unsupported", "invariant requires one unconditional outer fold or each");
       target = &expr;
       return;
     }
     for (size_t i = 0; i < expr.inputs.size(); ++i)
-      self(self, expr.inputs[i], conditional || (expr.op == Op::If && i != 0));
+      self(self, expr.inputs[i],
+           conditional || ((expr.op == Op::If || expr.op == Op::TryAllocate) && i != 0));
   };
   visit(visit, body, false);
   if (!target)
-    throw Error("unsupported", "invariant requires an outer fold");
+    throw Error("unsupported", "invariant requires an outer fold or each");
   return *target;
 }
 

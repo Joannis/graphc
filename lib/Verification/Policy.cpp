@@ -393,7 +393,9 @@ void detail::authorizeEdit(const Snapshot &base, const Snapshot &candidate, Acce
       rejectChange(id, "removal");
     if (old->kind != NodeKind::Function || node->kind != NodeKind::Function)
       rejectChange(id, "specification change");
-    if (assertionChanges(old->payload.at("body"), node->payload.at("body")).removed)
+    if (assertionChanges(old->payload.at("body"), node->payload.at("body"),
+                         Effects::parse(old->payload.at("effects")).memory)
+            .removed)
       rejectChange(id, "assertion removal, change or relocation");
     for (auto facet : {DependencyKind::Interface, DependencyKind::Contract,
                        DependencyKind::Effect, DependencyKind::Layout, DependencyKind::ABI,

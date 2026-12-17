@@ -95,6 +95,8 @@ std::string operation(const z3::func_decl &decl) {
     return "concat";
   case Z3_OP_SELECT:
     return "select";
+  case Z3_OP_STORE:
+    return "store";
   case Z3_OP_EXTRACT:
     return "(_ extract " + index(0) + " " + index(1) + ")";
   case Z3_OP_ZERO_EXT:
@@ -141,10 +143,16 @@ std::string operation(const z3::func_decl &decl) {
 bool variable(std::string_view name) {
   if (name == "input_length" || name == "input" || name == "loop_index" ||
       name == "proof_index" || name == "loop_state" || name == "size_loop" ||
-      name == "bytes_loop")
+      name == "bytes_loop" || name == "memory_bytes")
     return true;
   if (name.starts_with("arg_"))
     name.remove_prefix(4);
+  else if (name.starts_with("view_length_"))
+    name.remove_prefix(12);
+  else if (name.starts_with("view_data_"))
+    name.remove_prefix(10);
+  else if (name.starts_with("view_rank_"))
+    name.remove_prefix(10);
   else if (name.starts_with("bytes_"))
     name.remove_prefix(6);
   else if (name.starts_with("size_"))

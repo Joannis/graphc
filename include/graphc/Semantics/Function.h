@@ -6,7 +6,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 12;
+inline constexpr int SemanticsVersion = 13;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr size_t MaxCapabilities = 32;
 inline constexpr int64_t MaxCallDepth = 256;
@@ -17,10 +17,13 @@ inline constexpr int64_t MaxProofIterations = 64;
 
 inline constexpr size_t MaxInputBytes = 16 * 1024 * 1024;
 inline constexpr size_t MaxOutputBytes = 16 * 1024 * 1024;
+inline constexpr size_t MaxMemoryBytes = 128 * 1024 * 1024;
+inline constexpr size_t DefaultMemoryBytes = 32 * 1024 * 1024;
 
 struct Effects {
   bool input = false;
   bool output = false;
+  bool memory = false;
   static Effects parse(const Value &);
   Value value() const;
   bool operator==(const Effects &) const = default;
@@ -66,6 +69,7 @@ struct CallInterface {
   static CallInterface parse(const Value &, const Type::Resolver &resolve = {});
   void validate(const Array &arguments) const;
   size_t inputWidth() const;
+  bool hasCollections() const;
   std::vector<int64_t> flatten(const Array &arguments) const;
   bool operator==(const CallInterface &) const = default;
 };
@@ -149,7 +153,35 @@ enum class Op {
   Concat,
   Slice,
   Cast,
-  External
+  External,
+  Allocate,
+  TryAllocate,
+  Move,
+  Drop,
+  Borrow,
+  Mut,
+  InputView,
+  Range,
+  Each,
+  Push,
+  TryPush,
+  Extend,
+  TryExtend,
+  Reserve,
+  TryReserve,
+  Insert,
+  TryInsert,
+  Remove,
+  Contains,
+  Get,
+  GetOr,
+  Sort,
+  SortBy,
+  Clear,
+  EmitBytes,
+  MemoryLimit,
+  MemoryUsed,
+  MemoryPeak
 };
 std::string_view name(Op);
 
@@ -162,6 +194,11 @@ struct Expr {
   std::string capability{};
   bool literal() const { return op == Op::Literal || op == Op::Constant; }
   bool hasTarget() const { return op == Op::Call || op == Op::Constant; }
+  bool memoryOperation() const {
+    return op >= Op::Allocate || ((op == Op::At || op == Op::Put || op == Op::Slice ||
+                                   op == Op::Length || op == Op::Capacity) &&
+                                  inputs.at(0).type.indirect());
+  }
   Value pack() const;
   static Expr unpack(const Value &);
 };

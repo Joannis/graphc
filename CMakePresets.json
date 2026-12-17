@@ -18,6 +18,7 @@
       "inherits": "dev",
       "cacheVariables": {
         "GRAPHC_SANITIZE": "ON",
+        "CMAKE_C_FLAGS_DEBUG": "-O1 -g",
         "CMAKE_CXX_FLAGS_DEBUG": "-O1 -g"
       }
     }

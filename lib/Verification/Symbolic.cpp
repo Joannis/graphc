@@ -7,6 +7,8 @@
 
 namespace graphc::detail::symbolic {
 z3::sort valueSort(z3::context &z, const Type &type) {
+  if (type.collection())
+    return z.bv_sort(192);
   return type == Type::Bool ? z.bool_sort() : z.bv_sort(64 * type.width());
 }
 
@@ -16,12 +18,25 @@ Term variable(z3::context &z, std::string name, const Type &type) {
 }
 } // namespace
 
-Inputs::Inputs(const Signature &sig) : valid(z.bool_val(true)) {
+Inputs::Inputs(const Signature &sig, bool fresh) : valid(z.bool_val(true)) {
   if (sig.effects.input) {
     input.emplace(z);
     valid = z3::ule(input->length, z.bv_val(static_cast<unsigned>(MaxInputBytes), 64));
   }
+  if (fresh) {
+    memoryBytes = slots::boundedWord<MaxMemoryBytes>(z, "memory_bytes");
+    valid =
+        valid && z3::ule(*memoryBytes, z.bv_val(static_cast<uint64_t>(MaxMemoryBytes), 64));
+  }
   for (const auto &type : sig.parameters) {
+    if (type.collection()) {
+      auto id = args.size();
+      auto &collection = collections.try_emplace(id, z, type, id).first->second;
+      valid = valid && z3::ule(collection.length, z.bv_val(collection.capacityBound(), 64));
+      auto tag = z.bv_val(static_cast<uint64_t>(id + 1), 64);
+      args.push_back(z3::concat(z3::concat(tag, z.bv_val(0, 64)), collection.length));
+      continue;
+    }
     args.push_back(variable(z, "arg_" + std::to_string(args.size()), type));
     if (type != Type::Bool && type != Type::I64 && type != Type::U64)
       valid = valid && slots::valid(args.back(), type);
@@ -30,15 +45,22 @@ Inputs::Inputs(const Signature &sig) : valid(z.bool_val(true)) {
 
 const char *Inputs::logic(bool floating, bool writer) const {
   if (floating)
-    return input || writer ? "ALL" : "QF_BVFP";
-  return input || writer ? "QF_AUFBV" : "QF_BV";
+    return input || writer || memoryBytes || !collections.empty() ? "ALL" : "QF_BVFP";
+  return input || writer || memoryBytes || !collections.empty() ? "QF_AUFBV" : "QF_BV";
 }
 
 Object Inputs::witness(const z3::model &model, const Signature &sig) const {
   Array values;
-  for (size_t i = 0; i < args.size(); ++i)
-    values.push_back(slots::concrete(model, args[i], sig.parameters[i]));
+  size_t remaining = 4096;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (auto c = collections.find(i); c != collections.end())
+      values.push_back(c->second.concrete(model, remaining));
+    else
+      values.push_back(slots::concrete(model, args[i], sig.parameters[i]));
+  }
   Object example{{"args", std::move(values)}};
+  if (memoryBytes)
+    example["memory_bytes"] = model.eval(*memoryBytes, true).get_numeral_uint64();
   if (input)
     input->describe(example, model);
   return example;
@@ -66,6 +88,11 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
   if (budget < cost)
     throw Error("unsupported", "expanded formula exceeds 65536 slots");
   budget -= cost;
+  if (arena &&
+      (expr.op == Op::TryAllocate || (expr.op == Op::Let && expr.inputs[0].type.owner())))
+    return allocationScope(expr, args, result, live, record);
+  if (expr.memoryOperation() && expr.op != Op::Each)
+    return collection(expr, args, result, live, record);
   auto child = [&](size_t index) {
     return eval(expr.inputs.at(index), args, result, live, record);
   };
@@ -99,8 +126,12 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
   }
   case Op::Argument:
     return args.at(expr.number);
-  case Op::Local:
-    return locals.at(locals.size() - 1 - expr.number);
+  case Op::Local: {
+    const auto &binding = locals.at(locals.size() - 1 - expr.number);
+    if (arena && (expr.type.owner() || expr.type.kind() == Kind::Mut))
+      return z3::concat(slots::slice(binding, 0, 2), arena->resolve(binding).values.length);
+    return binding;
+  }
   case Op::Constant:
   case Op::Literal:
   case Op::Record:
@@ -234,23 +265,35 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     locals.pop_back();
     return body;
   }
+  case Op::Each:
   case Op::Fold: {
     if (&expr == loop)
       return induction(expr, args, live);
-    if (expr.number > MaxProofIterations)
+    auto source = child(0);
+    const auto &type = expr.inputs[0].type;
+    bool each = expr.op == Op::Each;
+    auto count =
+        each ? slots::slice(source, type.collection() ? 2 : 1, 1).simplify() : source;
+    uint64_t limit = expr.number;
+    if (each && !count.is_numeral_u64(limit))
+      throw Error("unsupported", "supply an invariant for runtime-sized each");
+    if (limit > MaxProofIterations)
       throw Error("unsupported", "SMT loop expansion is limited to 64 iterations");
-    auto count = child(0);
-    require(live, z3::ule(count, z.bv_val(expr.number, 64)), "bounds", record, expr);
+    require(live, z3::ule(count, z.bv_val(limit, 64)), "bounds", record, expr);
     auto state = child(1);
-    for (int64_t i = 0; i < expr.number; ++i) {
+    for (uint64_t i = 0; i < limit; ++i) {
       auto index = z.bv_val(i, 64);
       auto more = z3::ult(index, count);
       auto active = live && more;
       locals.push_back(index);
+      if (each)
+        locals.push_back(element(type, source, index));
       locals.push_back(state);
       auto step = eval(expr.inputs.at(2), args, result, active, record);
       locals.pop_back();
       locals.pop_back();
+      if (each)
+        locals.pop_back();
       live = (live && !more) || active;
       state = z3::ite(more, step, state);
     }
@@ -410,20 +453,31 @@ Term Translation::numeric(const Expr &expr, const Term &left, const Term &right,
 }
 
 Term Translation::induction(const Expr &expr, const Terms &args, Term &live) {
+  if (expr.type.indirect())
+    throw Error("unsupported", "a symbolic checkpoint requires an inline accumulator");
+  auto source = eval(expr.inputs.at(0), args, nullptr, live);
+  const auto &type = expr.inputs[0].type;
+  bool each = expr.op == Op::Each;
   auto at = [&](const Expr &body, const Term &index, const Term &state, Term &path,
                 bool record = true) {
+    bool step = each && &body == &expr.inputs.at(2);
     locals.push_back(index);
+    if (step)
+      locals.push_back(element(type, source, index));
     locals.push_back(state);
     auto value = eval(body, args, nullptr, path, record);
     locals.pop_back();
     locals.pop_back();
+    if (step)
+      locals.pop_back();
     return value;
   };
 
   // The bound and initial value are executable operations even for zero trips.
   // Every reachable loop entry must satisfy a well-defined invariant.
-  auto count = eval(expr.inputs.at(0), args, nullptr, live);
-  require(live, z3::ule(count, z.bv_val(expr.number, 64)), "bounds", true, expr);
+  auto count = each ? slots::slice(source, type.collection() ? 2 : 1, 1) : source;
+  require(live, z3::ule(count, z.bv_val(each ? MaxIterations : expr.number, 64)), "bounds",
+          true, expr);
   auto initial = eval(expr.inputs.at(1), args, nullptr, live);
   auto starts = at(*invariant, z.bv_val(0, 64), initial, live);
   require(live, starts, "invariant_initial", true, *invariant);
@@ -496,8 +550,8 @@ Term Translation::apply(NodeID id, const Expr &origin, const Terms &actuals, Ter
     covered = covered || applies[i];
   require(live, covered, "callee_precondition", true, origin);
 
-  // The graph language has no ambient mutable state. Repeated applications to
-  // identical terms in this execution have the same return and output slice.
+  // Only the read-only memory fragment reaches this path. Repeated applications
+  // to identical terms use the same immutable arrays, return and output slice.
   CallKey key{id, {}};
   for (const auto &arg : actuals)
     key.second.push_back(arg.id());
@@ -521,11 +575,19 @@ Term Translation::apply(NodeID id, const Expr &origin, const Terms &actuals, Ter
   for (size_t i = 0; i < cases.size(); ++i) {
     auto defined = valid;
     auto prior = budget;
+    // Facts connecting a table lookup to its dense entry can depend on
+    // the callee's bound proof index. Instantiate them at the same index
+    // and under the same coverage guard as the rest of the guarantee.
+    auto enclosing = assumptions;
+    assumptions = z.bool_val(true);
     inSummary = true;
     auto post = eval(cases[i].post, actuals, &call.result, defined, false);
     inSummary = false;
     auto active = cases.size() == 1 ? live : live && applies[i];
     auto guarantee = defined && post;
+    if (!assumptions.is_true())
+      guarantee = guarantee && assumptions;
+    assumptions = enclosing;
     if (parameter) {
       Indexed theorem{active, *parameter, guarantee, prior - budget};
       parameter.reset();

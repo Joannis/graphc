@@ -59,6 +59,7 @@ struct Extraction {
   Array edits;
   Object info;
 };
+bool needsViewCapture(const Expr &source, const Expr *parent, NodeID subject);
 Extraction planExtraction(Engine &engine, const Value &args);
 Value expressions(Engine &engine, const Value &args);
 Value expressionDiff(const Snapshot &base, const Snapshot &candidate, const Value &args);

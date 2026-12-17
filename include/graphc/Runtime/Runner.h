@@ -5,6 +5,7 @@
 #include "graphc/Runtime/Input.h"
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <map>
 
 namespace graphc {
@@ -17,9 +18,17 @@ struct GuardFailure : Error {
         site(site) {}
 };
 
+struct MemoryReport {
+  size_t budget = 0;
+  size_t peak = 0;
+  size_t allocations = 0;
+  Value value() const;
+};
+
 struct Runner {
   std::filesystem::path binary;
   std::chrono::milliseconds timeout{5000};
+  size_t memoryBytes = DefaultMemoryBytes;
   static Runner sibling(const char *argv0);
   static std::string_view isolation();
   Value identity() const;
@@ -33,18 +42,29 @@ struct Runner {
   Value execute(Engine &engine, NodeID subject, const Array &arguments,
                 std::string *entryObject = nullptr, const Input *input = nullptr,
                 std::string *output = nullptr, const ObjectPins *verified = nullptr,
-                ExternalCalls calls = {}) const;
+                ExternalCalls calls = {}, MemoryReport *memory = nullptr) const;
   Value execute(Context &context, NodeID subject, const Array &arguments,
                 const Input *input = nullptr, std::string *output = nullptr,
                 const Value *replay = nullptr) const;
-  // One link and one cumulative resource budget. Guard failures identify
-  // the failing case by its zero-based index in the input span.
+  // One link and a shared deadline and transfer limits. Each case gets a
+  // fresh allocation budget. Guard failures identify the failing case by
+  // its zero-based index in the input span.
   Array executeMany(Engine &engine, NodeID subject, std::span<const Array> cases,
                     std::string *entryObject = nullptr, const Input *input = nullptr,
                     std::vector<std::string> *outputs = nullptr,
-                    const ObjectPins *verified = nullptr, ExternalCalls calls = {}) const;
+                    const ObjectPins *verified = nullptr, ExternalCalls calls = {},
+                    std::vector<MemoryReport> *memory = nullptr) const;
+  // Borrow non-contiguous rows, including arrays nested inside a JSON
+  // request. The runner retains no references after this call returns.
+  using Row = std::reference_wrapper<const Array>;
+  Array executeRows(Engine &engine, NodeID subject, std::span<const Row> cases,
+                    std::string *entryObject = nullptr, const Input *input = nullptr,
+                    std::vector<std::string> *outputs = nullptr,
+                    const ObjectPins *verified = nullptr, ExternalCalls calls = {},
+                    std::vector<MemoryReport> *memory = nullptr) const;
   Array executeMany(Context &context, NodeID subject, std::span<const Array> cases,
                     const Input *input = nullptr, std::vector<std::string> *outputs = nullptr,
-                    const Value *replay = nullptr) const;
+                    const Value *replay = nullptr,
+                    std::vector<MemoryReport> *memory = nullptr) const;
 };
 } // namespace graphc

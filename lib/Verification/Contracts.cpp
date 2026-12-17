@@ -12,6 +12,8 @@ detail::Specification detail::SummaryBudget::read(const Value &contract,
                                                   const Signature &sig) {
   auto checked = predicates(contract, sig);
   auto charge = [&](auto &self, const Expr &expr) -> void {
+    if (expr.op == Op::MemoryLimit || expr.op == Op::MemoryUsed || expr.op == Op::MemoryPeak)
+      throw Error("unsupported", "an entry-only memory contract cannot serve as a summary");
     if (expr.type.width() > remaining)
       throw Error("unsupported", "contract summaries exceed 65536 expression slots");
     remaining -= expr.type.width();
@@ -59,7 +61,10 @@ struct Claim {
   std::vector<std::pair<NodeID, NodeID>> assumptions;
 };
 
-Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject) {
+enum class Purpose { Verify, Export };
+
+Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
+              Purpose purpose) {
   auto assumptions = references(node.payload);
   if (edges(subject, assumptions) != node.dependencies ||
       !std::is_sorted(assumptions.begin(), assumptions.end()) ||
@@ -67,6 +72,11 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject)
     throw Error("contract", "contract edges or assumption order mismatch", id.str());
   auto fn = Function::deserialize(ctx.query("type_check", subject));
   auto spec = predicates(node.payload.at("contract"), fn.sig);
+  bool fresh = detail::needsFreshArena(fn, spec);
+  detail::requireModeledMemory(fn, fresh);
+  if (fresh && node.payload.find("invariant"))
+    throw Error("unsupported", "inductive checkpoints do not capture mutable storage",
+                subject.str());
   if (!fn.sig.capabilities.empty())
     throw Error("unsupported", "external calls have no formal model", subject.str());
   if (const auto *invariant = node.payload.find("invariant"))
@@ -83,6 +93,12 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject)
     if (callee == subject || !claim.fn.callees.contains(callee))
       throw Error("unsupported",
                   "each assumption must describe a non-recursive direct callee", id.str());
+    // Export has no proof result to inspect. Check the memory fragment
+    // directly. Verification instead depends on the checked scope below,
+    // preserving caller reuse across edits with the same guarantee.
+    if (purpose == Purpose::Export && claim.fn.callees.at(callee).effects.memory &&
+        !claim.callees.contains(callee))
+      detail::requireModeledMemory(Function::deserialize(ctx.query("type_check", callee)));
     claim.callees[callee].push_back(
         budget.read(projection.at("contract"), claim.fn.callees.at(callee)));
     claim.assumptions.emplace_back(assumed, callee);
@@ -96,7 +112,8 @@ std::string exportFormula(Context &ctx, NodeID id, const Value &) {
   auto node = ctx.read(id);
   if (node.kind != NodeKind::Contract)
     throw Error("contract", "expected a contract", id.str());
-  auto claim = prepare(ctx, id, node, NodeID::parse(node.payload.at("subject").string()));
+  auto claim = prepare(ctx, id, node, NodeID::parse(node.payload.at("subject").string()),
+                       Purpose::Export);
   // Only formulas are exported here. Rendering does not endorse assumptions.
   return encode(detail::renderSMT(claim.fn, claim.spec, claim.callees));
 }
@@ -107,7 +124,7 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
     throw Error("contract", "expected a contract", id.str());
   auto subject = NodeID::parse(node.payload.at("subject").string());
   try {
-    auto claim = prepare(ctx, id, node, subject);
+    auto claim = prepare(ctx, id, node, subject, Purpose::Verify);
     int64_t depth = 1;
     for (auto [assumed, callee] : claim.assumptions) {
       // The child's output is the checked guarantee, not its implementation or
@@ -120,7 +137,11 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
             subject, Status::Unsupported,
             {{"reason", "unestablished assumption"}, {"obligation", assumed.str()}});
       }
-      depth = std::max(depth, 1 + guarantee.at("details").at("depth_bound").integer());
+      const auto &details = guarantee.at("details");
+      if (details.find("memory_scope"))
+        throw Error("unsupported", "an entry-only memory contract cannot serve as a summary",
+                    assumed.str());
+      depth = std::max(depth, 1 + details.at("depth_bound").integer());
     }
     if (depth > MaxCallDepth)
       throw Error("unsupported", "static call depth exceeds the execution limit");
@@ -128,6 +149,8 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
     if (result.status == Status::Timeout || result.status == Status::Unknown)
       ctx.nonReusable();
     result.details.emplace("depth_bound", depth);
+    if (detail::needsFreshArena(claim.fn, claim.spec))
+      result.details.emplace("memory_scope", "fresh_arena");
     result.details.emplace("statement", detail::statementHash(node.payload).hex());
     return outcome(subject, result.status, std::move(result.details));
   } catch (const Error &error) {

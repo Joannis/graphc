@@ -7,65 +7,93 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 58> Ops{"integer",
-                                               "boolean",
-                                               "arg",
-                                               "result",
-                                               "add",
-                                               "sub",
-                                               "mul",
-                                               "div",
-                                               "rem",
-                                               "eq",
-                                               "ne",
-                                               "lt",
-                                               "le",
-                                               "gt",
-                                               "ge",
-                                               "and",
-                                               "or",
-                                               "not",
-                                               "if",
-                                               "call",
-                                               "assert",
-                                               "let",
-                                               "local",
-                                               "fold",
-                                               "bit_and",
-                                               "bit_or",
-                                               "bit_xor",
-                                               "shl",
-                                               "lshr",
-                                               "ashr",
-                                               "literal",
-                                               "array",
-                                               "record",
-                                               "at",
-                                               "put",
-                                               "length",
-                                               "field",
-                                               "with",
-                                               "ok",
-                                               "error",
-                                               "is_ok",
-                                               "unwrap",
-                                               "unwrap_error",
-                                               "input_length",
-                                               "byte",
-                                               "emit",
-                                               "output_length",
-                                               "output_byte",
-                                               "const",
-                                               "proof_index",
-                                               "vector",
-                                               "string",
-                                               "capacity",
-                                               "append",
-                                               "concat",
-                                               "slice",
-                                               "cast",
-                                               "external"};
-static_assert(Ops.size() == static_cast<size_t>(Op::External) + 1);
+constexpr auto Ops = std::to_array<std::string_view>({"integer",
+                                                      "boolean",
+                                                      "arg",
+                                                      "result",
+                                                      "add",
+                                                      "sub",
+                                                      "mul",
+                                                      "div",
+                                                      "rem",
+                                                      "eq",
+                                                      "ne",
+                                                      "lt",
+                                                      "le",
+                                                      "gt",
+                                                      "ge",
+                                                      "and",
+                                                      "or",
+                                                      "not",
+                                                      "if",
+                                                      "call",
+                                                      "assert",
+                                                      "let",
+                                                      "local",
+                                                      "fold",
+                                                      "bit_and",
+                                                      "bit_or",
+                                                      "bit_xor",
+                                                      "shl",
+                                                      "lshr",
+                                                      "ashr",
+                                                      "literal",
+                                                      "array",
+                                                      "record",
+                                                      "at",
+                                                      "put",
+                                                      "length",
+                                                      "field",
+                                                      "with",
+                                                      "ok",
+                                                      "error",
+                                                      "is_ok",
+                                                      "unwrap",
+                                                      "unwrap_error",
+                                                      "input_length",
+                                                      "byte",
+                                                      "emit",
+                                                      "output_length",
+                                                      "output_byte",
+                                                      "const",
+                                                      "proof_index",
+                                                      "vector",
+                                                      "string",
+                                                      "capacity",
+                                                      "append",
+                                                      "concat",
+                                                      "slice",
+                                                      "cast",
+                                                      "external",
+                                                      "alloc",
+                                                      "try_alloc",
+                                                      "move",
+                                                      "drop",
+                                                      "borrow",
+                                                      "mut",
+                                                      "input_view",
+                                                      "range",
+                                                      "each",
+                                                      "push",
+                                                      "try_push",
+                                                      "extend",
+                                                      "try_extend",
+                                                      "reserve",
+                                                      "try_reserve",
+                                                      "insert",
+                                                      "try_insert",
+                                                      "remove",
+                                                      "contains",
+                                                      "get",
+                                                      "get_or",
+                                                      "sort",
+                                                      "sort_by",
+                                                      "clear",
+                                                      "emit_bytes",
+                                                      "memory_limit",
+                                                      "memory_used",
+                                                      "memory_peak"});
+static_assert(Ops.size() == static_cast<size_t>(Op::MemoryPeak) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);
@@ -168,21 +196,23 @@ std::string_view name(Op op) {
 }
 Effects Effects::parse(const Value &v) {
   const auto &effects = v.array();
-  if (effects.empty())
-    return {};
-  if (effects.size() == 1 && effects.front().string() == "input")
-    return {true, false};
-  if (effects.size() == 1 && effects.front().string() == "output")
-    return {false, true};
-  if (effects.size() == 2 && effects[0].string() == "input" &&
-      effects[1].string() == "output")
-    return {true, true};
-  throw Error("effects", "expected a sorted subset of [\"input\", \"output\"]");
+  Effects result;
+  for (const auto &item : effects) {
+    auto &key = item.string();
+    result.input |= key == "input";
+    result.memory |= key == "memory";
+    result.output |= key == "output";
+  }
+  if (result.value() != v)
+    throw Error("effects", "expected a sorted subset of [\"input\", \"memory\", \"output\"]");
+  return result;
 }
 Value Effects::value() const {
   Array names;
   if (input)
     names.emplace_back("input");
+  if (memory)
+    names.emplace_back("memory");
   if (output)
     names.emplace_back("output");
   return names;
@@ -231,7 +261,19 @@ Type TypeDefinition::read(SemanticRead node, const Type::Resolver &resolve) {
 Node typeNode(NodeID id, Value payload, Value metadata) try {
   // Check syntax and lower bounds on size before the whole batch is
   // available. Only resolution against the final snapshot checks the layout.
-  (void)TypeDefinition::parse(payload, [](NodeID) { return Type{Type::I64}; });
+  const auto &layout = payload.at("layout");
+  const Value *borrowed = nullptr;
+  if (std::holds_alternative<Object>(layout.data)) {
+    borrowed = layout.find("view");
+    if (!borrowed)
+      borrowed = layout.find("mut");
+  }
+  // Only a reference immediately beneath a borrow must name an owner.
+  // References beneath an explicit collection constructor name inline items.
+  bool owner =
+      borrowed && std::holds_alternative<Object>(borrowed->data) && borrowed->find("ref");
+  (void)TypeDefinition::parse(
+      payload, [owner](NodeID) { return owner ? Type::bytes() : Type{Type::I64}; });
   auto edges = layoutEdges(payload.at("layout"));
   return Node(id, NodeKind::Type, std::move(payload), std::move(edges), std::move(metadata));
 } catch (const Error &e) {
@@ -276,6 +318,8 @@ Type constantType(const Value &payload, const Type::Resolver &resolve) {
 
 Constant Constant::parse(const Value &payload, const Type::Resolver &resolve) {
   auto type = constantType(payload, resolve);
+  if (type.indirect())
+    throw Error("constant", "constant data must use inline types");
   const auto &value = payload.at("resources").at("value");
   type.validate(value);
   return {std::move(type), value};
@@ -295,6 +339,8 @@ Value Constant::payload() const {
 }
 
 Node makeConstant(NodeID id, const Type &type, Value value, Value metadata) try {
+  if (type.indirect())
+    throw Error("constant", "constant data must use inline types");
   type.validate(value);
   return Node(id, NodeKind::Constant, Constant{type, std::move(value)}.payload(), {},
               std::move(metadata));
@@ -304,6 +350,8 @@ Node makeConstant(NodeID id, const Type &type, Value value, Value metadata) try 
 
 Node constantNode(NodeID id, Value payload, Value metadata) try {
   auto type = constantType(payload, [](NodeID) { return Type{Type::I64}; });
+  if (type.indirect())
+    throw Error("constant", "constant data must use inline types");
   const auto &resources = payload.at("resources");
   auto edges = layoutEdges(resources.at("type"));
   if (edges.empty())
@@ -347,6 +395,8 @@ Object Signature::description() const {
 Signature Signature::fromPayload(const Value &v, const Type::Resolver &resolve) {
   auto sig = parse(v.at("interface"), resolve);
   sig.effects = Effects::parse(v.at("effects"));
+  if (sig.hasCollections() && !sig.effects.memory)
+    throw Error("effects", "collection interfaces require the memory effect");
   if (auto *table = v.find("capabilities")) {
     const auto &caps = table->object();
     if (caps.empty() || caps.size() > MaxCapabilities)
@@ -354,7 +404,10 @@ Signature Signature::fromPayload(const Value &v, const Type::Resolver &resolve) 
     for (const auto &[name, descriptor] : caps) {
       if (!validCapability(name))
         throw Error("capability", "invalid capability name");
-      sig.capabilities.emplace(name, CallInterface::parse(descriptor, resolve));
+      auto external = CallInterface::parse(descriptor, resolve);
+      if (external.hasCollections())
+        throw Error("capability", "external calls require inline values");
+      sig.capabilities.emplace(name, std::move(external));
     }
   }
   return sig;
@@ -377,7 +430,16 @@ CallInterface CallInterface::parse(const Value &v, const Type::Resolver &resolve
     sig.parameters.push_back(Type::parse(p, resolve));
   if (sig.inputWidth() > MaxSlots)
     throw Error("signature", "parameter list exceeds 64 scalar slots");
+  if (sig.result.borrowed())
+    throw Error("lifetime", "a borrowed collection cannot escape its function");
+  if (sig.result.kind() == Type::Kind::Range ||
+      std::ranges::any_of(sig.parameters,
+                          [](const Type &t) { return t.kind() == Type::Kind::Range; }))
+    throw Error("signature", "ranges are local iteration values");
   return sig;
+}
+bool CallInterface::hasCollections() const {
+  return result.collection() || std::ranges::any_of(parameters, &Type::collection);
 }
 void CallInterface::validate(const Array &arguments) const {
   if (arguments.size() != parameters.size())
@@ -392,8 +454,8 @@ void CallInterface::validate(const Array &arguments) const {
 }
 bool Signature::framed() const {
   auto needsFrame = [](const Type &t) { return t != Type::Bool && t != Type::I64; };
-  return effects.input || effects.output || !capabilities.empty() || needsFrame(result) ||
-         std::any_of(parameters.begin(), parameters.end(), needsFrame);
+  return effects.input || effects.output || effects.memory || !capabilities.empty() ||
+         needsFrame(result) || std::any_of(parameters.begin(), parameters.end(), needsFrame);
 }
 size_t CallInterface::inputWidth() const {
   size_t width = 0;

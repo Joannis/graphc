@@ -77,6 +77,13 @@ worker together with the compiler and regenerate native objects and test
 evidence. The new implementation never loads provider grants from a store,
 snapshot or signed cache. Enable live I/O explicitly at launch.
 
+[Owned collections](rfcs/0047-owned-collections.md) extend the type
+grammar without a store migration. Existing bounded vectors and strings
+keep their capacities. Declare `memory` when adopting the new types.
+Set `--memory-bytes` on the launcher to reproduce a particular budget.
+Regenerate native packages. A format 2 manifest names the additional C11
+memory runtime to compile alongside the guard implementation.
+
 ## Install matched tools together
 
 Run `graphc version` to see the build's compatibility settings.
@@ -85,9 +92,9 @@ Run `graphc version` to see the build's compatibility settings.
 | --- | --- | --- |
 | `llvm`, `mlir` | 22.1.8 | Exact upstream toolchain |
 | `store_schema` | 7 | SQLite schema after migration |
-| `semantics` | 12 | Typed operation and effect semantics |
-| `object_abi` | 7 | Generated code calling conventions |
-| `worker_protocol` | 9 | Compiler to execution worker messages |
+| `semantics` | 13 | Typed operation and effect semantics |
+| `object_abi` | 8 | Generated code calling conventions |
+| `worker_protocol` | 10 | Compiler to execution worker messages |
 | `capability_format` | `graphc.capabilities/1` | Trusted provider configuration |
 | `replay_format` | `graphc.replay/1` | Typed external call recording |
 | `protocol` | 2 | GraphC JSON protocol |
@@ -104,8 +111,8 @@ Rebuild native clients against `find_package(GraphC 0.2 CONFIG REQUIRED)`
 and the matching headers. The C++ ABI is provisional. Regenerate C headers,
 guard implementations, objects and executables together. Do not mix
 different worker protocols or object ABIs.
-Custom failure handlers must understand `capacity`, `unicode` and
-`numeric`. Native callers must use the default IEEE floating-point
+Custom failure handlers must understand `capacity`, `unicode`, `numeric`,
+`allocation`, `invalid_owner` and `missing_key`. Native callers must use the default IEEE floating-point
 environment, including gradual underflow and round-to-nearest ties-to-even.
 
 ## Compatibility checks

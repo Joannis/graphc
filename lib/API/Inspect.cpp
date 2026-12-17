@@ -467,7 +467,8 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
         if (!differentKind && old->kind == NodeKind::Function &&
             old->payload.at("body") != now->payload.at("body")) {
           changes.emplace_back("implementation");
-          auto delta = assertionChanges(old->payload.at("body"), now->payload.at("body"));
+          auto delta = assertionChanges(old->payload.at("body"), now->payload.at("body"),
+                                        Effects::parse(old->payload.at("effects")).memory);
           if (delta.removed || delta.added) {
             changes.emplace_back("assertions");
             row["assertions_removed"] = delta.removed;

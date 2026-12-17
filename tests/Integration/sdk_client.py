@@ -76,6 +76,17 @@ async def exercise(binary, database):
         assert staged["refs"] == proposed["refs"]
         execution = await call("execute", tx=tx, id=staged["refs"]["inc"], args=[41])
         assert execution["result"] == 42
+        memory = await call("describe", topic="memory")
+        make_buffer = await call("create", tx=tx, kind="function", payload={
+            "interface": {"params": [], "result": "bytes"},
+            "effects": ["memory"], "body": memory["example"]})
+        allocated = await call("execute", tx=tx, id=make_buffer["id"], args=[], memory_bytes=64)
+        assert allocated["result"] == {"hex": "41"}
+        assert allocated["memory"] == {"budget_bytes": 64, "peak_bytes": 64, "allocations": 1}
+        failed = await call("execute", tx=tx, id=make_buffer["id"], args=[], memory_bytes=63,
+                            error=True)
+        assert failed["error"] == "allocation" and failed["location"]["operation"] == "alloc"
+
         external = await call("describe", topic="capabilities")
         sensor = await call("create", tx=tx, kind="function", payload={
             "interface": {"params": [], "result": "f64"}, "effects": [],

@@ -26,6 +26,59 @@ Node shared(NodeID id, Array params, Value returns, Value body) {
                                  {"body", std::move(body)}});
 }
 
+TEST(Layouts, CollectionElementChangesRecheckBorrowedAliasesAndTheirCallers) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto alias = [](NodeID id, std::string name, NodeID target) {
+    return typeNode(
+        id, Object{{"format", "graphc.type/2"}, {"layout", Object{{name, typeRef(target)}}}});
+  };
+  auto memoryFn = [](NodeID id, NodeID param, Value body) {
+    return functionNode(id, Object{{"interface", Object{{"params", Array{typeRef(param)}},
+                                                        {"result", "i64"}}},
+                                   {"effects", Array{"memory"}},
+                                   {"body", std::move(body)}});
+  };
+  // Resolve the outer loans before creating the named collection.
+  tx.put(alias(S, "view", R));
+  tx.put(alias(H, "mut", R));
+  tx.put(alias(R, "vector", L));
+  tx.put(makeType(L, Type::I64));
+  tx.put(memoryFn(F, S, Array{"length", arg}));
+  tx.put(memoryFn(G, H, Array{"call", F.str(), Array{"borrow", arg}}));
+  tx.put(makeTest(T, G, {Value(Array{})}, 0));
+  auto initial = tx.commit();
+  Engine first(store, initial);
+  registerVerification(first, Target::native(), runner);
+  ASSERT_TRUE(verify(first).ok());
+  EXPECT_EQ(runner.execute(first, G, {Value(Array{1, 2})}), Value(2));
+  auto before = first.run("compile", F).output;
+  auto edit = store.begin();
+  edit.put(makeType(L, large));
+  auto changed = edit.commit();
+  auto check = [&](CacheMode mode, bool ran) {
+    Engine engine(store, changed, mode);
+    registerVerification(engine, Target::native(), runner);
+    auto report = verify(engine);
+    EXPECT_TRUE(report.ok()) << json(report.value(engine, true));
+    EXPECT_EQ(engine.events("test_execution"), ran ? 1u : 0u);
+    EXPECT_EQ(readSignature(changed, F).parameters.at(0), Type::view(Type::vector(large)));
+    EXPECT_THROW(runner.execute(engine, G, {Value(Array{1, 2})}), Error);
+    EXPECT_EQ(
+        runner.execute(engine, G, {Value(Array{Object{{"code", 12}, {"retry", true}}})}),
+        Value(1));
+    return engine.run("compile", F).output;
+  };
+  auto after = check(CacheMode::Persistent, true);
+  EXPECT_NE(after, before);
+  EXPECT_EQ(after, check(CacheMode::Persistent, false));
+  EXPECT_EQ(after, check(CacheMode::Disabled, true));
+  auto invalid = store.begin();
+  invalid.put(makeType(R, Type::I64));
+  auto rejected = invalid.preview();
+  EXPECT_THROW(readSignature(rejected, F), Error);
+}
+
 TEST(Layouts, SharedNestedReferencesAreTransparentInTheInterfaceAndConstructors) {
   Store store(":memory:");
   auto tx = store.begin();

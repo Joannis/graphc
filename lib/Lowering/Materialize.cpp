@@ -1,5 +1,7 @@
+#include "../Semantics/Ownership.h"
 #include "../Semantics/Sites.h"
 #include "MLIR.h"
+#include "graphc/Semantics/Storage.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -22,9 +24,17 @@ public:
         module(mlir::ModuleOp::create(loc)) {}
   mlir::ModuleOp build() {
     if (function.sig.effects.input || function.sig.effects.output ||
-        !function.sig.capabilities.empty())
+        function.sig.effects.memory || !function.sig.capabilities.empty())
       b.getContext()->loadDialect<mlir::LLVM::LLVMDialect>();
     b.setInsertionPointToStart(module->getBody());
+    if (function.sig.effects.memory) {
+      cleanup = detail::checkOwnership(function);
+      auto i64 = b.getI64Type();
+      auto ptr = mlir::LLVM::LLVMPointerType::get(b.getContext());
+      runtime = func::FuncOp::create(b, loc, "graphc_memory",
+                                     b.getFunctionType({ptr, i64, i64, i64, i64, ptr}, {}));
+      runtime.setPrivate();
+    }
     if (!function.sig.capabilities.empty()) {
       auto i64 = b.getI64Type();
       auto ptr = mlir::LLVM::LLVMPointerType::get(b.getContext());
@@ -39,10 +49,10 @@ public:
     b.setInsertionPointToStart(impl.addEntryBlock());
     depth = impl.getArgument(0);
     // Allocate once per stack frame, even when a call is inside a fold.
-    if (bridge)
+    if (bridge || runtime)
       scratch = mlir::LLVM::AllocaOp::create(b, loc,
                                              mlir::LLVM::LLVMPointerType::get(b.getContext()),
-                                             b.getI64Type(), integer(4 + MaxSlots), 8);
+                                             b.getI64Type(), integer(GC_FRAME_WORDS), 8);
     if (function.sig.effects.input) {
       data = impl.getArgument(firstParameter++);
       length = impl.getArgument(firstParameter++);
@@ -52,8 +62,16 @@ public:
       capacity = impl.getArgument(firstParameter++);
       written = impl.getArgument(firstParameter++);
     }
+    if (runtime)
+      memory = impl.getArgument(firstParameter++);
     guard(compare(Predicate::sgt, depth, integer(0)), "depth");
     auto result = expression(function.body);
+    for (size_t i : cleanup.parameters) {
+      size_t lane = firstParameter;
+      for (size_t j = 0; j < i; ++j)
+        lane += function.sig.parameters[j].width();
+      drop(function.sig.parameters[i], impl.getArgument(lane), nullptr);
+    }
     func::ReturnOp::create(b, loc, result);
     wrapper();
     return *module;
@@ -64,8 +82,9 @@ private:
   mlir::OpBuilder b;
   mlir::Location loc;
   mlir::OwningOpRef<mlir::ModuleOp> module;
-  func::FuncOp impl, bridge;
-  V depth, data, length, sink, capacity, written, scratch;
+  func::FuncOp impl, bridge, runtime;
+  V depth, data, length, sink, capacity, written, scratch, memory;
+  detail::Cleanup cleanup;
   size_t firstParameter = 1;
   using Values = llvm::SmallVector<V, 4>;
   using Types = llvm::SmallVector<mlir::Type, 4>;
@@ -88,6 +107,8 @@ private:
       auto ptr = mlir::LLVM::LLVMPointerType::get(b.getContext());
       inputs.append({ptr, b.getI64Type(), ptr});
     }
+    if (effects.memory)
+      inputs.push_back(mlir::LLVM::LLVMPointerType::get(b.getContext()));
   }
 
   mlir::FunctionType signature(const Signature &sig) {
@@ -129,6 +150,12 @@ private:
     return value;
   }
 
+  V slot(int32_t index) {
+    namespace L = mlir::LLVM;
+    return L::GEPOp::create(b, loc, scratch.getType(), b.getI64Type(), scratch,
+                            llvm::ArrayRef<L::GEPArg>{index});
+  }
+
   Values external(const Expr &expr) {
     namespace L = mlir::LLVM;
     const auto &cap = function.sig.capabilities.at(expr.capability);
@@ -138,10 +165,6 @@ private:
     Values args;
     for (const auto &operand : expr.inputs)
       args.append(expression(operand));
-    auto slot = [&](int32_t index) -> V {
-      return L::GEPOp::create(b, loc, scratch.getType(), b.getI64Type(), scratch,
-                              llvm::ArrayRef<L::GEPArg>{index});
-    };
     for (int i = 0; i < 4; ++i)
       L::StoreOp::create(b, loc, integer(detail::identityWord(key, 8 * i)), slot(i));
     int32_t index = 4;
@@ -172,7 +195,9 @@ private:
     bool input = function.sig.effects.input;
     auto name = hostSymbol(function.id, true, function.sig.effects);
     Types parameters{ptr, ptr};
-    appendEffects(parameters, function.sig.effects);
+    // One stable host ABI for all memory entry points. Internal calls pass
+    // only the effects explicitly declared by the callee.
+    appendEffects(parameters, runtime ? Effects{true, true, true} : function.sig.effects);
     auto entry = func::FuncOp::create(b, loc, name, b.getFunctionType(parameters, {}));
     b.setInsertionPointToStart(entry.addEntryBlock());
     auto address = [&](unsigned arg, int32_t index) -> V {
@@ -187,13 +212,15 @@ private:
       args.push_back(size);
     }
     if (function.sig.effects.output) {
-      auto first = input ? 4 : 2;
+      auto first = input || runtime ? 4 : 2;
       V limit = entry.getArgument(first + 1);
       V position = entry.getArgument(first + 2);
       guard(compare(Predicate::ule, limit, integer(MaxOutputBytes)), "bounds");
       L::StoreOp::create(b, loc, integer(0), position);
       args.append({entry.getArgument(first), limit, position});
     }
+    if (runtime)
+      args.push_back(entry.getArgument(7));
     int32_t index = 0;
     for (const auto &param : function.sig.parameters)
       for (auto slot : param.slots()) {
@@ -391,7 +418,232 @@ private:
     return value;
   }
 
+  Values dispatch(unsigned command, const Values &args, const Type &type,
+                  const Expr *origin) {
+    namespace L = mlir::LLVM;
+    if (!runtime || args.size() > GC_FRAME_WORDS)
+      throw Error("encoding", "invalid collection operation frame", function.id.str());
+    int32_t index = 0;
+    for (V value : args)
+      L::StoreOp::create(b, loc, toHost(value), slot(index++));
+    Values frame{memory,
+                 integer(command),
+                 integer(detail::identityWord(function.id, 0)),
+                 integer(detail::identityWord(function.id, 8)),
+                 integer(siteOf(origin)),
+                 scratch};
+    func::CallOp::create(b, loc, runtime, frame);
+    Values result;
+    index = 0;
+    for (auto lane : type.slots()) {
+      auto word = L::LoadOp::create(b, loc, b.getI64Type(), slot(index++));
+      result.push_back(fromHost(word, lane));
+    }
+    return result;
+  }
+
+  void drop(const Type &type, V owner, const Expr *origin) {
+    dispatch(GC_DROP, {integer(type.storageFormat()), owner, integer(0), integer(-1)},
+             Type::I64, origin);
+  }
+
+  void descriptor(Values &args, const Values &source) {
+    args.append(source);
+    if (source.size() == 1)
+      args.append({integer(0), integer(-1)});
+  }
+
+  Values iterate(const Expr &expr) {
+    auto source = expression(expr.inputs[0]);
+    const auto &type = expr.inputs[0].type;
+    const bool each = expr.op == Op::Each;
+    Values args;
+    V count = source.front();
+    if (each && type.collection()) {
+      args.push_back(integer(type.storageFormat()));
+      descriptor(args, source);
+      count = dispatch(GC_LENGTH, args, Type::I64, &expr).front();
+    } else if (each)
+      count = source[1];
+    auto zero = integer(0);
+    auto ok = compare(Predicate::ule, count, integer(each ? MaxIterations : expr.number));
+    guard(ok, "bounds", &expr);
+    auto upper = arith::SelectOp::create(b, loc, ok, count, zero);
+    auto initial = expression(expr.inputs[1]);
+    auto loop = scf::ForOp::create(b, loc, zero, upper, integer(1), initial);
+    mlir::OpBuilder::InsertionGuard restore(b);
+    b.setInsertionPointToStart(loop.getBody());
+    auto index = loop.getInductionVar();
+    locals.push_back({index});
+    if (each) {
+      if (type.collection()) {
+        args.push_back(index);
+        locals.push_back(dispatch(GC_AT, args, type.element(), &expr));
+      } else
+        locals.push_back({arith::AddIOp::create(b, loc, source[0], index)});
+    }
+    auto iters = loop.getRegionIterArgs();
+    locals.emplace_back(iters.begin(), iters.end());
+    auto step = expression(expr.inputs[2]);
+    if (cleanup.locals.contains(&expr))
+      drop(expr.type, locals.back().front(), &expr);
+    locals.resize(locals.size() - (each ? 3 : 2));
+    scf::YieldOp::create(b, loc, step);
+    return Values(loop.getResults());
+  }
+
+  Values tryAllocate(const Expr &expr) {
+    const auto &allocation = expr.inputs[0];
+    auto format = integer(allocation.type.storageFormat());
+    auto count = expression(allocation.inputs[0]).front();
+    auto owner = dispatch(GC_TRY_ALLOC, {format, count}, allocation.type, &allocation);
+    auto success = compare(Predicate::ne, owner.front(), integer(0));
+    auto branch = scf::IfOp::create(b, loc, types(expr.type), success, true);
+    mlir::OpBuilder::InsertionGuard restore(b);
+    b.setInsertionPointToStart(branch.thenBlock());
+    locals.push_back(owner);
+    auto body = expression(expr.inputs[1]);
+    locals.pop_back();
+    if (cleanup.locals.contains(&expr))
+      drop(allocation.type, owner.front(), &expr);
+    scf::YieldOp::create(b, loc, body);
+    b.setInsertionPointToStart(branch.elseBlock());
+    scf::YieldOp::create(b, loc, expression(expr.inputs[2]));
+    return Values(branch.getResults());
+  }
+
+  static unsigned command(Op op) {
+    switch (op) {
+    case Op::Drop:
+      return GC_DROP;
+    case Op::Borrow:
+      return GC_BORROW;
+    case Op::Slice:
+      return GC_SLICE;
+    case Op::Length:
+      return GC_LENGTH;
+    case Op::Capacity:
+      return GC_CAPACITY;
+    case Op::At:
+      return GC_AT;
+    case Op::Put:
+      return GC_PUT;
+    case Op::Push:
+      return GC_PUSH;
+    case Op::TryPush:
+      return GC_TRY_PUSH;
+    case Op::Extend:
+      return GC_EXTEND;
+    case Op::TryExtend:
+      return GC_TRY_EXTEND;
+    case Op::Reserve:
+      return GC_RESERVE;
+    case Op::TryReserve:
+      return GC_TRY_RESERVE;
+    case Op::Insert:
+      return GC_INSERT;
+    case Op::TryInsert:
+      return GC_TRY_INSERT;
+    case Op::Remove:
+      return GC_REMOVE;
+    case Op::Get:
+      return GC_GET;
+    case Op::GetOr:
+      return GC_GET_OR;
+    case Op::Contains:
+      return GC_CONTAINS;
+    case Op::Clear:
+      return GC_CLEAR;
+    case Op::Sort:
+    case Op::SortBy:
+      return GC_SORT;
+    case Op::EmitBytes:
+      return GC_EMIT;
+    default:
+      throw Error("encoding", "invalid collection command");
+    }
+  }
+
+  Values collection(const Expr &expr) {
+    auto operand = [&](size_t i) { return expression(expr.inputs.at(i)); };
+    switch (expr.op) {
+    case Op::MemoryLimit:
+      return dispatch(GC_LIMIT, {}, expr.type, &expr);
+    case Op::MemoryUsed:
+      return dispatch(GC_USED, {}, expr.type, &expr);
+    case Op::MemoryPeak:
+      return dispatch(GC_PEAK, {}, expr.type, &expr);
+    case Op::InputView:
+      return {integer(-1), integer(0), length};
+    case Op::Move:
+      return operand(0);
+    case Op::Mut: {
+      locals.push_back(operand(0));
+      auto body = operand(1);
+      locals.pop_back();
+      return body;
+    }
+    case Op::Each:
+      return iterate(expr);
+    case Op::Allocate:
+      return dispatch(GC_ALLOC, {integer(expr.type.storageFormat()), operand(0).front()},
+                      expr.type, &expr);
+    case Op::TryAllocate:
+      return tryAllocate(expr);
+    case Op::Range: {
+      auto start = operand(0).front();
+      auto end = operand(1).front();
+      auto positive = compare(Predicate::sge, start, integer(0));
+      auto ordered = compare(Predicate::sge, end, start);
+      guard(arith::AndIOp::create(b, loc, positive, ordered), "bounds", &expr);
+      return {start, arith::SubIOp::create(b, loc, end, start)};
+    }
+    default:
+      break;
+    }
+    const auto &type = expr.inputs.at(0).type;
+    auto source = operand(0);
+    if (type.kind() == Type::Kind::Range) {
+      if (expr.op == Op::Length)
+        return {source[1]};
+      auto start = operand(1).front();
+      auto absolute = arith::AddIOp::create(b, loc, source[0], start);
+      if (expr.op == Op::At) {
+        guard(compare(Predicate::ult, start, source[1]), "bounds", &expr);
+        return {absolute};
+      }
+      auto count = operand(2).front();
+      auto rest = arith::SubIOp::create(b, loc, source[1], start);
+      auto valid = compare(Predicate::ule, start, source[1]);
+      auto fits = compare(Predicate::ule, count, rest);
+      guard(arith::AndIOp::create(b, loc, valid, fits), "bounds", &expr);
+      return {absolute, count};
+    }
+    // Complete all operand evaluations before reusing the shared scratch.
+    Values args{integer(type.storageFormat())};
+    descriptor(args, source);
+    if (expr.op == Op::Extend || expr.op == Op::TryExtend)
+      descriptor(args, operand(1));
+    else if (expr.op == Op::Sort || expr.op == Op::SortBy) {
+      const auto &item = type.storage().part(0);
+      bool field = expr.op == Op::SortBy;
+      const auto &key = field ? item.part(expr.number) : item;
+      unsigned order = key == Type::F32   ? GC_FLOAT32
+                       : key == Type::F64 ? GC_FLOAT64
+                       : key.isSigned()   ? GC_SIGNED
+                                          : GC_UNSIGNED;
+      args.push_back(integer(field ? item.offset(expr.number) : 0));
+      args.push_back(integer(order));
+    } else {
+      for (size_t i = 1; i < expr.inputs.size(); ++i)
+        args.append(operand(i));
+    }
+    return dispatch(command(expr.op), args, expr.type, &expr);
+  }
+
   Values expression(const Expr &expr) {
+    if (expr.memoryOperation())
+      return collection(expr);
     auto operand = [&](size_t i) { return expression(expr.inputs.at(i)); };
     auto scalar = [&](size_t i) -> V { return operand(i).front(); };
     switch (expr.op) {
@@ -478,28 +730,13 @@ private:
     case Op::Let: {
       locals.push_back(operand(0));
       auto body = operand(1);
+      if (cleanup.locals.contains(&expr))
+        drop(expr.inputs[0].type, locals.back().front(), &expr);
       locals.pop_back();
       return body;
     }
-    case Op::Fold: {
-      auto count = scalar(0);
-      auto zero = integer(0);
-      auto ok = compare(Predicate::ule, count, integer(expr.number));
-      guard(ok, "bounds", &expr);
-      auto upper = arith::SelectOp::create(b, loc, ok, count, zero);
-      auto initial = operand(1);
-      auto loop = scf::ForOp::create(b, loc, zero, upper, integer(1), initial);
-      mlir::OpBuilder::InsertionGuard restore(b);
-      b.setInsertionPointToStart(loop.getBody());
-      locals.push_back({loop.getInductionVar()});
-      auto iters = loop.getRegionIterArgs();
-      locals.emplace_back(iters.begin(), iters.end());
-      auto step = operand(2);
-      locals.pop_back();
-      locals.pop_back();
-      scf::YieldOp::create(b, loc, step);
-      return Values(loop.getResults());
-    }
+    case Op::Fold:
+      return iterate(expr);
     case Op::External:
       return external(expr);
     case Op::Call: {
@@ -509,6 +746,8 @@ private:
         args.append({data, length});
       if (effects.output)
         args.append({sink, capacity, written});
+      if (effects.memory)
+        args.push_back(memory);
       for (const auto &arg : expr.inputs)
         args.append(expression(arg));
       auto call = func::CallOp::create(b, loc, symbol(expr.target), types(expr.type), args);

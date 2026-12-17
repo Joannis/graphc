@@ -38,7 +38,10 @@ static int read_snapshot(uint8_t **bytes, uint64_t *length) {
 static uint8_t sink[GRAPHC_MAX_OUTPUT];
 #endif
 
-#if defined(GRAPHC_MAX_INPUT) && defined(GRAPHC_MAX_OUTPUT)
+#ifdef GRAPHC_MEMORY_BYTES
+extern void GRAPHC_ENTRY(const int64_t *, int64_t *, const uint8_t *, uint64_t, uint8_t *,
+                         uint64_t, uint64_t *, GCMemory *);
+#elif defined(GRAPHC_MAX_INPUT) && defined(GRAPHC_MAX_OUTPUT)
 extern void GRAPHC_ENTRY(const int64_t *, int64_t *, const uint8_t *, uint64_t, uint8_t *,
                          uint64_t, uint64_t *);
 #elif defined(GRAPHC_MAX_OUTPUT)
@@ -56,10 +59,29 @@ int main(int argc, char **argv) {
   }
   int64_t inputs[64] = {0};
   int64_t outputs[64] = {0};
+#ifdef GRAPHC_MEMORY_BYTES
+  if (graphc_init(&arena, arena_bytes, GRAPHC_MEMORY_BYTES, NULL, 0, NULL, 0, NULL))
+    return 3;
+#endif
   unsigned at = 0;
   for (int i = 0; i < GRAPHC_COUNT; ++i) {
     const char *cursor = argv[i + 1];
     const struct spec *param = signature[i];
+#ifdef GRAPHC_MEMORY_BYTES
+    if (layouts[i].format) {
+      int valid = read_collection(param, &layouts[i], cursor, inputs + at);
+      if (valid < 0) {
+        fputs("{\"error\":\"allocation\"}\n", stderr);
+        return 2;
+      }
+      if (!valid) {
+        fprintf(stderr, "{\"error\":\"argument\",\"index\":%d}\n", i);
+        return 1;
+      }
+      at += layouts[i].width;
+      continue;
+    }
+#endif
     if (!read_item(param, &cursor, inputs + at) || *skip(cursor)) {
       fprintf(stderr, "{\"error\":\"argument\",\"index\":%d,\"expected\":\"%s\"}\n", i,
               param->description);
@@ -74,6 +96,49 @@ int main(int argc, char **argv) {
   if (error)
     return error;
 #endif
+#ifdef GRAPHC_MEMORY_BYTES
+  uint64_t written = 0;
+  arena.written = &written;
+#ifdef GRAPHC_MAX_INPUT
+  arena.input = data;
+  arena.length = size;
+#endif
+#ifdef GRAPHC_MAX_OUTPUT
+  arena.sink = sink;
+  arena.capacity = sizeof sink;
+#endif
+  GRAPHC_ENTRY(inputs, outputs, arena.input, arena.length, arena.sink, arena.capacity,
+               &written, &arena);
+#ifdef GRAPHC_MAX_INPUT
+  free(data);
+#endif
+  at = 0;
+  for (int i = 0; i < GRAPHC_COUNT; ++i) {
+    if (layouts[i].borrowed && graphc_release(&arena, (uint64_t)inputs[at]))
+      return 3;
+    at += layouts[i].width;
+  }
+  const struct spec *result = signature[GRAPHC_COUNT];
+  uint64_t format = layouts[GRAPHC_COUNT].format;
+  if (arena.live != (format != 0))
+    return 3;
+  if (format) {
+    if (!collection_result(result, format, (uint64_t)outputs[0], 0))
+      return 3;
+#ifndef GRAPHC_MAX_OUTPUT
+    if (!collection_result(result, format, (uint64_t)outputs[0], 1))
+      return 3;
+    putchar('\n');
+#endif
+    if (graphc_release(&arena, (uint64_t)outputs[0]))
+      return 3;
+#ifdef GRAPHC_MAX_OUTPUT
+    if (written > sizeof(sink) || fwrite(sink, 1, written, stdout) != written)
+      return 3;
+#endif
+    return fflush(stdout) == EOF || ferror(stdout) ? 3 : 0;
+  }
+#else
 #ifdef GRAPHC_MAX_OUTPUT
   uint64_t written = 0;
 #ifdef GRAPHC_MAX_INPUT
@@ -91,6 +156,7 @@ int main(int argc, char **argv) {
 #endif
 #endif
   const struct spec *result = signature[GRAPHC_COUNT];
+#endif
   if (!valid_item(result, outputs))
     return 3;
 #ifdef GRAPHC_MAX_OUTPUT

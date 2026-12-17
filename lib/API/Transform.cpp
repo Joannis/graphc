@@ -132,54 +132,66 @@ private:
   std::map<std::pair<Op, size_t>, size_t> free;
   bool barrier = false;
 
-  Expression parameter(const Expression &source, size_t depth) {
+  Expression parameter(const Expression &source, size_t depth, bool borrow) {
     if (arguments.size() >= MaxParameters)
       throw Error("signature", "helper needs more than 8 parameters", tree.node.id.str());
     auto index = arguments.size();
     auto arg = source;
     rebase(arg, depth, 0);
+    auto type = tree.typed(source).type;
+    if (borrow) {
+      arg = generated(Array{"borrow", Value{}}, {std::move(arg)});
+      type = Type::view(type);
+    }
     arguments.emplace_back(std::move(arg));
-    helper.sig.parameters.push_back(tree.typed(source).type);
+    helper.sig.parameters.push_back(type);
+    helper.sig.effects.memory |= type.collection();
     return generated(Array{"arg", index});
   }
 
-  Expression visit(const Expression &site, size_t depth, bool strict) {
+  Expression visit(const Expression &site, size_t depth, bool strict,
+                   const Expr *parent = nullptr) {
     const auto &expr = tree.typed(site);
     if (holes.contains(site.id)) {
       if ((!strict || barrier) && !simple(expr.op))
         throw Error("order", "capture would move ahead of a guard or another operation",
                     tree.node.id.str());
       // A repeated named operand can have effects. Preserve each evaluation.
-      return parameter(site, depth);
+      return parameter(site, depth, needsViewCapture(expr, parent, tree.node.id));
     }
     if (expr.op == Op::Argument ||
         (expr.op == Op::Local && static_cast<size_t>(expr.number) >= depth)) {
+      auto borrow = needsViewCapture(expr, parent, tree.node.id);
       auto index = static_cast<size_t>(expr.number) - (expr.op == Op::Local ? depth : 0);
       auto [existing, fresh] = free.emplace(std::pair{expr.op, index}, arguments.size());
       if (fresh)
-        return parameter(site, depth);
+        return parameter(site, depth, borrow);
       return generated(Array{"arg", existing->second});
     }
 
     auto &sig = helper.sig;
+    sig.effects.memory |= expr.memoryOperation() || expr.type.collection();
     if (expr.op == Op::Call) {
       const auto &callee = tree.function.callees.at(expr.target);
       sig.effects.input |= callee.effects.input;
       sig.effects.output |= callee.effects.output;
+      sig.effects.memory |= callee.effects.memory;
       sig.capabilities.insert(callee.capabilities.begin(), callee.capabilities.end());
     } else if (expr.op == Op::External) {
       sig.capabilities.emplace(expr.capability,
                                tree.function.sig.capabilities.at(expr.capability));
-    } else if (expr.op == Op::Emit)
+    } else if (expr.op == Op::Emit || expr.op == Op::EmitBytes)
       sig.effects.output = true;
-    else if (expr.op == Op::Byte || expr.op == Op::InputLength)
+    else if (expr.op == Op::Byte || expr.op == Op::InputLength || expr.op == Op::InputView)
       sig.effects.input = true;
 
     auto result = generated(site.operation);
     for (size_t i = 0; i < site.operands.size(); ++i) {
-      bool guarded = i && (expr.op == Op::If || expr.op == Op::Assert || expr.op == Op::Fold);
+      bool guarded =
+          i && (expr.op == Op::If || expr.op == Op::Assert || expr.op == Op::Fold ||
+                expr.op == Op::TryAllocate || expr.op == Op::Each || expr.op == Op::Mut);
       result.operands.push_back(
-          visit(site.operands[i], depth + bindings(site, i), strict && !guarded));
+          visit(site.operands[i], depth + bindings(site, i), strict && !guarded, &expr));
     }
     barrier |= !simple(expr.op);
     return result;

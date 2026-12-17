@@ -8,12 +8,32 @@
 namespace graphc {
 inline constexpr size_t MaxSlots = 64;
 inline constexpr size_t MaxTypeDepth = 8;
+inline constexpr size_t MaxCollectionBytes = 16 * 1024 * 1024;
+inline constexpr size_t MaxHostValues = 1'000'000;
 
-// Structural values have no addresses or mutable aliases. The same slot
-// order is used by calls, the host bridge, property tests and proof witnesses.
+// Structural values travel inline. Collections have opaque, invocation-local
+// descriptors. Only their validated contents can cross the worker boundary.
 class Type {
 public:
-  enum class Kind { Integer, Boolean, Array, Record, Enum, Result, Float, Vector, String };
+  enum class Kind {
+    Integer,
+    Boolean,
+    Array,
+    Record,
+    Enum,
+    Result,
+    Float,
+    Vector,
+    String,
+    DynamicVector,
+    Text,
+    Bytes,
+    Map,
+    Set,
+    View,
+    Mut,
+    Range
+  };
   enum class Scalar { I64, Bool, I8, I16, I32, U8, U16, U32, U64, F32, F64 };
   using enum Scalar;
 
@@ -28,6 +48,14 @@ public:
   static Type array(Type item, size_t count);
   static Type vector(Type item, size_t capacity);
   static Type string(size_t capacity);
+  static Type vector(Type item);
+  static Type string();
+  static Type bytes();
+  static Type map(Type key, Type value);
+  static Type set(Type key);
+  static Type view(Type owner);
+  static Type mut(Type owner);
+  static Type range();
   static Type record(std::map<std::string, Type> fields);
   static Type enumeration(std::vector<std::string> labels);
   static Type result(Type success, Type failure);
@@ -35,6 +63,15 @@ public:
   Kind kind() const { return tag; }
   bool scalar() const { return !shape; }
   bool sequence() const { return tag == Kind::Vector || tag == Kind::String; }
+  bool owner() const { return tag >= Kind::DynamicVector && tag <= Kind::Set; }
+  bool borrowed() const { return tag == Kind::View || tag == Kind::Mut; }
+  bool collection() const { return owner() || borrowed(); }
+  bool indirect() const { return collection() || tag == Kind::Range; }
+  const Type &storage() const { return borrowed() ? part(0) : *this; }
+  Type element() const;
+  uint64_t storageFormat() const;
+  std::string encodeCollection(const Value &) const;
+  Value decodeCollection(std::string_view, size_t *remaining = nullptr) const;
   bool numeric() const { return tag == Kind::Integer || tag == Kind::Float; }
   bool isSigned() const;
   unsigned bits() const;

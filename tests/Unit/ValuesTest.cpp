@@ -92,6 +92,21 @@ TEST(ValueShapes, StringsUseUnicodeScalarsIncludingNullAndNoncharacters) {
   EXPECT_THROW(t.expand(Words{7, 0, 0, 0, 0, 0, 0}), Error);
 }
 
+TEST(ValueShapes, RuntimeStringsStreamScalarChunksAcrossEncodingBoundaries) {
+  auto type = Type::string();
+  for (size_t count : {255, 256, 257, 511, 512, 513, 131071}) {
+    auto text = std::string(count, 'a') + "🙂é\xf4\x8f\xbf\xbf";
+    text.push_back('\0');
+    auto transfer = type.encodeCollection(text);
+    EXPECT_EQ(transfer.size(), (count + 5) * 4);
+    EXPECT_EQ(type.decodeCollection(transfer), Value(text));
+    EXPECT_THROW(type.encodeCollection(text + "\xed\xa0\x80"), Error);
+    EXPECT_THROW(type.encodeCollection(text + "\xf4\x8f"), Error);
+    EXPECT_THROW(type.decodeCollection(std::string_view(transfer).substr(1)), Error);
+  }
+  EXPECT_THROW(type.encodeCollection(std::string(MaxCollectionBytes / 4 + 1, 'x')), Error);
+}
+
 TEST(ValueShapes, NestedSequencesAreFixedFootprintWithZeroInactiveWords) {
   auto element =
       Type::result(Type::string(2), Type::record({{"count", U8}, {"valid", Bool}}));
@@ -129,10 +144,11 @@ TEST(ValueShapes, CapacityAndDepthAreCheckedBeforeExpansion) {
   EXPECT_THROW(Type::string(SIZE_MAX), Error);
   EXPECT_THROW(Type::vector(U16, 0), Error);
   for (auto &v : Array{Object{{"string", -1}}, Object{{"string", 64}}, Object{{"string", 0}},
-                       Object{{"string", 1.0}}, Object{{"vector", "i64"}},
+                       Object{{"string", 1.0}}, Object{{"vector", "bytes"}},
                        Object{{"vector", "u8"}, {"capacity", UINT64_MAX}},
                        Object{{"vector", "bool"}, {"capacity", 1}, {"length", 1}}})
     EXPECT_THROW(Type::parse(v), Error);
+  EXPECT_EQ(Type::parse(Object{{"vector", "i64"}}), Type::vector(I64));
   auto nested = Type::string(1);
   while (nested.depth() < MaxTypeDepth)
     nested = Type::vector(nested, 1);

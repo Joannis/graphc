@@ -43,6 +43,9 @@ TEST(Capabilities, ClosedGrantSchemaAndPrivateLaunchConfiguration) {
     return CapabilityGrants::parse(Object{{"format", CapabilityGrants::Format},
                                           {"grants", Object{{name, std::move(entry)}}}});
   };
+  auto indirect = grant();
+  indirect["interface"] = CallInterface{{Type::bytes()}, Type::I64}.value();
+  EXPECT_THROW(parse(indirect), Error);
   auto grants = parse(grant());
   EXPECT_EQ(grants.require("device.read", sig).maxCalls, 5u);
   EXPECT_THROW(grants.require("other", sig), Error);

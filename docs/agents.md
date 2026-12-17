@@ -144,7 +144,7 @@ nodes or to choose reproducible logical IDs.
 For a [shared type](rfcs/0036-shared-layouts.md), request
 `graph.describe` with topic `layout`. Its `change` creates a type
 definition. Use the returned `reference` in function signatures and
-the type slots of `literal`, `vector`, `cast`, `ok` or `error`. Read `resolved_interface`
+the type slots of `literal`, `vector`, `alloc`, `cast`, `ok` or `error`. Read `resolved_interface`
 to see the concrete signature in the current snapshot.
 
 For a [shared typed constant](rfcs/0032-typed-constants.md), request
@@ -153,7 +153,52 @@ For a [shared typed constant](rfcs/0032-typed-constants.md), request
 bodies. `graph.query` with `fields: ["resources"]` returns the type and
 value. Use independent literals for predicates and contracts.
 
-### Work with dynamic values
+### Use runtime-sized collections
+
+Read `graph.describe` with `{"topic":"memory"}`. Declare `"memory"` on the
+function and its callers. Use `{"vector":"u8"}`, `"bytes"`, `"string"`,
+`{"map":["i64","u64"]}` or `{"set":"u32"}` for owners. A function can
+return an owner or accept a loan such as `{"view":"bytes"}` for reads
+or `{"mut":"bytes"}` for exclusive writes. Pass the contents as a JSON
+array, hex object (`{"hex":"00ff"}`), string, array of `key`/`value`
+records or array of unique keys respectively.
+
+This body has result `"bytes"` and takes no arguments. It reserves 16
+bytes, writes one byte through a mutable loan and returns `{"hex":"41"}`.
+
+```json
+["let", ["alloc", "bytes", 16],
+  ["let", ["mut", ["local", 0], ["push", ["local", 0], 65]],
+    ["move", ["local", 1]]]]
+```
+
+The allocation needs 64 bytes including the descriptor. Use `memory_bytes`
+on `graph.execute` to lower the session's per-case budget. Check `memory`
+for `peak_bytes`, `budget_bytes` and `allocations`. To handle a full arena
+in the graph, wrap `alloc` with `try_alloc` or test the Boolean result of
+`try_reserve`, `try_push`, `try_extend` or `try_insert`. An unhandled failure
+reports `allocation` and discards results for the whole batch.
+
+For large inputs, upload bytes with `graph.input`, pass `input_digest`,
+declare `["input","memory","output"]` and read `["input_view"]`. A
+`slice` keeps its source alive without copying. `each` binds the
+accumulator, element and zero-based index as locals 0, 1 and 2. Use
+`emit_bytes` and `graph.output` for large results. The MCP message limit
+still applies to inline JSON arguments and return values. See the
+[operation reference](rfcs/0047-owned-collections.md) and
+[working parser and aggregator](../examples/group_records.py).
+
+Contracts can check bounds, slices and reads through immutable helpers,
+including consistency between a table's keys, lookups and iteration.
+For local sequence allocations in a call-free entry with inline arguments
+and result, use `["memory_limit"]` in `requires` or `ensures` and check
+`["memory_used"]` or `["memory_peak"]` in `ensures`. A proof with
+`memory_scope: "fresh_arena"` starts empty and ranges over budgets.
+Use `counterexample.memory_bytes` to replay it. Keep these obligations
+out of callee assumptions. Use tests for sorting, table updates
+and owned returns. See the [proof example](rfcs/0047-owned-collections.md#local-allocation-proofs).
+
+### Work with inline sequences and numbers
 
 - A vector with descriptor `{"vector":"u8","capacity":8}` accepts a JSON
   array of zero to eight integers in `0..255`. Construct an empty vector
@@ -288,7 +333,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. |
 | graph.input | Start with total `bytes` and `data` up to 256 KiB. Continue with `upload`, `offset` and `data`. Or pass `output_digest` to copy a previous output. Optionally pin `expect_digest` at the start. |
 | graph.fixture | Stage the completed upload by `tx` and `input_digest`. Optional root `id`, `name`, `metadata`. Returns a durable `reference` with fixture UUID and byte digest. |
-| graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. External calls require `replay` or `live: true` with host grants. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
+| graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. External calls require `replay` or `live: true` with host grants. A batch shares a worker and deadline. Optional `memory_bytes` limits the fresh arena for each case. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
 | graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.equivalence | Compare `id` with `target` or compare the same UUID with `from` or the draft base. Optional `requires`, `left_contracts`, `right_contracts` and `verbose`. Only `proven` sets `ok`. |

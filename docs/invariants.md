@@ -40,6 +40,28 @@
 - Count string elements by Unicode scalar. A sequence's runtime length must
   fit its capacity. Never index the unused tail or expose stale elements.
   Check the same bounds, padding and active values in execution and proof.
+- Each allocation has one owner. Transfer it once or release it when its
+  scope ends. A view keeps its source live and excludes writes. An
+  exclusive loan suspends the owner's access until the loan ends. Check
+  branches, loop back edges and the entire operand list of each call.
+- Keep collection contents out of the flat frame. Tickets are private to
+  one arena. Validate type, liveness and range before access, including
+  after relocation. Never accept addresses or tickets from graph data.
+  Import and export only checked contents across the process boundary.
+- Charge descriptors, all reserved slots and hash buckets before growth.
+  A failed growth leaves the collection intact. Reset the arena per case.
+  Include the budget in execution evidence and publish accounting only
+  with a complete successful reply.
+- Symbolic views retain their backing array through nested slices, calls
+  and output. Never treat mutable storage as an immutable call summary.
+  Membership and iteration must agree on unique keys. Include inverse
+  lookup constraints in the precondition domain, bound them to their
+  theorem's index and complete unobserved table entries before replay.
+  An allocation proof quantifies over the budget of a fresh, empty
+  arena. Keep it out of call summaries and equivalence assumptions.
+  Check reservation before multiplication. Preserve guard order, atomic
+  failed growth and earlier contents at bulk copies and emissions.
+  Reject proof requests outside the modeled operations.
 - Resolve every typed constant against its declared type, including unused data.
   A cached list of declarations only selects roots. Check each record before signing.
   Every constant read tracks its resolved value in the selected snapshot. Carrying

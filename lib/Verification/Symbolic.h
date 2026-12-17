@@ -53,14 +53,52 @@ struct SharedCall {
 };
 using SharedCalls = std::map<NodeID, SharedCall>;
 
-// The domain uses canonical input frames and one immutable byte array. Both
+struct SymbolicCollection {
+  Type type;
+  Term length, data;
+  std::optional<Term> positions;
+  uint64_t capacityBound() const;
+  Term keyAt(const Term &index) const;
+  Term inverse(const Term &index) const;
+  Term position(const Term &key, const Term &active, Term &constraints) const;
+  std::vector<SymbolicSpan> writes;
+  SymbolicCollection(z3::context &z, const Type &type, size_t index);
+  Term at(const Term &index) const;
+  void extend(const Term &active, const Term &offset, const Term &count, const Term &source,
+              std::span<const SymbolicSpan> updates, size_t &budget);
+  Value concrete(const z3::model &model, size_t &remaining) const;
+};
+
+// Entry-only proof state. Allocation sites receive separate symbolic arrays,
+// including distinct iterations of an unrolled loop. Values stored in the
+// arrays remain immutable terms when later updates replace the current term.
+struct SymbolicArena {
+  struct Block {
+    SymbolicCollection values;
+    Term capacity, alive;
+  };
+  std::map<size_t, Block> blocks;
+  size_t next = MaxParameters + 1;
+  Term limit, used, peak;
+  explicit SymbolicArena(const Term &limit)
+      : limit(limit), used(limit.ctx().bv_val(0, 64)), peak(used) {}
+  Block *source(const Term &tag);
+  Block &resolve(const Term &view);
+  void charge(const Term &live, const Term &bytes);
+  void release(Block &, const Term &live);
+  Term grow(Block &, const Term &live, const Term &minimum, bool exact);
+};
+
+// The domain uses canonical input frames and immutable storage arrays. Both
 // sides of a comparison must use exactly these same terms.
 struct Inputs {
   z3::context z;
   std::optional<SymbolicInput> input;
+  std::optional<Term> memoryBytes;
+  std::map<size_t, SymbolicCollection> collections;
   Terms args;
   Term valid;
-  explicit Inputs(const Signature &sig);
+  explicit Inputs(const Signature &sig, bool fresh = false);
   const SymbolicInput *bytes() const { return input ? &*input : nullptr; }
   const char *logic(bool floating, bool writer) const;
   Object witness(const z3::model &model, const Signature &sig) const;
@@ -72,7 +110,11 @@ public:
               const std::map<NodeID, Function> *bodies = nullptr, std::string prefix = {},
               const SharedCalls *shared = nullptr)
       : z(frame.z), callees(callees), bodies(bodies), prefix(std::move(prefix)),
-        shared(shared), input(frame.bytes()), assumptions(z.bool_val(true)), emitted(z) {}
+        shared(shared), frame(frame), input(frame.bytes()), assumptions(z.bool_val(true)),
+        emitted(z) {
+    if (frame.memoryBytes)
+      arena.emplace(*frame.memoryBytes);
+  }
   void induct(const Function &fn, const Expr &predicate) {
     loop = &inductionFold(fn.body);
     invariant = &predicate;
@@ -95,10 +137,14 @@ public:
           {live && !condition, reason, application ? application : &origin, phase});
     live = live && condition;
   }
-  void append(Term &live, const Term &count, const Term &bytes, const Expr &origin) {
+  void append(Term &live, const Term &count, const Term &bytes, const Expr &origin,
+              std::optional<Term> offset = {}, std::span<const SymbolicSpan> writes = {}) {
+    if (budget < writes.size())
+      throw Error("unsupported", "expanded output snapshots exceed the formula budget");
+    budget -= writes.size();
     require(live, z3::ule(count, emitted.maximum() - emitted.length), "output_limit", true,
             origin);
-    emitted.append(live, count, bytes);
+    emitted.append(live, count, bytes, std::move(offset), writes);
   }
   const std::optional<Term> &proofIndex() const { return arbitrary; }
   std::optional<Term> sameIndex() const {
@@ -137,6 +183,13 @@ public:
   }
 
 private:
+  std::optional<SymbolicArena> arena;
+  Term allocationScope(const Expr &, const Terms &, const Term *, Term &, bool);
+  Term mutate(const Expr &, const Terms &, const Term *, Term &, bool);
+  Term byteArray(const Term &origin);
+  Term lookup(const Expr &, const Terms &, const Term *, Term &, bool);
+  Term element(const Type &source, const Term &view, const Term &index);
+  Term collection(const Expr &, const Terms &, const Term *result, Term &live, bool record);
   z3::sort floatSort(const Type &type);
   Term floatWord(const Expr &, const Term &value, Term &live, bool record);
   Term cast(const Expr &, const Term &word, Term &live, bool record);
@@ -175,6 +228,7 @@ private:
   const SharedCalls *shared;
   std::optional<Term> sharedFailure;
   unsigned nesting = 0;
+  const Inputs &frame;
   const SymbolicInput *input;
   Term assumptions;
   SymbolicOutput emitted;
@@ -193,8 +247,7 @@ private:
   size_t budget = FormulaSlots;
 };
 
-bool selectWitness(Context &, z3::solver &, const Terms &args,
-                   const std::optional<SymbolicInput> &input,
+bool selectWitness(Context &, z3::solver &, const Inputs &,
                    const std::optional<Term> &proofIndex, z3::model &, SolverOptions);
 SolverResult inconclusive(z3::solver &);
 void configure(z3::solver &, SolverOptions);

@@ -138,8 +138,8 @@ void waitFor(int fd, short events, Clock::time_point deadline, [[maybe_unused]] 
 } // namespace
 
 std::string supervise(ProcessKind kind, std::vector<std::string> command,
-                      std::string_view input, Deadline deadline, size_t limit,
-                      const OnCall &onCall) {
+                      std::span<const std::string_view> input, Deadline deadline,
+                      size_t limit, const OnCall &onCall) {
   if (command.empty() || !command.front().starts_with('/') ||
       (kind == ProcessKind::Provider && onCall))
     throw Error("worker", "invalid child configuration");
@@ -193,7 +193,8 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
         check(errno);
     }
   };
-  sendAll(input);
+  for (auto part : input)
+    sendAll(part);
   if (!onCall)
     shutdown(fd, SHUT_WR);
   std::string response;

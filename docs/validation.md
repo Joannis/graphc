@@ -1,5 +1,105 @@
 # GraphC validation record
 
+## Memory and scalable collections
+
+The [grouping test](../tests/Integration/group_records_test.py) loads
+[five graph functions](../examples/group_records.py) and sends the
+dataset as an immutable byte snapshot. The compiled parser builds a
+record vector. The next function groups the records in a hash map and
+sorts by numeric key. The writer and its decimal helper build a byte
+buffer and emit the resulting CSV. Python generates the input and
+independently computes the expected output.
+
+```sh
+ctest --preset dev -R 'acceptance.group_records|api.memory|^Memory|^Arena'
+python3 tests/Integration/group_records_test.py --bin build/release --extended
+python3 tests/Verification/memory_differential.py --bin build/release --programs 27 -O2
+python3 tests/Verification/memory_differential.py --bin build/dev --programs 27 --no-cache
+```
+
+ARM64 release runs on macOS and Ubuntu 24.04 produced identical output
+and accounting. Both sizes made three allocations.
+
+| Input bytes | Records | Keys | Output bytes | Budget bytes | Peak live bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3,724,866 | 360,000 | 2,048 | 33,706 | 9,437,184 | 8,454,240 |
+| 16,777,216 | 1,048,576 | 262,144 | 3,034,618 | 25,165,920 | 25,165,920 |
+
+These are reserved arena bytes including descriptors and hash buckets.
+The host, input snapshot, output capture and native stack have separate
+limits. The extended case fills the input window. Its peak is the sum
+of 16 bytes per row, 32 bytes per map entry and two 48-byte descriptors.
+At 25,165,919 bytes an `insert` in the grouping function reported
+`allocation` with no partial output. A 2 MiB limit on the first input
+failed at the parser's `push`.
+
+In a separate zero-budget check, a graph split an immutable input at
+`floor(length / 4)` and emitted the two slices in reverse order. The
+worker and standalone executable matched a reference rotation for seven
+binary inputs from zero through 16 MiB, with zero graph allocations.
+Emitting one more byte after the full window returned `output_limit`
+without partial output. The indexed proof for every rotated byte was
+inconclusive at the default solver limit. It succeeded with
+`--solver-rlimit 15000000 --solver-ms 10000` on macOS and
+`--solver-rlimit 100000000 --solver-ms 30000` on Linux.
+
+The default test compares cold, warm and cache-disabled runs. Each
+execution links in the worker. The warm run compiled zero functions and
+the cache-disabled run compiled all five. It also checks MCP upload,
+output paging, an independent native executable and a C11 client with a
+caller-owned region. The [runtime tests](../tests/Unit/MemoryTest.cpp)
+compare 20,000 deterministic table updates and removals against a reference
+map and check stale tickets, view relocation and exact accounting.
+The [verification tests](../tests/Verification/Memory.cpp) replay
+exported formulas with an independent Z3 context and replay concrete
+budget and bounds witnesses in the worker. They also compare evidence
+after a budget change with a cache-disabled evaluation.
+All 13 distinct maps from a subset of the Boolean domain to Booleans,
+including both dense orders, were checked against worker results.
+Repeating the proofs on the warm cache performed zero solver checks.
+
+The [allocation model](../tests/Verification/memory_differential.py)
+generates two live owners and a sequence of fallible allocations, writes,
+bulk appends, clears and reservations. It checks each result, capacity,
+length and last element against an independent implementation. Each
+contract also checks peak usage and cleanup. Seed 9713 yielded 27 programs
+across bytes, strings and vectors. At 17 budgets per program, including
+zero and 128 MiB, the worker and solver agreed with all 459 predictions.
+The verifier refuted 27 opposite claims with witnesses matching the worker.
+The 459 warm repeats ran no solver checks. An unoptimized cache-disabled
+run reproduced all verdicts. Seed 7278 under the macOS sanitizers added
+204 predictions and 12 refutations.
+
+With `--programs 96 --seed 41809` the default solver work limit was
+insufficient for some sequences of bulk copies. The differential test
+sets `--solver-ms 20000 --solver-rlimit 100000000` locally. With that
+allowance it proved all 1,632 predictions and refuted 96 opposite claims,
+both with `-O2` and with `--no-cache`. The 1,632 warm proofs needed zero
+solver checks. The product defaults are unchanged.
+
+For the native ABI check, macOS produced object bundles for ARM64 macOS,
+ARM64 Linux and x86-64 Linux. The two ARM64 bundles linked with a C++20
+caller and the C11 runtime on their respective targets. Each executable
+ran the three-row example ten times using the same 1,024-byte region,
+reinitializing it before each run. Each run matched the expected 13
+output bytes, reached a peak of 224 bytes and released all storage.
+Only the object format was checked for x86-64.
+The [C++20 integration test](../tests/Integration/memory.py) also checks
+stale tickets, mismatched arenas, disallowed aliases and reserved
+descriptor words. It verifies the reported function even when several
+functions share the same descriptor type.
+
+On macOS ARM64 all 376 tests passed in each of the development, release
+and Clang shared-library builds, and all 375 enabled sanitizer tests
+passed. The two official MCP clients exercised the memory effect and
+per-call budget. A separate C++20 consumer of a relocated SDK passed
+three borrowed rows through `Runner::executeRows` using a 96-byte arena.
+After a restart, it ran the same cases without recompiling. On Ubuntu
+24.04 ARM64 all 378 release and 377 sanitizer tests passed, including
+the two tests for the worker's seccomp filter. Sanitizer runs used
+AddressSanitizer and UndefinedBehaviorSanitizer with
+`UBSAN_OPTIONS=halt_on_error=1`.
+
 ## Equivalence and compositional proofs
 
 The [exhaustive comparison test](../tests/Invalidation/equivalence.py)

@@ -3,10 +3,10 @@
 #include <string_view>
 
 namespace graphc::protocol {
-inline constexpr int Version = 9;
-inline constexpr std::string_view ReplyMagic = "GCR\x09";
-inline constexpr std::string_view CallMagic = "GCX\x09";
-inline constexpr std::string_view ResultMagic = "GCY\x09";
+inline constexpr int Version = 10;
+inline constexpr std::string_view ReplyMagic = "GCR\x0a";
+inline constexpr std::string_view CallMagic = "GCX\x0a";
+inline constexpr std::string_view ResultMagic = "GCY\x0a";
 // Byte offsets after CallMagic and the implementation stamp.
 inline constexpr size_t CallCase = 0;
 inline constexpr size_t CallNode = CallCase + 1;
@@ -21,5 +21,6 @@ inline constexpr size_t MaxInput = 64 * 1024 * 1024;
 inline constexpr size_t MaxHeader = 1024 * 1024;
 inline constexpr size_t MaxResponse = 256 * 1024;
 inline constexpr unsigned char BatchOutputLimit = 255;
+inline constexpr unsigned char BatchCollectionLimit = 254;
 inline constexpr size_t MaxUnits = 65536;
 } // namespace graphc::protocol

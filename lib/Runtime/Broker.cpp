@@ -29,8 +29,9 @@ std::vector<int64_t> invoke(const CapabilityGrants::Grant &grant, const std::str
     throw Error("capability_limit", "provider request exceeds 64 KiB");
   std::string reply;
   try {
+    std::string_view packet[]{request};
     reply =
-        supervise(ProcessKind::Provider, grant.command, request,
+        supervise(ProcessKind::Provider, grant.command, packet,
                   std::min(deadline, steady_clock::now() + grant.timeout), MaxProviderBytes);
   } catch (const Error &e) {
     if (e.code == "timeout")

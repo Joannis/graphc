@@ -29,7 +29,7 @@ Object SMTObligation::summary() const {
   Array ids;
   for (auto id : assumptions)
     ids.emplace_back(id.str());
-  return Object{{"format", 1},
+  Object result{{"format", 1},
                 {"contract", contract.str()},
                 {"subject", subject.str()},
                 {"revision", revision.hex()},
@@ -39,6 +39,9 @@ Object SMTObligation::summary() const {
                 {"logic", logic},
                 {"domain", describe(domain, "sat")},
                 {"violation", describe(violation, "unsat")}};
+  if (freshArena)
+    result["memory_scope"] = "fresh_arena";
+  return result;
 }
 
 SMTObligation smtObligation(Engine &engine, NodeID id) {
@@ -58,7 +61,8 @@ SMTObligation smtObligation(Engine &engine, NodeID id) {
           std::move(assumptions),
           result.at("logic").string(),
           result.at("domain").string(),
-          result.at("violation").string()};
+          result.at("violation").string(),
+          result.at("fresh_arena").boolean()};
 }
 
 SMTPlan smtPlan(Engine &engine, std::optional<NodeID> root) {

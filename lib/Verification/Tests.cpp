@@ -3,6 +3,7 @@
 #include "Solver.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Runtime/Protocol.h"
+#include "graphc/Semantics/Storage.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
 
@@ -123,16 +124,71 @@ bool compareOutput(const Output &expected, const Output &actual, Object &details
   return false;
 }
 
-bool checkResults(const Test &test, const Type &type, const Value &payload,
-                  const std::vector<Array> &inputs, const Array &results,
-                  const std::vector<Output> &outputs, Object &details) {
-  if (!test.sampled()) {
-    details["actual"] = results.front();
-    if (test.expectedOutput && !compareOutput(*test.expectedOutput, outputs.at(0), details))
-      return false;
-    return type.flatten(results.front()) == type.flatten(details.at("expected"));
+// A legal transfer can be larger than an encoded graph value. For example
+// a 16 MiB byte result needs 32 MiB of hex before the evidence envelope.
+// Hash the canonical contents directly and keep diagnostics bounded.
+Value collectionIdentity(const Type &type, std::string_view packed) {
+  return Object{{"length", packed.size() / gc_stride(type.storageFormat())},
+                {"bytes", packed.size()},
+                {"digest", hash("test-collection", packed).hex()}};
+}
+
+Value observedCollection(const Type &type, const Value &value, std::string_view packed) {
+  if (packed.size() <= 4096)
+    return value;
+  auto summary = collectionIdentity(type, packed).object();
+  summary.emplace("omitted", true);
+  return summary;
+}
+
+Value observed(const Type &type, const Value &value) {
+  if (!type.collection())
+    return value;
+  return observedCollection(type, value, type.encodeCollection(value));
+}
+
+Array observedArgs(const Signature &sig, const Array &args, bool digest = false) {
+  Array values;
+  for (size_t i = 0; i < args.size(); ++i) {
+    const auto &t = sig.parameters[i];
+    if (digest && t.collection())
+      values.push_back(collectionIdentity(t, t.encodeCollection(args[i])));
+    else
+      values.push_back(observed(t, args[i]));
   }
-  details["outputs"] = hash("test-outputs", encode(results)).hex();
+  return values;
+}
+
+bool checkResults(const Test &test, const Signature &sig, const Value &payload,
+                  std::span<const Array> inputs, const Array &results,
+                  const std::vector<Output> &outputs, Object &details) {
+  const auto &type = sig.result;
+  if (!test.sampled()) {
+    const auto &expected = payload.at("expected");
+    const auto &actual = results.front();
+    bool match;
+    if (type.owner()) {
+      auto left = type.encodeCollection(expected);
+      auto right = type.encodeCollection(actual);
+      details["expected"] = observedCollection(type, expected, left);
+      details["actual"] = observedCollection(type, actual, right);
+      match = left == right;
+    } else {
+      details["expected"] = expected;
+      details["actual"] = actual;
+      match = type.flatten(expected) == type.flatten(actual);
+    }
+    return (!test.expectedOutput ||
+            compareOutput(*test.expectedOutput, outputs.at(0), details)) &&
+           match;
+  }
+  if (type.owner()) {
+    Array identities;
+    for (const auto &value : results)
+      identities.push_back(collectionIdentity(type, type.encodeCollection(value)));
+    details["outputs"] = hash("test-collection-outputs", encode(identities)).hex();
+  } else
+    details["outputs"] = hash("test-outputs", encode(results)).hex();
   if (!outputs.empty()) {
     Array identities;
     for (const auto &output : outputs)
@@ -154,7 +210,8 @@ bool checkResults(const Test &test, const Type &type, const Value &payload,
     } catch (const Error &error) {
       if (error.code != "predicate_division" && error.code != "predicate_bounds" &&
           error.code != "predicate_variant" && error.code != "predicate_capacity" &&
-          error.code != "predicate_unicode" && error.code != "predicate_numeric")
+          error.code != "predicate_unicode" && error.code != "predicate_numeric" &&
+          error.code != "predicate_missing_key")
         throw;
       reason = error.code;
       location = error.location;
@@ -164,8 +221,8 @@ bool checkResults(const Test &test, const Type &type, const Value &payload,
     if (!outputs.empty())
       details["output"] = outputs.at(i).page(0, 256);
     details["counterexample"] = Object{{"case", i},
-                                       {"args", inputs[i]},
-                                       {"actual", results[i]},
+                                       {"args", observedArgs(sig, inputs[i])},
+                                       {"actual", observed(type, results[i])},
                                        {"reason", reason},
                                        {"location", describeLocation(*location)}};
     return false;
@@ -219,32 +276,46 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
     details["input"] = test.input->identity();
   if (test.expectedOutput)
     details["expected_output"] = test.expectedOutput->identity();
-  std::vector<Array> cases;
+  std::vector<Array> generated;
+  std::span<const Array> cases;
   if (test.suite != TestSuite::Unit)
     details["suite"] = payload.at("suite");
   if (test.sampled()) {
     auto seed = payload.at("seed").integer();
-    cases = detail::samples(sig, seed, payload.at("cases").integer());
+    generated = detail::samples(sig, seed, payload.at("cases").integer());
+    cases = generated;
     details["seed"] = seed;
-    details["generator"] = 2;
+    details["generator"] = sig.hasCollections() ? 3 : 2;
     details["cases"] = cases.size();
-    details["inputs"] = hash("test-inputs", encode(Array(cases.begin(), cases.end()))).hex();
+    Array samples;
+    for (const auto &row : cases)
+      samples.emplace_back(observedArgs(sig, row, true));
+    details["inputs"] = hash("test-inputs", encode(samples)).hex();
   } else {
-    cases.push_back(payload.at("args").array());
-    details["args"] = cases.front();
-    details["expected"] = payload.at("expected");
+    cases = std::span(&payload.at("args").array(), 1);
+    details["args"] = observedArgs(sig, cases.front());
   }
+  if (sig.effects.memory)
+    details["memory_bytes"] = runner.memoryBytes;
   Status status = Status::Failed;
   try {
     std::vector<std::string> captured;
-    auto results = runner.executeMany(ctx, subject, cases,
-                                      test.input ? &*test.input : nullptr, &captured, replay);
+    std::vector<MemoryReport> reports;
+    auto results =
+        runner.executeMany(ctx, subject, cases, test.input ? &*test.input : nullptr,
+                           &captured, replay, &reports);
+    if (!reports.empty()) {
+      Array memory;
+      for (const auto &report : reports)
+        memory.push_back(report.value());
+      details["memory"] = std::move(memory);
+    }
     std::vector<Output> outputs;
     for (auto &row : captured)
       outputs.emplace_back(std::move(row));
     ctx.event("jit_link");
     ctx.event("test_case", cases.size());
-    status = checkResults(test, sig.result, payload, cases, results, outputs, details)
+    status = checkResults(test, sig, payload, cases, results, outputs, details)
                  ? Status::Passed
                  : Status::Failed;
   } catch (const GuardFailure &failure) {
@@ -252,14 +323,17 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
     ctx.event("test_case", failure.index + 1);
     details["diagnostic"] = diagnostic(failure);
     if (test.sampled())
-      details["counterexample"] = Object{{"case", failure.index},
-                                         {"args", cases.at(failure.index)},
-                                         {"reason", failure.code}};
+      details["counterexample"] =
+          Object{{"case", failure.index},
+                 {"args", observedArgs(sig, generated.at(failure.index))},
+                 {"reason", failure.code}};
   } catch (const Error &error) {
     details["diagnostic"] = diagnostic(error);
     status = error.code == "timeout" ? Status::Timeout : Status::Unknown;
     ctx.nonReusable();
   }
+  if (!test.sampled() && !details.contains("expected"))
+    details["expected"] = observed(sig.result, payload.at("expected"));
   return encode(Object{
       {"status", name(status)}, {"subject", subject.str()}, {"details", std::move(details)}});
 }

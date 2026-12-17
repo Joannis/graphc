@@ -17,12 +17,14 @@ struct NativeExecutable {
 };
 NativeExecutable linkExecutable(const Snapshot &, NodeID entry,
                                 std::span<const CompiledUnit> units,
-                                const std::filesystem::path &destination);
+                                const std::filesystem::path &destination,
+                                size_t memoryBytes = DefaultMemoryBytes);
 
 // The optional failure handler can be replaced by a host-specific noreturn handler.
 std::string cHeader(const Snapshot &, std::span<const CompiledUnit> units);
 std::string cHeader(Engine &, std::span<const CompiledUnit> units);
 std::string_view cFailureHandler();
+std::string cMemoryRuntime();
 std::string cType(const Type &);
 std::string cFunction(NodeID id);
 std::string cExportName(std::string_view label);

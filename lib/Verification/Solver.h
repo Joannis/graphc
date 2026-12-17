@@ -22,6 +22,10 @@ struct SummaryBudget {
   size_t remaining = FormulaSlots;
   Specification read(const Value &contract, const Signature &sig);
 };
+// A contract over an initially empty arena cannot be used as a summary
+// in an arbitrary caller or as a pure helper in an equivalence comparison.
+bool needsFreshArena(const Function &fn, const Specification &spec);
+void requireModeledMemory(const Function &fn, bool fresh = false);
 Digest statementHash(const Value &payload);
 struct SolverResult {
   Status status;
