@@ -5,6 +5,52 @@
 #include <bit>
 
 namespace graphc::protocol {
+std::optional<Call> parseCall(std::string_view bytes, std::string_view implementation,
+                              size_t count) {
+  if (!count || count > MaxCases || !bytes.starts_with(CallMagic))
+    throw Error("worker", "invalid worker call frame");
+  bytes.remove_prefix(CallMagic.size());
+  if (bytes.size() < implementation.size() + CallHeader)
+    return std::nullopt;
+  if (!bytes.starts_with(implementation))
+    throw Error("worker", "execution worker implementation mismatch");
+  bytes.remove_prefix(implementation.size());
+  auto byte = [&](size_t i) { return static_cast<unsigned char>(bytes[i]); };
+  Call call{};
+  call.index = byte(CallCase);
+  std::copy_n(bytes.begin() + CallNode, call.origin.bytes.size(), call.origin.bytes.begin());
+  call.site = (byte(CallSite) << 8) | byte(CallSite + 1);
+  std::copy_n(bytes.begin() + CallKey, call.key.bytes.size(), call.key.bytes.begin());
+  size_t in = byte(CallInputs);
+  call.width = byte(CallOutputs);
+  if (call.index >= count || !call.site || call.site > MaxExpressionOperations ||
+      in > MaxSlots || !call.width || call.width > MaxSlots)
+    throw Error("worker", "invalid worker call shape");
+  bytes.remove_prefix(CallHeader);
+  if (bytes.size() < in * 8)
+    return std::nullopt;
+  if (bytes.size() != in * 8)
+    throw Error("worker", "trailing worker call bytes");
+  for (size_t i = 0; i < in; ++i) {
+    uint64_t bits = 0;
+    for (size_t j = 0; j < 8; ++j)
+      bits = (bits << 8) | byte(i * 8 + j);
+    call.inputs.push_back(std::bit_cast<int64_t>(bits));
+  }
+  return call;
+}
+
+std::string resultPacket(std::span<const int64_t> slots) {
+  if (slots.empty() || slots.size() > MaxSlots)
+    throw Error("worker", "invalid external result width");
+  std::string data(ResultMagic);
+  data.push_back(static_cast<char>(slots.size()));
+  for (uint64_t bits : slots)
+    for (int shift = 56; shift >= 0; shift -= 8)
+      data.push_back(static_cast<char>(bits >> shift));
+  return data;
+}
+
 Array parseReply(std::string_view bytes, std::string_view implementation, size_t count,
                  size_t width, std::vector<std::string> *outputs) {
   auto maximum = MaxResponse + (outputs ? MaxOutputBytes : 0);

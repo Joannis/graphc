@@ -29,11 +29,8 @@ void eachTypeReference(V &type, const Visitor &visit, size_t depth = 0) {
 }
 
 template <class V, class Visitor>
-void eachSignatureReference(V &payload, const Visitor &visit) {
-  auto *fields = std::get_if<Object>(&payload.data);
-  if (!fields || !fields->contains("interface"))
-    return;
-  auto *sig = std::get_if<Object>(&fields->at("interface").data);
+void eachInterfaceReference(V &value, const Visitor &visit) {
+  auto *sig = std::get_if<Object>(&value.data);
   if (!sig)
     return;
   if (sig->contains("params"))
@@ -42,6 +39,18 @@ void eachSignatureReference(V &payload, const Visitor &visit) {
         eachTypeReference(arg, visit);
   if (sig->contains("result"))
     eachTypeReference(sig->at("result"), visit);
+}
+
+template <class V, class Visitor>
+void eachSignatureReference(V &payload, const Visitor &visit) {
+  auto *fields = std::get_if<Object>(&payload.data);
+  if (!fields || !fields->contains("interface"))
+    return;
+  eachInterfaceReference(fields->at("interface"), visit);
+  if (fields->contains("capabilities"))
+    if (auto *caps = std::get_if<Object>(&fields->at("capabilities").data))
+      for (auto &[name, value] : *caps)
+        eachInterfaceReference(value, visit);
 }
 
 template <class V, class Visitor>

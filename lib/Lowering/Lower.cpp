@@ -1,6 +1,5 @@
 #include "MLIR.h"
 #include "graphc/Lowering/GuardCodes.h"
-#include <bit>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/TargetParser/Triple.h>
@@ -19,13 +18,6 @@
 
 namespace graphc {
 namespace {
-int64_t uuidWord(NodeID id, size_t offset) {
-  uint64_t bits = 0;
-  for (size_t i = 0; i < 8; ++i)
-    bits = (bits << 8) | id.bytes[offset + i];
-  return std::bit_cast<int64_t>(bits);
-}
-
 void lowerGuards(mlir::ModuleOp module) {
   llvm::SmallVector<sem::GuardOp> guards;
   module.walk([&](sem::GuardOp op) { guards.push_back(op); });
@@ -49,8 +41,8 @@ void lowerGuards(mlir::ModuleOp module) {
     auto branch = mlir::scf::IfOp::create(b, loc, failed, false);
     b.setInsertionPointToStart(branch.thenBlock());
     llvm::SmallVector<mlir::Value> args;
-    for (auto word :
-         {code, uuidWord(id, 0), uuidWord(id, 8), static_cast<int64_t>(op.getSite())})
+    for (auto word : {code, detail::identityWord(id, 0), detail::identityWord(id, 8),
+                      static_cast<int64_t>(op.getSite())})
       args.push_back(mlir::arith::ConstantIntOp::create(b, loc, word, 64));
     mlir::func::CallOp::create(b, loc, fail, args);
     op.erase();

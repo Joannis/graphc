@@ -110,6 +110,8 @@ Value statistics(const Engine &engine, bool verbose) {
   Object result{
       {"solver_checks", engine.events("solver_check")},
       {"jit_links", engine.events("jit_link")},
+      {"external_calls", engine.events("external_call")},
+      {"external_replayed", engine.events("external_replayed")},
       {"compilation_executions", compilations + engine.events("reproduction_compile")},
       {"test_executions", engine.events("test_execution")},
       {"test_cases", engine.events("test_case")},

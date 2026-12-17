@@ -7,7 +7,7 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 57> Ops{"integer",
+constexpr std::array<std::string_view, 58> Ops{"integer",
                                                "boolean",
                                                "arg",
                                                "result",
@@ -63,8 +63,9 @@ constexpr std::array<std::string_view, 57> Ops{"integer",
                                                "append",
                                                "concat",
                                                "slice",
-                                               "cast"};
-static_assert(Ops.size() == static_cast<size_t>(Op::Cast) + 1);
+                                               "cast",
+                                               "external"};
+static_assert(Ops.size() == static_cast<size_t>(Op::External) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);
@@ -313,31 +314,72 @@ Node constantNode(NodeID id, Value payload, Value metadata) try {
   throw e.atNode(id.str());
 }
 
+bool validCapability(std::string_view name) {
+  if (name.size() > 127)
+    return false;
+  while (true) {
+    auto dot = name.find('.');
+    if (!Type::validLabel(name.substr(0, dot)))
+      return false;
+    if (dot == std::string_view::npos)
+      return true;
+    name.remove_prefix(dot + 1);
+  }
+}
+
+Digest capabilityKey(std::string_view name, const CallInterface &sig) {
+  return hash("capability", encode(Array{name, sig.value()}));
+}
+
+Object capabilityTable(const Capabilities &caps) {
+  Object table;
+  for (const auto &[name, sig] : caps)
+    table.emplace(name, sig.value());
+  return table;
+}
+
 Object Signature::description() const {
-  return {{"interface", value()}, {"effects", effects.value()}};
+  Object out{{"interface", value()}, {"effects", effects.value()}};
+  if (!capabilities.empty())
+    out.emplace("capabilities", capabilityTable(capabilities));
+  return out;
 }
 Signature Signature::fromPayload(const Value &v, const Type::Resolver &resolve) {
   auto sig = parse(v.at("interface"), resolve);
   sig.effects = Effects::parse(v.at("effects"));
+  if (auto *table = v.find("capabilities")) {
+    const auto &caps = table->object();
+    if (caps.empty() || caps.size() > MaxCapabilities)
+      throw Error("capability", "expected 1..32 capability declarations");
+    for (const auto &[name, descriptor] : caps) {
+      if (!validCapability(name))
+        throw Error("capability", "invalid capability name");
+      sig.capabilities.emplace(name, CallInterface::parse(descriptor, resolve));
+    }
+  }
   return sig;
 }
-Value Signature::value() const {
+Signature Signature::parse(const Value &v, const Type::Resolver &resolve) {
+  auto sig = CallInterface::parse(v, resolve);
+  return {std::move(sig.parameters), std::move(sig.result)};
+}
+Value CallInterface::value() const {
   Array params;
   for (const auto &param : parameters)
     params.emplace_back(param.value());
   return Object{{"params", std::move(params)}, {"result", result.value()}};
 }
-Signature Signature::parse(const Value &v, const Type::Resolver &resolve) {
+CallInterface CallInterface::parse(const Value &v, const Type::Resolver &resolve) {
   if (v.object().size() != 2 || v.at("params").array().size() > MaxParameters)
     throw Error("signature", "expected params (up to 8) and result");
-  Signature sig{{}, Type::parse(v.at("result"), resolve)};
+  CallInterface sig{{}, Type::parse(v.at("result"), resolve)};
   for (const auto &p : v.at("params").array())
     sig.parameters.push_back(Type::parse(p, resolve));
   if (sig.inputWidth() > MaxSlots)
     throw Error("signature", "parameter list exceeds 64 scalar slots");
   return sig;
 }
-void Signature::validate(const Array &arguments) const {
+void CallInterface::validate(const Array &arguments) const {
   if (arguments.size() != parameters.size())
     throw Error("arity", "wrong number of arguments");
   for (size_t i = 0; i < arguments.size(); ++i) {
@@ -350,16 +392,16 @@ void Signature::validate(const Array &arguments) const {
 }
 bool Signature::framed() const {
   auto needsFrame = [](const Type &t) { return t != Type::Bool && t != Type::I64; };
-  return effects.input || effects.output || needsFrame(result) ||
+  return effects.input || effects.output || !capabilities.empty() || needsFrame(result) ||
          std::any_of(parameters.begin(), parameters.end(), needsFrame);
 }
-size_t Signature::inputWidth() const {
+size_t CallInterface::inputWidth() const {
   size_t width = 0;
   for (const auto &type : parameters)
     width += type.width();
   return width;
 }
-std::vector<int64_t> Signature::flatten(const Array &arguments) const {
+std::vector<int64_t> CallInterface::flatten(const Array &arguments) const {
   if (arguments.size() != parameters.size())
     throw Error("arity", "wrong number of arguments");
   std::vector<int64_t> flat;
@@ -375,6 +417,8 @@ Value Expr::pack() const {
   Array out{name(op), type.value()};
   if (hasTarget())
     out.emplace_back(target.str());
+  else if (op == Op::External)
+    out.emplace_back(capability);
   else
     out.emplace_back(number);
   for (const auto &arg : inputs)
@@ -388,6 +432,8 @@ Expr Expr::unpack(const Value &value) {
   Expr expr{parseOp(v[0].string()), Type::parse(v[1])};
   if (expr.hasTarget())
     expr.target = NodeID::parse(v[2].string());
+  else if (expr.op == Op::External)
+    expr.capability = v[2].string();
   else
     expr.number = v[2].integer();
   for (size_t i = 3; i < v.size(); ++i)

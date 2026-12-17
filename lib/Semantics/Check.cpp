@@ -31,6 +31,13 @@ struct Checker {
       throw Error("limit", "expanded type descriptors exceed 4 MiB");
     descriptors -= type.descriptorCost();
   }
+  void chargeCapabilities(const Signature &signature) {
+    for (const auto &[name, cap] : signature.capabilities) {
+      for (const auto &type : cap.parameters)
+        charge(type);
+      charge(cap.result);
+    }
+  }
 
   const Value *failed = nullptr;
 
@@ -304,6 +311,24 @@ struct Checker {
              "result is only valid in a postcondition");
       return {Op::Result, sig.result};
     }
+    if (op == "external") {
+      expect(scope == Scope::Body && ctx && a.size() >= 2,
+             "external calls require a capability name and a function body");
+      const auto &name = a[1].string();
+      auto declaration = sig.capabilities.find(name);
+      if (declaration == sig.capabilities.end())
+        throw Error("capability", "undeclared external capability");
+      const auto &endpoint = declaration->second;
+      arity(1 + endpoint.parameters.size());
+      Expr call{Op::External, endpoint.result};
+      call.capability = name;
+      for (size_t i = 0; i < endpoint.parameters.size(); ++i) {
+        call.inputs.push_back(check(a[i + 2], depth + 1));
+        expect(call.inputs.back().type == endpoint.parameters[i],
+               "incorrect argument type in external call to " + name);
+      }
+      return call;
+    }
     if (op == "call") {
       expect(ctx && a.size() >= 2, "invalid call or call in predicate");
       auto target = NodeID::parse(a[1].string());
@@ -312,6 +337,13 @@ struct Checker {
         for (const auto &type : signature.parameters)
           charge(type);
         charge(signature.result);
+        chargeCapabilities(signature);
+        for (const auto &[name, required] : signature.capabilities) {
+          auto it = sig.capabilities.find(name);
+          if (it == sig.capabilities.end() || it->second != required)
+            throw Error("capability", "call to " + target.str() +
+                                          " requires a matching declaration for " + name);
+        }
         calls.emplace(target, std::move(signature));
       }
       const auto &callee = calls.at(target);
@@ -381,7 +413,8 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
   try {
     auto node = ctx.read(id);
     expect(node.kind == NodeKind::Function, "expected a function");
-    expect(node.payload.object().size() == 3, "expected interface, body and effects");
+    expect(node.payload.object().size() == (node.payload.find("capabilities") ? 4 : 3),
+           "expected interface, body, effects and optional capabilities");
     // Only the function's own references are direct layout edges. A
     // callee's references are observed independently through readSignature.
     std::map<NodeID, Type> layouts;
@@ -393,6 +426,7 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     };
     auto sig = Signature::fromPayload(node.payload, resolve);
     Checker checker{sig, &ctx, Scope::Body, resolve};
+    checker.chargeCapabilities(sig);
     auto body = checker.root(node.payload.at("body"), sig.result, "body");
     std::vector<Dependency> expected;
     for (const auto &[callee, unused] : checker.calls)
@@ -419,11 +453,9 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
 Signature readSignature(Context &ctx, NodeID id) {
   if (ctx.kind(id) != NodeKind::Function)
     throw Error("type", "expected function", id.str());
-  auto effects = Effects::parse(ctx.facet(id, DependencyKind::Effect).at("effects"));
-  auto sig = Signature::parse(ctx.facet(id, DependencyKind::ABI).at("interface"),
-                              [&](NodeID ref) { return layout(ctx, ref); });
-  sig.effects = effects;
-  return sig;
+  auto declaration = ctx.facet(id, DependencyKind::Effect).object();
+  declaration.emplace("interface", ctx.facet(id, DependencyKind::ABI).at("interface"));
+  return Signature::fromPayload(declaration, [&](NodeID ref) { return layout(ctx, ref); });
 }
 
 Type readLayout(const Snapshot &snapshot, NodeID id) {

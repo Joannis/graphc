@@ -51,6 +51,8 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject)
     throw Error("contract", "contract edges or assumption order mismatch", id.str());
   auto fn = Function::deserialize(ctx.query("type_check", subject));
   auto spec = predicates(node.payload.at("contract"), fn.sig);
+  if (!fn.sig.capabilities.empty())
+    throw Error("unsupported", "external calls have no formal model", subject.str());
   if (const auto *invariant = node.payload.find("invariant"))
     spec.invariant = detail::checkInvariant(*invariant, fn);
   Claim claim{std::move(fn), std::move(spec), {}, {}};

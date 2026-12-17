@@ -66,5 +66,13 @@
 - A writer appends only within its declared output capability. Commit no partial
   output to the worker channel on failure. Charge caller capacity for every callee
   slice. A fresh verification context must never assume arbitrary space remains.
+- External calls require matching declarations through the call chain. Only
+  the launcher supplies live grants. Validate the call site, signature and
+  arguments before dispatch. Keep provider commands and credentials out of
+  graph payloads, artifacts and worker messages.
+- A verification query can only replay a complete typed recording. Include
+  it in the test identity and reject a mismatch without calling a provider.
+  Never cache a live response or publish partial results after an error.
+  A provider may already have performed irreversible work.
 - Treat graph payloads and serialized inputs as untrusted. Keep native execution out of
   privileged authoring processes. Document the limits of any execution isolation.

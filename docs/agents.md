@@ -51,6 +51,13 @@ Duplicate policy arguments fail before the database opens. Launch configuration 
 Do not grant an untrusted client the ability to replace binaries, edit the database,
 select its permissions or control the launcher.
 
+For live external calls the operator supplies `--capabilities FILE` to
+`graph-mcp`, `graphc session` or `graphc call`. The client must opt in on
+each `graph.execute`. Keep this option off for clients that should only
+replay recorded responses. An enabled client can request any granted
+operation through a matching graph, including a draft. A provider may
+perform real I/O even if the request eventually fails.
+
 ## MCP stdio
 
 Start `graph-mcp --db /absolute/path/to/graph.sqlite --policy tested`. The process
@@ -210,6 +217,43 @@ tests, even for an empty byte string. Properties and postconditions can
 check `["output_length"]` and `["output_byte",i]`. Read the
 [output semantics](rfcs/0023-output.md) before relying on call contracts.
 
+### Use an external capability
+
+Ask `graph.describe` for `{"topic":"capabilities"}` to see granted
+interfaces and budgets. The optional `capabilities` field on a function
+is a map from operation names to `{params,result}`. Supply the same
+resolved declarations on callers and public exports. Check
+`resolved_capabilities` with `graph.query` if the function uses shared
+types. The following payload reads a double-precision temperature.
+
+```json
+{
+  "interface": {"params": ["u32"], "result": "f64"},
+  "effects": [],
+  "capabilities": {
+    "sensors.temperature": {"params": ["u32"], "result": "f64"}
+  },
+  "body": ["external", "sensors.temperature", ["arg", 0]]
+}
+```
+
+For the [complete sensor program](../examples/sensor.json), send
+`{"entry":"fahrenheit","args":[42],"live":true}` to `graph.execute`
+only when live access is intended. Save the returned `replay` object.
+To repeat the observation, send the same entry and arguments with
+`replay` and omit `live`. A missing grant or replay mismatch fails the
+request. No provider is invoked during replay.
+
+Supply `replay` on every `graph.add_test` for an external function. A
+batch recording covers all cases in order. Even an untaken external call
+requires the declaration and a recording with an empty `calls` array.
+Keep sensitive recordings out of shared tests. Verification always uses
+the test's recording. Formal proofs of functions with external requirements
+are unsupported. See [the full protocol](rfcs/0044-external-calls.md)
+for limits, failures and the CLI example in the [README](../README.md#call-a-host-service-and-replay-its-result).
+
+### Select a view
+
 Omit a selector to read the main branch. Otherwise choose **one** of `tx` (draft),
 `branch` (current named root) or `snapshot` (local committed integer ID). A returned
 `commit` or `committed` number identifies a local historical snapshot. A returned
@@ -222,9 +266,9 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
 | graph.requirements | Inspect the launch policy. Lists subject rules and pinned test or contract revisions. Optional `id` filters that list. Global rules always apply. |
 | graph.search | Optional `text` matches a case-sensitive display name substring or canonical UUID prefix. Set `match` to `name` for exact display names or `id` for UUID prefixes only. Filter by `kind`. Returns stable IDs and local revisions. |
-| graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects and pinned contract revisions. |
+| graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects, capabilities and pinned contract revisions. External entries have `requires_worker`. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
-| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `resolved_interface`, `layout`, `effects`, `contract`, `invariant`, `input`, `expected_output`, `resources`, `dependencies` or `fingerprints` as needed. |
+| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `resolved_interface`, `layout`, `effects`, `capabilities`, `resolved_capabilities`, `contract`, `invariant`, `input`, `expected_output`, `replay`, `resources`, `dependencies` or `fingerprints` as needed. |
 | graph.expressions | Page through the typed expressions of function `id`. Select by `expression_id`, `path` or `site` with relative `depth`. Filter on `operation` or a call or constant `target`. Set `verbose` for the selected body, scope and full type. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
 | graph.impact | Conservative transitive dependents of `id`, with distance and the first edge discovered. Actual query reads determine cache reuse. |
@@ -232,7 +276,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.create | `tx`, `kind`, `payload`, optional `id`, `name`, `metadata`. Executable, obligation and export edges are derived. Typed constants have no outgoing edges. Other node kinds support opaque payloads and explicit `dependencies` of `{target,kind}` pairs. |
 | graph.mutate | `tx`, `id`, a new `body` or complete `payload`, optional `if_revision`, `name` or replacement `metadata`. Local `edits` by `expression_id` or `path` require `if_revision`. |
 | graph.extract | `tx`, `id`, `if_revision`, `name`, either `expression_id` or `path` and optional `helper_id`. Inspect `preview` first to see the inferred interface, captures, effects and impact on contract assumptions. |
-| graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. |
+| graph.add_test | `tx`, `subject` and suite fields below. Optional test `id`, `name`, `metadata`. Include `replay` for an external subject. |
 | graph.remove | `tx`, `id`, optional `if_revision`. Requires specification access. |
 | graph.preview | Check `changes` with optional `refs` against an optional `tx` or `branch`. Supply `if_base` to require a local commit. Returns a [review digest and impact summary](rfcs/0031-batch-review.md) with paginated diff rows. Use `if_review` for later pages. |
 | graph.stage_review | Recheck and stage the latest preview with `review` and `tx` in the same session. A draft preview requires the same handle. Call `graph.commit` separately. |
@@ -240,7 +284,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. |
 | graph.input | Start with total `bytes` and `data` up to 256 KiB. Continue with `upload`, `offset` and `data`. Or pass `output_digest` to copy a previous output. Optionally pin `expect_digest` at the start. |
 | graph.fixture | Stage the completed upload by `tx` and `input_digest`. Optional root `id`, `name`, `metadata`. Returns a durable `reference` with fixture UUID and byte digest. |
-| graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
+| graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. External calls require `replay` or `live: true` with host grants. A batch uses one worker and budget. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
 | graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.smt | Render one contract or proof `id` without verification. Select `part` as `domain` or `violation` for script text and follow the returned `next` byte offset. |

@@ -64,13 +64,18 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
       response[key] = readConstant(snapshot, node.id).type.value();
     } else if (key == "resolved_interface" && node.kind == NodeKind::Function) {
       response[key] = readSignature(snapshot, node.id).value();
+    } else if (key == "resolved_capabilities" && node.kind == NodeKind::Function) {
+      response[key] = capabilityTable(readSignature(snapshot, node.id).capabilities);
+    } else if (key == "capabilities" && node.kind == NodeKind::Function) {
+      auto *caps = node.payload.find(key);
+      response[key] = caps ? *caps : Value(Object{});
     } else if (key == "suite" && node.kind == NodeKind::Test) {
       response[key] = text(node.payload, "suite", "unit");
     } else if (key == "body" || key == "effects" || key == "interface" || key == "contract" ||
                key == "subject" || key == "expected" || key == "args" || key == "predicate" ||
                key == "seed" || key == "cases" || key == "input" ||
-               key == "expected_output" || key == "invariant" || key == "resources" ||
-               key == "layout") {
+               key == "expected_output" || key == "replay" || key == "invariant" ||
+               key == "resources" || key == "layout") {
       response[key] = node.payload.at(key);
     } else if (key != "id" && key != "name" && key != "kind" && key != "revision") {
       throw Error("field", "unknown selected field '" + key + "'");
@@ -140,12 +145,11 @@ bool exportChanges(const Node *old, const Node *now, Object &row, Array &changes
     if (after)
       delta["target"] = after->at("target");
     if (before && after) {
-      auto a = before->find("contracts"), b = after->find("contracts");
-      if (bool(a) != bool(b) || (a && *a != *b))
-        delta["contracts_changed"] = true;
-      for (auto key : {"interface", "effects"})
-        if (before->at(key) != after->at(key))
+      for (auto key : {"interface", "effects", "contracts", "capabilities"}) {
+        auto a = before->find(key), b = after->find(key);
+        if (bool(a) != bool(b) || (a && *a != *b))
           delta[std::string(key) + "_changed"] = true;
+      }
     }
     items.emplace_back(std::move(delta));
   }
@@ -216,15 +220,18 @@ Value exports(Engine &engine, const Value &args) {
         (args.find("name") && label != args.at("name").string()))
       continue;
     rows.append([&] {
+      const auto &item =
+          snapshot.at(binding.module).payload.at("interface").at("exports").at(label);
       Object row{{"name", label},
                  {"module", binding.module.str()},
                  {"id", binding.target.str()},
-                 {"default", table.entry == label},
-                 {"c_function", cExportName(label)}};
+                 {"default", table.entry == label}};
+      if (item.find("capabilities"))
+        row["requires_worker"] = true;
+      else
+        row["c_function"] = cExportName(label);
       if (verbose) {
-        const auto &item =
-            snapshot.at(binding.module).payload.at("interface").at("exports").at(label);
-        for (auto key : {"interface", "effects", "contracts"})
+        for (auto key : {"interface", "effects", "contracts", "capabilities"})
           if (auto *field = item.find(key))
             row[key] = *field;
       }

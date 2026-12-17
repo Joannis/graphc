@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 
 namespace graphc {
@@ -12,7 +13,7 @@ Fields view(Fields more = {}, bool page = false) {
   return more;
 }
 std::string_view fieldType(std::string_view key) {
-  if (key == "payload" || key == "metadata" || key == "refs")
+  if (key == "payload" || key == "metadata" || key == "refs" || key == "replay")
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
       key == "fields" || key == "edits")
@@ -21,7 +22,7 @@ std::string_view fieldType(std::string_view key) {
       key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
       key == "site" || key == "bytes" || key == "if_base")
     return "integer";
-  if (key == "verbose" || key == "preview" || key == "summary_only")
+  if (key == "verbose" || key == "preview" || key == "summary_only" || key == "live")
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
       key == "expected_output" || key == "data")
@@ -92,6 +93,32 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["enum"] = Array{"domain", "violation"};
   if (key == "entry")
     result["description"] = "Protected public name from graph.exports, exclusive with id.";
+  if (key == "live")
+    result["description"] =
+        "Allow real I/O using explicit launcher grants. Defaults to false.";
+  if (key == "replay") {
+    result["description"] = "Complete graphc.replay/1 recording. Never invokes a provider.";
+    Object entry{{"type", "object"},
+                 {"required", Array{"case", "name", "args", "result"}},
+                 {"additionalProperties", false},
+                 {"properties",
+                  Object{{"case", Object{{"type", "integer"},
+                                         {"minimum", 0},
+                                         {"maximum", protocol::MaxCases - 1}}},
+                         {"name", Object{{"type", "string"}, {"maxLength", 127}}},
+                         {"args", Object{{"type", "array"}, {"maxItems", MaxParameters}}},
+                         {"result", property("expected", selection)}}}};
+    result["required"] = Array{"format", "capabilities", "calls"};
+    result["additionalProperties"] = false;
+    result["properties"] =
+        Object{{"format", Object{{"const", ReplayFormat}}},
+               {"capabilities", Object{{"type", "object"},
+                                       {"minProperties", 1},
+                                       {"maxProperties", MaxCapabilities}}},
+               {"calls", Object{{"type", "array"},
+                                {"maxItems", protocol::MaxCalls},
+                                {"items", std::move(entry)}}}};
+  }
   if (key == "expect_interface") {
     result["pattern"] = "^[a-f0-9]{64}$";
     result["description"] = "Pin public_interface from graph.exports when using entry.";
@@ -204,7 +231,8 @@ const std::vector<Method> &methods() {
       {"graph.abort", "Discard a draft.", {"tx"}, {}},
       {"graph.query",
        "Inspect one node. Optional fields include body, interface, resolved_interface, "
-       "layout, resolved_layout, effects, payload, "
+       "layout, resolved_layout, effects, capabilities, resolved_capabilities, replay, "
+       "payload, "
        "dependencies, obligations, metadata and fingerprints.",
        {"id"},
        view({"fields"})},
@@ -242,7 +270,8 @@ const std::vector<Method> &methods() {
       {"graph.create",
        "Stage a node. Function payload has interface {params,result}, effects (a subset of "
        "[\"input\",\"output\"]) and body. "
-       "See graph.describe topics types and constant. Omit id to generate one.",
+       "Declare external calls in capabilities. See graph.describe topics types, "
+       "capabilities and constant. Omit id to generate one.",
        {"tx", "kind", "payload"},
        {"id", "name", "metadata", "dependencies"}},
       {"graph.mutate",
@@ -264,10 +293,11 @@ const std::vector<Method> &methods() {
       {"graph.add_test",
        "Unit (default) and integration tests take args and expected. Property and fuzz "
        "tests take seed and cases. A property also requires a predicate. Include input for "
-       "the input effect. For a writer, unit and integration tests require expected_output.",
+       "the input effect. Writers require expected_output for unit and integration tests. "
+       "External calls require replay.",
        {"tx", "subject"},
        {"id", "name", "metadata", "suite", "args", "expected", "seed", "cases", "predicate",
-        "input", "expected_output"}},
+        "input", "expected_output", "replay"}},
       {"graph.preview",
        "Check a batch against a draft or branch without staging it. Returns a semantic diff, "
        "compilation candidates and changes to known evidence. Use graph.stage_review or "
@@ -329,10 +359,11 @@ const std::vector<Method> &methods() {
       {"graph.execute",
        "Run one args array or 1..256 inputs (arrays of arguments) in one bounded worker. "
        "Choose id or a public entry. Writers include output or outputs. Use graph.output for "
-       "further bytes. Supply input inline or input_digest from graph.input.",
+       "further bytes. Supply input inline or input_digest from graph.input. External calls "
+       "require replay or live=true with host grants. Live calls can have side effects.",
        {},
        view({"id", "entry", "expect_interface", "args", "inputs", "input", "input_digest",
-             "verbose"})},
+             "live", "replay", "verbose"})},
       {"graph.output",
        "Retrieve up to 32768 bytes at an offset by digest from the last graph.execute in "
        "this session. Data is UTF-8 or a hex object.",
@@ -389,6 +420,8 @@ void validate(std::string_view op, const Value &args) {
     throw Error("field", "entry and id are exclusive");
   if (args.find("input") && args.find("input_digest"))
     throw Error("field", "input and input_digest are exclusive");
+  if (args.find("replay") && flag(args, "live"))
+    throw Error("field", "live calls and replay are exclusive");
   if (args.find("expect_interface") && !args.find("entry"))
     throw Error("field", "expect_interface requires entry");
   if (op == "graph.execute" && !args.find("entry") && !args.find("id"))
@@ -437,6 +470,9 @@ Array toolList(const ToolSelection &selection) {
       schema["oneOf"] = expressionSelectors();
     if (method.name == "graph.expressions")
       schema["not"] = conflictingFields("path", "expression_id", "site");
+    if (method.name == "graph.execute")
+      schema["not"] = Object{{"required", Array{"live", "replay"}},
+                             {"properties", Object{{"live", Object{{"const", true}}}}}};
     if (method.name == "graph.mutate") {
       schema["not"] = conflictingFields("body", "payload", "edits");
       schema["dependentRequired"] = Object{{"edits", Array{"if_revision"}}};

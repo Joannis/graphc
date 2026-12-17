@@ -26,19 +26,23 @@ inline Array launchFlags(bool authoring) {
           authoring ? "--allow-spec-changes" : "--verbose"};
 }
 
-inline EvidencePolicy readPolicy(const char *file) {
+inline Value optionDocument(const char *file, std::string kind) {
   std::error_code ec;
   if (!std::filesystem::is_regular_file(pathArgument(file), ec))
-    throw Error("policy", "expected a regular policy file");
+    throw Error(kind, "expected a regular " + kind + " file");
   std::ifstream input(file, std::ios::binary);
   if (!input)
-    throw Error("policy", "cannot open policy file");
+    throw Error(kind, "cannot open " + kind + " file");
   std::string bytes(1024 * 1024 + 1, '\0');
   input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   if (input.bad() || !input.eof())
-    throw Error("policy", "failed to read policy file or exceeded 1 MiB");
+    throw Error(kind, "failed to read " + kind + " file or exceeded 1 MiB");
   bytes.resize(static_cast<size_t>(input.gcount()));
-  return EvidencePolicy::parse(parseJSON(bytes));
+  return parseJSON(bytes);
+}
+
+inline EvidencePolicy readPolicy(const char *file) {
+  return EvidencePolicy::parse(optionDocument(file, "policy"));
 }
 
 inline bool numericOption(std::string_view flag) {
@@ -51,7 +55,8 @@ inline bool numericOption(std::string_view flag) {
 inline void collectOption(std::vector<char *> &common, int &index, int argc, char **argv) {
   std::string_view flag(argv[index]);
   common.push_back(argv[index]);
-  if ((flag == "--policy" || flag == "--policy-file" || numericOption(flag)) &&
+  if ((flag == "--policy" || flag == "--policy-file" || flag == "--capabilities" ||
+       numericOption(flag)) &&
       index + 1 < argc)
     common.push_back(argv[++index]);
 }
@@ -61,7 +66,7 @@ struct MCPOptions {
 };
 
 inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verbose = nullptr,
-                                    MCPOptions *mcp = nullptr) {
+                                    MCPOptions *mcp = nullptr, bool allowGrants = false) {
   SessionOptions options{Runner::sibling(argv[0])};
   bool selectedPolicy = false;
   for (int i = first; i < argc; ++i) {
@@ -74,6 +79,9 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       options.tools = ToolSelection(argv[++i]);
     else if (flag == "--allow-spec-changes" && !verbose)
       options.access = Access::Specification;
+    else if (flag == "--capabilities" && (allowGrants || mcp) && !options.grants &&
+             i + 1 < argc)
+      options.grants = CapabilityGrants::parse(optionDocument(argv[++i], "grant"));
     else if (flag == "--no-cache")
       options.cache = CacheMode::Disabled;
     else if ((flag == "--policy" || flag == "--policy-file") && i + 1 < argc) {

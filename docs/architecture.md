@@ -16,6 +16,9 @@ The following boundaries describe the design. The README tracks implemented feat
 6. **Runtime** emits target-specific objects. A separate bounded worker links and executes
    an explicit set of objects. The CLI can also export linkable archives or native
    executables. Agents cannot supply arbitrary native objects as graph data.
+   A supervisor validates external calls against the linked graph and
+   explicit launcher grants or a test recording. Only the supervisor can
+   start a configured provider. A provider receives one typed JSON request.
 7. **API** provides structured operations shared by a native library, CLI and stdio MCP.
    A transaction can be inspected and checked before it moves a branch head.
 8. **Artifact exchange** requires explicit worker trust and compatible inputs. The local
@@ -66,3 +69,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0041 — Protect helpers that control assertions](rfcs/0041-assertion-helpers.md)
 - [0042 — Stable expression identities and three-way merge](rfcs/0042-expression-identities.md)
 - [0043 — Dynamic collections, Unicode strings and numeric types](rfcs/0043-dynamic-values.md)
+- [0044 — Typed external calls and recorded I/O](rfcs/0044-external-calls.md)

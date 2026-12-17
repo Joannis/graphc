@@ -194,6 +194,8 @@ struct Header {
   }
 
   void function(NodeID id, const Signature &sig) {
+    if (!sig.capabilities.empty())
+      throw Error("capability", "external calls require the execution worker", id.str());
     auto word = [&](size_t offset) {
       uint64_t bits = 0;
       for (size_t i = 0; i < 8; ++i)
@@ -256,6 +258,8 @@ struct Header {
 } // namespace
 
 std::string host::adapter(NodeID id, const Signature &signature) {
+  if (!signature.capabilities.empty())
+    throw Error("capability", "external calls require the execution worker", id.str());
   if (signature.framed()) {
     Descriptors types;
     std::string table = "static const struct spec *const signature[] = {";

@@ -1,5 +1,74 @@
 # GraphC validation record
 
+## External calls and replay
+
+The [sensor graph](../examples/sensor.json) ran twice against the same
+snapshot with different host readings. Changing the Celsius value from
+20 to 10 changed the result from 68 to 50 degrees Fahrenheit without
+recompiling. With the readings file removed, replay of the first call
+returned 68. Changing the sensor number caused `replay_mismatch` at
+`/1/1` in the function body.
+
+The [integration driver](../tests/Integration/capabilities.py) also checks
+one unit and one integration test under release policy. Verification
+replayed two calls and reproduced both objects. Warm verification ran no
+queries. A warm release run issued exactly one live request. The
+cache-disabled run replayed the two tests and issued one live request,
+returning the same value. A failed policy check issued none. Importing
+signed test evidence for the original example into a separate store kept
+the results reproducible without transferring a host grant.
+
+A separate check transferred the snapshot and the second recording
+from macOS ARM64 to Linux ARM64 and x86-64. Both Linux workers returned
+50 with the same snapshot and recording digests. Both denied live access
+when launched without grants. In a second transfer the Linux ARM64
+sanitizer build accepted six signed macOS cache records. It replayed the
+test once for the new target and worker. Warm verification ran no queries
+and agreed with a cache-disabled run.
+
+In a 16 MiB stream check, a provider recorded the input size and the
+last byte. It returned one `ok` value and one typed `error` value.
+After removing the provider, cache-disabled replay reproduced every
+output byte. Changing the last input byte caused a mismatch on the
+second call and published zero bytes.
+
+The [independent evaluator](../tests/Verification/external.py) generated
+128 programs with nested calls, byte I/O, branches and folds. Each of the
+four runs (O0, O2, warm O2 and cache-disabled O2) matched 1,024 return
+values and byte streams and consumed 9,219 calls in order. The warm run
+compiled zero functions. The [worker tests](../tests/Verification/Capabilities.cpp)
+check the 256-call boundary and the location of the first excess call.
+They also compare warm and fresh results after editing a shared layout
+referenced only from a capability declaration.
+
+```sh
+ctest --preset release -R 'External\.|Capabilities|WorkerReply|api\.capabilities|runner\.'
+python3 tests/Verification/external.py build/release/graphc --seed 851421 --programs 128
+UBSAN_OPTIONS=halt_on_error=1 python3 tests/Verification/external.py build/sanitize/graphc --seed 44009 --programs 256
+```
+
+The second seed on the macOS ARM64 sanitizer build matched 8,192
+results and byte streams across the four runs, covering 74,644
+replayed calls. A separate C++ client linked the installed
+`GraphC::Runtime` and `GraphC::Wire` targets with both static and shared
+libraries. Both clients read 10.0 from the configured provider and replayed
+it in a new engine with the same digest. MCP Python SDKs 1.30.0 and
+2.3.0 each exercised live calls and replay with only `graph.execute`,
+`graph.describe` and `graph.exports` enabled.
+
+| Platform | Release | ASan and UBSan |
+| --- | ---: | ---: |
+| macOS ARM64 | 298/298 | 297/297 |
+| Ubuntu ARM64 | 300/300 | 299/299 |
+| Ubuntu x86-64 in QEMU | 300/300 | — |
+
+The macOS development and Clang 22.1.8 shared-library builds each passed
+298 tests. All five extended release checks passed on macOS. Both Linux
+targets exercised the ordinary and brokered syscall filters. The ARM64
+sanitizer run executed `api.semantic_merge` separately after a timeout
+during concurrent builds. It passed in 88 seconds with the original
+120-second limit. Counts include each test once.
+
 ## Dynamic values
 
 The [numeric driver](../tests/Integration/numeric_values.py) compares

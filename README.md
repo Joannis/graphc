@@ -409,6 +409,39 @@ reserves nine frame words including the length. `{"string":12}` holds up
 to 12 Unicode scalar values. The [operation and encoding rules](docs/rfcs/0043-dynamic-values.md)
 cover indexing, slicing, conversion, capacity failures and C interoperability.
 
+## Call a host service and replay its result
+
+[The sensor graph](examples/sensor.json) requests `sensors.temperature`
+with a `u32` sensor number and a `f64` result. The host chooses how to read
+the sensor. This [example provider](examples/sensor_provider.py) looks up
+the number in a local file of Celsius readings. The graph converts the
+temperature to Fahrenheit.
+
+```sh
+work=$(mktemp -d)
+db="$work/sensor.sqlite"
+build/dev/graphc apply "$db" --allow-spec-changes < examples/sensor.json
+printf '{"42":20.0}\n' > "$work/readings.json"
+python3 examples/sensor_provider.py --grant "$work/readings.json" > "$work/grants.json"
+build/dev/graphc run "$db" --capabilities "$work/grants.json" --record "$work/first.json" -- 42
+printf '{"42":10.0}\n' > "$work/readings.json"
+build/dev/graphc run "$db" --capabilities "$work/grants.json" -- 42
+build/dev/graphc run "$db" --replay "$work/first.json" -- 42
+```
+
+The two live runs return `68.0` and `50.0`. Replay returns `68.0` without
+starting the provider. The attached test uses a recording even during
+`apply`, which needs specification access to create the public export.
+Running the graph without grants or a recording fails with `capability_denied`.
+
+**Only load grants you trust.** A grant names a host executable with fixed
+arguments, a typed interface, a call budget and a timeout. It gives the
+graph permission to request real I/O. A provider write may persist even if
+a later call fails. See [external calls](docs/rfcs/0044-external-calls.md)
+for the protocol, trust assumptions and limits. Functions using external
+calls require the execution worker. Standalone hosts and formal proofs
+do not support those functions.
+
 ## Scope
 
 Functions support wrapping signed and unsigned 8-, 16-, 32- and 64-bit
@@ -417,7 +450,8 @@ conditionals, assertions, calls, [local values, bounded iteration and bit operat
 [Structural types](docs/rfcs/0016-structural-values.md) include arrays, records,
 enumerations and results. [Vectors and strings](docs/rfcs/0043-dynamic-values.md)
 have a runtime length and a declared capacity. A function can declare [input](docs/rfcs/0017-input-snapshots.md)
-and [output](docs/rfcs/0023-output.md) byte capabilities. A worker failure or
+and [output](docs/rfcs/0023-output.md) byte capabilities and
+[typed external operations](docs/rfcs/0044-external-calls.md). A worker failure or
 counterexample can identify the [exact expression](docs/rfcs/0022-guard-sites.md).
 Editing a helper that [controls an assertion](docs/rfcs/0041-assertion-helpers.md)
 requires specification access. A preview or diff flags the helper with

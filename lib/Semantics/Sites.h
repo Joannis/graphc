@@ -21,10 +21,9 @@ inline size_t expressionSite(const Expr &root, const Expr &target) {
   return match;
 }
 
-// Resolve compact worker sites only on failure. Paths follow the same raw
-// operand traversal as graph.expressions, including sorted record fields.
-inline DiagnosticLocation sourceLocation(std::string_view field, const Value &root,
-                                         size_t site) {
+// Follow the same raw operand traversal as graph.expressions, including
+// sorted record fields. The caller retains ownership of root.
+inline const Value &sourceExpression(const Value &root, size_t site) {
   if (!site || site > MaxExpressionOperations)
     throw Error("encoding", "invalid expression site");
   const Value *match = nullptr;
@@ -43,7 +42,12 @@ inline DiagnosticLocation sourceLocation(std::string_view field, const Value &ro
   find(find, root, 0);
   if (!match)
     throw Error("encoding", "expression site outside source");
-  auto result = location(field, root, *match);
+  return *match;
+}
+
+inline DiagnosticLocation sourceLocation(std::string_view field, const Value &root,
+                                         size_t site) {
+  auto result = location(field, root, sourceExpression(root, site));
   if (!result)
     throw Error("encoding", "cannot locate expression site");
   return std::move(*result);

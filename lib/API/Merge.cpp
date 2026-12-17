@@ -328,7 +328,9 @@ std::optional<Value> mergeMetadata(const Node &base, const Node &ours, const Nod
 
 std::optional<Node> mergeFunction(const Node &base, const Node &ours, const Node &theirs,
                                   Array &details, std::set<NodeID> &arithmeticMoves) try {
-  Merge merge{base.id, details, !Effects::parse(base.payload.at("effects")).output,
+  Merge merge{base.id, details,
+              !Effects::parse(base.payload.at("effects")).output &&
+                  !base.payload.find("capabilities"),
               arithmeticMoves};
   auto metadata = mergeMetadata(base, ours, theirs);
   if (!metadata || encode(*metadata).size() > 64 * 1024) {
@@ -347,9 +349,9 @@ std::optional<Node> mergeFunction(const Node &base, const Node &ours, const Node
 
   // A changed calling convention may give an unchanged argument reference
   // a different meaning. Never transplant edits across that boundary.
-  for (auto key : {"interface", "effects"})
-    if (ours.payload.at(key) != base.payload.at(key) ||
-        theirs.payload.at(key) != base.payload.at(key)) {
+  for (auto key : {"interface", "effects", "capabilities"})
+    if (!equal(ours.payload.find(key), base.payload.find(key)) ||
+        !equal(theirs.payload.find(key), base.payload.find(key))) {
       merge.conflict(key);
       return std::nullopt;
     }

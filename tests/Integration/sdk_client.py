@@ -76,6 +76,17 @@ async def exercise(binary, database):
         assert staged["refs"] == proposed["refs"]
         execution = await call("execute", tx=tx, id=staged["refs"]["inc"], args=[41])
         assert execution["result"] == 42
+        external = await call("describe", topic="capabilities")
+        sensor = await call("create", tx=tx, kind="function", payload={
+            "interface": {"params": [], "result": "f64"}, "effects": [],
+            "capabilities": external["capabilities"], "body": external["expression"]})
+        denied = await call("execute", tx=tx, id=sensor["id"], args=[], live=True, error=True)
+        assert denied["error"] == "capability_denied"
+        reading = await call("execute", tx=tx, id=sensor["id"], args=[], replay=external["replay"])
+        assert reading["result"] == 18.5 and reading["external"]["mode"] == "replay"
+        sample = await call("add_test", tx=tx, subject=sensor["id"], args=[],
+                            expected=18.5, replay=external["replay"])
+        assert (await call("verify", tx=tx, id=sample["id"]))["ok"]
         data = {"record": {"label": {"string": 4}, "samples": {"vector": "f32", "capacity": 3},
                            "count": "u64"}}
         fn = await call("create", tx=tx, kind="function", payload={

@@ -41,7 +41,13 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
                 sig->effects.input ? "missing test input snapshot"
                                    : "function does not declare the input effect",
                 id.str());
-  size_t fields = payload.object().size() - (input ? 1 : 0);
+  const auto *replay = payload.find("replay");
+  if (sig && (sig->capabilities.empty() == bool(replay)))
+    throw Error("replay",
+                replay ? "function declares no external capabilities"
+                       : "external tests require a recording",
+                id.str());
+  size_t fields = payload.object().size() - bool(input) - bool(replay);
   if (label) {
     auto &name = label->string();
     if (name == "integration")
@@ -94,6 +100,9 @@ Test parseTest(NodeID id, const Value &payload, const Signature *sig) {
       }
     }
   }
+  if (sig && replay)
+    validateReplay(*replay, sig->capabilities,
+                   test.sampled() ? payload.at("cases").unsignedInteger() : 1);
   return test;
 }
 
@@ -203,6 +212,9 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
   }
   ctx.event("test_execution");
   Object details;
+  const auto *replay = payload.find("replay");
+  if (replay)
+    details["replay"] = replayIdentity(*replay);
   if (test.input)
     details["input"] = test.input->identity();
   if (test.expectedOutput)
@@ -226,7 +238,7 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
   try {
     std::vector<std::string> captured;
     auto results = runner.executeMany(ctx, subject, cases,
-                                      test.input ? &*test.input : nullptr, &captured);
+                                      test.input ? &*test.input : nullptr, &captured, replay);
     std::vector<Output> outputs;
     for (auto &row : captured)
       outputs.emplace_back(std::move(row));
@@ -270,7 +282,8 @@ Node testNode(NodeID id, Value payload, Value metadata) {
 }
 
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metadata,
-              TestSuite kind, const Input *input, const Output *expectedOutput) {
+              TestSuite kind, const Input *input, const Output *expectedOutput,
+              const Value *replay) {
   Object fields{{"subject", subject.str()},
                 {"args", std::move(args)},
                 {"expected", std::move(expected)}};
@@ -278,6 +291,8 @@ Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metad
     fields["input"] = input->value();
   if (expectedOutput)
     fields["expected_output"] = expectedOutput->value();
+  if (replay)
+    fields["replay"] = *replay;
   if (kind == TestSuite::Integration)
     fields.emplace("suite", "integration");
   else if (kind != TestSuite::Unit)
@@ -286,21 +301,26 @@ Node makeTest(NodeID id, NodeID subject, Array args, Value expected, Value metad
 }
 
 Node makePropertyTest(NodeID id, NodeID subject, int64_t seed, unsigned cases,
-                      Value predicate, Value metadata, const Input *input) {
+                      Value predicate, Value metadata, const Input *input,
+                      const Value *replay) {
   Object fields{{"subject", subject.str()},
                 {"suite", "property"},
                 {"seed", seed},
                 {"cases", cases},
                 {"predicate", std::move(predicate)}};
+  if (replay)
+    fields["replay"] = *replay;
   if (input)
     fields["input"] = input->value();
   return testNode(id, std::move(fields), std::move(metadata));
 }
 
 Node makeFuzzTest(NodeID id, NodeID subject, int64_t seed, unsigned cases, Value metadata,
-                  const Input *input) {
+                  const Input *input, const Value *replay) {
   Object fields{
       {"subject", subject.str()}, {"suite", "fuzz"}, {"seed", seed}, {"cases", cases}};
+  if (replay)
+    fields["replay"] = *replay;
   if (input)
     fields["input"] = input->value();
   return testNode(id, std::move(fields), std::move(metadata));

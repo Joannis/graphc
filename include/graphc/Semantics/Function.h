@@ -6,8 +6,9 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 11;
+inline constexpr int SemanticsVersion = 12;
 inline constexpr size_t MaxParameters = 8;
+inline constexpr size_t MaxCapabilities = 32;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionSlots = 32768;
 inline constexpr size_t MaxDescriptorCost = 4 * 1024 * 1024;
@@ -58,19 +59,35 @@ Node makeConstant(NodeID id, const Type &type, Value value, Value metadata = Obj
 Node constantNode(NodeID id, Value payload, Value metadata = Object{});
 Constant readConstant(const Snapshot &, NodeID id);
 
-struct Signature {
+struct CallInterface {
   std::vector<Type> parameters;
   Type result;
-  Effects effects{};
-  // value() describes the graph's "interface" field. description() includes effects.
   Value value() const;
+  static CallInterface parse(const Value &, const Type::Resolver &resolve = {});
+  void validate(const Array &arguments) const;
+  size_t inputWidth() const;
+  std::vector<int64_t> flatten(const Array &arguments) const;
+  bool operator==(const CallInterface &) const = default;
+};
+
+using Capabilities = std::map<std::string, CallInterface, std::less<>>;
+bool validCapability(std::string_view name);
+Digest capabilityKey(std::string_view name, const CallInterface &);
+Object capabilityTable(const Capabilities &);
+
+struct Signature : CallInterface {
+  Effects effects{};
+  Capabilities capabilities{};
+  Signature() = default;
+  Signature(std::vector<Type> parameters, Type result, Effects effects = {},
+            Capabilities capabilities = {})
+      : CallInterface{std::move(parameters), std::move(result)}, effects(effects),
+        capabilities(std::move(capabilities)) {}
+  // value() describes the graph's "interface" field. description() includes all effects.
   Object description() const;
   static Signature fromPayload(const Value &, const Type::Resolver &resolve = {});
   static Signature parse(const Value &, const Type::Resolver &resolve = {});
-  void validate(const Array &arguments) const;
   bool framed() const;
-  size_t inputWidth() const;
-  std::vector<int64_t> flatten(const Array &arguments) const;
   bool operator==(const Signature &) const = default;
 };
 
@@ -131,7 +148,8 @@ enum class Op {
   Append,
   Concat,
   Slice,
-  Cast
+  Cast,
+  External
 };
 std::string_view name(Op);
 
@@ -141,6 +159,7 @@ struct Expr {
   int64_t number = 0;
   NodeID target{};
   std::vector<Expr> inputs{};
+  std::string capability{};
   bool literal() const { return op == Op::Literal || op == Op::Constant; }
   bool hasTarget() const { return op == Op::Call || op == Op::Constant; }
   Value pack() const;

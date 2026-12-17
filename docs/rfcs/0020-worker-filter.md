@@ -2,7 +2,9 @@
 
 Accepted. Worker transport 5 changes the reply encoding. Semantic graph and
 agent wire formats are unchanged. [Protocol 6](0022-guard-sites.md) adds an
-expression site to the guard reply.
+expression site to the guard reply. [Protocol 9](0044-external-calls.md)
+adds a supervisor channel for brokered calls. Only that mode enables
+reads on descriptor 0 after linking.
 
 ## Boundary
 

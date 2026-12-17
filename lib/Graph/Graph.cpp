@@ -173,6 +173,10 @@ Value Node::projection(DependencyKind facet) const {
       fields.emplace(field, *v);
   };
   include(name(facet));
+  if (kind == NodeKind::Function &&
+      (facet == DependencyKind::ABI || facet == DependencyKind::Contract ||
+       facet == DependencyKind::Effect))
+    include("capabilities");
   if (facet == DependencyKind::ABI || facet == DependencyKind::Contract)
     include("interface");
   if (facet == DependencyKind::ABI) {

@@ -70,6 +70,13 @@ text against your source. The earlier decoder could map characters from
 even supplementary planes onto the preceding plane. The new decoder
 preserves the intended scalar. Existing stored text stays unchanged.
 
+[External calls](rfcs/0044-external-calls.md) add optional function and
+export declarations and a test recording. Older payloads require no edits.
+Older compilers cannot check programs using these features. Upgrade the
+worker together with the compiler and regenerate native objects and test
+evidence. The new implementation never loads provider grants from a store,
+snapshot or signed cache. Enable live I/O explicitly at launch.
+
 ## Install matched tools together
 
 Run `graphc version` to see the build's compatibility settings.
@@ -78,9 +85,11 @@ Run `graphc version` to see the build's compatibility settings.
 | --- | --- | --- |
 | `llvm`, `mlir` | 22.1.8 | Exact upstream toolchain |
 | `store_schema` | 7 | SQLite schema after migration |
-| `semantics` | 11 | Typed operation and effect semantics |
-| `object_abi` | 6 | Generated code calling conventions |
-| `worker_protocol` | 8 | Compiler to execution worker messages |
+| `semantics` | 12 | Typed operation and effect semantics |
+| `object_abi` | 7 | Generated code calling conventions |
+| `worker_protocol` | 9 | Compiler to execution worker messages |
+| `capability_format` | `graphc.capabilities/1` | Trusted provider configuration |
+| `replay_format` | `graphc.replay/1` | Typed external call recording |
 | `protocol` | 2 | GraphC JSON protocol |
 
 The output also lists the runtime SQLite, libsodium and Z3 versions, native

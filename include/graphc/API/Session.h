@@ -29,6 +29,7 @@ struct SessionOptions {
   SolverOptions solver{};
   unsigned jobs = 1;
   ToolSelection tools{};
+  std::optional<CapabilityGrants> grants{};
 };
 
 // Handles are private to a Session. Closing it discards all open transactions.

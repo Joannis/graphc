@@ -11,7 +11,7 @@
 #endif
 
 namespace graphc::worker {
-bool restrictExecution() noexcept {
+bool restrictExecution([[maybe_unused]] bool external) noexcept {
 #ifdef GRAPHC_SECCOMP
 #if defined(__x86_64__) && !defined(__ILP32__)
   constexpr unsigned architecture = AUDIT_ARCH_X86_64;
@@ -21,7 +21,8 @@ bool restrictExecution() noexcept {
 #error "Unsupported Linux ABI for GRAPHC_SECCOMP"
 #endif
   // Check the syscall ABI before interpreting numbers. Use only the native
-  // write and exit numbers (no alternate ABI), and only the reply descriptor.
+  // syscall numbers. Only a brokered session can read its supervisor socket.
+  unsigned readAction = external ? SECCOMP_RET_ALLOW : SECCOMP_RET_ERRNO | EPERM;
   sock_filter rules[]{BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, arch)),
                       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, architecture, 1, 0),
                       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
@@ -41,6 +42,11 @@ bool restrictExecution() noexcept {
                       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
                       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_exit, 0, 1),
                       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+                      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_read, 0, 4),
+                      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, args[0])),
+                      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, STDIN_FILENO, 0, 1),
+                      BPF_STMT(BPF_RET | BPF_K, readAction),
+                      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
                       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_write, 0, 3),
                       BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, args[0])),
                       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, STDOUT_FILENO, 0, 1),

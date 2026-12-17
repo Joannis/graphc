@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphc/Lowering/Compiler.h"
+#include "graphc/Runtime/Capabilities.h"
 #include "graphc/Runtime/Input.h"
 #include <chrono>
 #include <filesystem>
@@ -31,17 +32,19 @@ struct Runner {
   using ObjectPins = std::map<NodeID, Digest>;
   Value execute(Engine &engine, NodeID subject, const Array &arguments,
                 std::string *entryObject = nullptr, const Input *input = nullptr,
-                std::string *output = nullptr, const ObjectPins *verified = nullptr) const;
+                std::string *output = nullptr, const ObjectPins *verified = nullptr,
+                ExternalCalls calls = {}) const;
   Value execute(Context &context, NodeID subject, const Array &arguments,
-                const Input *input = nullptr, std::string *output = nullptr) const;
+                const Input *input = nullptr, std::string *output = nullptr,
+                const Value *replay = nullptr) const;
   // One link and one cumulative resource budget. Guard failures identify
   // the failing case by its zero-based index in the input span.
   Array executeMany(Engine &engine, NodeID subject, std::span<const Array> cases,
                     std::string *entryObject = nullptr, const Input *input = nullptr,
                     std::vector<std::string> *outputs = nullptr,
-                    const ObjectPins *verified = nullptr) const;
+                    const ObjectPins *verified = nullptr, ExternalCalls calls = {}) const;
   Array executeMany(Context &context, NodeID subject, std::span<const Array> cases,
-                    const Input *input = nullptr,
-                    std::vector<std::string> *outputs = nullptr) const;
+                    const Input *input = nullptr, std::vector<std::string> *outputs = nullptr,
+                    const Value *replay = nullptr) const;
 };
 } // namespace graphc

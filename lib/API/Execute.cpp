@@ -40,7 +40,14 @@ Value Session::execute(const Value &args) {
   }
 
   std::vector<std::string> captured;
-  auto values = options.runner.executeMany(engine, subject, cases, nullptr, input, &captured);
+  bool live = api::flag(args, "live");
+  if (live && !options.grants)
+    throw Error("capability_denied", "this session has no live grants", subject.str());
+  Value recording;
+  ExternalCalls calls{live ? &*options.grants : nullptr, args.find("replay"), &recording};
+  auto values = options.runner.executeMany(engine, subject, cases, nullptr, input, &captured,
+                                           nullptr, calls);
+  calls.describe(result);
   engine.event("jit_link");
   if (inputs)
     result["results"] = std::move(values);

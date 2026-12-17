@@ -64,6 +64,8 @@ struct BuildSelection {
   bool standardInput = false;
   bool standardOutput = false;
   bool library = false;
+  const char *replay = nullptr;
+  const char *record = nullptr;
   std::optional<NodeID> root;
   std::optional<Digest> expectedInterface;
   std::optional<std::string_view> entry;
@@ -91,6 +93,10 @@ struct ReadOptions {
         build->standardInput = true;
       else if (build && flag == "--stdout" && !build->standardOutput)
         build->standardOutput = true;
+      else if (build && flag == "--replay" && i + 1 < argc && !build->replay)
+        build->replay = pathArgument(argv[++i]);
+      else if (build && flag == "--record" && i + 1 < argc && !build->record)
+        build->record = pathArgument(argv[++i]);
       else if (build && flag == "--expect-interface" && i + 1 < argc &&
                !build->expectedInterface)
         build->expectedInterface = Digest::parse(argv[++i]);
@@ -112,7 +118,8 @@ struct ReadOptions {
     }
     if (build && ((build->root && build->entry) || (build->output && build->executable)))
       throw Error("usage", "choose one entry and one output mode");
-    auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);
+    auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose,
+                                 nullptr, build && std::string_view(argv[1]) == "run");
     if (triple)
       options.target = Target::forTriple(*triple, options.target.optimization);
     return options;

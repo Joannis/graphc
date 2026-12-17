@@ -1,192 +1,21 @@
 #include "graphc/Runtime/Runner.h"
 #include "../Semantics/Sites.h"
+#include "Broker.h"
 #include "HostObject.h"
 #include "Reply.h"
 #include "graphc/Runtime/Protocol.h"
-#include <algorithm>
-#include <array>
-#include <cerrno>
-#include <csignal>
-#include <cstring>
-#include <fcntl.h>
 #include <llvm/Support/FileSystem.h>
-#include <poll.h>
-#include <spawn.h>
-#include <sys/socket.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#ifdef __APPLE__
-#include <libproc.h>
-#include <sys/resource.h>
-#endif
 
 namespace graphc {
 namespace {
 using namespace std::chrono;
-using Clock = steady_clock;
 using namespace protocol;
-
-void check(int rc) {
-  if (rc)
-    throw Error("worker", std::strerror(rc));
-}
-
-struct Sockets {
-  int fds[2]{-1, -1};
-  Sockets() {
-    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) < 0)
-      check(errno);
-  }
-  Sockets(const Sockets &) = delete;
-  void closeChild() {
-    if (fds[1] != -1)
-      close(std::exchange(fds[1], -1));
-  }
-  ~Sockets() {
-    closeChild();
-    close(fds[0]);
-  }
-};
-
-struct Actions {
-  posix_spawn_file_actions_t actions;
-  Actions() { check(posix_spawn_file_actions_init(&actions)); }
-  ~Actions() { posix_spawn_file_actions_destroy(&actions); }
-};
-struct Attributes {
-  posix_spawnattr_t attr;
-  Attributes() { check(posix_spawnattr_init(&attr)); }
-  ~Attributes() { posix_spawnattr_destroy(&attr); }
-};
-
-struct Child {
-  pid_t pid = -1;
-  Child() = default;
-  Child(const Child &) = delete;
-  ~Child() {
-    if (pid > 0) {
-      kill(pid, SIGKILL);
-      while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
-      }
-    }
-  }
-  void reap(Clock::time_point deadline) {
-    int status = 0;
-    while (true) {
-      auto result = waitpid(pid, &status, WNOHANG);
-      if (result > 0)
-        break;
-      if (result < 0 && errno != EINTR) {
-        pid = -1;
-        check(errno);
-      }
-      if (Clock::now() >= deadline)
-        throw Error("timeout", "execution worker failed to exit before its deadline");
-      poll(nullptr, 0, 1);
-    }
-    pid = -1;
-    if (WIFSIGNALED(status))
-      throw Error(WTERMSIG(status) == SIGXCPU ? "timeout" : "worker_signal",
-                  "execution worker received signal " + std::to_string(WTERMSIG(status)));
-    if (!WIFEXITED(status) || WEXITSTATUS(status))
-      throw Error("worker", "execution worker failed");
-  }
-};
-
-void waitFor(int fd, short events, Clock::time_point deadline, [[maybe_unused]] pid_t pid) {
-  pollfd pfd{fd, events, 0};
-  while (true) {
-    auto remaining = ceil<milliseconds>(deadline - Clock::now()).count();
-    if (remaining <= 0)
-      throw Error("timeout", "execution worker exceeded wall-clock limit");
-#ifdef __APPLE__
-    // Darwin does not enforce RLIMIT_DATA. Sample the physical footprint in
-    // the supervisor, including time spent loading and linking objects.
-    rusage_info_v0 usage{};
-    if (proc_pid_rusage(pid, RUSAGE_INFO_V0, reinterpret_cast<rusage_info_t *>(&usage)) ==
-        0) {
-      if (usage.ri_phys_footprint > 512ULL * 1024 * 1024)
-        throw Error("memory", "execution worker exceeded footprint limit");
-    } else if (errno != ESRCH) {
-      throw Error("isolation", "cannot inspect execution worker footprint");
-    }
-    remaining = std::min<decltype(remaining)>(remaining, 10);
-#endif
-    int rc = poll(&pfd, 1, static_cast<int>(remaining));
-    if (rc > 0)
-      return;
-    if (rc < 0 && errno != EINTR)
-      check(errno);
-  }
-}
-
-Array invoke(const Runner &runner, std::string_view input, size_t count, size_t width,
-             std::vector<std::string> *outputs) {
-  if (!runner.binary.is_absolute() || runner.timeout.count() < 1 ||
-      runner.timeout > minutes(1))
-    throw Error("worker", "expected an absolute worker path and a timeout of 1..60000 ms");
-  Sockets sockets;
-  int fd = sockets.fds[0];
-  if (fcntl(fd, F_SETFL, O_NONBLOCK) < 0)
-    check(errno);
-  Attributes attrs;
-  Actions actions;
-  check(posix_spawn_file_actions_adddup2(&actions.actions, sockets.fds[1], STDIN_FILENO));
-  check(posix_spawn_file_actions_adddup2(&actions.actions, sockets.fds[1], STDOUT_FILENO));
-  check(posix_spawn_file_actions_addopen(&actions.actions, STDERR_FILENO, "/dev/null",
-                                         O_WRONLY, 0));
-#ifdef __APPLE__
-  int one = 1;
-  if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) < 0)
-    check(errno);
-  constexpr int SendFlags = 0;
-  check(posix_spawnattr_setflags(&attrs.attr, POSIX_SPAWN_CLOEXEC_DEFAULT));
-#else
-  constexpr int SendFlags = MSG_NOSIGNAL;
-  check(posix_spawn_file_actions_addclosefrom_np(&actions.actions, 3));
-#endif
-  Child child;
-  auto path = runner.binary.string();
-  char *args[] = {path.data(), nullptr};
-  char *environment[] = {nullptr};
-  auto deadline = Clock::now() + runner.timeout;
-  pid_t pid;
-  check(posix_spawn(&pid, path.c_str(), &actions.actions, &attrs.attr, args, environment));
-  child.pid = pid;
-  sockets.closeChild();
-  while (!input.empty()) {
-    waitFor(fd, POLLOUT, deadline, pid);
-    ssize_t n = send(fd, input.data(), input.size(), SendFlags);
-    if (n > 0)
-      input.remove_prefix(static_cast<size_t>(n));
-    else if (n < 0 && errno != EINTR && errno != EAGAIN)
-      check(errno);
-  }
-  shutdown(fd, SHUT_WR);
-  std::string response;
-  while (true) {
-    waitFor(fd, POLLIN, deadline, pid);
-    char buffer[4096];
-    ssize_t n = recv(fd, buffer, sizeof(buffer), 0);
-    if (n == 0)
-      break;
-    if (n < 0) {
-      if (errno == EINTR || errno == EAGAIN)
-        continue;
-      check(errno);
-    }
-    response.append(buffer, static_cast<size_t>(n));
-    if (response.size() > MaxResponse + (outputs ? MaxOutputBytes : 0))
-      throw Error("worker", "oversized worker response");
-  }
-  child.reap(deadline);
-  return parseReply(response, GRAPHC_WORKER_VERSION, count, width, outputs);
-}
 
 template <class Read, class Compile>
 Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      std::span<const Array> cases, const Input *input,
-                     std::vector<std::string> *outputs, Read read, Compile compile) {
+                     std::vector<std::string> *outputs, ExternalCalls calls,
+                     detail::Broker::Event event, Read read, Compile compile) {
   if (cases.empty() || cases.size() > MaxCases)
     throw Error("limit", "worker requires 1..256 cases", subject.str());
   if (sig.effects.output && !outputs)
@@ -204,7 +33,34 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
     inputs.emplace_back(Array(flat.begin(), flat.end()));
   }
   std::vector<NodeID> work{subject};
-  std::set<NodeID> visited{subject};
+  // Payloads belong to the immutable snapshot. Keep the read made at link
+  // time so a loop doesn't append a query dependency for every iteration.
+  std::map<NodeID, const Value *> linked{{subject, nullptr}};
+  std::map<std::pair<NodeID, size_t>, std::string> sites;
+  auto resolve = [&](NodeID origin, size_t site) -> std::string {
+    auto key = std::pair{origin, site};
+    if (auto match = sites.find(key); match != sites.end())
+      return match->second;
+    auto unit = linked.find(origin);
+    if (unit == linked.end() || !unit->second)
+      throw Error("worker", "external call outside the linked program");
+    try {
+      const auto &payload = *unit->second;
+      const auto &expr = detail::sourceExpression(payload.at("body"), site).array();
+      if (expr.size() >= 2 && expr[0].string() == "external" &&
+          payload.at("capabilities").find(expr[1].string()))
+        return sites.emplace(key, expr[1].string()).first->second;
+    } catch (const Error &) {
+    }
+    throw Error("worker", "invalid external call site", origin.str());
+  };
+  auto broker = [&]() {
+    try {
+      return detail::Broker(sig.capabilities, calls, cases.size(), resolve, std::move(event));
+    } catch (const Error &e) {
+      throw e.atNode(subject.str());
+    }
+  }();
   Array sizes;
   std::string objects;
   for (size_t i = 0; i < work.size(); ++i) {
@@ -215,15 +71,22 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
     host::requireNative(bytes, id);
     sizes.emplace_back(bytes.size());
     objects += bytes;
-    for (auto edge : read(id).dependencies)
-      if (edge.kind == DependencyKind::Implementation && visited.insert(edge.target).second)
+    const auto &source = read(id);
+    linked.at(id) = &source.payload;
+    for (auto edge : source.dependencies)
+      if (edge.kind == DependencyKind::Implementation &&
+          linked.try_emplace(edge.target, nullptr).second)
         work.push_back(edge.target);
   }
+  if (!runner.binary.is_absolute() || runner.timeout.count() < 1 ||
+      runner.timeout > minutes(1))
+    throw Error("worker", "expected an absolute worker path and a timeout of 1..60000 ms");
   auto header = encode(Object{{"version", Version},
                               {"worker", GRAPHC_WORKER_VERSION},
                               {"entry", subject.str()},
                               {"framed", sig.framed()},
                               {"writes", sig.effects.output},
+                              {"external", !sig.capabilities.empty()},
                               {"data", input ? Value(input->bytes().size()) : Value{}},
                               {"inputs", sig.inputWidth()},
                               {"outputs", sig.result.width()},
@@ -241,16 +104,24 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
   Array results;
   std::vector<std::string> captured;
   try {
-    results = invoke(runner, packet, cases.size(), sig.result.width(),
-                     sig.effects.output ? &captured : nullptr);
+    auto deadline = steady_clock::now() + runner.timeout;
+    detail::OnCall onCall;
+    if (!sig.capabilities.empty())
+      onCall = [&](std::string_view bytes) { return broker.accept(bytes, deadline); };
+    auto response = detail::supervise(
+        detail::ProcessKind::Worker, {runner.binary.string()}, packet, deadline,
+        MaxResponse + (sig.effects.output ? MaxOutputBytes : 0), onCall);
+    results = parseReply(response, GRAPHC_WORKER_VERSION, cases.size(), sig.result.width(),
+                         sig.effects.output ? &captured : nullptr);
   } catch (GuardFailure &failure) {
     auto origin = NodeID::parse(failure.node);
-    if (!visited.contains(origin))
+    auto unit = linked.find(origin);
+    if (unit == linked.end() || !unit->second)
       throw Error("worker", "guard refers to a function outside the linked program");
     if (failure.site) {
       try {
         failure.location =
-            detail::sourceLocation("body", read(origin).payload.at("body"), failure.site);
+            detail::sourceLocation("body", unit->second->at("body"), failure.site);
       } catch (const Error &) {
         throw Error("worker", "guard refers to an invalid expression", failure.node);
       }
@@ -267,6 +138,7 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
       throw Error("worker", e.what(), subject.str());
     }
   }
+  broker.finish(subject);
   if (outputs)
     *outputs = std::move(captured);
   return results;
@@ -294,6 +166,8 @@ Value Runner::identity() const {
                 {"max_cases", protocol::MaxCases},
                 {"max_data", MaxInputBytes},
                 {"max_output", MaxOutputBytes},
+                {"max_external_calls", MaxCalls},
+                {"max_replay", MaxReplayBytes},
 #ifdef GRAPHC_SANITIZED
                 {"sanitized", true},
 #else
@@ -305,29 +179,31 @@ Value Runner::identity() const {
 }
 
 Value Runner::execute(Engine &e, NodeID id, const Array &args, std::string *entryObject,
-                      const Input *input, std::string *output,
-                      const ObjectPins *verified) const {
+                      const Input *input, std::string *output, const ObjectPins *verified,
+                      ExternalCalls calls) const {
   std::vector<std::string> bytes;
   auto results = executeMany(e, id, std::span(&args, 1), entryObject, input,
-                             output ? &bytes : nullptr, verified);
+                             output ? &bytes : nullptr, verified, calls);
   if (output)
     *output = bytes.empty() ? std::string{} : std::move(bytes.front());
   return std::move(results.front());
 }
 Value Runner::execute(Context &ctx, NodeID id, const Array &args, const Input *input,
-                      std::string *output) const {
+                      std::string *output, const Value *replay) const {
   std::vector<std::string> bytes;
-  auto results = executeMany(ctx, id, std::span(&args, 1), input, output ? &bytes : nullptr);
+  auto results =
+      executeMany(ctx, id, std::span(&args, 1), input, output ? &bytes : nullptr, replay);
   if (output)
     *output = bytes.empty() ? std::string{} : std::move(bytes.front());
   return std::move(results.front());
 }
 Array Runner::executeMany(Engine &e, NodeID id, std::span<const Array> cases,
                           std::string *entryObject, const Input *input,
-                          std::vector<std::string> *outputs,
-                          const ObjectPins *verified) const {
+                          std::vector<std::string> *outputs, const ObjectPins *verified,
+                          ExternalCalls calls) const {
   return executeClosure(
-      *this, id, readSignature(e.view(), id), cases, input, outputs,
+      *this, id, readSignature(e.view(), id), cases, input, outputs, calls,
+      [&](std::string_view name) { e.event(name); },
       [&](NodeID n) -> const Node & { return e.view().at(n); },
       [&](NodeID n) {
         auto object = e.run("compile", n);
@@ -343,9 +219,11 @@ Array Runner::executeMany(Engine &e, NodeID id, std::span<const Array> cases,
       });
 }
 Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases,
-                          const Input *input, std::vector<std::string> *outputs) const {
+                          const Input *input, std::vector<std::string> *outputs,
+                          const Value *replay) const {
   return executeClosure(
       *this, id, readSignature(ctx, id), cases, input, outputs,
+      ExternalCalls{.replay = replay}, [&](std::string_view name) { ctx.event(name); },
       [&](NodeID n) { return ctx.read(n); },
       [&](NodeID n) { return ctx.query("compile", n); });
 }

@@ -83,6 +83,9 @@ Value describeSite(const Site<const Value> &site, NodeID identity) {
   case Op::Constant:
     row["target"] = expr.target.str();
     break;
+  case Op::External:
+    row["capability"] = expr.capability;
+    break;
   case Op::Field:
   case Op::With:
     row["field"] = site.raw.array().at(2);
@@ -153,9 +156,12 @@ Value expressions(Engine &engine, const Value &args) {
           bound.push_back(it->value());
         header["body"] = site.raw;
         header["type"] = site.expr.type.value();
-        header["scope"] = Object{{"params", function.sig.value().at("params")},
-                                 {"locals", std::move(bound)},
-                                 {"effects", function.sig.effects.value()}};
+        Object scope{{"params", function.sig.value().at("params")},
+                     {"locals", std::move(bound)},
+                     {"effects", function.sig.effects.value()}};
+        if (!function.sig.capabilities.empty())
+          scope["capabilities"] = capabilityTable(function.sig.capabilities);
+        header["scope"] = std::move(scope);
       }
     } else if (!first || !site.path.starts_with(prefix) || site.depth > *first + depth)
       return;

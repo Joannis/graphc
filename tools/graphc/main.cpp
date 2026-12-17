@@ -30,7 +30,7 @@ Value help(std::string_view command = {}) {
                 "NEW_FILE] [--expect-interface DIGEST] [--module UUID] [view] [options]"},
       {"run", "graphc run DB [--root UUID | --entry NAME] [--expect-interface DIGEST] "
               "[--module UUID] [view] "
-              "[options] [--stdin] "
+              "[options] [--capabilities FILE [--record NEW_FILE] | --replay FILE] [--stdin] "
               "[--stdout] [-- ARG ...]"},
       {"verify", "graphc verify DB [--target TRIPLE] [--module UUID] [view] [options]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
@@ -66,6 +66,8 @@ Value help(std::string_view command = {}) {
     result["view"] = "--branch NAME | --branch=NAME | --snapshot N";
   if (authoring || pinned) {
     auto flags = launchFlags(authoring);
+    if (command == "session" || command == "call")
+      flags.emplace_back("--capabilities FILE");
     if (command == "cache")
       std::erase(flags, Value("--no-cache"));
     result["options"] = std::move(flags);
@@ -149,6 +151,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"semantics", SemanticsVersion},
                   {"store_schema", Store::SchemaVersion},
                   {"worker_protocol", protocol::Version},
+                  {"capability_format", CapabilityGrants::Format},
+                  {"replay_format", ReplayFormat},
                   {"z3", Z3_get_full_version()},
                   {"libsodium", sodium_version_string()},
                   {"target", target.triple},

@@ -157,6 +157,7 @@ int main(int argc, char **argv) {
   try {
     if (argc == 2 && helpFlag(argv[1])) {
       auto flags = launchFlags(true);
+      flags.emplace_back("--capabilities FILE");
       flags.emplace_back("--structured-only");
       flags.emplace_back("--tools graph.NAME[,graph.NAME...]");
       std::cout << json(Object{{"usage", "graph-mcp --db DB [options]"},

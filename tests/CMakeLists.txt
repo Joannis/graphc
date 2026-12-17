@@ -3,6 +3,7 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
   Invalidation/Catalog.cpp Invalidation/Constants.cpp Invalidation/Functions.cpp Invalidation/Layouts.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
+target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
 set(graphc_unit_timeout 90)
 if(GRAPHC_SANITIZE)
@@ -36,7 +37,8 @@ if(GRAPHC_SECCOMP)
     target_compile_definitions(graphc_filter_probe PRIVATE GRAPHC_SANITIZED)
   endif()
   add_test(NAME runner.seccomp COMMAND graphc_filter_probe)
-  set_tests_properties(runner.seccomp PROPERTIES TIMEOUT 5)
+  add_test(NAME runner.seccomp_external COMMAND graphc_filter_probe external)
+  set_tests_properties(runner.seccomp runner.seccomp_external PROPERTIES TIMEOUT 5)
 endif()
 add_test(NAME runner.protocol COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/worker.py $<TARGET_FILE:graph-runner>)
@@ -147,6 +149,9 @@ add_test(NAME api.values_host COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
 add_test(NAME api.extended_values COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/extended_values.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME api.capabilities COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/capabilities.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.capabilities PROPERTIES TIMEOUT 180)
 add_test(NAME verification.numeric COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/numeric_values.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.values_host api.extended_values verification.numeric PROPERTIES TIMEOUT 180)

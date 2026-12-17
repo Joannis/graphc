@@ -22,12 +22,36 @@ Value create(const Node &node, std::string label) {
 } // namespace
 
 Array topics() {
-  return {"overview", "function", "types", "expressions", "contract", "test",  "policy",
-          "module",   "example",  "input", "constant",    "batch",    "layout"};
+  return {"overview", "function", "types",  "expressions", "contract",
+          "test",     "policy",   "module", "example",     "input",
+          "constant", "batch",    "layout", "capabilities"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "capabilities") {
+    Object caps{{"sensors.temperature", Object{{"params", Array{"u32"}}, {"result", "f64"}}}};
+    return Object{
+        {"capabilities", caps},
+        {"expression", Array{"external", "sensors.temperature", Array{"literal", "u32", 42}}},
+        {"declare", "Optional function payload field. Declare the same name and resolved "
+                    "interface in every caller and export. Use dot-separated labels."},
+        {"grants", options.grants ? options.grants->describe() : Object{}},
+        {"live", "Only graph.execute with live=true and matching host grants can perform "
+                 "real I/O. Calls may have lasting effects even if a later call fails."},
+        {"testing", "Supply the replay field returned by live execution to graph.execute "
+                    "or graph.add_test. Case, order, operation, arguments and types must "
+                    "match exactly. Verification never invokes a provider."},
+        {"replay", Object{{"format", ReplayFormat},
+                          {"capabilities", caps},
+                          {"calls", Array{Object{{"case", 0},
+                                                 {"name", "sensors.temperature"},
+                                                 {"args", Array{42}},
+                                                 {"result", 18.5}}}}}},
+        {"max_capabilities", MaxCapabilities},
+        {"max_calls", protocol::MaxCalls},
+        {"max_replay_bytes", MaxReplayBytes}};
+  }
   if (topic == "overview") {
     Array kinds, edges;
     for (int i = 0; i <= static_cast<int>(NodeKind::Environment); ++i)
@@ -148,8 +172,11 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"max_descriptor_cost", MaxDescriptorCost},
         {"max_iterations", MaxIterations},
         {"max_proof_iterations", MaxProofIterations},
-        {"effects", "Use a sorted subset of [\"input\",\"output\"]. Use [] for pure "
-                    "functions. Callers must declare the effects of their callees."},
+        {"effects",
+         "Use a sorted subset of [\"input\",\"output\"]. Use [] for pure "
+         "functions. Callers must declare the effects and capabilities of their callees."},
+        {"capabilities",
+         "Optional map from operation name to interface. See topic capabilities."},
         {"max_input_bytes", MaxInputBytes},
         {"max_output_bytes", MaxOutputBytes},
         {"output",
@@ -168,6 +195,7 @@ Value describe(const SessionOptions &options, const Value &args) {
                Array{"assert", "condition", "value"}, Array{"let", "initializer", "body"},
                Array{"local", 0}, Array{"fold", "static maximum", "count", "initial", "step"},
                Array{"call", "function UUID", "arguments..."},
+               Array{"external", "capability name", "arguments..."},
                Array{"const", "constant UUID"}, Array{"literal", "type", "value"},
                Array{"cast", "numeric type", "expression"}}},
         {"locals", "Index from the innermost binding. A fold step binds local 0 to the "
@@ -273,8 +301,9 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"change",
          create(module.node(NodeID::named("graphc.api.example.module")), "example_api")},
         {"use", "Append change to topic example's changes under specification authority."},
-        {"exports", "1..256 unique names per module. Match target interface and effects. "
-                    "Optional contracts pin contract UUIDs to local revision digests."},
+        {"exports",
+         "1..256 unique names per module. Match target interface, effects and capabilities. "
+         "Optional contracts pin contract UUIDs to local revision digests."},
         {"entry",
          "Optional default public name, at most one per snapshot. CLI name selection "
          "then ignores metadata. Use graph.exports and pass entry to graph.execute."},
@@ -283,6 +312,8 @@ Value describe(const SessionOptions &options, const Value &args) {
   }
   if (topic == "contract") {
     return Object{
+        {"external", "A function declaring capabilities has no formal model. Its contracts "
+                     "are unsupported even if a recording exists."},
         {"payload", makeContract(claim, fn, true, post).payload},
         {"proof_payload", makeProof(proof, claim).payload},
         {"smt",
@@ -313,6 +344,8 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Unit fields plus suite integration on a function calling another function."},
         {"property", makePropertyTest(test, fn, 42, 64, post).payload},
         {"fuzz", makeFuzzTest(test, fn, 42, 64).payload},
+        {"replay", "Every suite for an external function requires a complete recording. "
+                   "See topic capabilities. Tests never invoke live providers."},
         {"output", "Writers require expected_output in unit and integration tests. "
                    "Use UTF-8 or a hex object. Property predicates can inspect output_length "
                    "and output_byte."},

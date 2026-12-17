@@ -34,8 +34,8 @@ template <class V, class Visitor> void eachOperand(V &source, Visitor visit) {
   size_t first = 1;
   if (op == "vector")
     first = 3;
-  else if (op == "call" || op == "fold" || op == "ok" || op == "error" || op == "string" ||
-           op == "cast")
+  else if (op == "call" || op == "external" || op == "fold" || op == "ok" || op == "error" ||
+           op == "string" || op == "cast")
     first = 2;
   for (size_t i = first; i < args->size(); ++i)
     if (i != 2 || (op != "field" && op != "with"))

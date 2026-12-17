@@ -73,11 +73,14 @@ file(READ lib/Runtime/Command.c GRAPHC_COMMAND_C)
 file(READ lib/Runtime/Frame.c GRAPHC_FRAME_C)
 file(READ lib/Runtime/FrameCommand.c GRAPHC_FRAME_COMMAND_C)
 configure_file(cmake/Hosts.h.in generated/Hosts.h @ONLY)
+add_library(graphc_wire lib/API/JSON.cpp lib/API/Parse.cpp)
+target_link_libraries(graphc_wire PUBLIC graphc_graph PRIVATE GraphC::LLVM)
 add_library(graphc_runtime lib/Runtime/Input.cpp lib/Runtime/Output.cpp lib/Runtime/Fixture.cpp
+  lib/Runtime/Capabilities.cpp lib/Runtime/Broker.cpp lib/Runtime/Process.cpp
   lib/Runtime/Runner.cpp lib/Runtime/Reply.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp
   lib/Runtime/Library.cpp)
 target_include_directories(graphc_runtime PRIVATE "${PROJECT_BINARY_DIR}/generated")
-target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE GraphC::LLVM)
+target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE graphc_wire GraphC::LLVM)
 add_executable(graph-runner tools/graph-runner/main.cpp tools/graph-runner/Filter.cpp)
 target_link_libraries(graph-runner PRIVATE graphc_abi GraphC::LLVM)
 if(GRAPHC_SECCOMP)
@@ -104,10 +107,10 @@ target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::
 add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
-add_library(graphc_api lib/API/JSON.cpp lib/API/Parse.cpp lib/API/Methods.cpp lib/API/Describe.cpp
+add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp
   lib/API/Session.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp)
-target_link_libraries(graphc_api PUBLIC graphc_verification PRIVATE GraphC::LLVM)
+target_link_libraries(graphc_api PUBLIC graphc_verification graphc_wire PRIVATE GraphC::LLVM)
 
 add_executable(graph-mcp tools/graph-mcp/main.cpp)
 target_link_libraries(graph-mcp PRIVATE graphc_api)

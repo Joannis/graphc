@@ -46,12 +46,14 @@ struct Report {
 
 Node makeTest(NodeID id, NodeID subject, Array args, Value expected,
               Value metadata = Object{}, TestSuite suite = TestSuite::Unit,
-              const Input *input = nullptr, const Output *expectedOutput = nullptr);
+              const Input *input = nullptr, const Output *expectedOutput = nullptr,
+              const Value *replay = nullptr);
 Node makePropertyTest(NodeID id, NodeID subject, int64_t seed, unsigned cases,
                       Value predicate, Value metadata = Object{},
-                      const Input *input = nullptr);
+                      const Input *input = nullptr, const Value *replay = nullptr);
 Node makeFuzzTest(NodeID id, NodeID subject, int64_t seed, unsigned cases,
-                  Value metadata = Object{}, const Input *input = nullptr);
+                  Value metadata = Object{}, const Input *input = nullptr,
+                  const Value *replay = nullptr);
 Node testNode(NodeID id, Value payload, Value metadata = Object{});
 void checkTest(NodeID id, const Value &payload, const Signature &signature);
 Node makeContract(NodeID id, NodeID subject, Value pre, Value post,

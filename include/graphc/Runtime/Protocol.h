@@ -3,8 +3,19 @@
 #include <string_view>
 
 namespace graphc::protocol {
-inline constexpr int Version = 8;
-inline constexpr std::string_view ReplyMagic = "GCR\x08";
+inline constexpr int Version = 9;
+inline constexpr std::string_view ReplyMagic = "GCR\x09";
+inline constexpr std::string_view CallMagic = "GCX\x09";
+inline constexpr std::string_view ResultMagic = "GCY\x09";
+// Byte offsets after CallMagic and the implementation stamp.
+inline constexpr size_t CallCase = 0;
+inline constexpr size_t CallNode = CallCase + 1;
+inline constexpr size_t CallSite = CallNode + 16;
+inline constexpr size_t CallKey = CallSite + 2;
+inline constexpr size_t CallInputs = CallKey + 32;
+inline constexpr size_t CallOutputs = CallInputs + 1;
+inline constexpr size_t CallHeader = CallOutputs + 1;
+inline constexpr size_t MaxCalls = 256;
 inline constexpr size_t MaxCases = 256;
 inline constexpr size_t MaxInput = 64 * 1024 * 1024;
 inline constexpr size_t MaxHeader = 1024 * 1024;

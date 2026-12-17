@@ -1,0 +1,59 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$read",
+        "name": "fahrenheit",
+        "kind": "function",
+        "payload": {
+          "interface": {"params": ["u32"], "result": "f64"},
+          "effects": [],
+          "capabilities": {
+            "sensors.temperature": {"params": ["u32"], "result": "f64"}
+          },
+          "body": ["add", ["mul", ["external", "sensors.temperature", ["arg", 0]], 1.8], 32.0]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "subject": "$read",
+        "args": [42],
+        "expected": 68.0,
+        "replay": {
+          "format": "graphc.replay/1",
+          "capabilities": {
+            "sensors.temperature": {"params": ["u32"], "result": "f64"}
+          },
+          "calls": [
+            {"case": 0, "name": "sensors.temperature", "args": [42], "result": 20.0}
+          ]
+        }
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "kind": "module",
+        "payload": {
+          "format": "graphc.exports/1",
+          "interface": {
+            "entry": "fahrenheit",
+            "exports": {
+              "fahrenheit": {
+                "target": "$read",
+                "interface": {"params": ["u32"], "result": "f64"},
+                "effects": [],
+                "capabilities": {
+                  "sensors.temperature": {"params": ["u32"], "result": "f64"}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

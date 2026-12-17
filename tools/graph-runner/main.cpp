@@ -4,6 +4,7 @@
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cerrno>
 #include <cstdlib>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
@@ -20,7 +21,7 @@ namespace {
 using namespace graphc;
 using namespace graphc::protocol;
 
-[[noreturn]] void sendReply(std::string_view remaining) noexcept {
+void sendBytes(std::string_view remaining) noexcept {
   if (remaining.size() > MaxResponse + MaxOutputBytes)
     std::_Exit(2);
   while (!remaining.empty()) {
@@ -31,6 +32,9 @@ using namespace graphc::protocol;
       std::_Exit(2);
     remaining.remove_prefix(static_cast<size_t>(n));
   }
+}
+[[noreturn]] void sendReply(std::string_view remaining) noexcept {
+  sendBytes(remaining);
   std::_Exit(0);
 }
 
@@ -42,10 +46,62 @@ static_assert(tag + 3 + MaxCases * (MaxSlots + 1) * 8 <= MaxResponse);
 static_assert(MaxCases <= 256 && tag + 20 <= MaxResponse && MaxExpressionOperations < 65536);
 char response[MaxResponse + MaxOutputBytes];
 size_t currentCase = 0;
+size_t calls = 0;
 
 void word(char *out, uint64_t bits) noexcept {
   for (size_t i = 0; i < 8; ++i)
     out[i] = static_cast<char>(bits >> (56 - 8 * i));
+}
+
+// Only this bridge (and the guard handler) can be imported by generated
+// objects. No allocation, symbol resolution or provider code after filtering.
+extern "C" void graphc_external(uint64_t hi, uint64_t lo, uint64_t site, uint64_t in,
+                                uint64_t out, int64_t *frame) noexcept {
+  // Send the first over-budget request for a located diagnostic. The
+  // supervisor rejects it before dispatching to any provider.
+  if (!site || site > MaxExpressionOperations || in > MaxSlots || !out || out > MaxSlots ||
+      ++calls > MaxCalls + 1)
+    std::_Exit(2);
+  static_assert(CallMagic.size() == ReplyMagic.size() && MaxSlots <= 255);
+  char request[tag + CallHeader + MaxSlots * 8];
+  std::copy(CallMagic.begin(), CallMagic.end(), request);
+  std::copy(implementation.begin(), implementation.end(), request + CallMagic.size());
+  auto *header = request + tag;
+  header[CallCase] = static_cast<char>(currentCase);
+  word(header + CallNode, hi);
+  word(header + CallNode + 8, lo);
+  header[CallSite] = static_cast<char>(site >> 8);
+  header[CallSite + 1] = static_cast<char>(site);
+  for (size_t i = 0; i < 4; ++i)
+    word(header + CallKey + i * 8, frame[i]);
+  header[CallInputs] = static_cast<char>(in);
+  header[CallOutputs] = static_cast<char>(out);
+  for (size_t i = 0; i < in; ++i)
+    word(header + CallHeader + i * 8, frame[4 + i]);
+  sendBytes({request, tag + CallHeader + in * 8});
+
+  constexpr auto prefix = ResultMagic.size() + 1;
+  char reply[prefix + MaxSlots * 8];
+  size_t remaining = prefix + out * 8;
+  auto *cursor = reply;
+  while (remaining) {
+    auto n = read(STDIN_FILENO, cursor, remaining);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0 || static_cast<size_t>(n) > remaining)
+      std::_Exit(2);
+    cursor += n;
+    remaining -= static_cast<size_t>(n);
+  }
+  if (std::string_view(reply, ResultMagic.size()) != ResultMagic ||
+      static_cast<unsigned char>(reply[prefix - 1]) != out)
+    std::_Exit(2);
+  for (size_t i = 0; i < out; ++i) {
+    uint64_t bits = 0;
+    for (size_t j = 0; j < 8; ++j)
+      bits = (bits << 8) | static_cast<unsigned char>(reply[prefix + i * 8 + j]);
+    frame[i] = std::bit_cast<int64_t>(bits);
+  }
 }
 
 extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo,
@@ -134,6 +190,7 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   const bool framed = request.at("framed").boolean();
   const bool reads = !request.at("data").isNull();
   const bool writes = request.at("writes").boolean();
+  const bool external = request.at("external").boolean();
   std::string data;
   if (reads) {
     auto size = static_cast<uint64_t>(request.at("data").integer());
@@ -143,7 +200,7 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   }
   auto in = static_cast<uint64_t>(request.at("inputs").integer());
   auto out = static_cast<uint64_t>(request.at("outputs").integer());
-  if (request.object().size() != 10 || (writes && !framed) ||
+  if (request.object().size() != 11 || ((writes || external) && !framed) ||
       in > (framed ? MaxSlots : MaxParameters) || !out || out > (framed ? MaxSlots : 1))
     throw Error("protocol", "invalid worker frame");
   for (const auto &row : cases) {
@@ -164,6 +221,10 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   runtime[jit->mangleAndIntern("graphc_fail")] = llvm::orc::ExecutorSymbolDef(
       llvm::orc::ExecutorAddr::fromPtr(&graphc_fail),
       llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+  if (external)
+    runtime[jit->mangleAndIntern("graphc_external")] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr::fromPtr(&graphc_external),
+        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
   check(jit->getMainJITDylib().define(llvm::orc::absoluteSymbols(std::move(runtime))));
   size_t remaining = MaxInput;
   for (const auto &size : sizes) {
@@ -181,7 +242,7 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   using WithOutput = void (*)(const int64_t *, int64_t *, uint8_t *, uint64_t, uint64_t *);
   using WithIO = void (*)(const int64_t *, int64_t *, const uint8_t *, uint64_t, uint8_t *,
                           uint64_t, uint64_t *);
-  // No bytes are sent to the supervisor before the entire batch succeeds.
+  // No result or captured output is sent before the entire batch succeeds.
   // Give every case the full semantic capacity even near the batch limit.
   std::unique_ptr<uint8_t[]> buffer;
   if (writes)
@@ -198,7 +259,7 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     for (size_t j = 0; j < in; ++j)
       inputs[i][j] = cases[i].array()[j].integer();
 
-  if (!worker::restrictExecution())
+  if (!worker::restrictExecution(external))
     fail(Error("isolation", "cannot install worker syscall filter"));
   for (currentCase = 0; currentCase < inputs.size(); ++currentCase) {
     // Full frames keep a mismatched request width within the allocation.

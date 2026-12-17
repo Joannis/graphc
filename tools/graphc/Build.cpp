@@ -7,6 +7,7 @@
 #include "graphc/Semantics/Module.h"
 #include <iostream>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/FileUtilities.h>
 #include <llvm/Support/raw_ostream.h>
 
 namespace graphc {
@@ -39,6 +40,8 @@ Object emit(const std::filesystem::path &directory, bool library,
             const std::vector<CompiledUnit> &units, Engine &engine, const Target &target,
             Digest digest, const ExportTable &exports) {
   const auto &snapshot = engine.view();
+  // Validate all host adapters before creating any files or directories.
+  auto declarations = cHeader(engine, units);
   std::error_code ec;
   if (!std::filesystem::create_directory(directory, ec))
     throw Error("file", ec ? ec.message() : "output directory already exists");
@@ -96,7 +99,7 @@ Object emit(const std::filesystem::path &directory, bool library,
       item["exports"] = std::move(it->second);
     manifest += json(item) + "\n";
   }
-  writeExclusive(directory / "graphc.h", cHeader(engine, units));
+  writeExclusive(directory / "graphc.h", declarations);
   writeExclusive(directory / "graphc_guards.c", cFailureHandler());
   // An interrupted export does not have a complete manifest.
   writeExclusive(directory / "manifest.jsonl", manifest);
@@ -133,8 +136,12 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   ReadOptions read;
   BuildSelection build;
   auto options = read.parse(argc, argv, 3, &build);
-  if (!run && (build.standardInput || build.standardOutput))
-    throw Error("usage", "--stdin and --stdout require run");
+  if (!run && (build.standardInput || build.standardOutput || build.replay))
+    throw Error("usage", "--stdin, --stdout and --replay require run");
+  if (options.grants && build.replay)
+    throw Error("usage", "choose --capabilities or --replay");
+  if (build.record && !options.grants)
+    throw Error("usage", "--record requires run with --capabilities");
   if (build.standardOutput)
     raw.emplace();
   if (run && (build.output || build.executable))
@@ -181,19 +188,58 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     if (build.standardOutput && !sig.effects.output)
       throw Error("effects", "--stdout requires the output effect", build.root->str());
     sig.validate(arguments);
+    Value replay, recording;
+    ExternalCalls calls;
+    if (options.grants) {
+      calls.live = &*options.grants;
+      calls.recording = &recording;
+    } else if (build.replay) {
+      replay = optionDocument(build.replay, "replay");
+      calls.replay = &replay;
+      if (auto *summary = replay.find("external")) {
+        calls.replay = replay.find("replay");
+        if (!calls.replay || !summary->find("digest") ||
+            summary->at("digest") != hash("replay", encode(*calls.replay)).hex())
+          throw Error("replay", "missing recording or mismatched run digest");
+      }
+    }
     std::optional<Input> input;
     if (build.standardInput)
       input = readInput();
+    // Reserve a private destination before a provider can produce side effects.
+    // A failed execution leaves no recording.
+    llvm::FileRemover cleanup;
+    std::optional<llvm::raw_fd_ostream> file;
+    if (build.record) {
+      int fd;
+      if (auto ec = llvm::sys::fs::openFileForWrite(
+              build.record, fd, llvm::sys::fs::CD_CreateNew, llvm::sys::fs::OF_None, 0600))
+        throw Error("file", "cannot create recording: " + ec.message());
+      file.emplace(fd, true);
+      cleanup.setFile(build.record);
+    }
     std::string output;
     auto answer = options.runner.execute(
         engine, *build.root, arguments, nullptr, input ? &*input : nullptr,
-        sig.effects.output ? &output : nullptr, requireObjects ? &checked : nullptr);
+        sig.effects.output ? &output : nullptr, requireObjects ? &checked : nullptr, calls);
     engine.event("jit_link");
     Object result{{"ok", true},
                   {"entry", build.root->str()},
                   {"result", std::move(answer)},
                   {"snapshot", engine.view().digest().hex()},
                   {"stats", statistics(engine, read.verbose)}};
+    calls.describe(result);
+    if (file) {
+      *file << json(recording) << '\n';
+      file->close();
+      if (file->has_error()) {
+        file->clear_error();
+        throw Error("file", "cannot write recording");
+      }
+      cleanup.releaseFile();
+      result.erase("replay");
+      result["recorded"] = true;
+    }
     read.view.describe(result, source);
     if (!exports.names.empty())
       result["public_interface"] = exports.digest.hex();

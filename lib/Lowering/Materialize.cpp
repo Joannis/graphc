@@ -21,15 +21,28 @@ public:
       : function(fn), b(&context), loc(mlir::NameLoc::get(b.getStringAttr(fn.id.str()))),
         module(mlir::ModuleOp::create(loc)) {}
   mlir::ModuleOp build() {
-    if (function.sig.effects.input || function.sig.effects.output)
+    if (function.sig.effects.input || function.sig.effects.output ||
+        !function.sig.capabilities.empty())
       b.getContext()->loadDialect<mlir::LLVM::LLVMDialect>();
     b.setInsertionPointToStart(module->getBody());
+    if (!function.sig.capabilities.empty()) {
+      auto i64 = b.getI64Type();
+      auto ptr = mlir::LLVM::LLVMPointerType::get(b.getContext());
+      bridge = func::FuncOp::create(b, loc, "graphc_external",
+                                    b.getFunctionType({i64, i64, i64, i64, i64, ptr}, {}));
+      bridge.setPrivate();
+    }
     for (const auto &[id, sig] : function.callees)
       if (id != function.id)
         func::FuncOp::create(b, loc, symbol(id), signature(sig)).setPrivate();
     impl = func::FuncOp::create(b, loc, symbol(function.id), signature(function.sig));
     b.setInsertionPointToStart(impl.addEntryBlock());
     depth = impl.getArgument(0);
+    // Allocate once per stack frame, even when a call is inside a fold.
+    if (bridge)
+      scratch = mlir::LLVM::AllocaOp::create(b, loc,
+                                             mlir::LLVM::LLVMPointerType::get(b.getContext()),
+                                             b.getI64Type(), integer(4 + MaxSlots), 8);
     if (function.sig.effects.input) {
       data = impl.getArgument(firstParameter++);
       length = impl.getArgument(firstParameter++);
@@ -51,8 +64,8 @@ private:
   mlir::OpBuilder b;
   mlir::Location loc;
   mlir::OwningOpRef<mlir::ModuleOp> module;
-  func::FuncOp impl;
-  V depth, data, length, sink, capacity, written;
+  func::FuncOp impl, bridge;
+  V depth, data, length, sink, capacity, written, scratch;
   size_t firstParameter = 1;
   using Values = llvm::SmallVector<V, 4>;
   using Types = llvm::SmallVector<mlir::Type, 4>;
@@ -88,7 +101,7 @@ private:
     return arith::ConstantIntOp::create(b, loc, n, width);
   }
   V compare(Predicate pred, V a, V c) { return arith::CmpIOp::create(b, loc, pred, a, c); }
-  void guard(V ok, llvm::StringRef kind, const Expr *origin = nullptr) {
+  size_t siteOf(const Expr *origin) {
     // Preorder is defined by the typed source tree, independent of the order
     // in which guards are materialized or reordered by later passes.
     if (origin && sites.empty()) {
@@ -98,8 +111,11 @@ private:
     }
     auto site = origin ? sites.lookup(origin) : 0;
     if (origin && !site)
-      throw Error("encoding", "missing guard site", function.id.str());
-    sem::GuardOp::create(b, loc, ok, kind, function.id.str(), site);
+      throw Error("encoding", "missing expression site", function.id.str());
+    return site;
+  }
+  void guard(V ok, llvm::StringRef kind, const Expr *origin = nullptr) {
+    sem::GuardOp::create(b, loc, ok, kind, function.id.str(), siteOf(origin));
   }
 
   V fromHost(V input, Type::Scalar slot) {
@@ -111,6 +127,40 @@ private:
     if (value.getType().isInteger(1))
       return arith::ExtUIOp::create(b, loc, b.getI64Type(), value);
     return value;
+  }
+
+  Values external(const Expr &expr) {
+    namespace L = mlir::LLVM;
+    const auto &cap = function.sig.capabilities.at(expr.capability);
+    auto key = capabilityKey(expr.capability, cap);
+    // Nested calls share scratch. Evaluate all operands before writing any
+    // words. The only addresses in this ABI are compiler-owned constants.
+    Values args;
+    for (const auto &operand : expr.inputs)
+      args.append(expression(operand));
+    auto slot = [&](int32_t index) -> V {
+      return L::GEPOp::create(b, loc, scratch.getType(), b.getI64Type(), scratch,
+                              llvm::ArrayRef<L::GEPArg>{index});
+    };
+    for (int i = 0; i < 4; ++i)
+      L::StoreOp::create(b, loc, integer(detail::identityWord(key, 8 * i)), slot(i));
+    int32_t index = 4;
+    for (V value : args)
+      L::StoreOp::create(b, loc, toHost(value), slot(index++));
+    Values frame{integer(detail::identityWord(function.id, 0)),
+                 integer(detail::identityWord(function.id, 8)),
+                 integer(siteOf(&expr)),
+                 integer(args.size()),
+                 integer(expr.type.width()),
+                 scratch};
+    func::CallOp::create(b, loc, bridge, frame);
+    Values result;
+    index = 0;
+    for (auto type : expr.type.slots()) {
+      auto lane = L::LoadOp::create(b, loc, b.getI64Type(), slot(index++));
+      result.push_back(fromHost(lane, type));
+    }
+    return result;
   }
 
   // Frame offsets are constants derived from checked signatures. The optional
@@ -450,6 +500,8 @@ private:
       scf::YieldOp::create(b, loc, step);
       return Values(loop.getResults());
     }
+    case Op::External:
+      return external(expr);
     case Op::Call: {
       Values args{arith::SubIOp::create(b, loc, depth, integer(1))};
       auto effects = function.callees.at(expr.target).effects;
