@@ -1,0 +1,278 @@
+"""Strict UTF-8, hexadecimal and padded Base64 with canonical trailing bits."""
+
+from .graph import (
+    BYTES,
+    I64,
+    TEXT,
+    Package,
+    a,
+    add,
+    at,
+    between,
+    binary,
+    both,
+    build,
+    call,
+    case,
+    choose,
+    each,
+    either,
+    eq,
+    fold,
+    guard,
+    length,
+    let,
+    mul,
+    result,
+    seq,
+    sub,
+    view,
+)
+
+
+def hex_value(folded):
+    if folded:
+        # ASCII upper- and lowercase hex letters differ in bit five only.
+        lower = ["bit_or", a, 32]
+        letter = guard(between(lower, 97, 102), sub(lower, 87))
+    else:
+        letter = choose(between(a, 65, 70), sub(a, 55), guard(between(a, 97, 102), sub(a, 87)))
+    return choose(between(a, 48, 57), sub(a, 48), letter)
+
+
+def hexadecimal(out):
+    def digit(n):
+        return ["push", out, add(n, choose(["lt", n, 10], 48, 87))]
+
+    return each(a, 0, lambda _, x, i: seq(digit(["div", x, 16]), digit(["rem", x, 16])))
+
+
+def from_hex(out):
+    def digit(i):
+        return call("std.encoding.hex_value", at(a, i))
+
+    def pair(_, i):
+        index = mul(2, i)
+        return ["push", out, add(mul(digit(index), 16), digit(add(index, 1)))]
+
+    return fold(["div", length(a), 2], 0, pair)
+
+
+def utf8():
+    def width(ch, one, two, three, four):
+        return choose(
+            ["lt", ch, 128],
+            one,
+            choose(["lt", ch, 2048], two, choose(["lt", ch, 65536], three, four)),
+        )
+
+    n = each(a, 0, lambda total, ch, _: add(total, width(ch, 1, 2, 3, 4)))
+
+    def fill(out):
+        def step(_, ch, i):
+            def leading(marker, offset):
+                return ["push", out, add(marker, ["lshr", ch, offset])]
+
+            def tail(offset):
+                return ["push", out, add(128, ["bit_and", ["lshr", ch, offset], 63])]
+
+            return width(
+                ch,
+                ["push", out, ch],
+                seq(leading(192, 6), tail(0)),
+                seq(leading(224, 12), tail(6), tail(0)),
+                seq(leading(240, 18), tail(12), tail(6), tail(0)),
+            )
+
+        return each(a, 0, step)
+
+    return build(BYTES, n, fill)
+
+
+def base64_digit():
+    return choose(
+        ["lt", a, 26],
+        add(a, 65),
+        choose(
+            ["lt", a, 52], add(a, 71), choose(["lt", a, 62], sub(a, 4), choose(eq(a, 62), 43, 47))
+        ),
+    )
+
+
+def base64_value():
+    return choose(
+        between(a, 65, 90),
+        sub(a, 65),
+        choose(
+            between(a, 97, 122),
+            sub(a, 71),
+            choose(between(a, 48, 57), add(a, 4), choose(eq(a, 43), 62, guard(eq(a, 47), 63))),
+        ),
+    )
+
+
+def encode64():
+    blocks = ["div", add(length(a), 2), 3]
+
+    def fill(out):
+        def step(_, i):
+            pos = mul(i, 3)
+            left = sub(length(a), pos)
+            x = at(a, pos)
+            y = choose(["gt", left, 1], at(a, add(pos, 1)), 0)
+            z = choose(["gt", left, 2], at(a, add(pos, 2)), 0)
+            word = add(mul(x, 65536), add(mul(y, 256), z))
+
+            def write(bits):
+                def digit(offset):
+                    six = ["bit_and", ["lshr", bits, offset], 63]
+                    return call("std.encoding.base64_digit", six)
+
+                return seq(
+                    ["push", out, digit(18)],
+                    ["push", out, digit(12)],
+                    ["push", out, choose(["gt", left, 1], digit(6), 61)],
+                    ["push", out, choose(["gt", left, 2], digit(0), 61)],
+                )
+
+            return let(word, write)
+
+        return fold(blocks, 0, step)
+
+    return build(TEXT, mul(blocks, 4), fill)
+
+
+def decode64():
+    blocks = ["div", length(a), 4]
+
+    def fill(out):
+        def step(_, i):
+            start = mul(i, 4)
+            last = eq(add(i, 1), blocks)
+
+            def char(offset):
+                return at(a, add(start, offset))
+
+            def digit(offset):
+                return call("std.encoding.base64_value", char(offset))
+
+            pad2 = both(last, eq(char(2), 61))
+            pad1 = both(last, eq(char(3), 61))
+            high = add(mul(digit(0), 64), digit(1))
+            low = add(mul(choose(pad2, 0, digit(2)), 64), choose(pad1, 0, digit(3)))
+
+            def write(word):
+                # The last one or two missing bytes, including any unused
+                # low bits in the previous digit, must be exactly zero.
+                def byte(shift):
+                    return ["push", out, ["bit_and", ["lshr", word, shift], 255]]
+
+                valid = choose(
+                    pad2,
+                    both(pad1, eq(["bit_and", word, 65535], 0)),
+                    choose(pad1, eq(["bit_and", word, 255], 0), True),
+                )
+                return guard(
+                    valid, seq(byte(16), choose(pad2, 0, byte(8)), choose(pad1, 0, byte(0)))
+                )
+
+            return let(add(mul(high, 4096), low), write)
+
+        return fold(blocks, 0, step)
+
+    return guard(eq(["rem", length(a), 4], 0), build(BYTES, mul(blocks, 3), fill))
+
+
+def encoding_package(version):
+    p = Package("encoding", version)
+    data, text = view(BYTES), view(TEXT)
+    p.add(
+        "hex_value",
+        [I64],
+        I64,
+        hex_value(version == "1.1.0"),
+        "Decode one ASCII hexadecimal scalar, rejecting other characters.",
+        case([65], 10),
+        case([102], 15),
+        case([48], 0),
+        requires=either(between(a, 48, 57), between(a, 65, 70), between(a, 97, 102)),
+        ensures=between(result, 0, 15),
+    )
+    p.memory(
+        "hex_encode",
+        [data],
+        TEXT,
+        build(TEXT, mul(2, length(a)), hexadecimal),
+        "Encode bytes as lowercase hexadecimal.",
+        case([binary(b"\x00\x7f\xab\xff")], "007fabff"),
+    )
+    p.memory(
+        "hex_decode",
+        [text],
+        BYTES,
+        guard(eq(["rem", length(a), 2], 0), build(BYTES, ["div", length(a), 2], from_hex)),
+        "Decode pairs of hexadecimal digits in either case.",
+        case(["00aBff"], binary(b"\x00\xab\xff")),
+        case([""], binary(b"")),
+    )
+    sample = "\0A¢水🦊\U0010ffff"
+    p.memory(
+        "utf8_encode",
+        [text],
+        BYTES,
+        utf8(),
+        "Encode all Unicode scalars as UTF-8.",
+        case([sample], binary(sample)),
+        case([""], binary("")),
+    )
+    p.memory(
+        "utf8_decode",
+        [data],
+        TEXT,
+        ["utf8", a],
+        "Decode UTF-8, rejecting malformed input.",
+        case([binary(sample)], sample),
+        case([binary("")], ""),
+    )
+    p.add(
+        "base64_digit",
+        [I64],
+        I64,
+        guard(between(a, 0, 63), base64_digit()),
+        "Map six bits to the standard Base64 alphabet.",
+        case([63], 47),
+        public=False,
+    )
+    p.add(
+        "base64_value",
+        [I64],
+        I64,
+        base64_value(),
+        "Read a non-padding Base64 character.",
+        case([43], 62),
+        public=False,
+    )
+    vectors = [
+        (b"", ""),
+        (b"f", "Zg=="),
+        (b"fo", "Zm8="),
+        (b"foo", "Zm9v"),
+        (b"\xfb\xff\x00\xfd", "+/8A/Q=="),
+    ]
+    p.memory(
+        "base64_encode",
+        [data],
+        TEXT,
+        encode64(),
+        "Encode bytes using the standard Base64 alphabet with padding.",
+        *(case([binary(src)], wire) for src, wire in vectors),
+    )
+    p.memory(
+        "base64_decode",
+        [text],
+        BYTES,
+        decode64(),
+        "Decode padded Base64. Reject whitespace, misplaced padding and nonzero pad bits.",
+        *(case([wire], binary(src)) for src, wire in vectors),
+    )
+    return p

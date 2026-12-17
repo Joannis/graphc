@@ -79,6 +79,10 @@
   Check reservation before multiplication. Preserve guard order, atomic
   failed growth and earlier contents at bulk copies and emissions.
   Reject proof requests outside the modeled operations.
+- Storage congruence must preserve every ownership transfer, allocation,
+  mutation, release and emission in order. Prove scalar substitutions for
+  all free inputs including distinct local and argument bindings. Never
+  substitute a writer based on a proof from an empty output prefix alone.
 - Resolve every typed constant against its declared type, including unused data.
   A cached list of declarations only selects roots. Check each record before signing.
   Every constant read tracks its resolved value in the selected snapshot. Carrying

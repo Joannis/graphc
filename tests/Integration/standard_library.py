@@ -1,0 +1,472 @@
+"""Build, install and exercise the standard library only through public interfaces."""
+
+import argparse
+import base64
+import bisect
+import json
+import math
+import random
+import statistics
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "stdlib"
+NAMES = {
+    "std." + name
+    for name in ("collections", "encoding", "io", "json", "math", "string", "testing", "time")
+}
+MIN, MAX = -(2**63), 2**63 - 1
+FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
+
+
+def binary(data):
+    return {"hex": data.hex()}
+
+
+class Client:
+    def __init__(self, cli, root):
+        self.cli = cli
+        self.root = root
+        self.db = root / "main.sqlite"
+        self.ids = {}
+
+    def command(self, *args, data=b"", error=None, raw=False):
+        if not isinstance(data, bytes):
+            data = json.dumps(data).encode()
+        proc = subprocess.run(
+            [self.cli, *args], input=data, capture_output=True, check=False, timeout=150
+        )
+        assert proc.returncode == int(bool(error)), (args, proc.stderr[:1500], proc.stdout[:900])
+        if error:
+            assert not proc.stdout, (args, proc.stdout[:500])
+            result = json.loads(proc.stderr)
+            assert result["error"] == error, (args, result)
+            return result
+        assert not proc.stderr, proc.stderr[:1500]
+        return proc.stdout if raw else json.loads(proc.stdout)
+
+    def call(self, name, *args, error=None):
+        return self.command(
+            "call", self.db, "graph.execute", data={"id": self.ids[name], "args": args}, error=error
+        )
+
+    def batch(self, name, rows, expected, *flags):
+        result = self.command(
+            "call", self.db, "graph.execute", *flags, data={"id": self.ids[name], "inputs": rows}
+        )
+        assert result["stats"]["jit_links"] == 1
+        assert result["results"] == expected, (
+            name,
+            next(
+                (
+                    (row, got, want)
+                    for row, got, want in zip(rows, result["results"], expected)
+                    if got != want
+                ),
+                "wrong row count",
+            ),
+        )
+        return result
+
+    def install(self):
+        releases = self.command("stdlib", "list")["releases"]
+        assert {lib["manifest"]["name"] for lib in releases} == NAMES
+        encodings = self.command("stdlib", "list", "std.encoding")["releases"]
+        assert [x["manifest"]["version"] for x in encodings] == ["1.0.0", "1.1.0"]
+        assert encodings[0]["exports"] == encodings[1]["exports"]
+        assert encodings[0]["exports"]["hex_value"]["contracts"]
+        self.command("stdlib", "list", "std.unknown", error="package")
+        self.command("stdlib", "build", self.root / "no", "--packages", "any", error="usage")
+        assert not (self.root / "no").exists()
+        for lib in releases:
+            for name, descriptor in lib["exports"].items():
+                symbol = lib["manifest"]["name"].removeprefix("std.") + "." + name
+                assert descriptor["description"] and "interface" in descriptor
+                self.ids[symbol] = descriptor["target"]
+        assert len(set(self.ids.values())) == len(self.ids)
+        catalog = self.root / "catalog"
+        sources = self.root / "sources.json"
+        catalog.mkdir()
+        (catalog / "untrusted.gcp").write_bytes(b"not part of this source")
+        built = self.command("stdlib", "build", catalog, "--config", sources, "--jobs", "3")
+        assert built["count"] == len(releases) and built["config"] == json.loads(
+            sources.read_text()
+        )
+        for release in built["releases"]:
+            check = release["verification"]
+            assert check["ok"] and check["policy"] == "tested" and check["obligations"] > 0
+            assert check["stats"]["external_calls"] == 0
+        # The same immutable artifacts must be produced in different caches
+        # and with a different scheduling order. Foreign files are never indexed.
+        fresh = self.command("stdlib", "build", catalog, "--no-cache")
+        assert fresh["index"] == built["index"]
+        for item in fresh["releases"]:
+            stats = item["verification"]["stats"]
+            assert stats["test_executions"] > 0 and stats["query_reused"] == 0
+        manifest = self.root / "app.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "format": "graphc.package/1",
+                    "name": "tests.standard",
+                    "version": "1.0.0",
+                    "dependencies": {name: "^1.0.0" for name in sorted(NAMES)},
+                }
+            )
+        )
+        install = self.command(
+            "package", "install", self.db, "--manifest", manifest, "--packages", sources, *FLAGS
+        )
+        assert install["verification"]["stats"]["test_executions"] > 0
+        assert install["verification"]["stats"]["external_calls"] == 0
+        assert install["verification"]["stats"]["external_replayed"] > 0
+        assert {x["name"] for x in install["changes"]} == NAMES
+        assert json.loads(sources.read_text()) == built["config"]
+        sources.unlink()
+        catalog.rename(self.root / "offline")
+        verified = self.command("verify", self.db, "--policy", "tested")
+        assert verified["stats"]["test_executions"] == verified["stats"]["solver_checks"] == 0
+        assert verified["checked"] == install["verification"]["checked"]
+        return verified
+
+
+def numeric(client, rng):
+    pairs = [(MIN, -1), (MIN, MAX), (0, 0), (0, -20)]
+    pairs += [(rng.randint(MIN, MAX), rng.randint(MIN, MAX)) for _ in range(80)]
+    client.batch("math.gcd", pairs, [math.gcd(x, y) for x, y in pairs])
+    for name, args in [
+        ("checked_add", [MAX, 1]),
+        ("checked_sub", [MIN, 1]),
+        ("checked_mul", [MIN, -1]),
+        ("checked_mul", [-1, MIN]),
+        ("checked_mul", [MAX, 2]),
+        ("abs", [MIN]),
+        ("gcd", [MIN, 0]),
+        ("clamp", [4, 5, 2]),
+        ("sum", [[MAX, 1, -2]]),
+        ("mean", [[]]),
+        ("variance", [[]]),
+    ]:
+        client.call("math." + name, *args, error="assertion")
+    vectors = [[rng.randrange(-20, 20) for _ in range(rng.randrange(1, 21))] for _ in range(20)]
+    rows = [[xs] for xs in vectors]
+    client.batch("math.sum", rows, [sum(xs) for xs in vectors])
+    client.batch("math.mean", rows, [statistics.mean(xs) for xs in vectors])
+    for xs in (vectors[0], vectors[-1]):
+        actual = client.call("math.variance", xs)["result"]
+        assert math.isclose(actual, statistics.pvariance(xs))
+    ticks = [MIN, MIN + 1, -1_000_000_001, -1, 0, MAX] + [x for x, _ in pairs]
+    unix = [divmod(t, 10**9) for t in ticks]
+    client.batch("time.unix_seconds", [[t] for t in ticks], [s for s, _ in unix])
+    client.batch("time.nanosecond", [[t] for t in ticks], [ns for _, ns in unix])
+    client.batch("time.from_unix", unix, ticks)
+    for args in [(0, -1), (0, 10**9), divmod(MAX + 1, 10**9), divmod(MIN - 1, 10**9)]:
+        client.call("time.from_unix", *args, error="assertion")
+    for name, args in [("seconds", [MAX]), ("after", [MIN, -1]), ("between", [MIN, MAX])]:
+        client.call("time." + name, *args, error="assertion")
+    client.batch("string.format_i64", [[t] for t in ticks], list(map(str, ticks)))
+    client.batch("string.parse_i64", [[str(t)] for t in ticks], ticks)
+    for bad in ["", "-", "+1", " 1", "0.", str(MAX + 1), str(MIN - 1)]:
+        client.call("string.parse_i64", bad, error="assertion")
+
+
+def collections(client, rng):
+    vectors = [[rng.randrange(-5, 6) for _ in range(n)] for n in range(32)]
+    rows = [[xs] for xs in vectors]
+    client.batch("collections.sort", rows, [sorted(xs) for xs in vectors])
+    client.batch("collections.reverse", rows, [xs[::-1] for xs in vectors])
+    client.batch("collections.unique", rows, [list(dict.fromkeys(xs)) for xs in vectors])
+    client.batch(
+        "collections.filter_range",
+        [[xs, -3, 0] for xs in vectors],
+        [[x for x in xs if -3 <= x <= 0] for xs in vectors],
+    )
+    client.batch(
+        "collections.lower_bound",
+        [[sorted(xs), 2] for xs in vectors],
+        [bisect.bisect_left(sorted(xs), 2) for xs in vectors],
+    )
+    data = [
+        {"key": rng.choice(["e\u0301", "é", "a\0", "💡", ""]), "value": v}
+        for xs in vectors
+        for v in xs
+    ]
+    grouped = {}
+    for pair in data:
+        grouped.setdefault(pair["key"], []).append(pair["value"])
+    groups = [{"key": k, "value": v} for k, v in grouped.items()]
+    ordered = [{"key": k, "value": sorted(grouped[k])} for k in sorted(grouped)]
+    client.batch("collections.group_by_key", [[data]], [groups])
+    client.batch("collections.sort_groups", [[groups]], [ordered])
+    client.call("collections.scale", [MAX], 3, error="assertion")
+
+
+def codecs(client, rng):
+    alphabet = "\0 \x7fáλ😸💡e\u0301\ud7ff\ue000\U0010ffff"
+    words = ["".join(rng.choices(alphabet, k=n)) for n in range(50)]
+    cases = [[text, text[n // 3 : n // 2 + 1]] for n, text in enumerate(words)]
+    cases += [
+        ["".join(rng.choices("abb", k=n)), "".join(rng.choices("abb", k=n % 7))] for n in range(100)
+    ]
+    cases += [["a" * 2048 + "b", "a" * 1000 + "b"], ["abc", "longer"]]
+    client.batch("string.find", cases, [x.find(y) for x, y in cases])
+    client.batch("string.starts_with", cases, [x.startswith(y) for x, y in cases])
+    client.batch("string.ends_with", cases, [x.endswith(y) for x, y in cases])
+    parts = [s.split("💡") for s in words]
+    client.batch("string.split", [[s, ord("💡")] for s in words], parts)
+    client.batch("string.join", [[xs, "💡"] for xs in parts], words)
+    client.call("string.split", "x", 0xD800, error="assertion")
+    client.batch("encoding.utf8_encode", [[x] for x in words], [binary(x.encode()) for x in words])
+    client.batch("encoding.utf8_decode", [[binary(x.encode())] for x in words], words)
+    for data in [b"\xc0\x80", b"\xed\xa0\x80", b"\x80", b"\xf4\x90\x80\x80", b"a\xe0\xa0"]:
+        client.call("encoding.utf8_decode", binary(data), error="unicode")
+    data = [rng.randbytes(n) for n in range(80)] + [bytes(range(256))]
+    raw = [binary(x) for x in data]
+    client.batch("encoding.hex_encode", [[x] for x in raw], [x.hex() for x in data])
+    client.batch("encoding.hex_decode", [[x.hex().upper()] for x in data], raw)
+    for value in ["00xf", "af0", "٠١", "0 "]:
+        client.call("encoding.hex_decode", value, error="assertion")
+    encoded = [base64.b64encode(x).decode() for x in data]
+    client.batch("encoding.base64_encode", [[x] for x in raw], encoded)
+    client.batch("encoding.base64_decode", [[x] for x in encoded], raw)
+    for value in ["a", "AAA", "A===", "====", "AA=A", "AA==AA==", "AA A", "AA-_", "AB==", "AAB="]:
+        client.call("encoding.base64_decode", value, error="assertion")
+    return words
+
+
+def documents(client, words):
+    values = [
+        None,
+        True,
+        False,
+        MIN,
+        MAX,
+        -0.75,
+        "",
+        [],
+        {},
+        words,
+        {"a": [0.0, False, None, [1, 2, {"b": "\r🦊"}]], "𝄞": {}},
+        {w: w for w in words[:20]},
+    ]
+    rows = [
+        [json.dumps(v, ensure_ascii=ascii_only, indent=2)]
+        for v in values
+        for ascii_only in (True, False)
+    ]
+    compact = [
+        json.dumps(v, ensure_ascii=ascii_only, separators=(",", ":"))
+        for v in values
+        for ascii_only in (True, False)
+    ]
+    rows += [['\r\n {"a": 1e-222222, "a" : -0.0E+0 } \t']]
+    compact.append('{"a":1e-222222,"a":-0.0E+0}')
+    # Select a different optimization target to separate cold compilation
+    # from the ordinary package installation's test observations.
+    cold = client.batch("json.compact", rows, compact, "-O2")
+    warm = client.batch("json.compact", rows, compact, "-O2")
+    fresh = client.batch("json.compact", rows, compact, "-O2", "--no-cache")
+    assert cold["memory"] == warm["memory"] == fresh["memory"]
+    assert cold["stats"]["compilation_executions"] == fresh["stats"]["compilation_executions"] > 0
+    assert warm["stats"]["compilation_executions"] == 0
+    client.batch("json.parse_string", [[json.dumps(w)] for w in words], words)
+    quoted = [json.dumps(w, ensure_ascii=False) for w in words]
+    client.batch("json.quote", [[w] for w in words], quoted)
+    client.batch("json.serialize_strings", [[words]], ["[" + ",".join(quoted) + "]"])
+    tokens = client.call("json.parse", ' {"🐈": [-17]} ')["result"]
+    assert [(t["kind"], t["depth"], t["start"], t["end"]) for t in tokens] == [
+        ("object_open", 0, 1, 2),
+        ("string", 1, 2, 5),
+        ("colon", 1, 5, 6),
+        ("array_open", 1, 7, 8),
+        ("number", 2, 8, 11),
+        ("array_close", 1, 11, 12),
+        ("object_close", 0, 12, 13),
+    ]
+    deep = "[" * 256 + "]" * 256
+    assert client.call("json.compact", deep)["result"] == deep
+    fragments = [json.dumps(v, ensure_ascii=False, indent=1) for v in values]
+    packed = client.call("json.array_from_json", fragments)["result"]
+    assert json.loads(packed) == values
+    items = [[packed, i] for i in range(len(values))]
+    client.batch("json.element", items, compact[1::2])
+    fields = [{"key": k, "value": v} for k, v in zip(words, fragments)]
+    obj = client.call("json.object_from_json", fields)["result"]
+    assert json.loads(obj) == dict(zip(words, values))
+    client.batch("json.member", [[obj, row["key"]] for row in fields], compact[1::2])
+    assert client.call("json.member", '{"\\u03b1": [ 1 ], "α": 2}', "α")["result"] == "[ 1 ]"
+    client.batch("json.parse_i64", [["-0"], [str(MIN)], [str(MAX)]], [0, MIN, MAX])
+    for symbol, args in [
+        ("member", ["{}", "missing"]),
+        ("member", ["[]", "a"]),
+        ("element", ["[]", 0]),
+        ("element", ["[0,1]", -1]),
+        ("element", ["[0,1]", 2]),
+        ("parse_bool", ["null"]),
+        ("parse_i64", ["01"]),
+        ("parse_i64", ["-1.0"]),
+        ("array_from_json", [["1,2"]]),
+        ("array_from_json", [[deep]]),
+        ("object_from_json", [[{"key": "x", "value": '1,"y":2'}]]),
+    ]:
+        client.call("json." + symbol, *args, error="assertion")
+    client.call("json.parse", '"\\uDDFF"', error="unicode")
+    for bad in [
+        "",
+        " ",
+        "[] []",
+        "[,]",
+        "[1,]",
+        "[1 2]",
+        '{"x":}',
+        '{"x",1}',
+        '{"x":true,}',
+        "{a:1}",
+        "[}",
+        '{"x":1]',
+        "[",
+        "null]",
+        "[]:",
+        "false null",
+        "+2",
+        "01",
+        "-01",
+        "1.",
+        "1e",
+        "1e+",
+        "1.e5",
+        ".2",
+        "00",
+        "--2",
+        "NaN",
+        "Infinity",
+        "True",
+        "truee",
+        "nu",
+        '"\\uD800"',
+        '"\\u00ff\\x"',
+        '"\x00"',
+        '"a\n"',
+        '"a\\',
+        '"quoted"0',
+        "[" + deep + "]",
+    ]:
+        client.call("json.parse", bad, error="assertion")
+
+
+def services(client):
+    root, db = client.root, client.db
+    src = root / "input.bin"
+    dst = root / "output.bin"
+    grants = root / "grants.json"
+    payload = bytes(range(96)) + b"\x00\xff"
+    src.write_bytes(payload)
+    dst.write_bytes(b"init")
+    grants.write_bytes(
+        subprocess.check_output(
+            [sys.executable, EXAMPLES / "provider.py", "--read", src, "--write", dst, "--clock"]
+        )
+    )
+    for symbol, args, expected, calls in (
+        ("io.read_at", [4, 105], binary(payload[4:]), 3),
+        ("io.write_at", [4, binary(payload)], len(payload), 4),
+        ("time.now_unix_ns", [], None, 1),
+    ):
+        run = ["run", db, "--root", client.ids[symbol]]
+        argv = ["--", *map(json.dumps, args)]
+        client.command(*run, *argv, error="capability_denied")
+        record = root / (symbol + ".json")
+        live = client.command(*run, "--capabilities", grants, "--record", record, *argv)
+        assert live["stats"]["external_calls"] == calls
+        if expected is not None:
+            assert live["result"] == expected
+        else:
+            assert live["result"] > 0
+        if symbol == "io.write_at":
+            assert dst.read_bytes() == b"init" + payload
+            dst.write_bytes(b"unchanged")
+        if symbol == "io.read_at":
+            src.unlink()
+        for flags in ([], ["--no-cache"]):
+            replay = client.command(*run, "--replay", record, *flags, *argv)
+            assert replay["result"] == live["result"]
+            assert replay["stats"]["external_calls"] == 0
+            assert replay["stats"]["external_replayed"] == calls
+        if symbol == "io.write_at":
+            assert dst.read_bytes() == b"unchanged"
+    assert (
+        client.command(
+            "run",
+            db,
+            "--root",
+            client.ids["io.copy_stream"],
+            "--stdin",
+            "--stream",
+            "--chunk-bytes",
+            "17",
+            "--stdout",
+            "--",
+            '{"hex":""}',
+            data=payload,
+            raw=True,
+        )
+        == payload
+    )
+    client.command(
+        "run",
+        db,
+        "--root",
+        client.ids["io.read_text"],
+        "--stdin",
+        data=b"\xc0\x80",
+        error="unicode",
+    )
+    report = client.command("apply", db, *FLAGS, data=(EXAMPLES / "roundtrip.json").read_bytes())
+    assert report["stats"]["test_cases"] == 257
+    assert report["stats"]["external_calls"] == 0
+    sample = 18
+    expected = []
+    for _ in range(4096):
+        sample = (sample * 6364136223846793005 + 1442695040888963407 - MIN) % 2**64 + MIN
+        expected.append(sample)
+    assert client.call("testing.samples", 18, 4096)["result"] == expected
+    client.call("testing.samples", 18, 4097, error="assertion")
+    for name, args in [
+        ("assert_eq", [1, 2]),
+        ("assert_sorted", [[2, 1]]),
+        ("assert_bytes", [binary(b"ABC"), binary(b"AB")]),
+        ("assert_text", ["é", "e\u0301"]),
+        ("assert_close", [0.0, 0.1, 0.01]),
+    ]:
+        client.call("testing." + name, *args, error="assertion")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bin", required=True, type=Path)
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory() as work:
+        client = Client(options.bin / "graphc", Path(work))
+        verified = client.install()
+        rng = random.Random(27317)
+        numeric(client, rng)
+        collections(client, rng)
+        words = codecs(client, rng)
+        documents(client, words)
+        services(client)
+        print(
+            json.dumps(
+                {
+                    "packages": len(NAMES),
+                    "exports": len(client.ids),
+                    "functions": verified["checked"],
+                    "obligations": verified["obligations"],
+                }
+            )
+        )
+
+
+if __name__ == "__main__":
+    main()

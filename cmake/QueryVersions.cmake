@@ -43,9 +43,9 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
   lib/Verification/Solver.h lib/Verification/Solver.cpp lib/Verification/Contracts.cpp)
 graphc_query_version(graphc_verification CONTRACT 9 ${symbolic})
-graphc_query_version(graphc_verification EQUIVALENCE 3 ${symbolic}
+graphc_query_version(graphc_verification EQUIVALENCE 4 ${symbolic}
   include/graphc/Verification/Equivalence.h lib/Verification/Equivalence.cpp
-  lib/Verification/Relation.h lib/Verification/Relation.cpp)
+  lib/Verification/Relation.h lib/Verification/Relation.cpp lib/Verification/StorageRelation.cpp)
 graphc_query_version(graphc_verification SMT 8 ${symbolic}
   lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp

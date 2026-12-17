@@ -13,6 +13,7 @@
 namespace graphc {
 Value cacheCommand(int argc, char **argv);
 Value packageCommand(int argc, char **argv);
+Value standardCommand(int argc, char **argv);
 Value snapshotCommand(int argc, char **argv);
 Value smtCommand(int argc, char **argv);
 Value oneShot(int argc, char **argv);
@@ -39,6 +40,9 @@ Value help(std::string_view command = {}) {
       {"call", "graphc call DB graph.METHOD [--args JSON] [options] [< args.json]"},
       {"preview", "graphc preview DB [options] < changes.json"},
       {"apply", "graphc apply DB [options] < changes.json"},
+      {"stdlib",
+       Array{"graphc stdlib list [PACKAGE]",
+             "graphc stdlib build DIR [--config NEW_FILE] [--jobs 1..16] [--no-cache]"}},
       {"package",
        Array{"graphc package pack DB --manifest FILE --store DIR [view] [options]",
              "graphc package index DIR [--config NEW_FILE]",
@@ -199,6 +203,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
     return snapshotCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "package")
     return packageCommand(argc, argv);
+  if (argc >= 2 && std::string_view(argv[1]) == "stdlib")
+    return standardCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "cache")
     return cacheCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "demo")
@@ -217,9 +223,10 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
       (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply" ||
        std::string_view(argv[1]) == "preview"))
     return oneShot(argc, argv);
-  throw Error("usage", "graphc version | tools | demo DB | run DB | build DB | verify DB | "
-                       "session DB | call DB "
-                       "METHOD | preview DB | apply DB | smt | snapshot | cache | package");
+  throw Error("usage",
+              "graphc version | tools | demo DB | run DB | build DB | verify DB | "
+              "session DB | call DB "
+              "METHOD | preview DB | apply DB | smt | snapshot | cache | package | stdlib");
 }
 } // namespace
 

@@ -81,3 +81,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0047 — Owned collections, borrowing and memory budgets](rfcs/0047-owned-collections.md)
 - [0048 — Nested storage and streamed execution](rfcs/0048-nested-storage.md)
 - [0049 — Versioned graph packages](rfcs/0049-versioned-packages.md)
+- [0050 — Standard packages and equivalence through storage](rfcs/0050-standard-library.md)

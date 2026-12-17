@@ -246,6 +246,33 @@ void storeArtifact(const fs::path &directory, const Artifact &artifact) {
   persist(directory / artifactName(artifact.release.digest), artifact.bytes);
 }
 
+static Index writeIndex(const fs::path &directory, std::vector<Release> entries) {
+  validateCatalog(entries);
+  std::sort(entries.begin(), entries.end(), before);
+  auto bytes = serialize(entries);
+  Index result{hash("package-index/1", bytes), entries.size()};
+  (void)parseIndex(bytes, result.digest);
+  persist(directory / indexName(result.digest), bytes);
+  return result;
+}
+
+Index storeCatalog(const fs::path &directory, std::span<const Artifact> artifacts) {
+  if (artifacts.size() > MaxReleases)
+    throw Error("limit", "at most 1024 releases in an index");
+  std::vector<Release> entries;
+  size_t remaining = MaxSource;
+  for (const auto &artifact : artifacts) {
+    if (artifact.bytes.size() > remaining)
+      throw Error("limit", "package source exceeds 256 MiB");
+    remaining -= artifact.bytes.size();
+    entries.push_back(artifact.release);
+  }
+  prepare(directory);
+  for (const auto &artifact : artifacts)
+    storeArtifact(directory, artifact);
+  return writeIndex(directory, std::move(entries));
+}
+
 Index indexDirectory(const fs::path &directory) try {
   std::vector<Release> entries;
   size_t remaining = MaxSource;
@@ -261,13 +288,7 @@ Index indexDirectory(const fs::path &directory) try {
       throw Error("package_digest", "artifact filename differs from digest");
     entries.push_back(std::move(item));
   }
-  validateCatalog(entries);
-  std::sort(entries.begin(), entries.end(), before);
-  auto bytes = serialize(entries);
-  Index result{hash("package-index/1", bytes), entries.size()};
-  (void)parseIndex(bytes, result.digest);
-  persist(directory / indexName(result.digest), bytes);
-  return result;
+  return writeIndex(directory, std::move(entries));
 } catch (const fs::filesystem_error &) {
   throw Error("package_file", "cannot enumerate local package directory");
 }

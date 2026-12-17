@@ -116,6 +116,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/SymbolicMemory.cpp lib/Verification/SymbolicArena.cpp
   lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
   lib/Verification/Equivalence.cpp lib/Verification/Relation.cpp
+  lib/Verification/StorageRelation.cpp
   lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)
 target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::Z3)
@@ -135,8 +136,18 @@ add_executable(graph-mcp tools/graph-mcp/main.cpp)
 target_link_libraries(graph-mcp PRIVATE graphc_api)
 target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
+set(graphc_standard "${PROJECT_BINARY_DIR}/generated/Standard.inc")
+add_custom_command(OUTPUT "${graphc_standard}"
+  COMMAND "${Python3_EXECUTABLE}" -B -m stdlib.generate "${graphc_standard}"
+  DEPENDS stdlib/__init__.py stdlib/generate.py stdlib/graph.py stdlib/numeric.py stdlib/collections.py
+          stdlib/encoding.py stdlib/strings.py stdlib/services.py stdlib/json.py
+          stdlib/json_lines.py
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+  VERBATIM)
 add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
+  tools/graphc/Standard.cpp "${graphc_standard}"
   tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp tools/graphc/Packages.cpp)
+target_include_directories(graphc PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(graphc PRIVATE graphc_api graphc_exchange GraphC::LLVM SQLite::SQLite3
   GraphC::Z3 GraphC::Sodium)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")

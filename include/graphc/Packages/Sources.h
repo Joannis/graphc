@@ -28,6 +28,8 @@ struct Index {
 // Create immutable, content-addressed files on the local filesystem.
 // The operator distributes a reviewed index digest independently.
 void storeArtifact(const std::filesystem::path &directory, const Artifact &);
+// Index exactly these artifacts, independent of any other files in the store.
+Index storeCatalog(const std::filesystem::path &directory, std::span<const Artifact>);
 Index indexDirectory(const std::filesystem::path &directory);
 // Import a pinned local directory or HTTPS registry. The optional HTTP
 // exception is limited to a literal loopback address and explicit port.

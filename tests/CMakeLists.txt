@@ -117,6 +117,9 @@ set_tests_properties(collections.nested PROPERTIES TIMEOUT 180)
 add_test(NAME acceptance.packages COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/packages.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.packages PROPERTIES TIMEOUT 240)
+add_test(NAME acceptance.standard_library COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/standard_library.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.standard_library PROPERTIES TIMEOUT 300)
 add_test(NAME acceptance.group_records COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/group_records_test.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})

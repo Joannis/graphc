@@ -1,0 +1,23 @@
+{
+  "changes": [
+    {"op": "graph.create", "args": {
+      "id": "$roundtrip",
+      "kind": "function",
+      "name": "decimal_roundtrip",
+      "payload": {
+        "interface": {"params": ["i64"], "result": "bool"},
+        "effects": ["memory"],
+        "body": ["let", ["call", "e19ac7a8-a621-598b-8369-2efdf42c310f", ["arg", 0]],
+          ["call", "9b8059e9-a726-56d7-8c58-8f480c6ad6c0", ["arg", 0],
+            ["call", "42c77dad-2bad-5d47-b7ab-6618d7d456d1", ["borrow", ["local", 0]]]]]
+      }
+    }},
+    {"op": "graph.add_test", "args": {
+      "subject": "$roundtrip", "args": [-9223372036854775808], "expected": true
+    }},
+    {"op": "graph.add_test", "args": {
+      "subject": "$roundtrip", "suite": "property", "seed": 314159, "cases": 256,
+      "predicate": ["result"]
+    }}
+  ]
+}

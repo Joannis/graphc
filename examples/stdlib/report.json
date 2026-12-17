@@ -1,0 +1,9 @@
+{
+  "format": "graphc.package/1",
+  "name": "demo.report",
+  "version": "1.0.0",
+  "dependencies": {
+    "std.collections": "^1.0.0",
+    "std.json": "^1.0.0"
+  }
+}

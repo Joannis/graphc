@@ -1,0 +1,41 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "6b000000-0000-4000-8000-000000000012",
+        "name": "group_jsonl",
+        "kind": "function",
+        "payload": {
+          "interface": {
+            "params": [{"mut": {"map": ["string", {"vector": "i64"}]}}, "i64", "bool"],
+            "result": "bool"
+          },
+          "effects": ["input", "memory", "output"],
+          "body": ["if", ["arg", 2],
+            ["let", ["if", ["eq", ["arg", 1], 0],
+              ["call", "07a698be-8485-5a48-909e-1885d8bebf7c", ["arg", 0]], 0],
+              ["if", ["lt", ["arg", 1], ["length", ["arg", 0]]],
+                ["let", ["call", "72c17ee8-01e7-57e1-b2c2-ae6642579297", ["arg", 0], ["arg", 1]],
+                  ["let", ["at", ["arg", 0], ["arg", 1]],
+                    ["let", ["call", "a8eb9cc1-5467-51a6-a6dd-3f43f5d10542",
+                      ["field", ["local", 0], "key"], ["field", ["local", 0], "value"]],
+                      ["lt", ["add", ["arg", 1], 1], ["length", ["arg", 0]]]]]],
+                false]],
+            ["let", ["call", "548bd35c-225b-51d2-90df-391a1ae1f18e", ["arg", 0]], true]]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "id": "6b000000-0000-4000-8000-000000000017",
+        "subject": "6b000000-0000-4000-8000-000000000012",
+        "args": [[{"key": "z", "value": []}, {"key": "a", "value": [5, 1]}], 0, true],
+        "input": "",
+        "expected": true,
+        "expected_output": "{\"key\":\"a\",\"values\":[1,5]}\n"
+      }
+    }
+  ]
+}

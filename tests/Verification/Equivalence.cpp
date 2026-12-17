@@ -49,6 +49,57 @@ TEST(Equivalence, ComparesTypedValuesAndRequiresTotalNonemptyDomains) {
   EXPECT_THROW(compare(x, x, unary, Array{"eq", Array{"proof_index"}, 0}), Error);
 }
 
+TEST(Equivalence, NestedMutationsRequireEqualValuesGuardsAndStorageOperations) {
+  const auto table = Type::map(Type::string(), Type::vector(Type::I64));
+  Signature sig{
+      {Type::mut(table), Type::view(Type::string()), Type::I64}, Type::I64, {.memory = true}};
+  Value index = Array{"arg", 1}, value = Array{"arg", 2};
+  auto append = [&](Value item, const char *op = "push") -> Value {
+    return Array{"mut", Array{"get", x, index}, Array{op, local, item}};
+  };
+  auto base = append(Array{"add", value, value});
+  auto doubled = append(Array{"mul", value, 2});
+  auto proof = compare(base, doubled, sig);
+  ASSERT_TRUE(proof.proven());
+  EXPECT_EQ(proof.details.at("mode"), "storage_congruence");
+  EXPECT_EQ(proof.details.at("scalar_checks"), 1);
+  EXPECT_EQ(compare(base, append(value), sig).status, Status::Unsupported);
+  EXPECT_EQ(compare(base, append(value, "reserve"), sig).status, Status::Unsupported);
+  EXPECT_EQ(compare(base, doubled, sig, Array{"ge", value, 0}).status, Status::Unsupported);
+  auto guarded = append(Array{"assert", Array{"ne", value, 0}, value});
+  EXPECT_EQ(compare(append(value), guarded, sig).status, Status::Unsupported);
+}
+
+TEST(Equivalence, StorageProofTracksTransitiveChangesAcrossWarmAndFreshChecks) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto v = Type::vector(Type::I64);
+  Signature sig{{Type::mut(v), Type::I64}, Type::I64, {.memory = true}};
+  Value arg = Array{"arg", 1};
+  tx.put(makeFunction(F, sig, Array{"call", G.str(), x, arg}));
+  tx.put(makeFunction(G, sig, Array{"push", x, Array{"call", H.str(), arg}}));
+  tx.put(makeFunction(H, unary, Array{"add", x, 1}));
+  auto original = tx.commit();
+  auto check = [&](Value replacement, Status expected) {
+    auto edit = store.begin();
+    edit.put(makeFunction(H, unary, std::move(replacement)));
+    auto current = edit.commit();
+    EquivalenceChecker cold(store, original, current);
+    auto proof = cold.compare(F, F);
+    ASSERT_EQ(proof.status, expected);
+    EXPECT_EQ(proof.reusable, expected == Status::Proven);
+    EXPECT_EQ(cold.statistics().at("solver_checks"), 1);
+    EquivalenceChecker warm(store, original, current);
+    EXPECT_EQ(warm.compare(F, F).value(), proof.value());
+    EXPECT_EQ(warm.statistics().at("solver_checks"), 0);
+    EquivalenceChecker fresh(store, original, current, {.cache = CacheMode::Disabled});
+    EXPECT_EQ(fresh.compare(F, F).value(), proof.value());
+    EXPECT_EQ(fresh.statistics().at("solver_checks"), 1);
+  };
+  check(Array{"sub", x, -1}, Status::Proven);
+  check(Array{"sub", x, 1}, Status::Unsupported);
+}
+
 TEST(Equivalence, CanonicalCompositeAndNumericFrames) {
   auto text = Type::string(5);
   Value length = Array{"length", x};

@@ -213,6 +213,12 @@ nested storage, larger sorts and owned returns. See the
 
 ### Use graph packages
 
+For the [standard library](stdlib.md), have the launcher run
+`graphc stdlib build DIR --config NEW_FILE` and pass `--packages NEW_FILE`
+to the CLI session or MCP server. `graphc stdlib list [PACKAGE]` describes
+the public names, UUIDs, effects and guarantees. The graph still selects
+its packages through a manifest or lock.
+
 Call `graph.packages` to list installed releases and public UUIDs. Use
 `name` to select one package, `verbose` to inspect signatures, guarantees
 and imports, and `include_lock` to retrieve its exact dependency lock.
@@ -496,6 +502,13 @@ precondition such as `"requires":["ge",["arg",0],0]`. Equality covers
 successful typed returns and output, or the same first guard reason. The
 checker requires matching resolved signatures and effects. A proof may
 use a previously established equivalence through unchanged callers.
+
+The `storage_congruence` mode can cover nested owners, mutable loans and
+collection results. Check `details.premises` for the non-writing helpers
+proved separately and `details.scalar_checks` for local scalar comparisons.
+Use an unconditional comparison without contract summaries. Changes to
+the allocation or mutation sequence can leave the result `unsupported`.
+See [RFC 0050](rfcs/0050-standard-library.md#storage-congruence).
 
 When a rewrite changes a caller around a large, unchanged helper, the
 checker can prove the rewrite for any behavior of that helper. The

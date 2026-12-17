@@ -109,7 +109,14 @@ private:
     frame.reserved = checked.bytes.size();
     remaining -= frame.reserved;
     auto fn = Function::deserialize(checked.bytes);
-    detail::requireModeledMemory(fn);
+    bool storage = false;
+    try {
+      detail::requireModeledMemory(fn);
+    } catch (const Error &error) {
+      if (error.code != "unsupported" || !fn.sig.hasCollections() || !boundaries.empty())
+        throw;
+      storage = true;
+    }
     if (!fn.sig.capabilities.empty())
       throw Error("unsupported", "external calls have no formal model", id.str());
 
@@ -141,6 +148,7 @@ private:
       key.emplace_back(checked.output.hex());
       for (const auto &[callee, sig] : fn.callees) {
         auto child = load(callee, live + 1);
+        storage |= child.storage;
         depth = std::max(depth, child.depth + 1);
         key.emplace_back(Array{callee.str(), child.digest.hex()});
       }
@@ -148,7 +156,7 @@ private:
     if (depth > MaxCallDepth)
       throw Error("unsupported", "static call depth exceeds the execution limit", id.str());
     program.functions.emplace(id, std::move(fn));
-    Closure closure{hash("equivalence-closure", encode(key)), checked.output, depth};
+    Closure closure{hash("equivalence-closure", encode(key)), checked.output, depth, storage};
     ready.emplace(id, closure);
     frame.reserved = 0;
     return closure;
@@ -223,8 +231,21 @@ struct EquivalenceChecker::Impl {
           const auto &sig = left.program.functions.at(source).sig;
           auto pre = checkPredicate(request.at("requires"), sig, false, "requires");
           std::optional<detail::SolverResult> outcome;
-          if (source == id && pre.op == Op::Boolean && pre.number &&
-              left.program.summaries.empty() && right.program.summaries.empty())
+          bool unconditional = pre.op == Op::Boolean && pre.number &&
+                               left.program.summaries.empty() &&
+                               right.program.summaries.empty();
+          if (left.closure(source).storage || right.closure(id).storage) {
+            if (!unconditional)
+              throw Error("unsupported",
+                          "storage congruence requires an unconditional comparison");
+            auto proveCallee = [&](NodeID child) {
+              auto result =
+                  decode(ctx.query("equivalence", child, parameters(child, child, true)));
+              return parseStatus(result.at("status").string());
+            };
+            outcome = detail::compareStorage(ctx, left.program, source, right.program, id,
+                                             solver, proveCallee);
+          } else if (source == id && unconditional)
             outcome = compose(ctx, id);
           if (!outcome)
             outcome = detail::comparePrograms(ctx, left.program, source, right.program, id,

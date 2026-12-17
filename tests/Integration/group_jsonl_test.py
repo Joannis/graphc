@@ -4,14 +4,87 @@ import argparse
 import json
 import random
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples"))
-from group_jsonl import program
-
+example = Path(__file__).resolve().parents[2] / "examples" / "stdlib"
 MiB = 1024**2
+
+
+def command(cli, *args, data=None):
+    child = subprocess.run([cli, *args], input=data, capture_output=True, check=False, timeout=120)
+    assert not child.returncode, (args, child.stderr[:1500], child.stdout[:1500])
+    return json.loads(child.stdout)
+
+
+def install(cli, db):
+    root = db.parent
+    sources = root / "sources.json"
+    built = command(cli, "stdlib", "build", root / "catalog", "--config", sources, "--jobs", "3")
+    manifest = example / "report.json"
+    resolved = command(cli, "package", "resolve", "--packages", sources, "--manifest", manifest)
+    lock = resolved["lock"]
+    # Pin a previously released *transitive* dependency in a valid lock.
+    # Neither the application manifest nor its direct dependencies change.
+    assert lock["packages"]["std.encoding"]["manifest"]["version"] == "1.1.0"
+    old = next(
+        item
+        for item in built["releases"]
+        if item["manifest"]["name"] == "std.encoding" and item["manifest"]["version"] == "1.0.0"
+    )
+    lock["packages"]["std.encoding"] = {key: old[key] for key in ("manifest", "digest")}
+    pinned = root / "before.lock"
+    pinned.write_text(json.dumps(lock))
+    flags = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
+    command(
+        cli,
+        "package",
+        "install",
+        db,
+        "--packages",
+        sources,
+        "--manifest",
+        manifest,
+        "--locked",
+        pinned,
+        *flags,
+    )
+    app = (example / "group_jsonl.json").read_bytes()
+    applied = command(cli, "apply", db, *flags, data=app)
+    entry, test = applied["changes"]
+    assert entry["kind"] == "function" and test["kind"] == "test"
+
+    def read_entry():
+        return command(cli, "call", db, "graph.query", "--args", json.dumps({"id": entry["id"]}))
+
+    def upgrade():
+        before = read_entry()
+        assert before["revision"] == entry["revision"]
+        update = [cli, "package", "update", db, "--packages", sources, *flags]
+        preview = command(*update, "--preview")
+        proof = preview["compatibility"]
+        assert preview["changes"] == [{"name": "std.encoding", "from": "1.0.0", "to": "1.1.0"}]
+        assert proof["checked"] == proof["affected"] == len(proof["comparisons"])
+        assert proof["stats"]["solver_checks"] > 0
+        assert proof["stats"]["test_executions"] == proof["stats"]["jit_links"] == 0
+        claims = {r["export"]: r for r in proof["comparisons"]}
+        assert all(r["status"] == "proven" and r["reusable"] for r in claims.values())
+        assert claims["std.encoding.hex_value"]["details"]["mode"] == "exact"
+        groups = claims["std.json.ingest_groups"]["details"]
+        assert groups["mode"] == "storage_congruence"
+        assert claims["std.encoding.hex_value"]["id"] in groups["premises"]
+        fresh = command(*update, "--preview", "--no-cache")
+        assert fresh["review"] == preview["review"]
+        assert fresh["compatibility"]["comparisons"] == proof["comparisons"]
+        assert fresh["compatibility"]["stats"]["solver_checks"] > 0
+        applied = command(*update, "--if-review", preview["review"])
+        assert applied["compatibility"]["comparisons"] == proof["comparisons"]
+        assert applied["compatibility"]["stats"]["solver_checks"] == 0
+        assert applied["committed"] and read_entry() == before
+        assert command(cli, "package", "lock", db)["lock"]["root"] == lock["root"]
+        return sorted(claims)
+
+    return upgrade
 
 
 def dataset(stream, extended):
@@ -54,13 +127,7 @@ def dataset(stream, extended):
 def test(opt, work):
     db = Path(work) / "stream.sqlite"
     cli = opt.bin / "graphc"
-    subprocess.run(
-        [cli, "apply", db],
-        input=json.dumps(program()).encode(),
-        stdout=subprocess.DEVNULL,
-        check=True,
-        timeout=60,
-    )
+    upgrade = install(cli, db)
 
     def run(data, chunk=2 * MiB, raw=False, error=False, fresh=False, budget=9 * MiB):
         argv = [
@@ -119,6 +186,12 @@ def test(opt, work):
         )
         assert warm["stats"]["jit_links"] == fresh["stats"]["jit_links"] == 1
         assert run(data, raw=True) == expected
+        proven = upgrade()
+        after = run(data)
+        assert after["snapshot"] != cold["snapshot"] and after["entry"] == cold["entry"]
+        for key in ("input", "output", "memory", "stream"):
+            assert after[key] == cold[key], key
+        assert run(data, raw=True) == expected
         assert (
             run(data, budget=6 * MiB if opt.extended else 200000, raw=True, error=True)["error"]
             == "allocation"
@@ -129,6 +202,7 @@ def test(opt, work):
                 | {
                     "output": {key: cold["output"][key] for key in ("bytes", "digest")},
                     "records": size // 128,
+                    "proven_exports": proven,
                 }
             )
         )

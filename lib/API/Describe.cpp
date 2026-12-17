@@ -39,6 +39,10 @@ Value describe(const SessionOptions &options, const Value &args) {
                             {"dependencies", Object{{"demo.math", "^1.0.0"}}}}},
         {"lock_format", packages::Lockfile::Format},
         {"trusted_releases", options.sources ? options.sources->catalog().size() : 0},
+        {"standard_library",
+         "Use graphc stdlib list for public symbols and graphc stdlib "
+         "build DIR --config FILE to verify a local catalog. Launch "
+         "with --packages FILE and resolve std.* like other dependencies."},
         {"versions", "Use full semantic versions, *, ^, ~ or space-separated comparators. "
                      "Use || between alternatives. Releases can be pinned with a lock."},
         {"trust",
@@ -107,8 +111,9 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"proofs", "Contracts and equivalence support read-only sequences, ranges, slices, "
                    "maps and sets. Contracts on call-free entries with inline parameters and "
                    "results can also check local sequence and table mutations, allocation "
-                   "recovery, and sorting up to 32 statically bounded rows. Nested ownership "
-                   "uses runtime checks and tests. Use memory_limit in requires or ensures "
+                   "recovery, and sorting up to 32 statically bounded rows. For nested "
+                   "ownership see storage congruence in topic equivalence. Use memory_limit "
+                   "in requires or ensures "
                    "and memory_used or memory_peak in ensures. A fresh_arena proof "
                    "cannot be used as a callee assumption."},
         {"max_collection_bytes", MaxCollectionBytes},
@@ -170,6 +175,11 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"contracts", "Optional left_contracts and right_contracts name contracts proved "
                       "in each view. Replace the corresponding root or reachable callee "
                       "with its guarantees. Cover each reachable application."},
+        {"storage_congruence",
+         "An unconditional comparison can preserve nested ownership, "
+         "writes and allocation behavior by matching their typed "
+         "operations in order. Changed pure helpers and scalar fragments "
+         "need full-domain proofs. Contract cuts are excluded."},
         {"limits", "Exact expansion supports acyclic calls and folds up to 64 iterations. "
                    "For larger helpers, the checker can share unchanged non-writers or "
                    "use supplied contracts. External capabilities have no formal model."},

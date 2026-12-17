@@ -1,0 +1,117 @@
+# GraphC standard library
+
+The standard library consists of eight independently versioned packages.
+Applications can lock a subset, verify it locally and run it offline. A
+standard library call has the same typed arguments, effects and stable
+UUID as a call to any other installed function.
+
+## Build and inspect
+
+```sh
+cli=build/dev/graphc
+work=$(mktemp -d)
+db="$work/report.sqlite"
+"$cli" stdlib list std.json
+"$cli" stdlib build "$work/catalog" --config "$work/sources.json" --jobs 3
+"$cli" package resolve --packages "$work/sources.json" \
+  --manifest examples/stdlib/report.json --out "$work/report.lock"
+"$cli" package install "$db" --packages "$work/sources.json" \
+  --locked "$work/report.lock" --policy tested --allow-spec-changes
+"$cli" apply "$db" --policy tested --allow-spec-changes < examples/stdlib/group_jsonl.json
+"$cli" call "$db" graph.packages --args '{"name":"std.json","verbose":true}'
+```
+
+The CLI builds the catalog with the matching execution worker. The
+`tested` policy requires a unit test per function and checks the attached
+contracts and sampled tests. An individual test pass covers its own inputs.
+A proved contract covers its stated domain. Inspect the exported contract
+pins before depending on a guarantee. Source configuration authorizes
+artifact lookup only. A graph cannot grant itself access to a provider.
+
+For an existing installation use `graphc package update` with `--preview`
+and inspect the compatibility checks. Apply with `--if-review DIGEST`.
+The [full example](../README.md#group-a-json-lines-stream-by-string-key)
+uses only `std.collections` and `std.json` directly. Use
+`graphc stdlib list` without a package name to see all available release
+descriptors. Select only direct dependencies' public UUIDs in calls.
+
+## Operation families
+
+| Package | Behavior |
+| --- | --- |
+| `std.collections` | Search, lower bounds, stable range filtering, scaling, reversal, deduplication, integer sorting, grouping string keys and sorting nested groups. |
+| `std.string` | Unicode scalar equality, linear substring search, prefix and suffix tests, slicing, split and join, whitespace trimming, ASCII case changes, signed decimal parsing, formatting and streaming. |
+| `std.encoding` | Strict UTF-8, paired hexadecimal digits, and standard padded Base64 with canonical pad bits. |
+| `std.json` | Parse and inspect JSON documents, compact lexemes, decode scalar tokens, serialize arrays and objects, and group JSON Lines. |
+| `std.math` | Signed arithmetic with overflow guards, absolute value, clamping, greatest common divisor, extrema, checked sum, mean and population variance. |
+| `std.io` | Input snapshots, staged output, streaming copy, and bounded file reads and writes through explicit capabilities. |
+| `std.time` | Checked nanosecond durations, Unix seconds plus nonnegative fractional nanoseconds, timestamp arithmetic and an external clock. |
+| `std.testing` | Assertions for scalar, text, byte and sorted values, repeatable integer samples and first failing case lookup. |
+
+Collection arguments use [ownership and loans](rfcs/0047-owned-collections.md).
+For example, `filter_range` borrows its source and returns a fresh vector.
+`sort` consumes an owned vector and returns the sorted owner. `sort_group`
+borrows a map exclusively for a single in-place sort. Inline and dynamic
+types have distinct signatures. String indices count Unicode scalars and
+preserve normalization distinctions. `string.split` takes the delimiter's
+scalar number and retains empty fields. `parse_i64` accepts an optional
+minus and 1 to 19 digits. Arithmetic guards reject overflow, including
+an overflowing partial sum. The integer mean uses that checked sum.
+Variance uses a one-pass binary64 update and can incur rounding error.
+
+## Documents and streams
+
+`json.parse` takes a string view and validates exactly one value with at
+most 256 nested containers. Its flat token vector has integer fields
+`start`, `end` and `depth` plus an enum `kind`. A token occupies the
+half-open scalar span `[start,end)` of the original text. The opening
+and closing delimiters of a container share its depth. The root is at
+depth zero. Whitespace between tokens has no entry. The token kinds are
+`null`, `true`, `false`, `number`, `string`, `object_open`, `object_close`,
+`array_open`, `array_close`, `comma` and `colon`.
+
+`compact` removes inter-token whitespace, preserving numeric spelling,
+escapes, duplicate keys and member order. `member` selects the first
+decoded key match and `element` selects a zero-based array item. Both
+return the original value text and reject a missing selection.
+`parse_string`, `parse_i64` and `parse_bool` consume single tokens.
+`quote`, `serialize_strings` and `serialize_object` encode text values.
+`array_from_json` and `object_from_json` accept already encoded values,
+validate each independently and preserve the nesting limit. The parser
+rejects invalid numbers, control characters, escapes and unpaired surrogates.
+
+The JSON Lines API accepts a specific two-member record schema. With
+`--stream --lines`, pass each page to `ingest_groups` with an exclusive
+group map. During draining, sort the map once, then sort and emit each
+group. The entire input need never reside in the graph arena.
+
+## Files and time
+
+The [example provider](../examples/stdlib/provider.py) creates grants for
+selected regular files or the Unix clock. For example, generate a read and
+clock configuration with the following command.
+
+```sh
+python3 examples/stdlib/provider.py --read input.bin --clock > grants.json
+```
+
+Use `--write FILE` only to authorize modifying an existing file. Pass
+`--capabilities grants.json` to the launcher. `io.read_at(offset,count)`
+and `io.write_at(offset,bytes)` transfer at most 8192 bytes using up to
+256 calls with 32-byte blocks. A short read ends the operation. A short
+write fails. Live writes can remain visible after a later failure. The
+graph supplies neither an executable nor a path. `time.now_unix_ns` uses
+the `time.unix_ns` grant. Use `--record NEW_FILE` to capture live replies
+and `--replay FILE` to reproduce them without invoking the provider.
+See [external calls](rfcs/0044-external-calls.md).
+
+## Testing and implementation
+
+The [decimal round trip](../examples/stdlib/roundtrip.json) requires
+`std.string` and `std.testing`. It uses a library assertion, a boundary
+test and GraphC's seeded 256-case property suite. The `testing.samples`
+helper produces a deterministic wrapping integer sequence for repeatable
+cases. It has no randomness or security guarantee.
+
+See [the sources](../stdlib/), [packaging and proofs](rfcs/0050-standard-library.md),
+and [integration checks](../tests/Integration/standard_library.py).

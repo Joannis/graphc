@@ -23,12 +23,12 @@ upgrades it to schema 7. [Back up the store first](docs/upgrade.md).
 `graphc version` reports the pinned compiler, runtime libraries, targets,
 semantic format and compatibility versions.
 
-See the [six acceptance demos and validation record](docs/validation.md), the
+See the [standard library](docs/stdlib.md), [acceptance demos and validation record](docs/validation.md), the
 [agent API](docs/agents.md) and [measured incremental costs](benchmarks/RESULTS.md).
 
 ## Build from a clean checkout
 
-Use CMake 3.25+, Ninja, Python 3.10+ for tests, SQLite 3.37+, libsodium, Z3
+Use CMake 3.25+, Ninja, Python 3.10+ for graph generation and tests, SQLite 3.37+, libsodium, Z3
 with C++ headers (tested with 4.8.12 and 4.16.0) and the **22.1.8**
 LLVM and MLIR development packages with shared libraries and the X86 and AArch64
 backends. The build uses
@@ -534,17 +534,44 @@ transfer. Owners are released at scope exit. `try_alloc`, `try_reserve`,
 `try_push`, `try_extend` and `try_insert` let a graph recover when the
 region fills.
 
+## Use the standard library
+
+The [eight standard packages](docs/stdlib.md) provide collection algorithms,
+Unicode strings, binary codecs, JSON, arithmetic and statistics, I/O, time
+and test helpers. Each package ships as ordinary graph functions, tests
+and a versioned export module. The installed CLI builds a verified local
+catalog offline. It needs the matching worker, with no Python dependency
+at run time.
+
+```sh
+cli=build/dev/graphc
+"$cli" stdlib list std.encoding
+work=$(mktemp -d)
+"$cli" stdlib build "$work/catalog" --config "$work/sources.json" --jobs 3
+"$cli" package install "$work/app.sqlite" --allow-spec-changes --policy tested \
+  --packages "$work/sources.json" --manifest examples/stdlib/report.json
+"$cli" package status "$work/app.sqlite"
+```
+
+Declare direct dependencies in the manifest and call their public UUIDs.
+Use `graphc package lock` to save the selected releases. See
+[package resolution](docs/rfcs/0049-versioned-packages.md) and
+[library verification](docs/rfcs/0050-standard-library.md).
+
 ## Group a JSON Lines stream by string key
 
-[This graph](examples/group_jsonl.py) reads JSON Lines, groups integers
-in a map of string keys to owned vectors, sorts the keys and each vector,
-and emits one line per key. Python constructs the graph. The worker does the
-parsing and processing.
+[This application](examples/stdlib/group_jsonl.json) calls `std.json` and
+`std.collections` to group integers by string key, sort the keys and each
+vector, and emit one line per key. All processing runs in the isolated worker.
 
 ```sh
 work=$(mktemp -d)
 db="$work/jsonl.sqlite"
-python3 examples/group_jsonl.py | build/dev/graphc apply "$db"
+cli=build/dev/graphc
+"$cli" stdlib build "$work/catalog" --config "$work/sources.json"
+"$cli" package install "$db" --allow-spec-changes --policy tested \
+  --packages "$work/sources.json" --manifest examples/stdlib/report.json
+"$cli" apply "$db" --allow-spec-changes --policy tested < examples/stdlib/group_jsonl.json
 printf '%s\n' '{"key":"δ","value":7}' '{"key":"δ","value":-2}' |
   build/dev/graphc run "$db" -O2 --entry group_jsonl --stdin --stream --lines \
     --memory-bytes 9437184 --stdout -- '[]'
@@ -559,8 +586,10 @@ and a serialized group in one 16 MiB output page.
 For statistics and a preview, omit `--stdout`. The 9 MiB budget covers
 the graph arena. Input and output windows, temporary output storage and the
 worker's own memory are separate. See [nested ownership, streaming and
-proof limits](docs/rfcs/0048-nested-storage.md). Run the full 100 MiB
-differential test with the release build.
+proof limits](docs/rfcs/0048-nested-storage.md). The full 100 MiB
+differential test checks the same application before and after a proven
+`std.encoding` upgrade. The [standalone generator](examples/group_jsonl.py)
+remains available for stores without packages.
 
 ```sh
 python3 tests/Integration/group_jsonl_test.py --bin build/release --extended
@@ -704,7 +733,9 @@ each affected existing function and caller before staging. Only `proven`
 passes the gate. The verifier compares successful returns and output
 bytes, and the first guard reason on failure. Two equivalent functions
 can both fail. Contracts can additionally require safe evaluation and
-combine multiple proved guarantees for the same callee.
+combine multiple proved guarantees for the same callee. For nested owners
+and mutable collections, [storage congruence](docs/rfcs/0050-standard-library.md#storage-congruence)
+can carry full-domain proofs through matching storage operations.
 See the [comparison guide](docs/agents.md#compare-functions-and-revisions)
 and [proof scope and limits](docs/rfcs/0046-equivalence.md).
 
