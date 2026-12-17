@@ -114,13 +114,14 @@ bool compareOutput(const Output &expected, const Output &actual, Object &details
   return false;
 }
 
-bool checkResults(const Test &test, const Value &payload, const std::vector<Array> &inputs,
-                  const Array &results, const std::vector<Output> &outputs, Object &details) {
+bool checkResults(const Test &test, const Type &type, const Value &payload,
+                  const std::vector<Array> &inputs, const Array &results,
+                  const std::vector<Output> &outputs, Object &details) {
   if (!test.sampled()) {
     details["actual"] = results.front();
     if (test.expectedOutput && !compareOutput(*test.expectedOutput, outputs.at(0), details))
       return false;
-    return results.front() == details.at("expected");
+    return type.flatten(results.front()) == type.flatten(details.at("expected"));
   }
   details["outputs"] = hash("test-outputs", encode(results)).hex();
   if (!outputs.empty()) {
@@ -143,7 +144,8 @@ bool checkResults(const Test &test, const Value &payload, const std::vector<Arra
         continue;
     } catch (const Error &error) {
       if (error.code != "predicate_division" && error.code != "predicate_bounds" &&
-          error.code != "predicate_variant")
+          error.code != "predicate_variant" && error.code != "predicate_capacity" &&
+          error.code != "predicate_unicode" && error.code != "predicate_numeric")
         throw;
       reason = error.code;
       location = error.location;
@@ -212,7 +214,7 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
     auto seed = payload.at("seed").integer();
     cases = detail::samples(sig, seed, payload.at("cases").integer());
     details["seed"] = seed;
-    details["generator"] = 1;
+    details["generator"] = 2;
     details["cases"] = cases.size();
     details["inputs"] = hash("test-inputs", encode(Array(cases.begin(), cases.end()))).hex();
   } else {
@@ -230,8 +232,9 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
       outputs.emplace_back(std::move(row));
     ctx.event("jit_link");
     ctx.event("test_case", cases.size());
-    status = checkResults(test, payload, cases, results, outputs, details) ? Status::Passed
-                                                                           : Status::Failed;
+    status = checkResults(test, sig.result, payload, cases, results, outputs, details)
+                 ? Status::Passed
+                 : Status::Failed;
   } catch (const GuardFailure &failure) {
     ctx.event("jit_link");
     ctx.event("test_case", failure.index + 1);

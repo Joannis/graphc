@@ -20,6 +20,8 @@ void eachTypeReference(V &type, const Visitor &visit, size_t depth = 0) {
         eachTypeReference(child, visit, depth + 1);
   } else if (fields->size() == 2 && fields->contains("array")) {
     eachTypeReference(fields->at("array"), visit, depth + 1);
+  } else if (fields->size() == 2 && fields->contains("vector")) {
+    eachTypeReference(fields->at("vector"), visit, depth + 1);
   } else if (fields->size() == 2 && fields->contains("ok") && fields->contains("error")) {
     eachTypeReference(fields->at("ok"), visit, depth + 1);
     eachTypeReference(fields->at("error"), visit, depth + 1);
@@ -48,7 +50,8 @@ void eachConstructorReference(V &expr, const Visitor &visit) {
   if (!args || args->size() < 2)
     return;
   auto &name = args->front().string();
-  if (name == "literal" || name == "ok" || name == "error")
+  if (name == "literal" || name == "ok" || name == "error" || name == "vector" ||
+      name == "cast")
     eachTypeReference((*args)[1], visit);
 }
 } // namespace graphc::detail

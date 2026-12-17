@@ -155,11 +155,11 @@ Digest reviewDigest(const Transaction &tx, const Snapshot &after,
                                           std::move(operations), std::move(metadata)}));
 }
 
-Value validateStaged(Store &store, const SessionOptions &options, const Snapshot &before,
-                     const Snapshot &candidate, const std::set<NodeID> &changed) {
+void validateStaged(Store &store, const SessionOptions &options, const Snapshot &before,
+                    Engine &engine, const std::set<NodeID> &changed) {
+  const auto &candidate = engine.view();
   detail::authorizeEdit(before, candidate, options.access,
                         options.cache == CacheMode::Persistent ? &store : nullptr);
-  Engine engine(store, candidate, options.cache);
   registerSemantics(engine);
   for (auto uuid : changed) {
     auto *node = candidate.find(uuid);
@@ -206,7 +206,6 @@ Value validateStaged(Store &store, const SessionOptions &options, const Snapshot
     }
   }
   (void)publicExports(engine);
-  return statistics(engine);
 }
 } // namespace
 
@@ -319,7 +318,12 @@ Value Session::edit(std::string_view op, const Value &args) {
     apply(op, args);
   }
   auto snapshot = next->preview();
-  auto stats = validateStaged(store, options, current->preview(), snapshot, changed);
+  Value stats;
+  {
+    Engine staging(store, snapshot, options.cache);
+    validateStaged(store, options, current->preview(), staging, changed);
+    stats = statistics(staging);
+  }
   if (previewBatch || expected) {
     auto review = reviewDigest(*current, snapshot, changed, std::move(operations));
     // Pin the complete name map, including aliases for existing UUIDs.
@@ -387,6 +391,7 @@ Value Session::merge(const Value &args) {
   auto target = current->preview();
   auto next = std::make_unique<Transaction>(current->fork());
   std::set<NodeID> changed;
+  std::map<NodeID, std::set<NodeID>> moves;
   Array conflicts, details;
   size_t count = 0;
   for (auto uuid : source.changesFrom(base)) {
@@ -396,8 +401,11 @@ Value Session::merge(const Value &args) {
     if (!api::same(ancestor, ours)) {
       if (ancestor && ours && theirs && ancestor->kind == NodeKind::Function &&
           ours->kind == NodeKind::Function && theirs->kind == NodeKind::Function) {
-        auto combined = api::mergeFunction(*ancestor, *ours, *theirs, details);
+        std::set<NodeID> crossed;
+        auto combined = api::mergeFunction(*ancestor, *ours, *theirs, details, crossed);
         if (combined) {
+          if (!crossed.empty())
+            moves.emplace(uuid, std::move(crossed));
           if (!api::same(&*combined, ours)) {
             next->putExact(*combined);
             changed.insert(uuid);
@@ -420,16 +428,54 @@ Value Session::merge(const Value &args) {
     else
       next->erase(uuid);
   }
-  if (!conflicts.empty()) {
+  auto rejected = [&]() -> Value {
     return Object{{"ok", false},
                   {"base", base.id()},
                   {"conflict_details", std::move(details)},
                   {"source_commit", selected},
                   {"conflicts", std::move(conflicts)},
                   {"count", count}};
+  };
+  if (!conflicts.empty())
+    return rejected();
+  // A move across add/sub/mul requires wrapping integer semantics in
+  // every version. Separate layout edits can introduce a floating-point
+  // guard for the first time in the assembled candidate.
+  auto checkMoves = [&](Engine &engine) {
+    for (auto it = moves.begin(); it != moves.end();) {
+      auto failure = api::guardedMove(engine, it->first, it->second);
+      if (!failure) {
+        ++it;
+        continue;
+      }
+      if (++count <= 100) {
+        conflicts.emplace_back(it->first.str());
+        details.emplace_back(std::move(*failure));
+      }
+      it = moves.erase(it);
+    }
+  };
+  Object stats;
+  {
+    Engine staging(store, next->preview(), options.cache);
+    validateStaged(store, options, target, staging, changed);
+    checkMoves(staging);
+    stats = statistics(staging).object();
   }
-  auto candidate = next->preview();
-  auto stats = validateStaged(store, options, target, candidate, changed);
+  for (auto *view : {&base, &target, &source}) {
+    if (moves.empty())
+      break;
+    Engine engine(store, *view, options.cache);
+    registerSemantics(engine);
+    checkMoves(engine);
+    auto counters = statistics(engine);
+    for (const auto &[name, value] : counters.object()) {
+      auto &total = stats.try_emplace(name, 0).first->second;
+      total = total.unsignedInteger() + value.unsignedInteger();
+    }
+  }
+  if (!conflicts.empty())
+    return rejected();
   if (source.id() != base.id())
     next->recordMerge(source.id());
   current = std::move(next);

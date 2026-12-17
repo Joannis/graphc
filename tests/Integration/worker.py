@@ -27,7 +27,7 @@ def header(version, implementation):
     return word(len(payload)) + payload
 
 
-for version in (1, 2, 3, 4, 5, 6, 7):
+for version in range(1, 9):
     reply = send(header(version, b"wrong-implementation"))
     assert b"implementation mismatch" in reply, reply
 assert b"oversized" in send(word(1024 * 1024 + 1))

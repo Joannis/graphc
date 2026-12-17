@@ -1,4 +1,5 @@
 #include "MLIR.h"
+#include "graphc/Lowering/GuardCodes.h"
 #include <bit>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
@@ -41,13 +42,7 @@ void lowerGuards(mlir::ModuleOp module) {
   for (auto op : guards) {
     auto loc = op.getLoc();
     auto id = NodeID::parse(op.getNode());
-    int64_t code = op.getReason() == "division"     ? 1
-                   : op.getReason() == "assertion"  ? 2
-                   : op.getReason() == "depth"      ? 3
-                   : op.getReason() == "bounds"     ? 4
-                   : op.getReason() == "variant"    ? 5
-                   : op.getReason() == "byte_range" ? 6
-                                                    : 7;
+    auto code = guardCode(op.getReason());
     b.setInsertionPoint(op);
     auto one = mlir::arith::ConstantIntOp::create(b, loc, 1, 1);
     auto failed = mlir::arith::XOrIOp::create(b, loc, op.getCondition(), one);

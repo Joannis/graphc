@@ -1,6 +1,7 @@
 #include "../Semantics/Sites.h"
 #include "MLIR.h"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <llvm/ADT/DenseMap.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
@@ -12,6 +13,7 @@ namespace func = mlir::func;
 namespace scf = mlir::scf;
 using V = mlir::Value;
 using Predicate = arith::CmpIPredicate;
+using FPredicate = arith::CmpFPredicate;
 
 class Materializer {
 public:
@@ -60,7 +62,7 @@ private:
   Types types(const Type &type) {
     Types result;
     for (auto slot : type.slots())
-      result.push_back(slot == Type::I64 ? b.getI64Type() : b.getI1Type());
+      result.push_back(slot == Type::Bool ? b.getI1Type() : b.getI64Type());
     return result;
   }
 
@@ -172,26 +174,129 @@ private:
     func::ReturnOp::create(b, loc, toHost(result));
   }
 
+  V validCodePoint(V value) {
+    auto inRange = compare(Predicate::ule, value, integer(0x10ffff));
+    auto fromSurrogate = arith::SubIOp::create(b, loc, value, integer(0xd800));
+    auto scalar = compare(Predicate::uge, fromSurrogate, integer(0x800));
+    return arith::AndIOp::create(b, loc, inRange, scalar);
+  }
+
+  // Inactive elements are always all-zero, including nested tags and lengths.
+  void resizeSequence(Values &values, const Type &type) {
+    auto slots = type.slots();
+    if (values.size() > slots.size())
+      values.resize(slots.size());
+    V word, bit;
+    for (size_t i = values.size(); i < slots.size(); ++i) {
+      auto &zero = slots[i] == Type::Bool ? bit : word;
+      if (!zero)
+        zero = integer(0, slots[i] == Type::Bool ? 1 : 64);
+      values.push_back(zero);
+    }
+  }
+
+  Values sequence(const Expr &expr) {
+    Values values{integer(expr.inputs.size())};
+    for (const auto &child : expr.inputs)
+      values.append(expression(child));
+    // Finish evaluating every operand before the constructor's own checks.
+    if (expr.op == Op::String && values.size() > 1) {
+      V valid = validCodePoint(values[1]);
+      for (size_t i = 2; i < values.size(); ++i)
+        valid = arith::AndIOp::create(b, loc, valid, validCodePoint(values[i]));
+      guard(valid, "unicode", &expr);
+    }
+    resizeSequence(values, expr.type);
+    return values;
+  }
+
   // Dynamic indexing never turns graph data into a memory address. Select a
   // whole element, including inactive lanes, in one bounded comparison chain.
   Values indexed(const Expr &expr) {
     const auto &array = expr.inputs.at(0).type;
     auto values = expression(expr.inputs[0]);
-    V index = expression(expr.inputs[1]).front();
-    bool write = expr.op == Op::Put;
-    auto result = write ? expression(expr.inputs[2])
-                        : Values(values.begin(), values.begin() + array.part(0).width());
-    guard(compare(Predicate::ult, index, integer(array.length())), "bounds", &expr);
+    bool append = expr.op == Op::Append;
+    bool write = expr.op != Op::At;
+    V index = append ? values.front() : expression(expr.inputs[1]).front();
+    auto first = values.begin() + array.offset(0);
+    auto result = write ? expression(expr.inputs[append ? 1 : 2])
+                        : Values(first, first + array.part(0).width());
+    if (append) {
+      guard(compare(Predicate::ult, index, integer(array.length())), "capacity", &expr);
+      values.front() = arith::AddIOp::create(b, loc, index, integer(1));
+    } else {
+      auto limit = array.sequence() ? values.front() : integer(array.length());
+      guard(compare(Predicate::ult, index, limit), "bounds", &expr);
+    }
+    if (write && array.kind() == Type::Kind::String)
+      guard(validCodePoint(result.front()), "unicode", &expr);
     for (size_t i = write ? 0 : 1; i < array.length(); ++i) {
       auto match = compare(Predicate::eq, index, integer(i));
       for (size_t j = 0; j < result.size(); ++j) {
-        auto &slot = values[i * result.size() + j];
+        auto &slot = values[array.offset(i) + j];
         auto &candidate = write ? slot : result[j];
         candidate =
             arith::SelectOp::create(b, loc, match, write ? result[j] : slot, candidate);
       }
     }
     return write ? values : result;
+  }
+
+  // A barrel shift over complete elements costs O(width * log(capacity))
+  // selects. Only constant lane indices are used, even for an invalid shift.
+  void shift(Values &values, const Type &type, V amount, bool right) {
+    auto zero = integer(0);
+    auto bit = integer(0, 1);
+    for (size_t step = 1; step <= type.length(); step *= 2) {
+      auto masked = arith::AndIOp::create(b, loc, amount, integer(step));
+      auto enabled = compare(Predicate::ne, masked, zero);
+      auto stride = step * type.part(0).width();
+      auto previous = values;
+      for (size_t i = 1; i < values.size(); ++i) {
+        V displaced = previous[i].getType().isInteger(1) ? bit : zero;
+        if (right ? i > stride : i + stride < values.size())
+          displaced = previous[right ? i - stride : i + stride];
+        values[i] = arith::SelectOp::create(b, loc, enabled, displaced, previous[i]);
+      }
+    }
+  }
+
+  Values concatOrSlice(const Expr &expr) {
+    auto left = expression(expr.inputs[0]);
+    auto right = expression(expr.inputs[1]);
+    auto size = left.front();
+    V split;
+    if (expr.op == Op::Concat) {
+      auto total = arith::AddIOp::create(b, loc, size, right.front());
+      guard(compare(Predicate::ule, total, integer(expr.type.length())), "capacity", &expr);
+      // On success the active prefix of the right operand fits, even if its
+      // declared capacity is larger than the output's.
+      resizeSequence(right, expr.type);
+      shift(right, expr.type, size, /*right=*/true);
+      split = size;
+      left.front() = total;
+    } else {
+      V start = right.front();
+      V count = expression(expr.inputs[2]).front();
+      auto validStart = compare(Predicate::ule, start, size);
+      auto remaining = arith::SubIOp::create(b, loc, size, start);
+      auto validCount = compare(Predicate::ule, count, remaining);
+      guard(arith::AndIOp::create(b, loc, validStart, validCount), "bounds", &expr);
+      shift(left, expr.type, start, /*right=*/false);
+      // Fill the slice's inactive tail with zeros in place of a suffix.
+      right.clear();
+      resizeSequence(right, expr.type);
+      split = count;
+      left.front() = count;
+    }
+    for (size_t i = 0; i < expr.type.length(); ++i) {
+      auto prefix = compare(Predicate::ult, integer(i), split);
+      for (size_t j = 0; j < expr.type.part(i).width(); ++j) {
+        size_t lane = expr.type.offset(i) + j;
+        left[lane] = arith::SelectOp::create(b, loc, prefix, left[lane], right[lane]);
+      }
+    }
+    return left;
   }
 
   V byte(V index, const Expr &expr) {
@@ -250,6 +355,8 @@ private:
       return {byte(scalar(0), expr)};
     case Op::Emit:
       return {emit(scalar(0), expr)};
+    case Op::Cast:
+      return {castNumber(expr, scalar(0))};
     case Op::Argument: {
       size_t start = firstParameter;
       for (int64_t i = 0; i < expr.number; ++i)
@@ -266,12 +373,24 @@ private:
         slots.append(expression(child));
       return slots;
     }
+    case Op::String:
+    case Op::Vector:
+      return sequence(expr);
+    case Op::Append:
     case Op::At:
     case Op::Put:
       return indexed(expr);
+    case Op::Concat:
+    case Op::Slice:
+      return concatOrSlice(expr);
     case Op::Length:
+      if (expr.inputs[0].type.sequence())
+        return {scalar(0)};
       (void)operand(0);
       return {integer(expr.number)};
+    case Op::Capacity:
+      (void)operand(0);
+      return {integer(expr.inputs[0].type.length())};
     case Op::IsOk:
       return {scalar(0)};
     case Op::Ok:
@@ -380,7 +499,142 @@ private:
     }
   }
 
+  // Every numeric lane travels between expressions as one canonical i64.
+  // Arithmetic itself must run at the declared precision, including shifts.
+  V narrow(V raw, unsigned bits) {
+    if (bits == 64)
+      return raw;
+    return arith::TruncIOp::create(b, loc, b.getIntegerType(bits), raw);
+  }
+  V extend(V value, bool sign) {
+    if (value.getType().isInteger(64))
+      return value;
+    if (sign)
+      return arith::ExtSIOp::create(b, loc, b.getI64Type(), value);
+    return arith::ExtUIOp::create(b, loc, b.getI64Type(), value);
+  }
+  mlir::Type fpType(unsigned bits) {
+    if (bits == 32)
+      return b.getF32Type();
+    return b.getF64Type();
+  }
+  V floating(mlir::Type type, double value) {
+    return arith::ConstantOp::create(b, loc, b.getFloatAttr(type, value));
+  }
+  V unpackFloat(V raw, unsigned bits) {
+    return arith::BitcastOp::create(b, loc, fpType(bits), narrow(raw, bits));
+  }
+  V packFloat(const Expr &expr, V value) {
+    auto bits = expr.type.bits();
+    V word = arith::BitcastOp::create(b, loc, b.getIntegerType(bits), value);
+    word = extend(word, false);
+    // Both signs of infinity and every NaN sort at or above +infinity
+    // after clearing the sign bit. Canonicalize both zeros for structural eq.
+    auto mask = integer(bits == 32 ? 0x7fffffff : INT64_MAX);
+    auto infinity = integer(bits == 32 ? 0x7f800000 : INT64_C(0x7ff0000000000000));
+    auto magnitude = arith::AndIOp::create(b, loc, word, mask);
+    guard(compare(Predicate::ult, magnitude, infinity), "numeric", &expr);
+    auto zero = integer(0);
+    return arith::SelectOp::create(b, loc, compare(Predicate::eq, magnitude, zero), zero,
+                                   word);
+  }
+
+  V floatToInteger(const Expr &expr, V value) {
+    const auto &target = expr.type;
+    auto type = value.getType();
+    auto bits = target.bits();
+    bool sign = target.isSigned();
+    double upper = std::ldexp(1.0, bits - (sign ? 1 : 0));
+    // Check the *truncated* result without first executing a potentially
+    // poisonous conversion. Signed values in (min - 1, min] are valid. If
+    // min - 1 isn't representable, no source value lies in (min - 1, min).
+    bool inclusiveMin = sign && bits > (type.isF32() ? 24u : 53u);
+    double lower = !sign ? -1.0 : inclusiveMin ? -upper : -upper - 1.0;
+    auto low = arith::CmpFOp::create(b, loc, inclusiveMin ? FPredicate::OGE : FPredicate::OGT,
+                                     value, floating(type, lower));
+    auto high = arith::CmpFOp::create(b, loc, FPredicate::OLT, value, floating(type, upper));
+    auto valid = arith::AndIOp::create(b, loc, low, high);
+    guard(valid, "numeric", &expr);
+    value = arith::SelectOp::create(b, loc, valid, value, floating(type, 0));
+    auto result = b.getIntegerType(bits);
+    if (sign)
+      return extend(arith::FPToSIOp::create(b, loc, result, value), true);
+    return extend(arith::FPToUIOp::create(b, loc, result, value), false);
+  }
+
+  V castNumber(const Expr &expr, V value) {
+    const auto &source = expr.inputs[0].type;
+    const auto &target = expr.type;
+    if (source == target)
+      return value;
+    if (source.kind() == Type::Kind::Float)
+      value = unpackFloat(value, source.bits());
+    if (target.kind() == Type::Kind::Integer) {
+      if (source.kind() == Type::Kind::Float)
+        return floatToInteger(expr, value);
+      return extend(narrow(value, target.bits()), target.isSigned());
+    }
+    auto result = fpType(target.bits());
+    if (source.kind() == Type::Kind::Float) {
+      if (source.bits() < target.bits())
+        value = arith::ExtFOp::create(b, loc, result, value);
+      else
+        value = arith::TruncFOp::create(b, loc, result, value);
+    } else if (source.isSigned()) {
+      value = arith::SIToFPOp::create(b, loc, result, value);
+    } else {
+      value = arith::UIToFPOp::create(b, loc, result, value);
+    }
+    return packFloat(expr, value);
+  }
+
+  V floatingBinary(const Expr &expr, V lhs, V rhs) {
+    switch (expr.op) {
+    case Op::Add:
+      return packFloat(expr, arith::AddFOp::create(b, loc, lhs, rhs));
+    case Op::Sub:
+      return packFloat(expr, arith::SubFOp::create(b, loc, lhs, rhs));
+    case Op::Mul:
+      return packFloat(expr, arith::MulFOp::create(b, loc, lhs, rhs));
+    case Op::Div: {
+      auto type = rhs.getType();
+      auto nonzero = arith::CmpFOp::create(b, loc, FPredicate::ONE, rhs, floating(type, 0));
+      guard(nonzero, "division", &expr);
+      rhs = arith::SelectOp::create(b, loc, nonzero, rhs, floating(type, 1));
+      return packFloat(expr, arith::DivFOp::create(b, loc, lhs, rhs));
+    }
+    case Op::Lt:
+      return arith::CmpFOp::create(b, loc, FPredicate::OLT, lhs, rhs);
+    case Op::Le:
+      return arith::CmpFOp::create(b, loc, FPredicate::OLE, lhs, rhs);
+    case Op::Gt:
+      return arith::CmpFOp::create(b, loc, FPredicate::OGT, lhs, rhs);
+    case Op::Ge:
+      return arith::CmpFOp::create(b, loc, FPredicate::OGE, lhs, rhs);
+    default:
+      throw Error("operation", "invalid floating operation", function.id.str());
+    }
+  }
+
   V binary(const Expr &expr, V lhs, V rhs) {
+    if (expr.op == Op::And)
+      return arith::AndIOp::create(b, loc, lhs, rhs);
+    if (expr.op == Op::Or)
+      return arith::OrIOp::create(b, loc, lhs, rhs);
+    const auto &type = expr.inputs[0].type;
+    auto bits = type.bits();
+    if (type.kind() == Type::Kind::Float) {
+      lhs = unpackFloat(lhs, bits);
+      rhs = unpackFloat(rhs, bits);
+      return floatingBinary(expr, lhs, rhs);
+    }
+    lhs = narrow(lhs, bits);
+    rhs = narrow(rhs, bits);
+    auto result = integerBinary(expr, lhs, rhs, bits, type.isSigned());
+    return expr.type == Type::Bool ? result : extend(result, type.isSigned());
+  }
+
+  V integerBinary(const Expr &expr, V lhs, V rhs, unsigned bits, bool sign) {
     switch (expr.op) {
     case Op::Add:
       return arith::AddIOp::create(b, loc, lhs, rhs);
@@ -397,7 +651,7 @@ private:
     case Op::Shl:
     case Op::LShr:
     case Op::AShr: {
-      auto amount = arith::AndIOp::create(b, loc, rhs, integer(63));
+      auto amount = arith::AndIOp::create(b, loc, rhs, integer(bits - 1, bits));
       if (expr.op == Op::Shl)
         return arith::ShLIOp::create(b, loc, lhs, amount);
       if (expr.op == Op::LShr)
@@ -406,30 +660,35 @@ private:
     }
     case Op::Div:
     case Op::Rem: {
-      auto nonzero = compare(Predicate::ne, rhs, integer(0));
-      auto notMin = compare(Predicate::ne, lhs, integer(std::numeric_limits<int64_t>::min()));
-      auto notMinusOne = compare(Predicate::ne, rhs, integer(-1));
-      auto noOverflow = arith::OrIOp::create(b, loc, notMin, notMinusOne);
-      auto safe = arith::AndIOp::create(b, loc, nonzero, noOverflow);
+      V safe = compare(Predicate::ne, rhs, integer(0, bits));
+      if (sign) {
+        int64_t minimum =
+            bits == 64 ? std::numeric_limits<int64_t>::min() : -(int64_t{1} << (bits - 1));
+        auto notMin = compare(Predicate::ne, lhs, integer(minimum, bits));
+        auto notMinusOne = compare(Predicate::ne, rhs, integer(-1, bits));
+        auto noOverflow = arith::OrIOp::create(b, loc, notMin, notMinusOne);
+        safe = arith::AndIOp::create(b, loc, safe, noOverflow);
+      }
       guard(safe, "division", &expr);
       // Even if the failure handler returned, LLVM must never see a poisoned divisor.
-      rhs = arith::SelectOp::create(b, loc, safe, rhs, integer(1));
+      rhs = arith::SelectOp::create(b, loc, safe, rhs, integer(1, bits));
+      if (!sign) {
+        if (expr.op == Op::Div)
+          return arith::DivUIOp::create(b, loc, lhs, rhs);
+        return arith::RemUIOp::create(b, loc, lhs, rhs);
+      }
       if (expr.op == Op::Div)
         return arith::DivSIOp::create(b, loc, lhs, rhs);
       return arith::RemSIOp::create(b, loc, lhs, rhs);
     }
     case Op::Lt:
-      return compare(Predicate::slt, lhs, rhs);
+      return compare(sign ? Predicate::slt : Predicate::ult, lhs, rhs);
     case Op::Le:
-      return compare(Predicate::sle, lhs, rhs);
+      return compare(sign ? Predicate::sle : Predicate::ule, lhs, rhs);
     case Op::Gt:
-      return compare(Predicate::sgt, lhs, rhs);
+      return compare(sign ? Predicate::sgt : Predicate::ugt, lhs, rhs);
     case Op::Ge:
-      return compare(Predicate::sge, lhs, rhs);
-    case Op::And:
-      return arith::AndIOp::create(b, loc, lhs, rhs);
-    case Op::Or:
-      return arith::OrIOp::create(b, loc, lhs, rhs);
+      return compare(sign ? Predicate::sge : Predicate::uge, lhs, rhs);
     default:
       throw Error("operation", "invalid executable operation", function.id.str());
     }

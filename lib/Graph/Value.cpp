@@ -1,5 +1,6 @@
 #include "graphc/Graph/Value.h"
 #include <bit>
+#include <cmath>
 #include <limits>
 #include <llvm/Support/JSON.h>
 
@@ -15,6 +16,7 @@ constexpr size_t MaxDepth = 128;
 constexpr size_t MaxElements = 1'000'000;
 constexpr size_t MaxBytes = 16 * 1024 * 1024;
 constexpr std::string_view Magic = "GCV\x01";
+constexpr std::string_view Extended = "GCV\x02";
 
 [[noreturn]] void malformed(std::string message) {
   throw Error("encoding", std::move(message));
@@ -49,6 +51,18 @@ struct Encoder {
     } else if (auto n = std::get_if<int64_t>(&v.data)) {
       out.push_back(3);
       number(std::bit_cast<uint64_t>(*n), 8);
+    } else if (auto n = std::get_if<double>(&v.data)) {
+      if (!std::isfinite(*n) || (*n == 0 && std::signbit(*n)))
+        malformed("invalid floating-point representation");
+      out[3] = Extended[3];
+      out.push_back(7);
+      number(std::bit_cast<uint64_t>(*n), 8);
+    } else if (auto n = std::get_if<uint64_t>(&v.data)) {
+      if (*n <= INT64_MAX)
+        malformed("redundant unsigned representation");
+      out[3] = Extended[3];
+      out.push_back(8);
+      number(*n, 8);
     } else if (auto s = std::get_if<std::string>(&v.data)) {
       out.push_back(4);
       text(*s);
@@ -70,6 +84,7 @@ struct Encoder {
 
 struct Decoder {
   std::string_view in;
+  bool extended = false;
   // Charge the root now. Containers charge all children, including the
   // not-yet-decoded siblings of the current element, before any reservation.
   size_t remaining = MaxElements - 1;
@@ -109,6 +124,20 @@ struct Decoder {
     case 5:
     case 6:
       break;
+    case 7: {
+      extended = true;
+      auto n = std::bit_cast<double>(number(8));
+      if (!std::isfinite(n) || (n == 0 && std::signbit(n)))
+        malformed("invalid floating-point representation");
+      return n;
+    }
+    case 8: {
+      extended = true;
+      auto n = number(8);
+      if (n <= INT64_MAX)
+        malformed("redundant unsigned representation");
+      return n;
+    }
     default:
       malformed("unknown value tag");
     }
@@ -136,8 +165,29 @@ struct Decoder {
 };
 } // namespace
 
+Value::Value(double n) : data(n == 0 ? 0.0 : n) {
+  if (!std::isfinite(n))
+    throw Error("range", "expected a finite number");
+}
 bool Value::boolean() const { return get<bool>(*this, "boolean"); }
 int64_t Value::integer() const { return get<int64_t>(*this, "integer"); }
+uint64_t Value::unsignedInteger() const {
+  if (auto n = std::get_if<uint64_t>(&data))
+    return *n;
+  auto n = integer();
+  if (n < 0)
+    throw Error("range", "expected an unsigned integer");
+  return static_cast<uint64_t>(n);
+}
+double Value::real() const {
+  if (auto n = std::get_if<double>(&data); n && std::isfinite(*n))
+    return *n;
+  if (auto n = std::get_if<uint64_t>(&data))
+    return static_cast<double>(*n);
+  if (auto n = std::get_if<int64_t>(&data))
+    return static_cast<double>(*n);
+  throw Error("type", "expected a finite number");
+}
 const std::string &Value::string() const { return get<std::string>(*this, "string"); }
 const Array &Value::array() const { return get<Array>(*this, "array"); }
 const Object &Value::object() const { return get<Object>(*this, "object"); }
@@ -160,12 +210,14 @@ std::string encode(const Value &v) {
 }
 
 Value decode(std::string_view bytes) {
-  if (bytes.size() > MaxBytes || !bytes.starts_with(Magic))
+  if (bytes.size() > MaxBytes || (!bytes.starts_with(Magic) && !bytes.starts_with(Extended)))
     malformed("invalid size or encoding version");
   Decoder d{bytes.substr(Magic.size())};
   auto result = d.read(0);
   if (!d.in.empty())
     malformed("trailing bytes");
+  if (d.extended != bytes.starts_with(Extended))
+    malformed("noncanonical encoding version");
   return result;
 }
 } // namespace graphc

@@ -1,6 +1,8 @@
 #include "graphc/Lowering/Compiler.h"
 #include "graphc/Runtime/Runner.h"
+#include <cmath>
 #include <gtest/gtest.h>
+#include <limits>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/Error.h>
 
@@ -10,7 +12,21 @@ constexpr auto I = Type::I64;
 constexpr auto B = Type::Bool;
 const auto A = NodeID::named("app"), F = NodeID::named("fn");
 const Signature unary{{I}, I};
-const Value x = Array{"arg", 0};
+const Value x = Array{"arg", 0}, y = Array{"arg", 1};
+const Runner runner{GRAPHC_RUNNER};
+
+void expectGuard(Engine &engine, NodeID id, const Array &args, std::string_view code,
+                 std::string_view path = "") {
+  try {
+    runner.execute(engine, id, args);
+    FAIL() << "expected " << code;
+  } catch (const GuardFailure &failure) {
+    EXPECT_EQ(failure.node, id.str());
+    EXPECT_EQ(failure.code, code);
+    ASSERT_TRUE(failure.location);
+    EXPECT_EQ(failure.location->path, path);
+  }
+}
 
 TEST(Semantics, RejectIllTypedOrUnsupportedGraphBeforeLowering) {
   Store store(":memory:");
@@ -114,6 +130,214 @@ TEST(Compiler, SeparateCompilationUsesCalleeABI) {
   Engine changed(store, tx.preview());
   registerCompiler(changed, Target::native());
   EXPECT_THROW(changed.run("compile", A), Error);
+}
+
+TEST(Compiler, FixedWidthWrapShiftsDivisionAndUnsignedOrdering) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto result = Type::record({{"wrap", Type::I8},
+                              {"shift", Type::I8},
+                              {"sign", Type::U8},
+                              {"wide", Type::U32},
+                              {"less", B},
+                              {"quotient", Type::U64},
+                              {"remainder", Type::U64}});
+  Value two = Array{"literal", "u64", 2};
+  Object fields{{"wrap", Array{"sub", x, Array{"literal", "i8", 1}}},
+                {"shift", Array{"lshr", x, Array{"literal", "i8", 9}}},
+                {"sign", Array{"ashr", Array{"cast", "u8", x}, Array{"literal", "u8", 9}}},
+                {"wide", Array{"cast", "u32", x}},
+                {"less", Array{"lt", y, two}},
+                {"quotient", Array{"div", y, two}},
+                {"remainder", Array{"rem", y, two}}};
+  tx.put(makeFunction(F, {{Type::I8, Type::U64}, result}, Array{"record", fields}));
+  tx.put(makeFunction(A, {{Type::I16, Type::I16}, Type::I16}, Array{"rem", x, y}));
+  Engine engine(store, tx.commit());
+  registerCompiler(engine, Target::native(2));
+  Value expected =
+      Object{{"wrap", 127},   {"shift", 64},           {"sign", 192},   {"wide", 0xffffff80u},
+             {"less", false}, {"quotient", INT64_MAX}, {"remainder", 1}};
+  EXPECT_EQ(runner.execute(engine, F, {-128, UINT64_MAX}), expected);
+  EXPECT_EQ(runner.execute(engine, A, {-7, 3}), Value(-1));
+  expectGuard(engine, A, {-32768, -1}, "division");
+  expectGuard(engine, A, {1, 0}, "division");
+}
+
+TEST(Compiler, FloatToIntegerChecksTruncatedResultAtRepresentableBounds) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto pair = [&](NodeID id, Type input, Type a, Type b) {
+    auto outputs = Type::record({{"a", a}, {"b", b}});
+    Object fields{{"a", Array{"cast", a.value(), x}}, {"b", Array{"cast", b.value(), y}}};
+    tx.put(makeFunction(id, {{input, Type::F64}, outputs}, Array{"record", fields}));
+  };
+  pair(F, Type::F64, Type::I8, Type::U8);
+  pair(A, Type::F32, Type::I32, Type::U64);
+  Engine engine(store, tx.commit());
+  registerCompiler(engine, Target::native(2));
+  EXPECT_EQ(runner.execute(engine, F, {-128.75, -0.75}),
+            Value(Object{{"a", -128}, {"b", 0}}));
+  EXPECT_EQ(runner.execute(engine, F, {127.5, 255.5}), Value(Object{{"a", 127}, {"b", 255}}));
+  for (auto bad : {-129.0, 128.0})
+    expectGuard(engine, F, {bad, 0.0}, "numeric", "/1/a");
+  for (auto bad : {-1.0, 256.0})
+    expectGuard(engine, F, {0.0, bad}, "numeric", "/1/b");
+  EXPECT_EQ(runner.execute(engine, A, {-0x1p31, std::nextafter(0x1p64, 0.0)}),
+            Value(Object{{"a", INT32_MIN}, {"b", UINT64_MAX - 2047}}));
+  expectGuard(engine, A, {-0x1.000002p31, 0.0}, "numeric", "/1/a");
+  expectGuard(engine, A, {0.0, 0x1p64}, "numeric", "/1/b");
+}
+
+TEST(Compiler, CastsRoundDirectlyToTheDestinationPrecision) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  // Just over a binary32 midpoint. Rounding through binary64 loses the low bit.
+  constexpr auto input = (UINT64_C(1) << 63) + (UINT64_C(1) << 39) + 1;
+  auto result =
+      Type::record({{"direct", Type::F32}, {"viaDouble", Type::F32}, {"rounded", Type::F64}});
+  Object fields{{"direct", Array{"cast", "f32", x}},
+                {"viaDouble", Array{"cast", "f32", Array{"cast", "f64", x}}},
+                {"rounded", Array{"cast", "f64", Array{"cast", "f32", y}}}};
+  tx.put(makeFunction(F, {{Type::U64, Type::F64}, result}, Array{"record", fields}));
+  tx.put(makeFunction(A, {{Type::F32}, Type::array(Type::F32, 2)},
+                      Array{"array", x, Array{"literal", "f32", input}}));
+  Engine engine(store, tx.commit());
+  registerCompiler(engine, Target::native(2));
+  EXPECT_EQ(runner.execute(engine, A, {input}), Value(Array{0x1.000002p63, 0x1.000002p63}));
+  Value expected = Object{{"direct", 0x1.000002p63},
+                          {"viaDouble", 0x1p63},
+                          {"rounded", std::numeric_limits<float>::max()}};
+  EXPECT_EQ(runner.execute(engine, F, {input, std::nextafter(0x1.ffffffp127, 0.0)}),
+            expected);
+  expectGuard(engine, F, {input, 0x1.ffffffp127}, "numeric", "/1/rounded/2");
+}
+
+TEST(Compiler, FloatRoundingIsPerOperationAcrossTargetsAndCacheModes) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto output = Type::record({{"single", Type::F32}, {"twice", Type::F64}});
+  Object fields{{"single", Array{"sub", Array{"mul", x, y}, Array{"literal", "f32", 1.0}}},
+                {"twice", Array{"sub", Array{"mul", Array{"arg", 2}, Array{"arg", 3}}, 1.0}}};
+  tx.put(makeFunction(F, {{Type::F32, Type::F32, Type::F64, Type::F64}, output},
+                      Array{"record", fields}));
+  tx.put(makeFunction(A, {{Type::F32, Type::F32}, Type::F32}, Array{"div", x, y}));
+  auto snapshot = tx.commit();
+  // Fusing either multiply and subtract would leave a nonzero residual.
+  Array args{1.0 + 0x1p-23, 1.0 - 0x1p-23, 1.0 + 0x1p-52, 1.0 - 0x1p-52};
+  Value expected = Object{{"single", 0.0}, {"twice", 0.0}};
+  for (auto &triple : Target::triples()) {
+    auto target = Target::forTriple(triple.string(), 2);
+    Engine engine(store, snapshot);
+    registerCompiler(engine, target);
+    auto object = engine.run("compile", F).bytes;
+    ASSERT_FALSE(object.empty());
+    if (!target.isNative())
+      continue;
+    Engine warm(store, snapshot), fresh(store, snapshot, CacheMode::Disabled);
+    registerCompiler(warm, target);
+    registerCompiler(fresh, target);
+    EXPECT_EQ(runner.execute(warm, F, args), expected);
+    EXPECT_EQ(warm.stats("compile").executions, 0u);
+    EXPECT_EQ(runner.execute(fresh, F, args), expected);
+    EXPECT_EQ(fresh.stats("compile").executions, 1u);
+    EXPECT_EQ(runner.execute(engine, A, {0.0, -1.0}), Value(0.0));
+    EXPECT_EQ(runner.execute(engine, A, {0x1p-148, 2.0}), Value(0x1p-149));
+    expectGuard(engine, A, {1.0, 0.0}, "division");
+    expectGuard(engine, A, {std::numeric_limits<float>::max(), 0.5}, "numeric");
+  }
+}
+
+TEST(Compiler, MixedLaneConcatAndSliceMoveWholeElementsAndClearInactiveTail) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto element = Type::result(Type::U8, B);
+  auto left = Type::vector(element, 4), right = Type::vector(element, 6);
+  tx.put(
+      makeFunction(F, {{left, right, I, I}, left},
+                   Array{"slice", Array{"concat", x, y}, Array{"arg", 2}, Array{"arg", 3}}));
+  Engine engine(store, tx.commit());
+  registerCompiler(engine, Target::native());
+  std::vector<Array> cases;
+  Array expected;
+  Array data{Object{{"ok", 255}}, Object{{"error", true}}, Object{{"ok", 7}},
+             Object{{"error", false}}};
+  for (size_t size = 0; size <= data.size(); ++size)
+    for (size_t split = 0; split <= size; ++split)
+      for (size_t first = 0; first <= size; ++first)
+        for (size_t end = first; end <= size; ++end) {
+          auto &args = cases.emplace_back();
+          args.emplace_back(Array(data.begin(), data.begin() + split));
+          args.emplace_back(Array(data.begin() + split, data.begin() + size));
+          args.emplace_back(first);
+          args.emplace_back(end - first);
+          expected.emplace_back(Array(data.begin() + first, data.begin() + end));
+        }
+  EXPECT_EQ(runner.executeMany(engine, F, cases), expected);
+  expectGuard(engine, F, {data, data, 0, 0}, "capacity", "/1");
+  expectGuard(engine, F, {data, Array{}, -1, 0}, "bounds");
+  expectGuard(engine, F, {data, Array{}, 1, INT64_MAX}, "bounds");
+}
+
+TEST(Compiler, WideSequenceMovesAreBoundedBeforeLowering) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto items = Type::vector(Type::U8, 63);
+  Signature sig{{items}, items};
+  tx.put(makeFunction(F, sig, Array{"slice", x, 31, 32}));
+  Engine compiled(store, tx.preview());
+  registerCompiler(compiled, Target::native(2));
+  Array data;
+  for (size_t i = 0; i < items.length(); ++i)
+    data.emplace_back(i);
+  EXPECT_EQ(runner.execute(compiled, F, {Value(data)}),
+            Value(Array(data.begin() + 31, data.end())));
+
+  // A move over 63 elements needs six stages. Two arms of 36 moves fit
+  // the slot budget. Adding one more to each arm must fail during checking.
+  for (bool concat : {false, true}) {
+    Value chain = x;
+    for (size_t moves = 1; moves <= 37; ++moves) {
+      chain = concat ? Array{"concat", chain, Array{"vector", "u8", 1}}
+                     : Array{"slice", chain, 0, 0};
+      if (moves < 36)
+        continue;
+      tx.put(makeFunction(A, sig, Array{"if", true, chain, chain}));
+      Engine checked(store, tx.preview());
+      registerSemantics(checked);
+      if (moves == 36) {
+        EXPECT_NO_THROW(checked.run("type_check", A));
+      } else {
+        try {
+          checked.run("type_check", A);
+          FAIL() << "expected a slot limit";
+        } catch (const Error &error) {
+          EXPECT_EQ(error.code, "limit");
+        }
+      }
+    }
+  }
+}
+
+TEST(Compiler, StringChecksFollowOperandEvaluationAndBounds) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto text = Type::string(2);
+  auto put = NodeID::named("put");
+  tx.put(makeFunction(F, {{text, I}, text}, Array{"append", x, y}));
+  tx.put(makeFunction(put, {{text, I}, text}, Array{"put", x, 0, y}));
+  tx.put(makeFunction(A, {{I}, I},
+                      Array{"capacity", Array{"string", 2, -1, Array{"div", 1, x}}}));
+  Engine engine(store, tx.commit());
+  registerCompiler(engine, Target::native());
+  EXPECT_EQ(runner.execute(engine, F, {"x", 0x1f642}), Value("x🙂"));
+  EXPECT_EQ(runner.execute(engine, put, {"🙂", 0x10ffff}), Value("\xf4\x8f\xbf\xbf"));
+  for (auto invalid : {-1, 0xd800, 0xdfff, 0x110000})
+    expectGuard(engine, F, {"", invalid}, "unicode");
+  expectGuard(engine, F, {"ab", -1}, "capacity");
+  expectGuard(engine, put, {"", -1}, "bounds");
+  expectGuard(engine, put, {"a", -1}, "unicode");
+  expectGuard(engine, A, {0}, "division", "/1/3");
+  expectGuard(engine, A, {1}, "unicode", "/1");
 }
 
 TEST(Compiler, CrossTargetsIsolateObjectsAndReuseMaterializedMLIR) {

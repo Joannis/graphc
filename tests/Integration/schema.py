@@ -22,7 +22,7 @@ formats = command("version")
 def bindings(db):
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("PRAGMA application_id").fetchone()[0] == 0x47524331
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == formats["store_schema"] == 6
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == formats["store_schema"] == 7
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
         return conn.execute("SELECT snapshot, node, revision, metadata FROM bindings "
@@ -53,6 +53,11 @@ with tempfile.TemporaryDirectory() as work:
         conn.executescript("DROP TABLE merge_parents; PRAGMA user_version=5;")
     history = command("call", db, "graph.history", payload='{"verbose":true}')
     assert history["merge_parents"] == [] and history["head"] == branch["commit"]
+    assert bindings(db) == saved
+    # Schema 6 predates GCV2. The upgrade retains every existing binding and hash.
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("PRAGMA user_version=6")
+    assert command("call", db, "graph.history")["head"] == branch["commit"]
     assert bindings(db) == saved
     # Schema 2 has query results but no signing worker column.
     with closing(sqlite3.connect(db)) as conn:

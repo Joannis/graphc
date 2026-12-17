@@ -2,6 +2,8 @@
 
 Accepted for the first native slice. [RFC 0015](0015-local-values-and-folds.md)
 adds local bindings, bounded iteration, bit operations and a bounds guard.
+[RFC 0043](0043-dynamic-values.md) specifies additional integer widths,
+floating-point arithmetic, dynamic sequences and the current frame ABI.
 
 A function has exactly three semantic fields. Its `interface` contains ordered `params`
 and a single `result`, using `i64` or `bool`. The effects array must be empty. A local

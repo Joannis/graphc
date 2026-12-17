@@ -18,6 +18,9 @@ reads separately and group cycles deterministically.
 
 ## Version 1 byte format
 
+[RFC 0043](0043-dynamic-values.md) adds a canonical version 2 for values
+containing binary64 numbers or integers above the signed 64-bit range.
+
 All lengths and counts are unsigned 32-bit big-endian integers. Strings are valid UTF-8
 bytes prefixed by byte length, without Unicode normalization. A value starts with ASCII
 `GCV` and byte 1 followed by exactly one tagged item. Nested items omit the header.

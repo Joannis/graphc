@@ -1,4 +1,5 @@
 #include "Reply.h"
+#include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 #include <bit>
@@ -29,19 +30,18 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
   if (code == BatchOutputLimit && outputs && count > 1 && bytes.empty())
     throw Error("limit", "combined output exceeds 16 MiB, use smaller batches");
   if (code) {
-    constexpr std::string_view reasons[]{"",       "division", "assertion",  "depth",
-                                         "bounds", "variant",  "byte_range", "output_limit"};
+    auto name = guardReason(code);
     NodeID id;
-    if (code >= std::size(reasons) || (code >= 6 && !outputs) ||
+    if (name.empty() || (!outputs && (name == "byte_range" || name == "output_limit")) ||
         bytes.size() != 3 + id.bytes.size() ||
         static_cast<unsigned char>(bytes.front()) >= count)
       throw Error("worker", "invalid worker guard reply");
     std::copy_n(bytes.begin() + 1, id.bytes.size(), id.bytes.begin());
     size_t site =
         (static_cast<unsigned char>(bytes[17]) << 8) | static_cast<unsigned char>(bytes[18]);
-    if (site > MaxExpressionOperations || (code == 3 && site))
+    if (site > MaxExpressionOperations || (name == "depth" && site))
       throw Error("worker", "invalid worker guard site");
-    std::string reason(reasons[code]);
+    std::string reason(name);
     throw GuardFailure(reason, reason + " guard failed", id.str(),
                        static_cast<unsigned char>(bytes.front()), site);
   }

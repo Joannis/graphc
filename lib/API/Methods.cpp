@@ -108,7 +108,7 @@ Object property(std::string_view key, const ToolSelection &selection) {
                            "smt",           "check_module", "fixture",         "type_layout",
                            "constant_value"};
   if (key == "expected")
-    result["type"] = Array{"boolean", "integer", "array", "object", "string"};
+    result["type"] = Array{"boolean", "number", "array", "object", "string"};
   if (key == "data" || key == "input" || key == "expected_output") {
     result["description"] =
         key == "input"
@@ -167,7 +167,7 @@ Object property(std::string_view key, const ToolSelection &selection) {
   }
   if (key == "body")
     result["description"] =
-        "Integer, Boolean or prefix operation such as [\"add\",[\"arg\",0],1].";
+        "Number, Boolean or prefix operation such as [\"add\",[\"arg\",0],1].";
   if (key == "changes") {
     Array actions;
     for (auto action : BatchActions)

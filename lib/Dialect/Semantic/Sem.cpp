@@ -1,6 +1,7 @@
 #include "graphc/Dialect/Semantic/Sem.h"
 #include "graphc/Graph/Identity.h"
 #include "graphc/Graph/Value.h"
+#include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Semantics/Function.h"
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/DialectImplementation.h>
@@ -18,9 +19,7 @@ void SemDialect::initialize() {
 }
 
 mlir::LogicalResult GuardOp::verify() {
-  if (getReason() != "division" && getReason() != "assertion" && getReason() != "depth" &&
-      getReason() != "bounds" && getReason() != "variant" && getReason() != "byte_range" &&
-      getReason() != "output_limit")
+  if (!guardCode(getReason()))
     return emitOpError("unknown guard reason");
   if (static_cast<uint64_t>(getSite()) > MaxExpressionOperations ||
       (getReason() == "depth" && getSite() != 0))

@@ -1,15 +1,99 @@
 #include "graphc/Semantics/Type.h"
 #include "../Graph/Operands.h"
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <llvm/Support/ConvertUTF.h>
 #include <set>
 
 namespace graphc {
 namespace {
 using Kind = Type::Kind;
+struct ScalarInfo {
+  Type::Scalar tag;
+  std::string_view name;
+  unsigned bits;
+};
+constexpr ScalarInfo Scalars[] = {
+    {Type::I64, "i64", 64}, {Type::Bool, "bool", 1}, {Type::I8, "i8", 8},
+    {Type::I16, "i16", 16}, {Type::I32, "i32", 32},  {Type::U8, "u8", 8},
+    {Type::U16, "u16", 16}, {Type::U32, "u32", 32},  {Type::U64, "u64", 64},
+    {Type::F32, "f32", 32}, {Type::F64, "f64", 64}};
+static_assert([] {
+  for (size_t i = 0; i < std::size(Scalars); ++i)
+    if (static_cast<size_t>(Scalars[i].tag) != i)
+      return false;
+  return true;
+}());
+
+const ScalarInfo &info(Type::Scalar tag) {
+  auto index = static_cast<size_t>(tag);
+  if (index >= std::size(Scalars))
+    throw Error("type", "invalid scalar type");
+  return Scalars[index];
+}
 
 void require(bool valid, std::string message) {
   if (!valid)
     throw Error("type", std::move(message));
+}
+
+// Physical numeric slots always use the full i64 carrier. Integer slots
+// must already have the appropriate extension to preserve value equality.
+void checkInteger(const Type &type, int64_t word) {
+  auto bits = type.bits();
+  if (bits == 64)
+    return;
+  auto limit = int64_t{1} << (bits - type.isSigned());
+  if (word < (type.isSigned() ? -limit : 0) || word >= limit)
+    throw Error("type", "integer outside " + std::string(name(type)) + " range");
+}
+
+int64_t floatWord(const Type &type, const Value &v) {
+  if (type == Type::F64) {
+    auto n = v.real();
+    return std::bit_cast<int64_t>(n == 0 ? 0.0 : n);
+  }
+  // Converting an integer via binary64 can double-round at f32 midpoints.
+  if (auto n = std::get_if<int64_t>(&v.data))
+    return std::bit_cast<uint32_t>(static_cast<float>(*n));
+  if (auto n = std::get_if<uint64_t>(&v.data))
+    return std::bit_cast<uint32_t>(static_cast<float>(*n));
+  auto n = v.real();
+  // Halfway between the largest finite binary32 and 2^128. Clamp
+  // numbers that still round to the largest finite value before casting.
+  require(std::abs(n) < 0x1.ffffffp127, "number outside f32 range");
+  constexpr double max = std::numeric_limits<float>::max();
+  float f = static_cast<float>(std::clamp(n, -max, max));
+  return std::bit_cast<uint32_t>(f == 0 ? 0.0f : f);
+}
+
+void appendString(std::string_view text, size_t capacity, std::vector<int64_t> &out) {
+  std::array<llvm::UTF32, MaxSlots> scalars;
+  auto *end = scalars.data();
+  auto *begin = reinterpret_cast<const llvm::UTF8 *>(text.data());
+  auto status = llvm::ConvertUTF8toUTF32(&begin, begin + text.size(), &end, end + capacity,
+                                         llvm::strictConversion);
+  require(status != llvm::targetExhausted, "string exceeds capacity");
+  require(status == llvm::conversionOK, "invalid UTF-8 string");
+  out.push_back(end - scalars.data());
+  out.insert(out.end(), scalars.data(), end);
+  out.insert(out.end(), capacity - (end - scalars.data()), 0);
+}
+
+std::string expandString(std::span<const int64_t> points) {
+  std::string result;
+  for (auto n : points) {
+    require(n >= 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff),
+            "invalid Unicode scalar value");
+    char bytes[4], *end = bytes;
+    require(llvm::ConvertCodePointToUTF8(static_cast<unsigned>(n), end),
+            "invalid Unicode scalar value");
+    result.append(bytes, end);
+  }
+  return result;
 }
 
 } // namespace
@@ -35,6 +119,11 @@ Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve) {
     return Type::array(parseType(v.at("array"), depth + 1, resolve),
                        static_cast<size_t>(count));
   }
+  if (fields.size() == 2 && fields.contains("vector") && fields.contains("capacity"))
+    return Type::vector(parseType(v.at("vector"), depth + 1, resolve),
+                        v.at("capacity").unsignedInteger());
+  if (fields.size() == 1 && fields.contains("string"))
+    return Type::string(v.at("string").unsignedInteger());
   if (fields.size() == 1 && fields.contains("record")) {
     auto &items = v.at("record").object();
     require(!items.empty() && items.size() <= MaxSlots, "expected 1..64 fields");
@@ -56,7 +145,8 @@ Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve) {
     auto failure = parseType(v.at("error"), depth + 1, resolve);
     return Type::result(std::move(success), std::move(failure));
   }
-  throw Error("type", "expected i64, bool, array, record, enum or result type");
+  throw Error("type",
+              "expected a scalar, array, vector, string, record, enum or result type");
 }
 } // namespace
 
@@ -89,6 +179,15 @@ Type Type::array(Type item, size_t count) {
   require(count && count <= MaxSlots, "array length must be 1..64");
   return {Kind::Array, {item.width() * count, item.depth() + 1, count, {item}, {}}};
 }
+Type Type::vector(Type item, size_t capacity) {
+  require(capacity && capacity < MaxSlots, "vector capacity must be 1..63");
+  return {Kind::Vector,
+          {1 + item.width() * capacity, item.depth() + 1, capacity, {item}, {}}};
+}
+Type Type::string(size_t capacity) {
+  require(capacity && capacity < MaxSlots, "string capacity must be 1..63");
+  return {Kind::String, {1 + capacity, 1, capacity, {I64}, {}}};
+}
 Type Type::record(std::map<std::string, Type> fields) {
   require(!fields.empty() && fields.size() <= MaxSlots, "expected 1..64 fields");
   Shape layout{0, 0, fields.size(), {}, {}};
@@ -115,8 +214,17 @@ Type Type::result(Type success, Type failure) {
            {"ok", "error"}}};
 }
 
+bool Type::isSigned() const {
+  return tag == Kind::Integer &&
+         (primitive == I8 || primitive == I16 || primitive == I32 || primitive == I64);
+}
+unsigned Type::bits() const {
+  if (!scalar())
+    throw Error("type", "expected a scalar type");
+  return info(primitive).bits;
+}
 bool Type::operator==(const Type &other) const {
-  return tag == other.tag &&
+  return tag == other.tag && primitive == other.primitive &&
          (shape == other.shape || (shape && other.shape && *shape == *other.shape));
 }
 size_t Type::descriptorCost() const { return shape ? shape->cost : 16; }
@@ -130,7 +238,7 @@ const std::vector<std::string> &Type::labels() const {
 const Type &Type::part(size_t n) const {
   if (!shape || n >= length() || shape->parts.empty())
     throw Error("type", "invalid type component");
-  return shape->parts.at(tag == Kind::Array ? 0 : n);
+  return shape->parts.at(tag == Kind::Array || sequence() ? 0 : n);
 }
 size_t Type::index(std::string_view field) const {
   auto &names = labels();
@@ -141,8 +249,8 @@ size_t Type::index(std::string_view field) const {
 }
 size_t Type::offset(size_t n) const {
   (void)part(n);
-  if (tag == Kind::Array)
-    return part(0).width() * n;
+  if (tag == Kind::Array || sequence())
+    return part(0).width() * n + sequence();
   size_t position = tag == Kind::Result ? 1 : 0;
   for (size_t i = 0; i < n; ++i)
     position += part(i).width();
@@ -155,6 +263,8 @@ std::vector<Type::Scalar> Type::slots() const {
   slots.reserve(width());
   if (tag == Kind::Result)
     slots.push_back(Bool);
+  if (sequence())
+    slots.push_back(I64);
   for (size_t i = 0; i < length(); ++i) {
     auto inner = part(i).slots();
     slots.insert(slots.end(), inner.begin(), inner.end());
@@ -167,6 +277,10 @@ Value Type::value() const {
     return name(*this);
   if (tag == Kind::Array)
     return Object{{"array", part(0).value()}, {"length", length()}};
+  if (tag == Kind::Vector)
+    return Object{{"vector", part(0).value()}, {"capacity", length()}};
+  if (tag == Kind::String)
+    return Object{{"string", length()}};
   if (tag == Kind::Enum)
     return Object{{"enum", Array(labels().begin(), labels().end())}};
   Object fields;
@@ -179,8 +293,14 @@ Value Type::value() const {
 
 void Type::append(const Value &v, std::vector<int64_t> &out) const {
   switch (tag) {
-  case Kind::Integer:
-    out.push_back(v.integer());
+  case Kind::Integer: {
+    auto word = isSigned() ? v.integer() : std::bit_cast<int64_t>(v.unsignedInteger());
+    checkInteger(*this, word);
+    out.push_back(word);
+    return;
+  }
+  case Kind::Float:
+    out.push_back(floatWord(*this, v));
     return;
   case Kind::Boolean:
     out.push_back(v.boolean());
@@ -192,6 +312,16 @@ void Type::append(const Value &v, std::vector<int64_t> &out) const {
     require(v.array().size() == length(), "unexpected array length");
     for (auto &item : v.array())
       part(0).append(item, out);
+    return;
+  case Kind::Vector:
+    require(v.array().size() <= length(), "vector exceeds capacity");
+    out.push_back(static_cast<int64_t>(v.array().size()));
+    for (auto &item : v.array())
+      part(0).append(item, out);
+    out.insert(out.end(), (length() - v.array().size()) * part(0).width(), 0);
+    return;
+  case Kind::String:
+    appendString(v.string(), length(), out);
     return;
   case Kind::Record:
     require(v.object().size() == length(), "unexpected record fields");
@@ -214,7 +344,7 @@ void Type::append(const Value &v, std::vector<int64_t> &out) const {
 }
 
 void Type::validate(const Value &v) const {
-  if (scalar())
+  if (*this == I64 || *this == Bool)
     require(scalarType(v) == *this, "expected " + std::string(name(*this)));
   else
     (void)flatten(v);
@@ -227,8 +357,20 @@ std::vector<int64_t> Type::flatten(const Value &v) const {
 }
 Value Type::expand(std::span<const int64_t> slots) const {
   require(slots.size() == width(), "incorrect value slot count");
-  if (tag == Kind::Integer)
-    return slots[0];
+  if (tag == Kind::Integer) {
+    checkInteger(*this, slots[0]);
+    if (isSigned())
+      return slots[0];
+    return std::bit_cast<uint64_t>(slots[0]);
+  }
+  if (tag == Kind::Float) {
+    if (*this == F32)
+      require(std::in_range<uint32_t>(slots[0]), "invalid f32 slot");
+    double n = *this == F32 ? std::bit_cast<float>(static_cast<uint32_t>(slots[0]))
+                            : std::bit_cast<double>(slots[0]);
+    require(std::isfinite(n) && !(n == 0 && std::signbit(n)), "invalid floating-point slot");
+    return n;
+  }
   if (tag == Kind::Boolean || tag == Kind::Result)
     require(slots[0] == 0 || slots[0] == 1, "invalid Boolean slot");
   if (tag == Kind::Boolean)
@@ -247,9 +389,19 @@ Value Type::expand(std::span<const int64_t> slots) const {
             "inactive result slots must be zero");
     return Object{{labels()[i], item(i)}};
   }
-  if (tag == Kind::Array) {
+  if (tag == Kind::Array || sequence()) {
+    size_t count = length();
+    if (sequence()) {
+      require(static_cast<uint64_t>(slots[0]) <= length(), "invalid sequence length");
+      count = static_cast<size_t>(slots[0]);
+      auto unused = slots.subspan(1 + count * part(0).width());
+      require(std::all_of(unused.begin(), unused.end(), [](auto n) { return n == 0; }),
+              "inactive sequence slots must be zero");
+      if (tag == Kind::String)
+        return expandString(slots.subspan(1, count));
+    }
     Array result;
-    for (size_t i = 0; i < length(); ++i)
+    for (size_t i = 0; i < count; ++i)
       result.push_back(item(i));
     return result;
   }
@@ -262,9 +414,13 @@ Value Type::expand(std::span<const int64_t> slots) const {
 std::string_view name(const Type &type) {
   switch (type.kind()) {
   case Kind::Boolean:
-    return "bool";
   case Kind::Integer:
-    return "i64";
+  case Kind::Float:
+    return info(type.primitive).name;
+  case Kind::Vector:
+    return "vector";
+  case Kind::String:
+    return "string";
   case Kind::Array:
     return "array";
   case Kind::Record:
@@ -277,10 +433,9 @@ std::string_view name(const Type &type) {
   throw Error("type", "invalid type");
 }
 Type type(std::string_view s) {
-  if (s == "i64")
-    return Type::I64;
-  if (s == "bool")
-    return Type::Bool;
+  for (auto &scalar : Scalars)
+    if (s == scalar.name)
+      return scalar.tag;
   throw Error("type", "unsupported type '" + std::string(s) + "'");
 }
 Type scalarType(const Value &value) {
@@ -288,6 +443,10 @@ Type scalarType(const Value &value) {
     return Type::Bool;
   if (std::holds_alternative<int64_t>(value.data))
     return Type::I64;
-  throw Error("type", "expected i64 or bool");
+  if (std::holds_alternative<uint64_t>(value.data))
+    return Type::U64;
+  if (std::holds_alternative<double>(value.data))
+    return Type::F64;
+  throw Error("type", "expected a number or bool");
 }
 } // namespace graphc

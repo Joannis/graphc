@@ -6,7 +6,7 @@ LLVM and MLIR handle compilation. A local SQLite store holds immutable program
 revisions and the evidence behind reusable work.
 
 This tree builds the **0.2.0 development version**. Opening an older store
-upgrades it to schema 6. [Back up the store first](docs/upgrade.md).
+upgrades it to schema 7. [Back up the store first](docs/upgrade.md).
 `graphc version` reports the pinned compiler, runtime libraries, targets,
 semantic format and compatibility versions.
 
@@ -175,6 +175,13 @@ GraphC installation at runtime. For C++ compile the guard file as C, or
 provide a non-returning `graphc_fail` matching the generated header. Only
 link trusted code into your application.
 
+Generated wrappers pass composite arguments by value. Initialize the
+whole struct before setting its active fields (`T value = {0}` in C or
+`T value{}` in C++). For a [vector or string](docs/rfcs/0043-dynamic-values.md),
+set `length` and fill that many `items`. A string item is a Unicode scalar
+stored as `uint32_t`. Keep the default IEEE floating-point environment
+for calls, including any code reached through other graph functions.
+
 ## Build a data processing application through MCP
 
 [The telemetry example](docs/telemetry.md) creates a parser, a four-channel
@@ -319,7 +326,7 @@ The [point example](examples/points.json) defines a record once and
 uses its [shared layout](docs/rfcs/0036-shared-layouts.md) in both function
 signatures and a literal. The result is `{"x":42,"y":11}`. Use
 [`graphc.type/2`](docs/rfcs/0039-composite-layouts.md) to embed that same
-point in other records, arrays or results. `graph.query` can return both
+point in other records, arrays, vectors or results. `graph.query` can return both
 the stored `layout` and its `resolved_layout` in the selected snapshot.
 
 ```sh
@@ -377,12 +384,39 @@ exits 0 on success, 2 on unmet policy and 1 on a command error. See the
 [evidence and policy model](docs/rfcs/0005-evidence.md) and
 [contract proof scope](docs/rfcs/0006-contracts.md).
 
+## Convert a variable number of readings
+
+The [temperature example](examples/temperatures.json) takes a Unicode
+label and up to eight signed 16-bit readings in quarter degrees. It builds
+the label with `concat` and uses `fold`, `cast` and `append` to return a
+vector of `f32` temperatures. The second call exercises the empty vector.
+
+```sh
+work=$(mktemp -d)
+db="$work/temperatures.sqlite"
+build/dev/graphc apply "$db" --policy critical --solver-ms 15000 < examples/temperatures.json
+build/dev/graphc run "$db" --entry temperatures -- '"København"' '[-9,0,83]'
+build/dev/graphc run "$db" --entry temperatures -- '"🌡"' '[]'
+```
+
+The first result is `{"label":"København °C","values":[-2.25,0.0,20.75]}`.
+The contract proves that the number of readings stays the same and that
+the output label is the original label followed by ` °C`. Two examples and
+64 sampled inputs check the conversion to degrees.
+
+For `{"vector":"i16","capacity":8}` the active length is 0–8. The type
+reserves nine frame words including the length. `{"string":12}` holds up
+to 12 Unicode scalar values. The [operation and encoding rules](docs/rfcs/0043-dynamic-values.md)
+cover indexing, slicing, conversion, capacity failures and C interoperability.
+
 ## Scope
 
-Functions support wrapping signed 64-bit arithmetic, Booleans, comparisons, lazy
+Functions support wrapping signed and unsigned 8-, 16-, 32- and 64-bit
+integers, finite `f32` and `f64` arithmetic, Booleans, comparisons, lazy
 conditionals, assertions, calls, [local values, bounded iteration and bit operations](docs/rfcs/0015-local-values-and-folds.md).
 [Structural types](docs/rfcs/0016-structural-values.md) include arrays, records,
-enumerations and results. A function can declare [input](docs/rfcs/0017-input-snapshots.md)
+enumerations and results. [Vectors and strings](docs/rfcs/0043-dynamic-values.md)
+have a runtime length and a declared capacity. A function can declare [input](docs/rfcs/0017-input-snapshots.md)
 and [output](docs/rfcs/0023-output.md) byte capabilities. A worker failure or
 counterexample can identify the [exact expression](docs/rfcs/0022-guard-sites.md).
 Editing a helper that [controls an assertion](docs/rfcs/0041-assertion-helpers.md)

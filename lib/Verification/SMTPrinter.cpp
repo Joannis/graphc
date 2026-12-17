@@ -16,6 +16,9 @@ std::string sortName(const z3::sort &type) {
     return "Bool";
   if (type.is_bv())
     return "(_ BitVec " + std::to_string(type.bv_size()) + ")";
+  if (type.is_fpa())
+    return "(_ FloatingPoint " + std::to_string(type.fpa_ebits()) + " " +
+           std::to_string(type.fpa_sbits()) + ")";
   if (type.is_array() && type.array_domain().is_bv() && type.array_range().is_bv())
     return "(Array " + sortName(type.array_domain()) + " " + sortName(type.array_range()) +
            ")";
@@ -56,10 +59,18 @@ std::string operation(const z3::func_decl &decl) {
     return "bvsdiv";
   case Z3_OP_BSREM:
     return "bvsrem";
+  case Z3_OP_BUDIV:
+    return "bvudiv";
+  case Z3_OP_BUREM:
+    return "bvurem";
   case Z3_OP_ULEQ:
     return "bvule";
   case Z3_OP_ULT:
     return "bvult";
+  case Z3_OP_UGEQ:
+    return "bvuge";
+  case Z3_OP_UGT:
+    return "bvugt";
   case Z3_OP_SLEQ:
     return "bvsle";
   case Z3_OP_SLT:
@@ -88,6 +99,40 @@ std::string operation(const z3::func_decl &decl) {
     return "(_ extract " + index(0) + " " + index(1) + ")";
   case Z3_OP_ZERO_EXT:
     return "(_ zero_extend " + index(0) + ")";
+  case Z3_OP_SIGN_EXT:
+    return "(_ sign_extend " + index(0) + ")";
+  case Z3_OP_FPA_IS_NAN:
+    return "fp.isNaN";
+  case Z3_OP_FPA_IS_INF:
+    return "fp.isInfinite";
+  case Z3_OP_FPA_IS_ZERO:
+    return "fp.isZero";
+  case Z3_OP_FPA_ADD:
+    return "fp.add";
+  case Z3_OP_FPA_SUB:
+    return "fp.sub";
+  case Z3_OP_FPA_MUL:
+    return "fp.mul";
+  case Z3_OP_FPA_DIV:
+    return "fp.div";
+  case Z3_OP_FPA_LT:
+    return "fp.lt";
+  case Z3_OP_FPA_LE:
+    return "fp.leq";
+  case Z3_OP_FPA_GT:
+    return "fp.gt";
+  case Z3_OP_FPA_GE:
+    return "fp.geq";
+  case Z3_OP_FPA_ROUND_TO_INTEGRAL:
+    return "fp.roundToIntegral";
+  case Z3_OP_FPA_TO_FP:
+    return "(_ to_fp " + index(0) + " " + index(1) + ")";
+  case Z3_OP_FPA_TO_FP_UNSIGNED:
+    return "(_ to_fp_unsigned " + index(0) + " " + index(1) + ")";
+  case Z3_OP_FPA_TO_SBV:
+    return "(_ fp.to_sbv " + index(0) + ")";
+  case Z3_OP_FPA_TO_UBV:
+    return "(_ fp.to_ubv " + index(0) + ")";
   default:
     throw Error("unsupported", "unhandled SMT operation");
   }
@@ -114,6 +159,7 @@ bool variable(std::string_view name) {
 
 struct Printer {
   std::string text;
+  std::string constraints;
   std::map<unsigned, std::string> terms;
   size_t definitions = 0;
 
@@ -121,6 +167,10 @@ struct Printer {
     auto decl = term.decl();
     if (term.is_true() || term.is_false())
       return term.is_true() ? "true" : "false";
+    if (decl.decl_kind() == Z3_OP_FPA_RM_NEAREST_TIES_TO_EVEN)
+      return "RNE";
+    if (decl.decl_kind() == Z3_OP_FPA_RM_TOWARD_ZERO)
+      return "RTZ";
     if (decl.decl_kind() == Z3_OP_UNINTERPRETED) {
       auto name = decl.name().str();
       // Only fixed ASCII names from symbolic execution enter the script.
@@ -133,6 +183,18 @@ struct Printer {
     if (term.is_bv() && term.is_numeral(number))
       return "(_ bv" + number + " " + std::to_string(term.get_sort().bv_size()) + ")";
     auto name = "t" + std::to_string(definitions++);
+    if (decl.decl_kind() == Z3_OP_FPA_TO_IEEE_BV) {
+      // SMT-LIB has no portable fp.to_ieee_bv. A fresh word whose IEEE
+      // interpretation equals the result is unique for every finite value,
+      // including signed zero. Nonfinite results already fail a guard.
+      auto fp = term.arg(0);
+      auto type = fp.get_sort();
+      append(text, "(declare-fun " + name + " () " + sortName(term.get_sort()) + ")\n");
+      append(constraints, " (= ((_ to_fp " + std::to_string(type.fpa_ebits()) + " " +
+                              std::to_string(type.fpa_sbits()) + ") " + name + ") " +
+                              terms.at(fp.id()) + ")");
+      return name;
+    }
     append(text, "(define-fun " + name + " () " + sortName(term.get_sort()) + " (" +
                      operation(decl));
     for (unsigned i = 0; i < term.num_args(); ++i) {
@@ -168,7 +230,10 @@ std::string script(const z3::expr &formula, const char *logic) {
       stack.pop_back();
     }
   }
-  append(p.text, "(assert " + p.terms.at(formula.id()) + ")\n(check-sat)\n");
+  auto root = p.terms.at(formula.id());
+  if (!p.constraints.empty())
+    root = "(and " + root + p.constraints + ")";
+  append(p.text, "(assert " + root + ")\n(check-sat)\n");
   return std::move(p.text);
 }
 } // namespace graphc::detail

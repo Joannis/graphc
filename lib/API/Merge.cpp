@@ -1,5 +1,6 @@
 #include "Merge.h"
 #include "../Graph/ExpressionTree.h"
+#include "Traversal.h"
 #include "graphc/Semantics/Function.h"
 #include <algorithm>
 #include <set>
@@ -33,44 +34,6 @@ bool assemble(Expression &expr, const std::string &path, ExpressionIDs &ids,
   return valid;
 }
 
-// These operands run in the same scope on every active path. Do not follow
-// moves across a binder, guard, conditional, call or potentially writing code.
-bool movable(const Expression &expr) {
-  static constexpr std::string_view strict[]{
-      "add", "sub", "mul",     "eq",     "ne",      "gt",  "ge",   "lt",   "le",   "not",
-      "and", "or",  "bit_and", "bit_or", "bit_xor", "shl", "ashr", "lshr", "array"};
-  return std::ranges::find(strict, expr.tag()) != std::end(strict);
-}
-
-template <class E> E *retained(E &wrapper, NodeID id) {
-  if (wrapper.id == id)
-    return &wrapper;
-  if (movable(wrapper))
-    for (auto &child : wrapper.operands)
-      if (auto *match = retained(child, id))
-        return match;
-  return nullptr;
-}
-
-// Compare two wrappers outside one retained occurrence. Require matching
-// identities as well as values everywhere that would be discarded. Only
-// strict operations may occur on the path from the wrapper to that site.
-template <class E>
-bool sameWrapper(E &left, Expression &right, NodeID id, E *&a, Expression *&b) {
-  if (left.id != right.id)
-    return false;
-  if (left.id == id) {
-    a = &left;
-    b = &right;
-    return true;
-  }
-  if (!movable(left))
-    return left == right;
-  return left.operation == right.operation &&
-         std::ranges::equal(left.operands, right.operands,
-                            [&](E &x, Expression &y) { return sameWrapper(x, y, id, a, b); });
-}
-
 // Match siblings by identity when one side reordered them. If no sibling
 // moved, a replacement can acquire a new root ID and still occupies its old
 // operand slot. Mixing a partial permutation with replacements is ambiguous.
@@ -98,6 +61,60 @@ struct Merge {
   NodeID subject;
   Array &details;
   bool allowMoves;
+  std::set<NodeID> &arithmeticMoves;
+
+  // Only record operations actually crossed by the surviving occurrence.
+  // Visiting a sibling while searching for the occurrence is insufficient.
+  void crossed(const Expression &expr) const {
+    if (expr.tag() == "add" || expr.tag() == "sub" || expr.tag() == "mul")
+      arithmeticMoves.insert(expr.id);
+  }
+
+  // These operands run in the same scope on every active path. Do not follow
+  // moves across a binder, guard, conditional, call or potentially writing code.
+  bool movable(const Expression &expr) const {
+    static constexpr std::string_view strict[]{"add", "sub",  "mul",     "eq",     "ne",
+                                               "gt",  "ge",   "lt",      "le",     "not",
+                                               "and", "or",   "bit_and", "bit_or", "bit_xor",
+                                               "shl", "ashr", "lshr",    "array",  "vector"};
+    return std::ranges::find(strict, expr.tag()) != std::end(strict);
+  }
+
+  template <class E> E *retained(E &wrapper, NodeID id) const {
+    if (wrapper.id == id)
+      return &wrapper;
+    if (movable(wrapper))
+      for (auto &child : wrapper.operands)
+        if (auto *match = retained(child, id)) {
+          crossed(wrapper);
+          return match;
+        }
+    return nullptr;
+  }
+
+  // Compare two wrappers outside one retained occurrence. Require matching
+  // identities as well as values everywhere that would be discarded. Only
+  // strict operations may occur on the path from the wrapper to that site.
+  template <class E>
+  bool sameWrapper(E &left, Expression &right, NodeID id, E *&a, Expression *&b) const {
+    if (left.id != right.id)
+      return false;
+    if (left.id == id) {
+      a = &left;
+      b = &right;
+      return true;
+    }
+    if (!movable(left))
+      return left == right;
+    bool searching = !a;
+    bool matched =
+        left.operation == right.operation &&
+        std::ranges::equal(left.operands, right.operands,
+                           [&](E &x, Expression &y) { return sameWrapper(x, y, id, a, b); });
+    if (matched && searching && a)
+      crossed(left);
+    return matched;
+  }
 
   bool conflict(std::string_view reason, const Expression *base = nullptr,
                 std::string_view label = {}) const {
@@ -164,6 +181,12 @@ struct Merge {
       std::swap(ours, theirs);
     if (theirs.operation != base.operation)
       return conflict("array_resize", &base);
+    if (base.tag() == "vector") {
+      const auto &before = base.operation.array(), &after = ours.operation.array();
+      // A new element type or capacity changes how every operand is used.
+      if (before.at(1) != after.at(1) || before.at(2) != after.at(2))
+        return conflict("structural_change", &base);
+    }
     bool growing = ours.operands.size() > base.operands.size();
     const auto &small = growing ? base.operands : ours.operands;
     const auto &large = growing ? ours.operands : base.operands;
@@ -245,7 +268,7 @@ struct Merge {
       if (allowMoves && op == ours.tag() && op == theirs.tag()) {
         if (op == "record")
           return record(base, ours, theirs);
-        if (op == "array")
+        if (op == "array" || op == "vector")
           return resize(base, ours, theirs);
       }
       return conflict("structural_change", &base);
@@ -259,6 +282,8 @@ struct Merge {
     if ((movedLeft || movedRight) &&
         (!allowMoves || !movable(base) || (movedLeft && movedRight && *left != *right)))
       return conflict("incompatible_move", &base);
+    if (movedLeft || movedRight)
+      crossed(base);
     if (!movedLeft && movedRight) {
       std::swap(ours, theirs);
       std::swap(left, right);
@@ -302,8 +327,9 @@ std::optional<Value> mergeMetadata(const Node &base, const Node &ours, const Nod
 } // namespace
 
 std::optional<Node> mergeFunction(const Node &base, const Node &ours, const Node &theirs,
-                                  Array &details) try {
-  Merge merge{base.id, details, !Effects::parse(base.payload.at("effects")).output};
+                                  Array &details, std::set<NodeID> &arithmeticMoves) try {
+  Merge merge{base.id, details, !Effects::parse(base.payload.at("effects")).output,
+              arithmeticMoves};
   auto metadata = mergeMetadata(base, ours, theirs);
   if (!metadata || encode(*metadata).size() > 64 * 1024) {
     merge.conflict(metadata ? "metadata_limit" : "metadata");
@@ -342,5 +368,28 @@ std::optional<Node> mergeFunction(const Node &base, const Node &ours, const Node
                            ids);
 } catch (const Error &error) {
   throw error.atNode(base.id.str());
+}
+
+std::optional<Object> guardedMove(Engine &engine, NodeID subject,
+                                  const std::set<NodeID> &arithmeticMoves) {
+  const auto &node = engine.view().at(subject);
+  auto ids = expressionIDs(node);
+  auto fn = Function::deserialize(engine.run("type_check", subject).bytes);
+  std::optional<Object> conflict;
+  auto check = [&](const Site<const Value> &site) {
+    auto op = site.expr.op;
+    if (conflict || (op != Op::Add && op != Op::Sub && op != Op::Mul) ||
+        site.expr.type.kind() != Type::Kind::Float)
+      return;
+    auto id = ids.at(std::string(site.path));
+    if (arithmeticMoves.contains(id))
+      conflict.emplace(Object{{"id", subject.str()},
+                              {"reason", "guarded_move"},
+                              {"expression_id", id.str()},
+                              {"path", site.path}});
+  };
+  std::vector<Type> locals;
+  visit(node.payload.at("body"), fn.body, "", 0, locals, check);
+  return conflict;
 }
 } // namespace graphc::api

@@ -1,4 +1,5 @@
 #include "Hosts.h"
+#include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Semantics/Module.h"
 #include <set>
@@ -13,11 +14,17 @@ std::string descriptor(const Type &t) { return hash("c-type", encode(t.value()))
 const char *kind(const Type &t) {
   switch (t.kind()) {
   case Kind::Integer:
-    return "INTEGER";
+    return t.isSigned() ? "INTEGER" : "UNSIGNED_INTEGER";
+  case Kind::Float:
+    return "FLOATING";
   case Kind::Boolean:
     return "BOOLEAN";
   case Kind::Array:
     return "ARRAY";
+  case Kind::Vector:
+    return "VECTOR";
+  case Kind::String:
+    return "STRING";
   case Kind::Record:
     return "RECORD";
   case Kind::Enum:
@@ -29,9 +36,9 @@ const char *kind(const Type &t) {
 }
 
 size_t children(const Type &t) {
-  if (t.kind() == Kind::Array)
+  if (t.kind() == Kind::Array || t.kind() == Kind::Vector)
     return 1;
-  if (t.kind() == Kind::Enum)
+  if (t.kind() == Kind::Enum || t.kind() == Kind::String)
     return 0;
   return t.length();
 }
@@ -59,15 +66,17 @@ struct Descriptors {
         parts += add(t.part(i)) + ",";
       parts += "}";
     }
-    source += "static const struct spec " + spec + " = {" + kind(t) + "," +
-              std::to_string(t.width()) + "," + std::to_string(t.length()) + "," + labels +
-              "," + parts + "};\n";
+    source += "static const struct spec " + spec + " = {" + kind(t) + ",\"" +
+              std::string(name(t)) + "\"," + std::to_string(t.width()) + "," +
+              std::to_string(t.length()) + "," + std::to_string(t.numeric() ? t.bits() : 0) +
+              "," + labels + "," + parts + "};\n";
     return "&" + spec;
   }
 };
 
 struct Header {
   std::string out;
+  std::string location;
   std::set<std::string> emitted;
 
   void declare(const Type &t) {
@@ -87,20 +96,53 @@ struct Header {
       if (t.kind() == Kind::Result)
         out += "  bool ok;\n  " + cType(t.part(0)) + " value;\n  " + cType(t.part(1)) +
                " error;\n";
-      else if (t.kind() == Kind::Array)
-        out += "  " + cType(t.part(0)) + " items[" + std::to_string(t.length()) + "];\n";
-      else
+      else if (t.kind() == Kind::Array || t.sequence()) {
+        if (t.sequence())
+          out += "  uint64_t length;\n";
+        auto item = t.kind() == Kind::String ? "uint32_t" : cType(t.part(0));
+        out += "  " + item + " items[" + std::to_string(t.length()) + "];\n";
+      } else
         for (size_t i = 0; i < t.length(); ++i)
           out += "  " + cType(t.part(i)) + " f_" + t.labels()[i] + ";\n";
     }
     out += "} " + name + ";\n";
   }
 
-  // Read only the active arm of input results. Zero initialization canonicalizes
-  // every inactive word. All output fields are initialized, including inactive ones.
+  void reject(const std::string &indent, const std::string &test, std::string_view reason) {
+    out += indent + "if (" + test + ") graphc_fail(" + std::to_string(guardCode(reason)) +
+           location + ");\n";
+  }
+
+  // Only active inputs are read. Zero initialization canonicalizes the
+  // inactive arm of results and all unused sequence elements.
   void transfer(const Type &t, const std::string &path, size_t start, bool input,
                 const std::string &indent = "  ") {
     auto slot = std::string(input ? "inputs[" : "outputs[") + std::to_string(start) + "]";
+    if (t.kind() == Kind::Float || t == Type::U64) {
+      // Copy the representation, avoiding aliasing and out-of-range signed
+      // conversions. Binary32 occupies only the low half of a frame word.
+      if (t == Type::F32) {
+        if (input)
+          out += indent + "{ uint32_t bits; memcpy(&bits, &" + path + ", sizeof(bits)); " +
+                 slot + " = bits; }\n";
+        else
+          out += indent + "{ uint32_t bits = (uint32_t)" + slot + "; memcpy(&" + path +
+                 ", &bits, sizeof(bits)); }\n";
+      } else {
+        out += indent + "memcpy(&" + (input ? slot : path) + ", &" + (input ? path : slot) +
+               ", sizeof(uint64_t));\n";
+      }
+      if (input && t.kind() == Kind::Float) {
+        std::string exponent =
+            t == Type::F32 ? "UINT64_C(0x7f800000)" : "UINT64_C(0x7ff0000000000000)";
+        std::string sign =
+            t == Type::F32 ? "UINT64_C(0x80000000)" : "UINT64_C(0x8000000000000000)";
+        reject(indent, "((uint64_t)" + slot + " & " + exponent + ") == " + exponent,
+               "numeric");
+        out += indent + "if ((uint64_t)" + slot + " == " + sign + ") " + slot + " = 0;\n";
+      }
+      return;
+    }
     if (t.scalar() || t.kind() == Kind::Enum) {
       if (input)
         out += indent + slot + " = (int64_t)" + path + ";\n";
@@ -120,6 +162,30 @@ struct Header {
         out += indent + "}\n";
       return;
     }
+    if (t.sequence()) {
+      if (input) {
+        reject(indent, path + ".length > " + std::to_string(t.length()), "capacity");
+        out += indent + slot + " = (int64_t)" + path + ".length;\n";
+      } else {
+        out += indent + path + ".length = (uint64_t)" + slot + ";\n";
+      }
+      for (size_t i = 0; i < t.length(); ++i) {
+        auto item = path + ".items[" + std::to_string(i) + "]";
+        auto inner = input ? indent + "  " : indent;
+        if (input) {
+          out += indent + "if (" + path + ".length > " + std::to_string(i) + ") {\n";
+          if (t.kind() == Kind::String)
+            reject(inner,
+                   item + " > 0x10ffff || (" + item + " >= 0xd800 && " + item + " <= 0xdfff)",
+                   "unicode");
+        }
+        transfer(t.kind() == Kind::String ? Type::U32 : t.part(i), item, start + t.offset(i),
+                 input, inner);
+        if (input)
+          out += indent + "}\n";
+      }
+      return;
+    }
     for (size_t i = 0; i < t.length(); ++i) {
       auto suffix = t.kind() == Kind::Array ? ".items[" + std::to_string(i) + "]"
                                             : ".f_" + t.labels()[i];
@@ -128,6 +194,13 @@ struct Header {
   }
 
   void function(NodeID id, const Signature &sig) {
+    auto word = [&](size_t offset) {
+      uint64_t bits = 0;
+      for (size_t i = 0; i < 8; ++i)
+        bits = (bits << 8) | id.bytes[offset + i];
+      return ", UINT64_C(" + std::to_string(bits) + ")";
+    };
+    location = word(0) + word(8) + ", 0";
     declare(sig.result);
     for (const auto &param : sig.parameters)
       declare(param);
@@ -219,8 +292,12 @@ std::string cExportName(std::string_view label) {
 }
 std::string_view cFailureHandler() { return host::Guard; }
 std::string cType(const Type &t) {
-  if (t.scalar())
-    return t == Type::I64 ? "int64_t" : "bool";
+  if (t.kind() == Kind::Integer)
+    return std::string(t.isSigned() ? "int" : "uint") + std::to_string(t.bits()) + "_t";
+  if (t.kind() == Kind::Float)
+    return t == Type::F32 ? "float" : "double";
+  if (t.kind() == Kind::Boolean)
+    return "bool";
   return "graphc_t_" + descriptor(t);
 }
 
@@ -231,7 +308,11 @@ std::string renderHeader(const Snapshot &snapshot, const ExportTable &exports,
   header.out = R"header(#pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
 
+/* Native calls require the default IEEE floating-point environment, including
+   round-to-nearest ties-to-even, gradual underflow and masked exceptions.
+   Even functions with integer signatures may use floating point internally. */
 #ifdef __cplusplus
 extern "C" {
 [[noreturn]]

@@ -51,7 +51,7 @@ target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite
 
 add_library(graphc_semantics lib/Semantics/Type.cpp lib/Semantics/Function.cpp
   lib/Semantics/Check.cpp lib/Semantics/Functions.cpp lib/Semantics/Module.cpp)
-target_link_libraries(graphc_semantics PUBLIC graphc_query)
+target_link_libraries(graphc_semantics PUBLIC graphc_query PRIVATE GraphC::LLVM)
 
 add_subdirectory(include/graphc/Dialect/Semantic)
 add_library(graphc_dialect lib/Dialect/Semantic/Sem.cpp)

@@ -7,7 +7,7 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 50> Ops{"integer",
+constexpr std::array<std::string_view, 57> Ops{"integer",
                                                "boolean",
                                                "arg",
                                                "result",
@@ -56,8 +56,15 @@ constexpr std::array<std::string_view, 50> Ops{"integer",
                                                "output_length",
                                                "output_byte",
                                                "const",
-                                               "proof_index"};
-static_assert(Ops.size() == static_cast<size_t>(Op::ProofIndex) + 1);
+                                               "proof_index",
+                                               "vector",
+                                               "string",
+                                               "capacity",
+                                               "append",
+                                               "concat",
+                                               "slice",
+                                               "cast"};
+static_assert(Ops.size() == static_cast<size_t>(Op::Cast) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);
@@ -146,6 +153,9 @@ std::optional<DiagnosticLocation> detail::location(std::string_view field, const
     op = "integer";
   else if (std::holds_alternative<bool>(site.data))
     op = "boolean";
+  else if (std::holds_alternative<uint64_t>(site.data) ||
+           std::holds_alternative<double>(site.data))
+    op = "literal";
   return DiagnosticLocation{std::string(field), std::move(path), std::move(op)};
 }
 
@@ -339,9 +349,9 @@ void Signature::validate(const Array &arguments) const {
   }
 }
 bool Signature::framed() const {
-  return effects.input || effects.output || !result.scalar() ||
-         std::any_of(parameters.begin(), parameters.end(),
-                     [](const Type &t) { return !t.scalar(); });
+  auto needsFrame = [](const Type &t) { return t != Type::Bool && t != Type::I64; };
+  return effects.input || effects.output || needsFrame(result) ||
+         std::any_of(parameters.begin(), parameters.end(), needsFrame);
 }
 size_t Signature::inputWidth() const {
   size_t width = 0;

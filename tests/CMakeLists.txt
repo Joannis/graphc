@@ -2,6 +2,7 @@ include(GoogleTest)
 add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/ExpressionsTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/SearchTest.cpp Unit/CompilerTest.cpp Unit/LibraryTest.cpp Unit/ComponentTest.cpp Unit/ModuleTest.cpp Unit/SessionTest.cpp Unit/ReplyTest.cpp
   Invalidation/Catalog.cpp Invalidation/Constants.cpp Invalidation/Functions.cpp Invalidation/Layouts.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
+target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
 set(graphc_unit_timeout 90)
 if(GRAPHC_SANITIZE)
@@ -141,6 +142,14 @@ set_tests_properties(api.expressions api.locations api.extract api.smt PROPERTIE
 add_test(NAME api.values COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/structures.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
+add_test(NAME api.values_host COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/values_host.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
+  ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
+add_test(NAME api.extended_values COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/extended_values.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME verification.numeric COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/numeric_values.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.values_host api.extended_values verification.numeric PROPERTIES TIMEOUT 180)
 add_test(NAME api.layouts COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/layouts.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER})

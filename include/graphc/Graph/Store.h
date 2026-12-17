@@ -62,7 +62,7 @@ private:
 // for lazy reads after the Store goes out of scope.
 class Store {
 public:
-  static constexpr int SchemaVersion = 6;
+  static constexpr int SchemaVersion = 7;
   explicit Store(const std::string &filename);
   ~Store();
   Store(const Store &) = delete;

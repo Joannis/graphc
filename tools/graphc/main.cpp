@@ -155,7 +155,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"targets", Target::triples()},
                   {"sqlite", sqlite3_libversion()},
                   {"worker_isolation", Runner::isolation()},
-                  {"protocol", 1}};
+                  {"protocol", WireVersion}};
   }
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "build" || std::string_view(argv[1]) == "run"))

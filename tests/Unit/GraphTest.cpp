@@ -1,6 +1,7 @@
 #include "graphc/Graph/Graph.h"
 #include "graphc/API/JSON.h"
 #include <bit>
+#include <cmath>
 #include <gtest/gtest.h>
 #include <limits>
 #include <random>
@@ -28,7 +29,8 @@ TEST(Encoding, GoldenDigest) {
 TEST(Encoding, BoundsAndMalformedValues) {
   auto value = Array{INT64_MIN, INT64_MAX, true, false, "λ", std::string("a\0b", 3)};
   EXPECT_EQ(decode(encode(value)), Value(value));
-  EXPECT_THROW((void)Value(UINT64_MAX), Error);
+  EXPECT_THROW((void)Value(std::numeric_limits<double>::infinity()), Error);
+  EXPECT_THROW((void)Value(std::numeric_limits<double>::quiet_NaN()), Error);
   EXPECT_THROW(encode("\xff"), Error);
   Value nested;
   for (int i = 0; i < 130; ++i)
@@ -41,6 +43,41 @@ TEST(Encoding, BoundsAndMalformedValues) {
   bytes[5] = '\xff';
   EXPECT_THROW(decode(bytes), Error);
   EXPECT_THROW(Value(1).string(), Error);
+}
+
+TEST(Encoding, ExtendedNumbersHaveUniqueCanonicalWords) {
+  EXPECT_EQ(encode(uint64_t(INT64_MAX)), encode(INT64_MAX));
+  EXPECT_EQ(encode(1.0), std::string("GCV\x02\x07\x3f\xf0\0\0\0\0\0\0", 13));
+  EXPECT_EQ(encode(UINT64_MAX), "GCV\x02\x08" + std::string(8, '\xff'));
+  EXPECT_EQ(encode(-0.0), encode(0.0));
+  EXPECT_NE(encode(0.0), encode(0));
+  auto nested = Value(Object{{"numbers", Array{UINT64_MAX, 42, true, 0.125}}});
+  auto bytes = encode(nested);
+  ASSERT_EQ(bytes[3], 2);
+  EXPECT_EQ(decode(bytes), nested);
+  for (size_t i = 0; i < bytes.size(); ++i)
+    EXPECT_THROW(decode(bytes.substr(0, i)), Error);
+  bytes[3] = 1;
+  EXPECT_THROW(decode(bytes), Error);
+  auto invalidWord = [](char tag, uint64_t bits) {
+    auto packet = encode(std::bit_cast<int64_t>(bits));
+    packet[3] = 2;
+    packet[4] = tag;
+    EXPECT_THROW(decode(packet), Error);
+  };
+  invalidWord(8, INT64_MAX);
+  invalidWord(7, 0x7ff0000000000000ULL);
+  invalidWord(7, 0xfff8000000000001ULL);
+  invalidWord(7, 0x8000000000000000ULL);
+  invalidWord(3, 0);
+  Value bad;
+  bad.data = uint64_t{1};
+  EXPECT_THROW(encode(bad), Error);
+  bad.data = -0.0;
+  EXPECT_THROW(encode(bad), Error);
+  EXPECT_THROW(Value(UINT64_MAX).integer(), Error);
+  EXPECT_THROW(Value(-1).unsignedInteger(), Error);
+  EXPECT_THROW(Value(1.0).integer(), Error);
 }
 
 TEST(Encoding, RejectsOverlappingCollectionBudgetsBeforeReadingChildren) {
@@ -70,7 +107,7 @@ TEST(Encoding, RejectsOverlappingCollectionBudgetsBeforeReadingChildren) {
 TEST(Encoding, DeterministicRoundTripsAndCanonicalMutations) {
   std::mt19937_64 rng(0x6716);
   auto generate = [&](auto &self, int depth) -> Value {
-    switch (rng() % (depth ? 6 : 4)) {
+    switch (rng() % (depth ? 8 : 6)) {
     case 0:
       return {};
     case 1:
@@ -79,7 +116,13 @@ TEST(Encoding, DeterministicRoundTripsAndCanonicalMutations) {
       return std::bit_cast<int64_t>(rng());
     case 3:
       return std::string("λ🦉\0\n", 8) + std::to_string(rng());
-    case 4: {
+    case 4:
+      return rng();
+    case 5: {
+      auto x = std::bit_cast<double>(rng());
+      return std::isfinite(x) ? x : 0.0;
+    }
+    case 6: {
       Array a;
       for (int n = rng() % 5; n; --n)
         a.push_back(self(self, depth - 1));

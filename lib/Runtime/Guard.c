@@ -4,14 +4,12 @@
 #include <stdlib.h>
 
 _Noreturn void graphc_fail(int64_t code, uint64_t high, uint64_t low, uint64_t site) {
-  const char *reason = code == 1   ? "division"
-                       : code == 2 ? "assertion"
-                       : code == 3 ? "depth"
-                       : code == 4 ? "bounds"
-                       : code == 5 ? "variant"
-                       : code == 6 ? "byte_range"
-                       : code == 7 ? "output_limit"
-                                   : "guard";
+  // Keep the standalone source in sync with graphc/Lowering/GuardCodes.h.
+  static const char *const reasons[] = {"guard",    "division", "assertion",  "depth",
+                                        "bounds",   "variant",  "byte_range", "output_limit",
+                                        "capacity", "unicode",  "numeric"};
+  const char *reason =
+      (uint64_t)code < sizeof reasons / sizeof reasons[0] ? reasons[code] : reasons[0];
   fprintf(stderr,
           "{\"error\":\"%s\",\"node\":\"%08" PRIx64 "-%04" PRIx64 "-%04" PRIx64 "-%04" PRIx64
           "-%012" PRIx64 "\",\"site\":%" PRIu64 "}\n",

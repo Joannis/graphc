@@ -32,21 +32,26 @@ struct Error : std::runtime_error {
   }
 };
 
-// The graph data model is independent of wire JSON, LLVM and MLIR. Floating point
-// and implicit numeric conversions have no representation in encoding version 1.
+// The graph data model is independent of wire JSON, LLVM and MLIR. Use the
+// original signed representation for every integer that fits. Only larger
+// unsigned integers and finite binary64 values require the extended encoding.
 struct Value {
   using Array = std::vector<Value>;
   using Object = std::map<std::string, Value, std::less<>>;
-  using Storage = std::variant<std::monostate, bool, int64_t, std::string, Array, Object>;
+  using Storage = std::variant<std::monostate, bool, int64_t, std::string, Array, Object,
+                               uint64_t, double>;
   Storage data;
 
   Value() = default;
-  template <std::floating_point T> Value(T) = delete;
+  Value(double);
   Value(bool b) : data(b) {}
   template <std::integral T> Value(T n) {
-    if (!std::in_range<int64_t>(n))
-      throw Error("range", "integer exceeds signed 64-bit range");
-    data = static_cast<int64_t>(n);
+    if (std::in_range<int64_t>(n))
+      data = static_cast<int64_t>(n);
+    else if (std::in_range<uint64_t>(n))
+      data = static_cast<uint64_t>(n);
+    else
+      throw Error("range", "integer exceeds 64-bit range");
   }
   Value(std::string s) : data(std::move(s)) {}
   Value(std::string_view s) : data(std::string(s)) {}
@@ -58,6 +63,8 @@ struct Value {
   bool isNull() const { return std::holds_alternative<std::monostate>(data); }
   bool boolean() const;
   int64_t integer() const;
+  uint64_t unsignedInteger() const;
+  double real() const;
   const std::string &string() const;
   const Array &array() const;
   const Object &object() const;

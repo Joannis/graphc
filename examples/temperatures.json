@@ -1,0 +1,100 @@
+{
+  "changes": [
+    {
+      "op": "graph.create",
+      "args": {
+        "id": "$convert",
+        "name": "temperatures",
+        "kind": "function",
+        "payload": {
+          "interface": {
+            "params": [{"string": 12}, {"vector": "i16", "capacity": 8}],
+            "result": {
+              "record": {
+                "label": {"string": 16},
+                "values": {"vector": "f32", "capacity": 8}
+              }
+            }
+          },
+          "effects": [],
+          "body": ["record", {
+            "label": ["concat",
+              ["concat", ["string", 16], ["arg", 0]],
+              ["literal", {"string": 3}, " °C"]
+            ],
+            "values": ["fold", 8, ["length", ["arg", 1]], ["vector", "f32", 8],
+              ["append", ["local", 0],
+                ["mul",
+                  ["cast", "f32", ["at", ["arg", 1], ["local", 1]]],
+                  ["literal", "f32", 0.25]
+                ]
+              ]
+            ]
+          }]
+        }
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "subject": "$convert",
+        "args": ["København", [-9, 0, 83]],
+        "expected": {"label": "København °C", "values": [-2.25, 0, 20.75]}
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "subject": "$convert",
+        "args": ["🌡", []],
+        "expected": {"label": "🌡 °C", "values": []}
+      }
+    },
+    {
+      "op": "graph.add_test",
+      "args": {
+        "subject": "$convert",
+        "suite": "property",
+        "seed": 8,
+        "cases": 64,
+        "predicate": ["fold", 8, ["length", ["arg", 1]], true,
+          ["and", ["local", 0],
+            ["eq",
+              ["mul", ["at", ["field", ["result"], "values"], ["local", 1]], ["literal", "f32", 4]],
+              ["cast", "f32", ["at", ["arg", 1], ["local", 1]]]
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "op": "graph.create",
+      "args": {
+        "kind": "contract",
+        "name": "readings_shape",
+        "payload": {
+          "subject": "$convert",
+          "contract": {
+            "requires": true,
+            "assumptions": [],
+            "ensures": ["and",
+              ["eq", ["length", ["field", ["result"], "values"]], ["length", ["arg", 1]]],
+              ["and",
+                ["eq",
+                  ["slice", ["field", ["result"], "label"], 0, ["length", ["arg", 0]]],
+                  ["concat", ["string", 16], ["arg", 0]]
+                ],
+                ["eq",
+                  ["slice", ["field", ["result"], "label"], ["length", ["arg", 0]],
+                    ["sub", ["length", ["field", ["result"], "label"]], ["length", ["arg", 0]]]
+                  ],
+                  ["literal", {"string": 16}, " °C"]
+                ]
+              ]
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

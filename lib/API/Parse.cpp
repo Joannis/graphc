@@ -1,5 +1,6 @@
 #include "graphc/API/JSON.h"
 #include <charconv>
+#include <llvm/Support/ConvertUTF.h>
 #include <llvm/Support/JSON.h>
 
 namespace graphc {
@@ -7,8 +8,8 @@ namespace {
 constexpr size_t MaxFrame = 1024 * 1024;
 
 // Parse container and number syntax here to reject duplicate object keys,
-// unbounded recursion and numeric round trips through double. LLVM decodes
-// individual strings including JSON escapes and UTF-16 surrogate pairs.
+// unbounded recursion and integer round trips through double. UTF-8 is
+// checked once for the frame. Only escaped text needs decoding after that.
 class Parser {
 public:
   explicit Parser(std::string_view text) : text(text) {}
@@ -55,22 +56,21 @@ private:
   std::string string() {
     if (!take('"'))
       fail("expected string");
-    auto start = pos - 1;
+    std::string result;
+    auto start = pos;
     while (pos < text.size()) {
       char ch = text[pos++];
-      if (ch == '"') {
-        auto decoded = llvm::json::parse(llvm::StringRef(text.substr(start, pos - start)));
-        if (!decoded) {
-          llvm::consumeError(decoded.takeError());
-          fail("invalid string");
-        }
-        return decoded->getAsString()->str();
-      }
       if (static_cast<unsigned char>(ch) < 32)
         fail("unescaped control character");
-      if (ch == '\\' && pos < text.size() && text[pos++] == 'u') {
-        // The LLVM string decoder repairs unmatched surrogates. Reject them
-        // here to avoid silently changing a semantic string or map key.
+      if (ch != '"' && ch != '\\')
+        continue;
+      result.append(text.substr(start, pos - start - 1));
+      if (ch == '"')
+        return result;
+      if (pos == text.size())
+        fail("unterminated escape");
+      char escape = text[pos++];
+      if (escape == 'u') {
         auto unit = codeUnit();
         if (unit >= 0xd800 && unit <= 0xdbff) {
           if (text.substr(pos, 2) != "\\u")
@@ -79,12 +79,64 @@ private:
           auto low = codeUnit();
           if (low < 0xdc00 || low > 0xdfff)
             fail("invalid surrogate pair");
+          unit = 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00);
         } else if (unit >= 0xdc00 && unit <= 0xdfff) {
           fail("unpaired low surrogate");
         }
+        char bytes[4], *end = bytes;
+        if (!llvm::ConvertCodePointToUTF8(unit, end))
+          fail("invalid Unicode escape");
+        result.append(bytes, end);
+      } else {
+        constexpr std::string_view escapes = "\"\\/bfnrt";
+        constexpr std::string_view decoded = "\"\\/\b\f\n\r\t";
+        auto index = escapes.find(escape);
+        if (index == std::string_view::npos)
+          fail("invalid string escape");
+        result += decoded[index];
       }
+      start = pos;
     }
     fail("unterminated string");
+  }
+  bool digit() const { return pos < text.size() && text[pos] >= '0' && text[pos] <= '9'; }
+  void digits() {
+    if (!digit())
+      fail("expected digits");
+    while (digit())
+      ++pos;
+  }
+  Value number() {
+    auto start = pos;
+    if (text[pos] == '-')
+      ++pos;
+    if (pos < text.size() && text[pos] == '0')
+      ++pos;
+    else
+      digits();
+    bool real = false;
+    if (pos < text.size() && text[pos] == '.') {
+      real = true;
+      ++pos;
+      digits();
+    }
+    if (pos < text.size() && (text[pos] == 'e' || text[pos] == 'E')) {
+      real = true;
+      ++pos;
+      if (pos < text.size() && (text[pos] == '-' || text[pos] == '+'))
+        ++pos;
+      digits();
+    }
+    auto parse = [&](auto n) -> Value {
+      auto end = text.data() + pos;
+      auto parsed = std::from_chars(text.data() + start, end, n);
+      if (parsed.ec != std::errc{} || parsed.ptr != end)
+        fail(real ? "number outside binary64 range" : "integer outside 64-bit range");
+      return n;
+    };
+    if (real)
+      return parse(0.0);
+    return text[start] == '-' ? parse(int64_t{}) : parse(uint64_t{});
   }
   Value value(size_t depth) {
     if (depth > 96 || !remaining--)
@@ -131,21 +183,7 @@ private:
       pos += 5;
       return false;
     }
-    auto start = pos;
-    if (text[pos] == '-')
-      ++pos;
-    if (pos == text.size() || text[pos] < '0' || text[pos] > '9')
-      fail("expected signed integer");
-    if (text[pos] == '0')
-      ++pos;
-    else
-      while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9')
-        ++pos;
-    int64_t n;
-    auto parsed = std::from_chars(text.data() + start, text.data() + pos, n);
-    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + pos)
-      fail("integer outside signed 64-bit range");
-    return n;
+    return number();
   }
 };
 } // namespace

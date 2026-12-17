@@ -1,15 +1,30 @@
 #include "Sampling.h"
 #include "../Semantics/Sites.h"
 #include "graphc/Runtime/Protocol.h"
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <limits>
+#include <span>
+#include <type_traits>
 
 namespace graphc::detail {
 namespace {
-constexpr int64_t Min = std::numeric_limits<int64_t>::min();
-constexpr int64_t Max = std::numeric_limits<int64_t>::max();
-constexpr std::array<int64_t, 5> Boundaries{0, 1, -1, Min, Max};
+using Kind = Type::Kind;
+constexpr size_t Boundaries = 5;
+
+uint64_t mask(const Type &type) { return UINT64_MAX >> (64 - type.bits()); }
+int64_t signedValue(const Type &type, uint64_t bits) {
+  auto extra = 64 - type.bits();
+  return std::bit_cast<int64_t>(bits << extra) >> extra;
+}
+Value integer(const Type &type, uint64_t bits) {
+  return type.isSigned() ? Value(signedValue(type, bits)) : Value(bits & mask(type));
+}
+uint64_t raw(const Type &type, const Value &value) {
+  return type.isSigned() ? static_cast<uint64_t>(value.integer()) : value.unsignedInteger();
+}
 
 uint64_t sampleBits(int64_t seed, size_t index, size_t argument) {
   auto digest = hash("test-sample", encode(Array{1, seed, index, argument}));
@@ -19,26 +34,75 @@ uint64_t sampleBits(int64_t seed, size_t index, size_t argument) {
   return word;
 }
 
+size_t boundaryIndex(size_t i, size_t j) {
+  return (i + Boundaries - j % Boundaries) % Boundaries;
+}
+
+template <typename Float> Value sampleFloat(size_t i, size_t position, uint64_t bits) {
+  using Limits = std::numeric_limits<Float>;
+  using Word = std::conditional_t<sizeof(Float) == 4, uint32_t, uint64_t>;
+  static_assert(Limits::is_iec559);
+  if (i < Boundaries) {
+    constexpr std::array<Float, Boundaries> values{0, 1, -1, Limits::denorm_min(),
+                                                   Limits::max()};
+    return values[position];
+  }
+  auto word = static_cast<Word>(bits);
+  constexpr auto exponent = std::bit_cast<Word>(Limits::infinity());
+  if ((word & exponent) == exponent)
+    word ^= Word{1} << (Limits::digits - 1);
+  return std::bit_cast<Float>(word);
+}
+
 // Each leaf is addressed by its static offset. Changing the active variant
-// never shifts the sequence used for later fields or parameters.
+// or sequence length never shifts the stream used for later fields.
 Value sample(const Type &type, int64_t seed, size_t i, size_t j) {
-  using Kind = Type::Kind;
   auto bits = [&] { return sampleBits(seed, i, j); };
-  auto boundary = i < Boundaries.size();
+  auto boundary = i < Boundaries;
+  auto position = boundaryIndex(i, j);
   auto flag = [&] { return boundary ? (i + j) % 2 != 0 : (bits() & 1) != 0; };
   auto nested = [&](size_t n) { return sample(type.part(n), seed, i, j + type.offset(n)); };
   switch (type.kind()) {
-  case Kind::Integer:
+  case Kind::Integer: {
     if (!boundary)
-      return std::bit_cast<int64_t>(bits());
-    return Boundaries[(i + Boundaries.size() - (j % Boundaries.size())) % Boundaries.size()];
+      return integer(type, bits());
+    auto high = uint64_t{1} << (type.bits() - 1);
+    auto ones = mask(type);
+    std::array<uint64_t, Boundaries> values{0, 1, ones, high,
+                                            type.isSigned() ? high - 1 : ones - 1};
+    return integer(type, values[position]);
+  }
+  case Kind::Float:
+    return type.bits() == 32 ? sampleFloat<float>(i, position, boundary ? 0 : bits())
+                             : sampleFloat<double>(i, position, boundary ? 0 : bits());
   case Kind::Boolean:
     return flag();
   case Kind::Enum:
     return type.labels()[(boundary ? i + j : bits()) % type.length()];
-  case Kind::Array: {
+  case Kind::Array:
+  case Kind::Vector:
+  case Kind::String: {
+    auto count = type.length();
+    if (type.sequence()) {
+      std::array<size_t, Boundaries> sizes{0, 1, count - 1, count, count / 2};
+      count = boundary ? sizes[position] : bits() % (count + 1);
+    }
+    if (type.kind() == Kind::String) {
+      std::vector<int64_t> slots(type.width());
+      slots[0] = count;
+      constexpr std::array<int64_t, Boundaries> points{0, 0x7f, 0xd7ff, 0xe000, 0x10ffff};
+      for (size_t n = 1; n <= count; ++n) {
+        if (boundary)
+          slots[n] = points[boundaryIndex(i, j + n)];
+        else {
+          auto point = sampleBits(seed, i, j + n) % (0x110000 - 0x800);
+          slots[n] = point < 0xd800 ? point : point + 0x800;
+        }
+      }
+      return type.expand(slots);
+    }
     Array result;
-    for (size_t n = 0; n < type.length(); ++n)
+    for (size_t n = 0; n < count; ++n)
       result.push_back(nested(n));
     return result;
   }
@@ -56,6 +120,109 @@ Value sample(const Type &type, int64_t seed, size_t i, size_t j) {
   throw Error("type", "unknown sampled type");
 }
 
+void checkUnicode(int64_t point) {
+  if (point < 0 || point > 0x10ffff || (point >= 0xd800 && point < 0xe000))
+    throw Error("predicate_unicode", "invalid Unicode scalar in property predicate");
+}
+
+Value finite(double number) {
+  if (!std::isfinite(number))
+    throw Error("predicate_numeric", "nonfinite result in property predicate");
+  return number == 0 ? 0.0 : number;
+}
+
+Value cast(const Type &from, const Type &to, const Value &value) {
+  if (to.kind() == Kind::Float) {
+    try {
+      // The frame codec rounds directly to the destination precision,
+      // including conversions from integers above binary64's exact range.
+      return to.expand(to.flatten(value));
+    } catch (const Error &) {
+      throw Error("predicate_numeric", "out-of-range conversion in property predicate");
+    }
+  }
+  if (from.kind() == Kind::Integer)
+    return integer(to, raw(from, value));
+  auto truncated = std::trunc(value.real());
+  auto limit = std::ldexp(1.0, to.bits() - (to.isSigned() ? 1 : 0));
+  if (truncated < (to.isSigned() ? -limit : 0) || truncated >= limit)
+    throw Error("predicate_numeric", "out-of-range conversion in property predicate");
+  return to.isSigned() ? Value(static_cast<int64_t>(truncated))
+                       : Value(static_cast<uint64_t>(truncated));
+}
+
+template <typename Number> bool compare(Op op, Number a, Number b) {
+  switch (op) {
+  case Op::Lt:
+    return a < b;
+  case Op::Le:
+    return a <= b;
+  case Op::Gt:
+    return a > b;
+  case Op::Ge:
+    return a >= b;
+  default:
+    throw Error("predicate", "unknown property operation");
+  }
+}
+
+template <typename Float> Value floating(Op op, Float a, Float b) {
+  switch (op) {
+  case Op::Add:
+    return finite(a + b);
+  case Op::Sub:
+    return finite(a - b);
+  case Op::Mul:
+    return finite(a * b);
+  case Op::Div:
+    if (b == 0)
+      throw Error("predicate_division", "undefined division in property predicate");
+    return finite(a / b);
+  default:
+    return compare(op, a, b);
+  }
+}
+
+Value numeric(Op op, const Type &type, const Value &left, const Value &right) {
+  if (type.kind() == Kind::Float)
+    return type.bits() == 32 ? floating<float>(op, left.real(), right.real())
+                             : floating<double>(op, left.real(), right.real());
+  auto a = raw(type, left), b = raw(type, right);
+  auto shift = b & (type.bits() - 1);
+  switch (op) {
+  case Op::Add:
+    return integer(type, a + b);
+  case Op::Sub:
+    return integer(type, a - b);
+  case Op::Mul:
+    return integer(type, a * b);
+  case Op::BitAnd:
+    return integer(type, a & b);
+  case Op::BitOr:
+    return integer(type, a | b);
+  case Op::BitXor:
+    return integer(type, a ^ b);
+  case Op::Shl:
+    return integer(type, a << shift);
+  case Op::LShr:
+    return integer(type, (a & mask(type)) >> shift);
+  case Op::AShr:
+    return integer(type, static_cast<uint64_t>(signedValue(type, a) >> shift));
+  case Op::Div:
+  case Op::Rem: {
+    auto minimum = uint64_t{1} << (type.bits() - 1);
+    if (!b || (type.isSigned() && (a & mask(type)) == minimum && b == UINT64_MAX))
+      throw Error("predicate_division", "undefined division in property predicate");
+    if (!type.isSigned())
+      return op == Op::Div ? a / b : a % b;
+    auto x = left.integer(), y = right.integer();
+    return op == Op::Div ? x / y : x % y;
+  }
+  default:
+    return type.isSigned() ? compare(op, left.integer(), right.integer()) : compare(op, a, b);
+  }
+}
+
 struct Evaluation {
   const Array &args;
   const Value &result;
@@ -64,6 +231,60 @@ struct Evaluation {
   size_t remaining = 65536;
 
   const Expr *failed = nullptr;
+
+  Value sequence(const Expr &expr) {
+    // Work in code points for strings and in complete element frames for
+    // nested vectors. Evaluate every operand before the operation's guards.
+    Array operands;
+    for (const auto &input : expr.inputs)
+      operands.push_back(evaluate(input));
+    const auto &type = expr.inputs.front().type;
+    if (expr.op == Op::Capacity)
+      return type.length();
+    auto slots = type.flatten(operands[0]);
+    size_t length = type.sequence() ? slots[0] : type.length();
+    if (expr.op == Op::Length)
+      return length;
+    const auto &element = type.part(0);
+    auto width = element.width();
+    if (expr.op == Op::Slice) {
+      auto start = static_cast<uint64_t>(operands[1].integer());
+      auto count = static_cast<uint64_t>(operands[2].integer());
+      if (start > length || count > length - start)
+        throw Error("predicate_bounds", "invalid slice in property predicate");
+      std::vector<int64_t> out(type.width());
+      out[0] = count;
+      std::copy_n(slots.begin() + 1 + width * start, width * count, out.begin() + 1);
+      return type.expand(out);
+    }
+    if (expr.op == Op::Concat) {
+      auto right = expr.inputs[1].type.flatten(operands[1]);
+      auto count = static_cast<size_t>(right[0]);
+      if (count > type.length() - length)
+        throw Error("predicate_capacity",
+                    "concatenation exceeds capacity in property predicate");
+      slots[0] += count;
+      std::copy_n(right.begin() + 1, width * count, slots.begin() + 1 + width * length);
+      return type.expand(slots);
+    }
+    bool append = expr.op == Op::Append;
+    auto index = append ? length : static_cast<uint64_t>(operands[1].integer());
+    if (append) {
+      if (length == type.length())
+        throw Error("predicate_capacity", "append exceeds capacity in property predicate");
+      ++slots[0];
+    } else if (index >= length) {
+      throw Error("predicate_bounds", "invalid element index in property predicate");
+    }
+    auto offset = type.offset(index);
+    if (expr.op == Op::At)
+      return element.expand(std::span(slots).subspan(offset, width));
+    if (type.kind() == Kind::String)
+      checkUnicode(operands.back().integer());
+    auto replacement = element.flatten(operands.back());
+    std::copy(replacement.begin(), replacement.end(), slots.begin() + offset);
+    return type.expand(slots);
+  }
 
   Value evaluate(const Expr &expr) try {
     if (remaining < expr.type.width())
@@ -100,11 +321,21 @@ struct Evaluation {
         slots.push_back(literal.number);
       return expr.type.expand(slots);
     }
-    case Op::Array: {
+    case Op::Array:
+    case Op::Vector: {
       Array values;
       for (auto &item : expr.inputs)
         values.push_back(evaluate(item));
       return values;
+    }
+    case Op::String: {
+      std::vector<int64_t> slots(expr.type.width());
+      slots[0] = expr.inputs.size();
+      for (size_t i = 0; i < expr.inputs.size(); ++i)
+        slots[i + 1] = child(i).integer();
+      for (size_t i = 1; i <= expr.inputs.size(); ++i)
+        checkUnicode(slots[i]);
+      return expr.type.expand(slots);
     }
     case Op::Record: {
       Object fields;
@@ -113,19 +344,15 @@ struct Evaluation {
       return fields;
     }
     case Op::Length:
-      return child(0).array().size();
+    case Op::Capacity:
+    case Op::Append:
+    case Op::Concat:
+    case Op::Slice:
     case Op::At:
-    case Op::Put: {
-      auto values = child(0).array();
-      auto index = static_cast<uint64_t>(child(1).integer());
-      auto item = expr.op == Op::Put ? child(2) : Value{};
-      if (index >= values.size())
-        throw Error("predicate_bounds", "invalid array index in property predicate");
-      if (expr.op == Op::At)
-        return values[index];
-      values[index] = std::move(item);
-      return values;
-    }
+    case Op::Put:
+      return sequence(expr);
+    case Op::Cast:
+      return cast(expr.inputs[0].type, expr.type, child(0));
     case Op::Field:
     case Op::With: {
       auto fields = child(0).object();
@@ -182,54 +409,17 @@ struct Evaluation {
     // Evaluate both operands before a Boolean operator. Only 'if' is lazy.
     auto left = child(0);
     auto right = child(1);
+    const auto &type = expr.inputs[0].type;
     switch (expr.op) {
     case Op::Eq:
-      return left == right;
     case Op::Ne:
-      return left != right;
+      return (type.flatten(left) == type.flatten(right)) == (expr.op == Op::Eq);
     case Op::And:
       return left.boolean() && right.boolean();
     case Op::Or:
       return left.boolean() || right.boolean();
     default:
-      break;
-    }
-    auto a = left.integer(), b = right.integer();
-    auto ua = std::bit_cast<uint64_t>(a), ub = std::bit_cast<uint64_t>(b);
-    switch (expr.op) {
-    case Op::Add:
-      return std::bit_cast<int64_t>(ua + ub);
-    case Op::Sub:
-      return std::bit_cast<int64_t>(ua - ub);
-    case Op::Mul:
-      return std::bit_cast<int64_t>(ua * ub);
-    case Op::BitAnd:
-      return a & b;
-    case Op::BitOr:
-      return a | b;
-    case Op::BitXor:
-      return a ^ b;
-    case Op::Shl:
-      return std::bit_cast<int64_t>(ua << (ub & 63));
-    case Op::LShr:
-      return std::bit_cast<int64_t>(ua >> (ub & 63));
-    case Op::AShr:
-      return a >> (ub & 63);
-    case Op::Div:
-    case Op::Rem:
-      if (!b || (a == Min && b == -1))
-        throw Error("predicate_division", "undefined division in property predicate");
-      return expr.op == Op::Div ? a / b : a % b;
-    case Op::Lt:
-      return a < b;
-    case Op::Le:
-      return a <= b;
-    case Op::Gt:
-      return a > b;
-    case Op::Ge:
-      return a >= b;
-    default:
-      throw Error("predicate", "unknown property operation");
+      return numeric(expr.op, type, left, right);
     }
   } catch (const Error &) {
     if (!failed)

@@ -1,5 +1,59 @@
 # GraphC validation record
 
+## Dynamic values
+
+The [numeric driver](../tests/Integration/numeric_values.py) compares
+worker results against Python integer arithmetic and IEEE rounding. The
+default run takes 256 operand pairs per type through O0, O2, warm O2 and
+cache-disabled O2. It also checks all 100 combinations of numeric casts.
+Each run compares 262,144 result fields across those four modes, including
+their JSON types. Integer-to-binary32 expectations use integer arithmetic
+to resolve midpoint ties without an intermediate binary64 rounding.
+
+On macOS ARM64, the exhaustive mode tried all 65,536 operand pairs for
+each of `i8` and `u8` and kept the usual sample sizes for the other types.
+All 14,307,220 field comparisons passed. The driver also checked 1,590
+division failures, including every zero divisor for the eight-bit types
+and signed minimum divided by negative one. Warm execution required no
+new compilation. Cache-disabled execution reused no persistent queries.
+
+```sh
+python3 tests/Integration/numeric_values.py --bin build/release --exhaustive
+ctest --preset release -R '^api\.(extended_values|values_host)$'
+```
+
+The [temperature program](../examples/temperatures.json) ran 66 test cases
+and one solver check under critical policy. The contract covers the number
+of readings and the exact label including the suffix. Examples and a sampled
+property check the numerical conversion. The default three-second solver
+timeout was insufficient under x86-64 software emulation. The same proof
+passed with `--solver-ms 15000` and the unchanged solver resource limit.
+On macOS ARM64, [external replay](../examples/replay.py) regenerated the
+same SMT-LIB manifest from scratch for Z3 4.16.0 and cvc5 1.5.0. Both
+solvers found a valid input and ruled out a contract violation.
+
+Verification after reopening the store executed no new queries, tests or
+solver checks. A second store imported the signed cache and the snapshot
+separately. It reused all eight records, then reproduced the same evidence
+with its cache disabled. See the [schema 6 upgrade results](upgrade.md#compatibility-checks).
+
+The standalone example has no call edge, so it uses critical policy. In
+a separate release check a second function sliced the readings and called
+the converter. An integration test exercised a full input vector and a
+12-scalar label. An optimized build executed zero new queries, and a
+cache-disabled build reproduced both native object files byte for byte.
+
+| Platform | Release | ASan and UBSan |
+| --- | ---: | ---: |
+| macOS ARM64 | 286/286 | 285/285 |
+| Ubuntu ARM64 | 287/287 | 286/286 |
+| Ubuntu x86-64 in QEMU | 287/287 | — |
+
+Both Linux targets exercised the worker syscall filter. A clean shared
+library build with Clang 22.1.8 on macOS passed all 286 tests. MCP Python
+SDKs 1.30.0 and 2.3.0 round-tripped nested strings, `f32` samples and the
+maximum `u64` value and accepted a fractional expected result.
+
 ## Stable expressions and semantic merge
 
 The [differential driver](../tests/Invalidation/semantic_merge.py) generated

@@ -4,14 +4,17 @@
 #include "SMTPrinter.h"
 #include "Slots.h"
 #include "SymbolicOutput.h"
+#include <algorithm>
+#include <bit>
 #include <chrono>
-#include <limits>
+#include <cmath>
 #include <z3++.h>
 
 namespace graphc::detail {
 namespace {
 using Term = z3::expr;
 using Terms = std::vector<Term>;
+using Kind = Type::Kind;
 
 struct SymbolicInput {
   Term length, bytes;
@@ -75,6 +78,11 @@ public:
     size_t cost = expr.type.width();
     if (expr.op == Op::At || expr.op == Op::Put)
       cost += expr.inputs[0].type.width();
+    if (!expr.inputs.empty() &&
+        (expr.inputs.front().type.kind() == Kind::Float || expr.type.kind() == Kind::Float) &&
+        (expr.op == Op::Cast || expr.op == Op::Add || expr.op == Op::Sub ||
+         expr.op == Op::Mul || expr.op == Op::Div))
+      cost += std::max(expr.inputs.front().type.bits(), expr.type.bits());
     if (budget < cost)
       throw Error("unsupported", "expanded formula exceeds 65536 slots");
     budget -= cost;
@@ -124,34 +132,99 @@ public:
         words = z3::concat(words, slots::pack(child(i)));
       return words;
     }
+    case Op::Vector:
+    case Op::String: {
+      auto words = z.bv_val(static_cast<unsigned>(expr.inputs.size()), 64);
+      auto valid = z.bool_val(true);
+      for (size_t i = 0; i < expr.inputs.size(); ++i) {
+        auto item = slots::pack(child(i));
+        if (expr.op == Op::String)
+          valid = valid && slots::unicode(item);
+        words = z3::concat(words, item);
+      }
+      if (expr.op == Op::String)
+        require(live, valid, "unicode", record, expr);
+      auto tail = 64 * expr.type.width() - words.get_sort().bv_size();
+      return tail ? z3::concat(words, z.bv_val(0, tail)) : words;
+    }
     case Op::At:
     case Op::Put: {
       const auto &type = expr.inputs[0].type;
       auto values = child(0);
       auto index = child(1);
-      bool put = expr.op == Op::Put;
-      auto item = put ? child(2) : slots::part(values, type, 0);
-      require(live, z3::ult(index, z.bv_val(static_cast<unsigned>(type.length()), 64)),
-              "bounds", record, expr);
-      if (!put) {
+      std::optional<Term> replacement;
+      if (expr.op == Op::Put)
+        replacement = child(2);
+      auto length = type.sequence() ? slots::slice(values, 0, 1)
+                                    : z.bv_val(static_cast<unsigned>(type.length()), 64);
+      require(live, z3::ult(index, length), "bounds", record, expr);
+      if (replacement && type.kind() == Kind::String)
+        require(live, slots::unicode(*replacement), "unicode", record, expr);
+      // An unrolled fold has a literal index. Project that element directly
+      // while retaining every guard, including the dynamic length check.
+      if (index.is_numeral()) {
+        auto i = index.get_numeral_uint64();
+        if (i >= type.length())
+          i = 0; // The index guard made this path unreachable.
+        return replacement ? slots::change(values, type, i, *replacement)
+                           : slots::part(values, type, i);
+      }
+      auto read = [&] {
+        auto selected = slots::part(values, type, 0);
         for (size_t i = 1; i < type.length(); ++i) {
           auto matches = index == z.bv_val(static_cast<unsigned>(i), 64);
-          item = z3::ite(matches, slots::part(values, type, i), item);
+          selected = z3::ite(matches, slots::part(values, type, i), selected);
         }
-        return item;
-      }
+        return selected;
+      };
+      if (!replacement)
+        return read();
+      // Match symbolic terms after strict operand evaluation. Writing back
+      // the identical selection preserves the complete canonical frame.
+      if (expr.inputs[2].op == Op::At && z3::eq(*replacement, read()))
+        return values;
       auto select = [&](unsigned i) {
         return slots::pack(
-            z3::ite(index == z.bv_val(i, 64), item, slots::part(values, type, i)));
+            z3::ite(index == z.bv_val(i, 64), *replacement, slots::part(values, type, i)));
       };
       auto words = select(0);
       for (size_t i = 1; i < type.length(); ++i)
         words = z3::concat(words, select(i));
-      return words;
+      return type.sequence() ? z3::concat(length, words) : words;
     }
     case Op::Length:
-      (void)child(0);
-      return z.bv_val(expr.number, 64);
+    case Op::Capacity: {
+      auto value = child(0);
+      auto &type = expr.inputs.front().type;
+      if (expr.op == Op::Length && type.sequence())
+        return slots::slice(value, 0, 1);
+      return z.bv_val(static_cast<unsigned>(type.length()), 64);
+    }
+    case Op::Append:
+    case Op::Concat: {
+      auto left = child(0);
+      auto right = child(1);
+      bool append = expr.op == Op::Append;
+      auto count = append ? z.bv_val(1, 64) : slots::slice(right, 0, 1);
+      auto capacity = z.bv_val(static_cast<unsigned>(expr.type.length()), 64);
+      require(live, z3::ule(count, capacity - slots::slice(left, 0, 1)), "capacity", record,
+              expr);
+      if (append && expr.type.kind() == Kind::String)
+        require(live, slots::unicode(right), "unicode", record, expr);
+      auto data = append ? slots::pack(right) : slots::payload(right, expr.inputs[1].type);
+      return slots::join(left, expr.type, data, count);
+    }
+    case Op::Slice: {
+      auto value = child(0);
+      auto start = child(1);
+      auto count = child(2);
+      auto length = slots::slice(value, 0, 1);
+      require(live, z3::ule(start, length) && z3::ule(count, length - start), "bounds",
+              record, expr);
+      return slots::subrange(value, expr.type, start, count);
+    }
+    case Op::Cast:
+      return cast(expr, child(0), live, record);
     case Op::With: {
       auto original = child(0);
       auto replacement = child(1);
@@ -264,53 +337,20 @@ public:
     auto lhs = child(0);
     auto rhs = child(1);
     switch (expr.op) {
-    case Op::Add:
-      return lhs + rhs;
-    case Op::Sub:
-      return lhs - rhs;
-    case Op::Mul:
-      return lhs * rhs;
-    case Op::BitAnd:
-      return lhs & rhs;
-    case Op::BitOr:
-      return lhs | rhs;
-    case Op::BitXor:
-      return lhs ^ rhs;
-    case Op::Shl:
-      return z3::shl(lhs, rhs & z.bv_val(63, 64));
-    case Op::LShr:
-      return z3::lshr(lhs, rhs & z.bv_val(63, 64));
-    case Op::AShr:
-      return z3::ashr(lhs, rhs & z.bv_val(63, 64));
-    case Op::Div:
-    case Op::Rem: {
-      auto nonzero = rhs != z.bv_val(0, 64);
-      auto overflow =
-          lhs == z.bv_val(std::numeric_limits<int64_t>::min(), 64) && rhs == z.bv_val(-1, 64);
-      require(live, nonzero && !overflow, "division", record, expr);
-      return expr.op == Op::Div ? lhs / rhs : z3::srem(lhs, rhs);
-    }
     case Op::Eq:
       return lhs == rhs;
     case Op::Ne:
       return lhs != rhs;
-    case Op::Lt:
-      return z3::slt(lhs, rhs);
-    case Op::Le:
-      return z3::sle(lhs, rhs);
-    case Op::Gt:
-      return z3::sgt(lhs, rhs);
-    case Op::Ge:
-      return z3::sge(lhs, rhs);
     case Op::And:
       return lhs && rhs;
     case Op::Or:
       return lhs || rhs;
     default:
-      throw Error("unsupported", "operation outside the bit-vector fragment");
+      return numeric(expr, lhs, rhs, live, record);
     }
   }
 
+  bool usesFloat() const { return floating; }
   void require(Term &live, const Term &condition, const char *reason, bool record,
                const Expr &origin) {
     if (record)
@@ -360,6 +400,103 @@ public:
   }
 
 private:
+  z3::sort floatSort(const Type &type) {
+    floating = true;
+    return type.bits() == 32 ? z.fpa_sort(8, 24) : z.fpa_sort(11, 53);
+  }
+  Term floatWord(const Expr &expr, const Term &value, Term &live, bool record) {
+    require(live, !value.mk_is_inf() && !value.mk_is_nan(), "numeric", record, expr);
+    auto word = slots::extend(value.mk_to_ieee_bv(), expr.type);
+    return z3::ite(value.mk_is_zero(), z.bv_val(0, 64), word);
+  }
+  Term cast(const Expr &expr, const Term &word, Term &live, bool record) {
+    const Type &from = expr.inputs.front().type, &to = expr.type;
+    if (from.kind() == Kind::Integer && to.kind() == Kind::Integer)
+      return slots::extend(slots::narrow(word, to), to);
+    auto bits = slots::narrow(word, from);
+    if (from.kind() == Kind::Integer) {
+      auto sort = floatSort(to);
+      auto converted =
+          from.isSigned() ? z3::sbv_to_fpa(bits, sort) : z3::ubv_to_fpa(bits, sort);
+      return floatWord(expr, converted, live, record);
+    }
+    auto value = bits.mk_from_ieee_bv(floatSort(from));
+    if (to.kind() == Kind::Float)
+      return floatWord(expr, z3::fpa_to_fpa(value, floatSort(to)), live, record);
+
+    // Both endpoints are exact powers of two. Check the truncated value
+    // before applying the SMT conversion, which is unspecified out of range.
+    auto rtz = z3::to_expr(z, Z3_mk_fpa_rtz(z));
+    auto truncated = z3::to_expr(z, Z3_mk_fpa_round_to_integral(z, rtz, value));
+    auto bound = [&](double number) {
+      auto raw = from.bits() == 32 ? z.bv_val(std::bit_cast<uint32_t>(float(number)), 32)
+                                   : z.bv_val(std::bit_cast<uint64_t>(number), 64);
+      return raw.mk_from_ieee_bv(value.get_sort());
+    };
+    auto limit = std::ldexp(1.0, to.bits() - (to.isSigned() ? 1 : 0));
+    require(live, truncated >= bound(to.isSigned() ? -limit : 0) && truncated < bound(limit),
+            "numeric", record, expr);
+    auto integer = to.isSigned() ? Z3_mk_fpa_to_sbv(z, rtz, truncated, to.bits())
+                                 : Z3_mk_fpa_to_ubv(z, rtz, truncated, to.bits());
+    return slots::extend(z3::to_expr(z, integer), to);
+  }
+  Term numeric(const Expr &expr, const Term &left, const Term &right, Term &live,
+               bool record) {
+    const auto &type = expr.inputs.front().type;
+    auto width = type.bits();
+    bool fp = type.kind() == Kind::Float;
+    auto operand = [&](const Term &word) {
+      auto bits = slots::narrow(word, type);
+      return fp ? bits.mk_from_ieee_bv(floatSort(type)) : bits;
+    };
+    auto finish = [&](const Term &value) {
+      return fp ? floatWord(expr, value, live, record) : slots::extend(value, type);
+    };
+    auto a = operand(left), b = operand(right);
+    switch (expr.op) {
+    case Op::Add:
+      return finish(a + b);
+    case Op::Sub:
+      return finish(a - b);
+    case Op::Mul:
+      return finish(a * b);
+    case Op::BitAnd:
+      return finish(a & b);
+    case Op::BitOr:
+      return finish(a | b);
+    case Op::BitXor:
+      return finish(a ^ b);
+    case Op::Shl:
+      return finish(z3::shl(a, b & z.bv_val(width - 1, width)));
+    case Op::LShr:
+      return finish(z3::lshr(a, b & z.bv_val(width - 1, width)));
+    case Op::AShr:
+      return finish(z3::ashr(a, b & z.bv_val(width - 1, width)));
+    case Op::Div:
+    case Op::Rem: {
+      auto defined = right != z.bv_val(0, 64);
+      if (type.isSigned()) {
+        auto minimum = z.bv_val(uint64_t{1} << (width - 1), width);
+        defined = defined && !(a == minimum && b == z.bv_val(-1, width));
+      }
+      require(live, defined, "division", record, expr);
+      if (expr.op == Op::Div)
+        return finish(fp || type.isSigned() ? a / b : z3::udiv(a, b));
+      return finish(type.isSigned() ? z3::srem(a, b) : z3::urem(a, b));
+    }
+    case Op::Lt:
+      return fp || type.isSigned() ? a < b : z3::ult(a, b);
+    case Op::Le:
+      return fp || type.isSigned() ? a <= b : z3::ule(a, b);
+    case Op::Gt:
+      return fp || type.isSigned() ? a > b : z3::ugt(a, b);
+    case Op::Ge:
+      return fp || type.isSigned() ? a >= b : z3::uge(a, b);
+    default:
+      throw Error("unsupported", "operation outside the numeric fragment");
+    }
+  }
+
   Term induction(const Expr &expr, const Terms &args, Term &live) {
     auto at = [&](const Expr &body, const Term &index, const Term &state, Term &path,
                   bool record = true) {
@@ -423,6 +560,7 @@ private:
   const Expr *invariant = nullptr;
   const char *phase = nullptr;
   bool writer = false;
+  bool floating = false;
   std::optional<Checkpoint> checkpoint;
   std::optional<Term> arbitrary;
   size_t calls = 0;
@@ -520,7 +658,7 @@ bool selectWitness(Context &ctx, z3::solver &solver, const Terms &args,
 struct Problem {
   z3::context z;
   std::optional<SymbolicInput> input;
-  const char *logic;
+  bool arrays;
   Translation translation;
   Terms args;
   Term domain, returned;
@@ -529,20 +667,26 @@ struct Problem {
           const std::map<NodeID, Specification> &callees)
       : input(fn.sig.effects.input ? std::optional<SymbolicInput>{std::in_place, z}
                                    : std::nullopt),
-        logic(input || fn.sig.effects.output ? "QF_AUFBV" : "QF_BV"),
+        arrays(input || fn.sig.effects.output),
         translation(z, callees, input ? &*input : nullptr), domain(z.bool_val(true)),
         returned(z.bool_val(false)) {
     if (input)
       domain = z3::ule(input->length, z.bv_val(static_cast<unsigned>(MaxInputBytes), 64));
     for (const auto &type : fn.sig.parameters) {
       args.push_back(translation.variable("arg_" + std::to_string(args.size()), type));
-      if (!type.scalar())
+      if (type != Type::Bool && type != Type::I64 && type != Type::U64)
         domain = domain && slots::valid(args.back(), type);
     }
     if (spec.invariant)
       translation.induct(fn, *spec.invariant);
     auto pre = translation.eval(spec.pre, args, nullptr, domain);
     domain = domain && pre;
+  }
+
+  const char *logic() const {
+    if (translation.usesFloat())
+      return arrays ? "ALL" : "QF_BVFP";
+    return arrays ? "QF_AUFBV" : "QF_BV";
   }
 
   Term evaluate(const Function &fn, const Specification &spec) {
@@ -604,11 +748,11 @@ Object renderSMT(const Function &fn, const Specification &spec,
                  const std::map<NodeID, Specification> &callees) {
   try {
     Problem problem(fn, spec, callees);
-    auto domain = script(problem.domain, problem.logic);
     problem.evaluate(fn, spec);
-    return Object{{"domain", std::move(domain)},
-                  {"logic", problem.logic},
-                  {"violation", script(problem.translation.violation(), problem.logic)}};
+    auto logic = problem.logic();
+    return Object{{"domain", script(problem.domain, logic)},
+                  {"logic", logic},
+                  {"violation", script(problem.translation.violation(), logic)}};
   } catch (const z3::exception &error) {
     throw Error("solver", error.msg(), fn.id.str());
   }
@@ -621,6 +765,8 @@ Value solverIdentity(SolverOptions options) {
                 {"version", Z3_get_full_version()},
                 {"logic", "QF_BV"},
                 {"input_logic", "QF_AUFBV"},
+                {"floating_logic", "QF_BVFP"},
+                {"floating_io_logic", "ALL"},
                 {"max_input", MaxInputBytes},
                 {"max_output", MaxOutputBytes},
                 {"timeout_ms", options.timeoutMs},
@@ -649,7 +795,7 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
     };
     // Empty domains should not silently discharge arbitrary properties.
     if (spec.pre.op != Op::Boolean || !spec.pre.number) {
-      z3::solver domain(z, problem.logic);
+      z3::solver domain(z, problem.logic());
       configure(domain);
       domain.add(problem.domain);
       ctx.event("solver_check");
@@ -663,7 +809,7 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
     auto body = problem.evaluate(fn, spec);
     const auto violation = translation.violation();
     auto check = [&](const std::optional<Term> &partition) -> SolverResult {
-      z3::solver solver(z, problem.logic);
+      z3::solver solver(z, problem.logic());
       configure(solver);
       if (partition)
         solver.add(*partition);

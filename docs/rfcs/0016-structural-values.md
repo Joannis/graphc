@@ -4,7 +4,8 @@ Semantics 3 extends [scalar functions](0004-executable-semantics.md) and
 [local bindings](0015-local-values-and-folds.md). This RFC defines concrete values in
 a signature or an expression. [RFC 0036](0036-shared-layouts.md) adds
 references to shared type definitions, including dependency tracking
-and the revised validation index.
+and the revised validation index. [RFC 0043](0043-dynamic-values.md)
+adds bounded vectors, Unicode strings and numeric types.
 
 ## Types and data
 

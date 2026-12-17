@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "graphc/API/JSON.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Semantics/Module.h"
 
@@ -35,7 +36,7 @@ Value describe(const SessionOptions &options, const Value &args) {
       edges.emplace_back(name(static_cast<DependencyKind>(i)));
     return Object{
         {"topics", topics()},
-        {"wire", 1},
+        {"wire", WireVersion},
         {"semantics", SemanticsVersion},
         {"node_kinds", std::move(kinds)},
         {"edge_kinds", std::move(edges)},
@@ -60,7 +61,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"interface", Object{{"params", Array{ref}}, {"result", ref}}},
         {"literal", Array{"literal", ref, Object{{"x", 3}, {"y", 4}}}},
         {"scope",
-         "Use a reference anywhere in function signatures and in literal, ok or error "
+         "Use a reference anywhere in function signatures and in literal, vector, cast, ok "
+         "or error "
          "type slots. Query resolved_interface or resolved_layout for the concrete shape."},
         {"constraints",
          "Use graphc.type/2 for composites containing refs. Exports and predicates "
@@ -135,7 +137,9 @@ Value describe(const SessionOptions &options, const Value &args) {
   if (topic == "function") {
     return Object{
         {"payload", makeFunction(fn, sig, body).payload},
-        {"types", Array{"i64", "bool", "array", "record", "enum", "result", "ref"}},
+        {"types",
+         Array{"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool",
+               "array", "vector", "string", "record", "enum", "result", "ref"}},
         {"max_parameters", MaxParameters},
         {"max_call_depth", MaxCallDepth},
         {"max_expression_depth", MaxExpressionDepth},
@@ -156,47 +160,71 @@ Value describe(const SessionOptions &options, const Value &args) {
                   "execute and add_test. For large execution inputs see topic input. "
                   "Index bytes from zero, result 0..255."},
         {"expression",
-         "Signed i64 or Boolean literal, or a prefix array. Index arguments from zero."},
+         "Bare numbers infer i64, u64 above INT64_MAX, or f64 for decimal and exponent "
+         "forms. Use literal for other types. Booleans are bare. Index arguments from zero."},
         {"forms",
          Array{Array{"arg", 0}, Array{"input_length"}, Array{"byte", "index"},
                Array{"emit", "byte"}, Array{"if", "condition", "yes", "no"},
                Array{"assert", "condition", "value"}, Array{"let", "initializer", "body"},
                Array{"local", 0}, Array{"fold", "static maximum", "count", "initial", "step"},
                Array{"call", "function UUID", "arguments..."},
-               Array{"const", "constant UUID"}}},
+               Array{"const", "constant UUID"}, Array{"literal", "type", "value"},
+               Array{"cast", "numeric type", "expression"}}},
         {"locals", "Index from the innermost binding. A fold step binds local 0 to the "
                    "accumulator and local 1 to the zero-based iteration index."},
         {"loop", "Count must be between zero and the declared maximum, inclusive."},
-        {"wrapping_i64", operations({Op::Add, Op::Sub, Op::Mul})},
-        {"signed", operations({Op::Div, Op::Rem, Op::Lt, Op::Le, Op::Gt, Op::Ge})},
+        {"numeric",
+         operations({Op::Add, Op::Sub, Op::Mul, Op::Div, Op::Lt, Op::Le, Op::Gt, Op::Ge})},
+        {"integer_only", operations({Op::Rem, Op::BitAnd, Op::BitOr, Op::BitXor, Op::Shl,
+                                     Op::LShr, Op::AShr})},
+        {"integers", "Add, sub and mul wrap at the declared width. Div truncates toward "
+                     "zero. Div and rem reject zero divisors and signed minimum with -1."},
+        {"floats", "Round to nearest, ties to even. Zero divisors and nonfinite results "
+                   "fail. Both signs of zero become positive zero."},
+        {"cast", "Integer casts wrap. Float to integer truncates toward zero and checks "
+                 "range. Other numeric casts round to nearest, ties to even."},
         {"equality", operations({Op::Eq, Op::Ne})},
         {"boolean", operations({Op::And, Op::Or, Op::Not})},
         {"bitwise",
          operations({Op::BitAnd, Op::BitOr, Op::BitXor, Op::Shl, Op::LShr, Op::AShr})},
-        {"shifts", "Use the low six bits of the shift count. lshr fills with zeros, ashr "
-                   "propagates the sign."},
+        {"shifts", "Shift modulo the integer width. lshr fills with zeros, ashr "
+                   "copies the high bit."},
         {"evaluation",
-         "Strict left to right with lazy if and assert. Division truncates toward zero. Zero "
-         "divisors and INT64_MIN with -1 fail for div and rem."}};
+         "Strict left to right with lazy if and assert. Binary numeric operands require "
+         "matching types. See topic types for collection operations."}};
   }
   if (topic == "types") {
     return Object{
-        {"descriptors", Array{"i64", "bool", Object{{"array", "i64"}, {"length", 3}},
-                              Object{{"record", Object{{"valid", "bool"}, {"value", "i64"}}}},
-                              Object{{"enum", Array{"missing", "disabled"}}},
-                              Object{{"ok", "i64"}, {"error", "bool"}}}},
+        {"descriptors",
+         Array{"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool",
+               Object{{"array", "i64"}, {"length", 3}},
+               Object{{"vector", "u8"}, {"capacity", 16}}, Object{{"string", 8}},
+               Object{{"record", Object{{"valid", "bool"}, {"value", "i64"}}}},
+               Object{{"enum", Array{"missing", "disabled"}}},
+               Object{{"ok", "i64"}, {"error", "bool"}}}},
         {"max_slots", MaxSlots},
         {"max_type_depth", MaxTypeDepth},
         {"limits",
          "Up to 64 scalar slots per input list or result, 1..64 members. A result "
          "occupies its tag and both variants. Labels match [A-Za-z][A-Za-z0-9_]{0,62}."},
-        {"values",
-         "Use JSON arrays, exact record fields, quoted enum labels and objects with "
-         "a single ok or error field. Indices start at zero."},
+        {"values", "Use JSON numbers, arrays, Unicode strings, exact record fields, quoted "
+                   "enum labels and objects with "
+                   "a single ok or error field. Indices start at zero."},
+        {"sequences",
+         "Vectors and strings reserve one length slot and 1..63 elements. Strings index "
+         "Unicode scalar values as i64. Length counts active elements. Append and concat "
+         "fail if the result exceeds the left capacity. Slice preserves the source "
+         "capacity and requires a valid start and count. Length, at and put also work "
+         "on fixed arrays."},
         {"forms",
          Array{Array{"literal", "type", "value"}, Array{"array", "element..."},
-               Array{"record", Object{{"field", "expression"}}}, Array{"length", "array"},
-               Array{"at", "array", "index"}, Array{"put", "array", "index", "replacement"},
+               Array{"vector", "element type", "capacity", "elements..."},
+               Array{"string", "capacity", "code points..."},
+               Array{"record", Object{{"field", "expression"}}},
+               Array{"length", "collection"}, Array{"at", "collection", "index"},
+               Array{"put", "collection", "index", "replacement"},
+               Array{"capacity", "sequence"}, Array{"append", "sequence", "element"},
+               Array{"concat", "left", "right"}, Array{"slice", "sequence", "start", "count"},
                Array{"field", "record", "name"},
                Array{"with", "record", "name", "replacement"},
                Array{"ok", "error type", "value"}, Array{"error", "success type", "value"},

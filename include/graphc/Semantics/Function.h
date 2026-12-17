@@ -6,7 +6,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 10;
+inline constexpr int SemanticsVersion = 11;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionSlots = 32768;
@@ -124,7 +124,14 @@ enum class Op {
   OutputLength,
   OutputByte,
   Constant,
-  ProofIndex
+  ProofIndex,
+  Vector,
+  String,
+  Capacity,
+  Append,
+  Concat,
+  Slice,
+  Cast
 };
 std::string_view name(Op);
 

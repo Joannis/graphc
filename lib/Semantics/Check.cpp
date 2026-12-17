@@ -5,6 +5,7 @@
 #include "graphc/Semantics/Function.h"
 #include "graphc/Semantics/Module.h"
 #include <algorithm>
+#include <bit>
 
 namespace graphc {
 namespace {
@@ -46,9 +47,14 @@ struct Checker {
 
   Expr check(const Value &v, size_t depth) try {
     auto expr = infer(v, depth);
-    if (expr.type.width() > slots)
+    size_t cost = expr.type.width();
+    // A dynamic shift selects one candidate per payload slot at each
+    // power-of-two step. Charge the network even if a later pass folds it.
+    if (expr.op == Op::Concat || expr.op == Op::Slice)
+      cost += (cost - 1) * std::bit_width(expr.type.length());
+    if (cost > slots)
       throw Error("limit", "expression exceeds 32768 scalar slots");
-    slots -= expr.type.width();
+    slots -= cost;
     charge(expr.type);
     return expr;
   } catch (const Error &) {
@@ -75,6 +81,8 @@ struct Checker {
       return {Op::Integer, I64, *n};
     if (const auto *b = std::get_if<bool>(&v.data))
       return {Op::Boolean, Bool, *b};
+    if (std::holds_alternative<uint64_t>(v.data) || std::holds_alternative<double>(v.data))
+      return literal(scalarType(v), v);
     const auto &a = v.array();
     if (a.empty())
       throw Error("operation", "empty operation");
@@ -113,6 +121,13 @@ struct Checker {
       arity(2);
       return literal(Type::parse(a[1], resolve), a[2]);
     }
+    if (op == "cast") {
+      arity(2);
+      auto target = Type::parse(a[1], resolve);
+      auto input = check(a[2], depth + 1);
+      expect(target.numeric() && input.type.numeric(), "cast requires numeric types");
+      return {Op::Cast, target, 0, {}, {std::move(input)}};
+    }
     if (op == "const") {
       arity(1);
       expect(ctx != nullptr, "const is only valid in a function body");
@@ -136,6 +151,20 @@ struct Checker {
               {},
               std::move(elements)};
     }
+    if (op == "vector" || op == "string") {
+      size_t first = op == "vector" ? 3 : 2;
+      expect(a.size() >= first, "missing " + op + " constructor arguments");
+      auto capacity = a[first - 1].unsignedInteger();
+      auto type = op == "vector" ? Type::vector(Type::parse(a[1], resolve), capacity)
+                                 : Type::string(capacity);
+      expect(a.size() - first <= capacity, op + " constructor exceeds capacity");
+      Expr expr{op == "vector" ? Op::Vector : Op::String, type};
+      for (size_t i = first; i < a.size(); ++i) {
+        expr.inputs.push_back(check(a[i], depth + 1));
+        expect(expr.inputs.back().type == type.part(0), op + " element type mismatch");
+      }
+      return expr;
+    }
     if (op == "record") {
       arity(1);
       expect(a[1].object().size() <= MaxSlots, "too many record fields");
@@ -147,24 +176,48 @@ struct Checker {
       }
       return {Op::Record, Type::record(std::move(fields)), 0, {}, std::move(values)};
     }
-    if (op == "length" || op == "at" || op == "put") {
-      arity(op == "length" ? 1 : op == "at" ? 2 : 3);
+    if (op == "length" || op == "at" || op == "put" || op == "capacity" || op == "append" ||
+        op == "concat" || op == "slice") {
+      arity(op == "length" || op == "capacity" ? 1 : op == "put" || op == "slice" ? 3 : 2);
       auto array = check(a[1], depth + 1);
-      expect(array.type.kind() == Kind::Array, "expected an array");
-      if (op == "length")
-        return {Op::Length,
+      if (op == "length" || op == "at" || op == "put")
+        expect(array.type.kind() == Kind::Array || array.type.sequence(),
+               "expected an array, vector or string");
+      else
+        expect(array.type.sequence(), "expected a vector or string");
+      if (op == "length" || op == "capacity")
+        return {op == "length" ? Op::Length : Op::Capacity,
                 I64,
                 static_cast<int64_t>(array.type.length()),
                 {},
                 {std::move(array)}};
-      auto index = check(a[2], depth + 1);
-      expect(index.type == I64, "array index must be i64");
+      auto second = check(a[2], depth + 1);
+      if (op == "append" || op == "concat") {
+        if (op == "append")
+          expect(second.type == array.type.part(0), "append element type mismatch");
+        else
+          expect(second.type.kind() == array.type.kind() &&
+                     second.type.part(0) == array.type.part(0),
+                 "concat requires two strings or two vectors of the same element type");
+        return {op == "append" ? Op::Append : Op::Concat,
+                array.type,
+                0,
+                {},
+                {std::move(array), std::move(second)}};
+      }
+      expect(second.type == I64, "index must be i64");
       if (op == "at")
-        return {Op::At, array.type.part(0), 0, {}, {std::move(array), std::move(index)}};
+        return {Op::At, array.type.part(0), 0, {}, {std::move(array), std::move(second)}};
       auto value = check(a[3], depth + 1);
-      expect(value.type == array.type.part(0), "array replacement type mismatch");
-      return {
-          Op::Put, array.type, 0, {}, {std::move(array), std::move(index), std::move(value)}};
+      if (op == "slice")
+        expect(value.type == I64, "slice count must be i64");
+      else
+        expect(value.type == array.type.part(0), "replacement type mismatch");
+      return {op == "slice" ? Op::Slice : Op::Put,
+              array.type,
+              0,
+              {},
+              {std::move(array), std::move(second), std::move(value)}};
     }
     if (op == "field" || op == "with") {
       arity(op == "field" ? 2 : 3);
@@ -306,12 +359,14 @@ struct Checker {
       expect(lhs.type == rhs.type, "mismatched operand types for " + op);
       if (tag == Op::And || tag == Op::Or)
         expect(lhs.type == Bool, op + " requires bool");
+      else if (tag == Op::Rem || (tag >= Op::BitAnd && tag <= Op::AShr))
+        expect(lhs.type.kind() == Kind::Integer, op + " requires integers");
       else if (tag != Op::Eq && tag != Op::Ne)
-        expect(lhs.type == I64, op + " requires i64");
+        expect(lhs.type.numeric(), op + " requires numbers");
       auto result = (tag == Op::Add || tag == Op::Sub || tag == Op::Mul || tag == Op::Div ||
                      tag == Op::Rem || (tag >= Op::BitAnd && tag <= Op::AShr))
-                        ? I64
-                        : Bool;
+                        ? lhs.type
+                        : Type(Bool);
       return {tag, result, 0, {}, {std::move(lhs), std::move(rhs)}};
     }
     throw Error("operation", "unknown operation '" + op + "'");

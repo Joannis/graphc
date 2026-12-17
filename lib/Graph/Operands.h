@@ -31,7 +31,12 @@ template <class V, class Visitor> void eachOperand(V &source, Visitor visit) {
     }
     return;
   }
-  size_t first = op == "call" || op == "fold" || op == "ok" || op == "error" ? 2 : 1;
+  size_t first = 1;
+  if (op == "vector")
+    first = 3;
+  else if (op == "call" || op == "fold" || op == "ok" || op == "error" || op == "string" ||
+           op == "cast")
+    first = 2;
   for (size_t i = first; i < args->size(); ++i)
     if (i != 2 || (op != "field" && op != "with"))
       visit((*args)[i], i, std::string_view{});

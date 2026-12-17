@@ -1,5 +1,6 @@
 #include "Filter.h"
 #include "graphc/Lowering/Compiler.h"
+#include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 #include <array>
@@ -49,7 +50,7 @@ void word(char *out, uint64_t bits) noexcept {
 
 extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo,
                                          uint64_t site) noexcept {
-  if (code < 1 || code > 7 || site > MaxExpressionOperations)
+  if (guardReason(code).empty() || site > MaxExpressionOperations)
     std::_Exit(2);
   response[tag] = static_cast<char>(code);
   response[tag + 1] = static_cast<char>(currentCase);

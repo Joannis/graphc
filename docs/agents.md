@@ -1,10 +1,11 @@
-# Agent interface v1
+# Agent interface v2
 
 The public C++ entry point is [Session::call](../include/graphc/API/Session.h).
 It takes an operation name and a Value object. `Session::tools()` returns the input
-schemas shared by both transports. GraphC uses UTF-8 JSON with signed 64-bit integers.
-Use a client that preserves integer precision. Strings, arrays, objects, null and
-Booleans are distinct. Duplicate keys, floating-point numerals and trailing data fail.
+schemas shared by both transports. GraphC uses UTF-8 JSON with exact integers
+from `-2^63` through `2^64 - 1` and finite binary64 decimal or exponent tokens.
+Use a client that preserves integer precision and the distinction between `1`
+and `1.0`. Duplicate keys, unmatched surrogates, nonfinite numbers and trailing data fail.
 Requests are bounded to 1 MiB and nesting depth 96.
 
 ## CLI
@@ -118,7 +119,8 @@ for the complete editing workflow with 16 tool schemas.
 
 The [scalar operation table](rfcs/0004-executable-semantics.md) and
 [local values and iteration](rfcs/0015-local-values-and-folds.md) together with
-[structural values](rfcs/0016-structural-values.md) specify
+[structural values](rfcs/0016-structural-values.md) and
+[dynamic values and numbers](rfcs/0043-dynamic-values.md) specify
 the executable prefix grammar. Query `graph.describe` with `topic: "function"` or `topic: "types"`
 to discover it from an agent.
 
@@ -133,7 +135,7 @@ nodes or to choose reproducible logical IDs.
 For a [shared type](rfcs/0036-shared-layouts.md), request
 `graph.describe` with topic `layout`. Its `change` creates a type
 definition. Use the returned `reference` in function signatures and
-the type slots of `literal`, `ok` or `error`. Read `resolved_interface`
+the type slots of `literal`, `vector`, `cast`, `ok` or `error`. Read `resolved_interface`
 to see the concrete signature in the current snapshot.
 
 For a [shared typed constant](rfcs/0032-typed-constants.md), request
@@ -141,6 +143,53 @@ For a [shared typed constant](rfcs/0032-typed-constants.md), request
 `graph.batch` and use the returned `read` or `lookup` in function
 bodies. `graph.query` with `fields: ["resources"]` returns the type and
 value. Use independent literals for predicates and contracts.
+
+### Work with dynamic values
+
+- A vector with descriptor `{"vector":"u8","capacity":8}` accepts a JSON
+  array of zero to eight integers in `0..255`. Construct an empty vector
+  with `["vector","u8",8]` or use `["literal",{"vector":"u8","capacity":8},[1,2]]`.
+  Use `["append",["arg",0],["literal","u8",42]]` to extend it.
+- A `{"string":8}` argument accepts a JSON string. Use
+  `["literal",{"string":8},"λ🌡"]` for literal text in a body.
+  `["string",8,955,127777]` constructs the same value from scalar codes.
+  `at`, `put` and `append` use `i64` code points. A zero code point is data.
+- `length`, `capacity`, `slice` and `concat` work on vectors and strings.
+  Slice takes a start and count. Concatenation preserves the left capacity.
+  Check length against capacity before appending, or handle a `capacity` guard.
+- A bare integer is `i64` or, above `INT64_MAX`, `u64`. A bare `1.0` is
+  `f64`. Use `["literal","i16",-42]` or `["literal","f32",0.25]` to specify
+  a different type. Arithmetic requires matching operands. Use
+  `["cast","f32",["arg",0]]` for an explicit conversion.
+
+Pass the `changes` from [the temperature batch](../examples/temperatures.json)
+and your draft's `tx` to `graph.preview`. Save the UUID in `refs.convert`.
+Pass `tx` and the returned `review` to `graph.stage_review`, then call
+`graph.execute` with the same `tx`, the saved UUID as `id` and
+`["København",[-9,0,83]]` as `args`. The result is
+`{"label":"København °C","values":[-2.25,0.0,20.75]}`.
+
+To keep only negative readings, declare one parameter and a result of
+type `{"vector":"i16","capacity":8}`. This body returns `[-6,-2]` for
+`[-6,0,9,-2]` and an empty vector if all readings are nonnegative.
+
+```json
+["fold", 8, ["length", ["arg", 0]], ["vector", "i16", 8],
+  ["let", ["at", ["arg", 0], ["local", 1]],
+    ["if", ["lt", ["local", 0], ["literal", "i16", 0]],
+      ["append", ["local", 1], ["local", 0]],
+      ["local", 1]
+    ]
+  ]
+]
+```
+
+The fold starts with an empty vector. In the `let` initializer, local 1
+is the loop index. The binding then makes local 0 the current reading and
+local 1 the accumulated vector. Each step appends at most one element,
+so the result always fits the input capacity.
+
+### Input and output bytes
 
 For a function declaring the `input` effect, supply a read-only snapshot with
 `"input":"text"` or `"input":{"hex":"ff00"}` in `graph.execute` and

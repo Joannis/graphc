@@ -1,7 +1,7 @@
 # Upgrading a GraphC workspace
 
 GraphC 0.2.0 is a development build. These instructions also apply to
-earlier development builds with schema 5. Keep the previous installation
+earlier development builds with schema 6. Keep the previous installation
 and an untouched backup until you have checked your applications.
 
 ## Move a store
@@ -10,7 +10,7 @@ and an untouched backup until you have checked your applications.
    copy with SQLite's backup API. The example below opens the source read-only
    and creates a new file in a private directory. It includes committed WAL data.
 2. Open the copy with the new compiler. This upgrades recognized GraphC
-   schemas 1 through 5 to schema 6 automatically. A command that only inspects
+   schemas 1 through 6 to schema 7 automatically. A command that only inspects
    the program can still upgrade the database on open. The older compiler
    cannot open the migrated file.
 3. Compare the selected branch and snapshot digest with the old program.
@@ -60,6 +60,16 @@ can lack a shared assignment, so a merge may need manual review. See
 The new compiler reads GCS1 and GCS2 snapshots. Archives with explicit
 expression IDs use GCS2 and need a compatible reader.
 
+Schema 7 permits [GCV2 numeric values](rfcs/0043-dynamic-values.md) in
+existing columns. The schema 6 upgrade changes the version marker without
+rewriting any programs. Snapshots can now contain frames with either GCV
+version. An older reader cannot import a GCV2 frame. Clients must preserve
+the full unsigned 64-bit range and the distinction between `1` and `1.0`.
+For input previously sent with paired UTF-16 escapes, check the stored
+text against your source. The earlier decoder could map characters from
+even supplementary planes onto the preceding plane. The new decoder
+preserves the intended scalar. Existing stored text stays unchanged.
+
 ## Install matched tools together
 
 Run `graphc version` to see the build's compatibility settings.
@@ -67,11 +77,11 @@ Run `graphc version` to see the build's compatibility settings.
 | Field | 0.2.0 value | Meaning |
 | --- | --- | --- |
 | `llvm`, `mlir` | 22.1.8 | Exact upstream toolchain |
-| `store_schema` | 6 | SQLite schema after migration |
-| `semantics` | 10 | Typed operation and effect semantics |
-| `object_abi` | 5 | Generated code calling conventions |
-| `worker_protocol` | 7 | Compiler to execution worker messages |
-| `protocol` | 1 | CLI protocol |
+| `store_schema` | 7 | SQLite schema after migration |
+| `semantics` | 11 | Typed operation and effect semantics |
+| `object_abi` | 6 | Generated code calling conventions |
+| `worker_protocol` | 8 | Compiler to execution worker messages |
+| `protocol` | 2 | GraphC JSON protocol |
 
 The output also lists the runtime SQLite, libsodium and Z3 versions, native
 and supported targets, and configured worker isolation. These numbers alone
@@ -85,8 +95,20 @@ Rebuild native clients against `find_package(GraphC 0.2 CONFIG REQUIRED)`
 and the matching headers. The C++ ABI is provisional. Regenerate C headers,
 guard implementations, objects and executables together. Do not mix
 different worker protocols or object ABIs.
+Custom failure handlers must understand `capacity`, `unicode` and
+`numeric`. Native callers must use the default IEEE floating-point
+environment, including gradual underflow and round-to-nearest ties-to-even.
 
 ## Compatibility checks
+
+On macOS ARM64 we migrated copies of schema 6 stores with 2 and 1,026
+nodes, each containing two branches, five snapshots and one merge parent.
+Both retained identical root, snapshot, revision, binding, page, origin
+and merge records. GCS2 exports reproduced byte for byte. The previous
+compiler rejected the upgraded files. The new compiler preserved the
+expression IDs and returned `42` from the merged function, then ran the
+[temperature example](../examples/temperatures.json) in each migrated store
+with the cache disabled.
 
 On macOS ARM64, commit `1196317` produced schema 5 stores with 2 and
 1,026 nodes, exercising dense and paged snapshots. Upgrading copies to

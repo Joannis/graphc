@@ -63,6 +63,15 @@ Value describeSite(const Site<const Value> &site, NodeID identity) {
   case Op::Boolean:
     row["value"] = site.raw;
     break;
+  case Op::Literal:
+    if (expr.type.scalar())
+      row["value"] =
+          std::holds_alternative<Array>(site.raw.data) ? site.raw.array().at(2) : site.raw;
+    break;
+  case Op::Vector:
+  case Op::String:
+    row["capacity"] = expr.type.length();
+    break;
   case Op::Argument:
   case Op::Local:
     row["index"] = expr.number;
@@ -201,8 +210,9 @@ Value expressionDiff(const Snapshot &base, const Snapshot &candidate, const Valu
     if (auto op = expr.tag(); !op.empty())
       info["operation"] = op;
     else {
-      info["operation"] =
-          std::holds_alternative<bool>(expr.operation.data) ? "boolean" : "integer";
+      info["operation"] = std::holds_alternative<bool>(expr.operation.data)      ? "boolean"
+                          : std::holds_alternative<int64_t>(expr.operation.data) ? "integer"
+                                                                                 : "literal";
       info["value"] = expr.operation;
     }
     return info;

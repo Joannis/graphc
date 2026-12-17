@@ -61,9 +61,8 @@ int main(int argc, char **argv) {
     const char *cursor = argv[i + 1];
     const struct spec *param = signature[i];
     if (!read_item(param, &cursor, inputs + at) || *skip(cursor)) {
-      static const char *names[] = {"i64", "bool", "array", "record", "enum", "result"};
       fprintf(stderr, "{\"error\":\"argument\",\"index\":%d,\"expected\":\"%s\"}\n", i,
-              names[param->kind]);
+              param->description);
       return 1;
     }
     at += param->width;
@@ -83,8 +82,6 @@ int main(int argc, char **argv) {
 #else
   GRAPHC_ENTRY(inputs, outputs, sink, sizeof(sink), &written);
 #endif
-  if (written > sizeof(sink) || fwrite(sink, 1, written, stdout) != written)
-    return 3;
 #else
 #ifdef GRAPHC_MAX_INPUT
   GRAPHC_ENTRY(inputs, outputs, data, size);
@@ -92,8 +89,15 @@ int main(int argc, char **argv) {
 #else
   GRAPHC_ENTRY(inputs, outputs);
 #endif
-  if (!write_item(signature[GRAPHC_COUNT], outputs))
+#endif
+  const struct spec *result = signature[GRAPHC_COUNT];
+  if (!valid_item(result, outputs))
     return 3;
+#ifdef GRAPHC_MAX_OUTPUT
+  if (written > sizeof(sink) || fwrite(sink, 1, written, stdout) != written)
+    return 3;
+#else
+  write_item(result, outputs);
   putchar('\n');
 #endif
   return fflush(stdout) == EOF || ferror(stdout) ? 3 : 0;

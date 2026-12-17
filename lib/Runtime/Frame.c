@@ -1,15 +1,29 @@
 // Typed host adapter for the frame ABI. Descriptors and labels are generated
 // from a checked signature. The input cursor never escapes the argv string.
 #include <errno.h>
+#include <float.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum kind { INTEGER, BOOLEAN, ARRAY, RECORD, ENUMERATION, RESULT };
+enum kind {
+  INTEGER,
+  UNSIGNED_INTEGER,
+  FLOATING,
+  BOOLEAN,
+  ARRAY,
+  RECORD,
+  ENUMERATION,
+  RESULT,
+  VECTOR,
+  STRING
+};
 struct spec {
   enum kind kind;
-  unsigned width, count;
+  const char *description;
+  unsigned width, count, bits;
   const char *const *names;
   const struct spec *const *parts;
 };
@@ -28,46 +42,205 @@ static int take(const char **cursor, char wanted) {
   return 1;
 }
 
-// All type labels are bounded ASCII identifiers. Also accept their JSON
-// Unicode escapes so equivalent object keys cannot evade duplicate detection.
+static int scalar_value(uint64_t c) { return c <= 0x10ffff && !(0xd800 <= c && c <= 0xdfff); }
+
+static int code_unit(const char **cursor, unsigned *unit) {
+  const char *p = *cursor;
+  unsigned n = 0;
+  for (int i = 0; i < 4; ++i) {
+    char h = *p++;
+    unsigned digit;
+    if ('0' <= h && h <= '9')
+      digit = h - '0';
+    else if ('a' <= h && h <= 'f')
+      digit = h - 'a' + 10;
+    else if ('A' <= h && h <= 'F')
+      digit = h - 'A' + 10;
+    else
+      return 0;
+    n = 16 * n + digit;
+  }
+  *unit = n;
+  *cursor = p;
+  return 1;
+}
+
+// Decode one JSON string element. Both raw UTF-8 and escaped UTF-16 must
+// represent a single Unicode scalar. A zero from \u0000 is ordinary data.
+static int code_point(const char **cursor, unsigned *value) {
+  const char *p = *cursor;
+  unsigned c = (unsigned char)*p++;
+  if (c < 32 || c == '"')
+    return 0;
+  if (c == '\\') {
+    c = (unsigned char)*p++;
+    switch (c) {
+    case '"':
+    case '/':
+    case '\\':
+      break;
+    case 'b':
+      c = '\b';
+      break;
+    case 'f':
+      c = '\f';
+      break;
+    case 'n':
+      c = '\n';
+      break;
+    case 'r':
+      c = '\r';
+      break;
+    case 't':
+      c = '\t';
+      break;
+    case 'u':
+      if (!code_unit(&p, &c))
+        return 0;
+      if (0xd800 <= c && c <= 0xdbff) {
+        if (*p != '\\' || p[1] != 'u')
+          return 0;
+        p += 2;
+        unsigned low;
+        if (!code_unit(&p, &low) || low < 0xdc00 || low > 0xdfff)
+          return 0;
+        c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00);
+      }
+      break;
+    default:
+      return 0;
+    }
+  } else if (c >= 128) {
+    if (c < 0xc2 || c > 0xf4)
+      return 0;
+    unsigned extra = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+    unsigned minimum = extra == 1 ? 0x80 : extra == 2 ? 0x800 : 0x10000;
+    c &= 0x3f >> extra;
+    for (unsigned i = 0; i < extra; ++i) {
+      unsigned byte = (unsigned char)*p++;
+      if ((byte & 0xc0) != 0x80)
+        return 0;
+      c = (c << 6) | (byte & 0x3f);
+    }
+    if (c < minimum)
+      return 0;
+  }
+  if (!scalar_value(c))
+    return 0;
+  *cursor = p;
+  *value = c;
+  return 1;
+}
+
+// Resolve escaped and raw object keys before checking for duplicate fields.
 static int label(const struct spec *type, const char **cursor) {
   if (!take(cursor, '"'))
     return -1;
-  const char *p = *cursor;
   char word[64];
   unsigned n = 0;
-  while (*p != '"') {
-    if (!*p || n >= sizeof(word) - 1)
-      return -1;
-    unsigned c = (unsigned char)*p++;
-    if (c == '\\') {
-      if (*p++ != 'u')
-        return -1;
-      c = 0;
-      for (int i = 0; i < 4; ++i) {
-        char h = *p++;
-        unsigned digit;
-        if ('0' <= h && h <= '9')
-          digit = h - '0';
-        else if ('a' <= h && h <= 'f')
-          digit = h - 'a' + 10;
-        else if ('A' <= h && h <= 'F')
-          digit = h - 'A' + 10;
-        else
-          return -1;
-        c = 16 * c + digit;
-      }
-    }
-    if (!c || c > 127)
+  while (**cursor != '"') {
+    unsigned c;
+    if (n >= sizeof(word) - 1 || !code_point(cursor, &c) || !c || c > 127)
       return -1;
     word[n++] = (char)c;
   }
   word[n] = 0;
-  *cursor = p + 1;
+  ++*cursor;
   for (unsigned i = 0; i < type->count; ++i)
     if (!strcmp(word, type->names[i]))
       return (int)i;
   return -1;
+}
+
+static int fits_integer(const struct spec *type, int64_t n) {
+  if (type->bits == 64)
+    return 1;
+  if (type->kind == UNSIGNED_INTEGER)
+    return (uint64_t)n < (UINT64_C(1) << type->bits);
+  int64_t limit = INT64_C(1) << (type->bits - 1);
+  return -limit <= n && n < limit;
+}
+
+static int pack_float(unsigned bits, double n, int64_t *out) {
+  if (bits == 32) {
+    // At the midpoint above the largest binary32, rounding would yield
+    // infinity. Avoid even a temporary out-of-range conversion.
+    if (n >= 0x1.ffffffp127 || n <= -0x1.ffffffp127)
+      return 0;
+    float f = n > FLT_MAX ? FLT_MAX : n < -FLT_MAX ? -FLT_MAX : (float)n;
+    uint32_t word;
+    memcpy(&word, &f, sizeof(word));
+    *out = f == 0 ? 0 : word;
+  } else if (n == 0) {
+    *out = 0;
+  } else {
+    memcpy(out, &n, sizeof(n));
+  }
+  return 1;
+}
+
+static int digit(char ch) { return '0' <= ch && ch <= '9'; }
+
+// Check the JSON grammar before asking libc for the numeric conversion.
+// Even when targeting a float, integer tokens must fit the graph value model.
+static int read_number(const struct spec *type, const char **cursor, int64_t *out) {
+  const char *start = skip(*cursor);
+  int negative = *start == '-';
+  const char *digits = start + negative, *p = digits;
+  if (!digit(*p) || (*p == '0' && digit(p[1])))
+    return 0;
+  int nonzero = 0;
+  while (digit(*p))
+    nonzero |= *p++ != '0';
+  char *end;
+  if (*p == '.' || *p == 'e' || *p == 'E') {
+    if (type->kind != FLOATING)
+      return 0;
+    if (*p == '.') {
+      ++p;
+      if (!digit(*p))
+        return 0;
+      while (digit(*p))
+        nonzero |= *p++ != '0';
+    }
+    if (*p == 'e' || *p == 'E') {
+      ++p;
+      if (*p == '-' || *p == '+')
+        ++p;
+      if (!digit(*p))
+        return 0;
+      while (digit(*p))
+        ++p;
+    }
+    // strtod may report ERANGE for representable subnormals. Reject only
+    // overflow and nonzero decimal values rounded all the way to zero.
+    double n = strtod(start, &end);
+    if (end != p || !isfinite(n) || (n == 0 && nonzero) || !pack_float(type->bits, n, out))
+      return 0;
+  } else {
+    errno = 0;
+    uintmax_t magnitude = strtoumax(digits, &end, 10);
+    if (errno || end != p || magnitude > UINT64_MAX ||
+        (negative && magnitude > UINT64_C(1) << 63))
+      return 0;
+    if (type->kind == FLOATING) {
+      // Round integer tokens directly to the target precision. An
+      // intermediate binary64 can move a large integer onto a binary32 tie.
+      double n = type->bits == 32 ? (float)magnitude : (double)magnitude;
+      if (!pack_float(type->bits, negative ? -n : n, out))
+        return 0;
+    } else {
+      if ((type->kind == UNSIGNED_INTEGER && negative && magnitude) ||
+          (type->kind == INTEGER && !negative && magnitude > INT64_MAX))
+        return 0;
+      uint64_t word = negative ? UINT64_C(0) - magnitude : magnitude;
+      memcpy(out, &word, sizeof(word));
+      if (!fits_integer(type, *out))
+        return 0;
+    }
+  }
+  *cursor = p;
+  return 1;
 }
 
 static unsigned offset(const struct spec *type, unsigned i) {
@@ -80,20 +253,10 @@ static unsigned offset(const struct spec *type, unsigned i) {
 static int read_item(const struct spec *type, const char **cursor, int64_t *out) {
   const char *p = skip(*cursor);
   switch (type->kind) {
-  case INTEGER: {
-    const char *digits = p + (*p == '-');
-    if (*digits < '0' || *digits > '9' ||
-        (*digits == '0' && '0' <= digits[1] && digits[1] <= '9'))
-      return 0;
-    errno = 0;
-    char *end;
-    intmax_t n = strtoimax(p, &end, 10);
-    if (errno || n < INT64_MIN || n > INT64_MAX)
-      return 0;
-    *out = (int64_t)n;
-    *cursor = end;
-    return 1;
-  }
+  case INTEGER:
+  case UNSIGNED_INTEGER:
+  case FLOATING:
+    return read_number(type, cursor, out);
   case BOOLEAN:
     if (!strncmp(p, "true", 4)) {
       *out = 1;
@@ -109,15 +272,36 @@ static int read_item(const struct spec *type, const char **cursor, int64_t *out)
   case ENUMERATION:
     *out = label(type, cursor);
     return *out >= 0;
+  case STRING: {
+    if (!take(cursor, '"'))
+      return 0;
+    unsigned n = 0;
+    while (**cursor != '"') {
+      unsigned c;
+      if (n == type->count || !code_point(cursor, &c))
+        return 0;
+      out[++n] = c;
+    }
+    *out = n;
+    ++*cursor;
+    return 1;
+  }
   case ARRAY:
+  case VECTOR: {
     if (!take(cursor, '['))
       return 0;
-    for (unsigned i = 0; i < type->count; ++i) {
-      if ((i && !take(cursor, ',')) ||
-          !read_item(type->parts[0], cursor, out + i * type->parts[0]->width))
+    unsigned first = type->kind == VECTOR;
+    unsigned n = 0;
+    while (!take(cursor, ']')) {
+      if (n == type->count || (n && !take(cursor, ',')) ||
+          !read_item(type->parts[0], cursor, out + first + n * type->parts[0]->width))
         return 0;
+      ++n;
     }
-    return take(cursor, ']');
+    if (first)
+      *out = n;
+    return first || n == type->count;
+  }
   case RESULT:
   case RECORD: {
     if (!take(cursor, '{'))
@@ -142,29 +326,140 @@ static int read_item(const struct spec *type, const char **cursor, int64_t *out)
   return 0;
 }
 
-static int write_item(const struct spec *type, const int64_t *words) {
+static double unpack_float(unsigned bits, int64_t n) {
+  if (bits == 32) {
+    uint32_t word = (uint32_t)n;
+    float f;
+    memcpy(&f, &word, sizeof(f));
+    return f;
+  }
+  double result;
+  memcpy(&result, &n, sizeof(result));
+  return result;
+}
+
+static int zero_words(const int64_t *words, unsigned count) {
+  for (unsigned i = 0; i < count; ++i)
+    if (words[i])
+      return 0;
+  return 1;
+}
+
+// Check the whole returned frame before printing any part of it. In
+// particular, no result-supplied length may extend a read past its slots.
+static int valid_item(const struct spec *type, const int64_t *words) {
+  switch (type->kind) {
+  case INTEGER:
+  case UNSIGNED_INTEGER:
+    return fits_integer(type, *words);
+  case FLOATING: {
+    if (type->bits == 32 && (uint64_t)*words > UINT32_MAX)
+      return 0;
+    double n = unpack_float(type->bits, *words);
+    return isfinite(n) && (n != 0 || !*words);
+  }
+  case BOOLEAN:
+    return (uint64_t)*words < 2;
+  case ENUMERATION:
+    return (uint64_t)*words < type->count;
+  case STRING:
+  case VECTOR: {
+    if ((uint64_t)*words > type->count)
+      return 0;
+    unsigned next = 1;
+    for (unsigned i = 0; i < *words; ++i) {
+      if (type->kind == STRING) {
+        if (!scalar_value((uint64_t)words[next++]))
+          return 0;
+      } else {
+        if (!valid_item(type->parts[0], words + next))
+          return 0;
+        next += type->parts[0]->width;
+      }
+    }
+    return zero_words(words + next, type->width - next);
+  }
+  case RESULT: {
+    if ((uint64_t)*words >= 2)
+      return 0;
+    unsigned active = *words ? 0 : 1, unused = 1 - active;
+    return valid_item(type->parts[active], words + offset(type, active)) &&
+           zero_words(words + offset(type, unused), type->parts[unused]->width);
+  }
+  case ARRAY:
+  case RECORD:
+    for (unsigned i = 0; i < type->count; ++i) {
+      const struct spec *item = type->parts[type->kind == ARRAY ? 0 : i];
+      if (!valid_item(item, words))
+        return 0;
+      words += item->width;
+    }
+    return 1;
+  }
+  return 0;
+}
+
+#ifndef GRAPHC_MAX_OUTPUT
+static void write_point(unsigned c) {
+  if (c < 32) {
+    printf("\\u%04x", c);
+  } else if (c < 128) {
+    if (c == '"' || c == '\\')
+      putchar('\\');
+    putchar((int)c);
+  } else {
+    unsigned extra = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+    unsigned lead = extra == 1 ? 0xc0 : extra == 2 ? 0xe0 : 0xf0;
+    putchar((int)(lead | (c >> (6 * extra))));
+    while (extra) {
+      --extra;
+      putchar((int)(0x80 | ((c >> (6 * extra)) & 0x3f)));
+    }
+  }
+}
+
+static void write_item(const struct spec *type, const int64_t *words) {
   switch (type->kind) {
   case INTEGER:
     printf("%" PRId64, *words);
-    return 1;
+    return;
+  case UNSIGNED_INTEGER:
+    printf("%" PRIu64, (uint64_t)*words);
+    return;
+  case FLOATING: {
+    char text[32];
+    snprintf(text, sizeof(text), "%.17g", unpack_float(type->bits, *words));
+    fputs(text, stdout);
+    if (!strpbrk(text, ".eE"))
+      fputs(".0", stdout);
+    return;
+  }
   case BOOLEAN:
     fputs(*words ? "true" : "false", stdout);
-    return 1;
+    return;
   case ENUMERATION:
-    if ((uint64_t)*words >= type->count)
-      return 0;
     printf("\"%s\"", type->names[*words]);
-    return 1;
+    return;
+  case STRING:
+    putchar('"');
+    for (unsigned i = 0; i < *words; ++i)
+      write_point((unsigned)words[i + 1]);
+    putchar('"');
+    return;
   case ARRAY:
+  case VECTOR: {
+    unsigned count = type->count;
+    if (type->kind == VECTOR)
+      count = (unsigned)*words++;
     putchar('[');
-    for (unsigned i = 0; i < type->count; ++i) {
+    for (unsigned i = 0; i < count; ++i) {
       if (i)
         putchar(',');
-      if (!write_item(type->parts[0], words + i * type->parts[0]->width))
-        return 0;
+      write_item(type->parts[0], words + i * type->parts[0]->width);
     }
     putchar(']');
-    return 1;
+    return;
+  }
   case RECORD:
   case RESULT: {
     putchar('{');
@@ -174,12 +469,11 @@ static int write_item(const struct spec *type, const int64_t *words) {
       if (i)
         putchar(',');
       printf("\"%s\":", type->names[key]);
-      if (!write_item(type->parts[key], words + offset(type, key)))
-        return 0;
+      write_item(type->parts[key], words + offset(type, key));
     }
     putchar('}');
-    return 1;
+    return;
   }
   }
-  return 0;
 }
+#endif

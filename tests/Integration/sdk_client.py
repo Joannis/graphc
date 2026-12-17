@@ -76,6 +76,17 @@ async def exercise(binary, database):
         assert staged["refs"] == proposed["refs"]
         execution = await call("execute", tx=tx, id=staged["refs"]["inc"], args=[41])
         assert execution["result"] == 42
+        data = {"record": {"label": {"string": 4}, "samples": {"vector": "f32", "capacity": 3},
+                           "count": "u64"}}
+        fn = await call("create", tx=tx, kind="function", payload={
+            "interface": {"params": [data], "result": data},
+            "effects": [], "body": ["arg", 0]})
+        value = {"label": "Δ\0\U0010ffff", "samples": [-0.125, 1.0], "count": 2**64 - 1}
+        assert (await call("execute", tx=tx, id=fn["id"], args=[value]))["result"] == value
+        scale = await call("create", tx=tx, kind="function", payload={
+            "interface": {"params": ["f64"], "result": "f64"},
+            "effects": [], "body": ["mul", ["arg", 0], 2.0]})
+        await call("add_test", tx=tx, subject=scale["id"], args=[1.25], expected=2.5)
         await call("abort", tx=tx)
         changes = (await call("describe", topic="example"))["changes"]
         review = await call("preview", changes=changes)

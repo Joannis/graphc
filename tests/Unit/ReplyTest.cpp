@@ -71,6 +71,33 @@ TEST(WorkerReply, GuardOriginAndIndexAreBoundedAndDisjointFromValues) {
   packet[prefix.size()] = 6;
   EXPECT_THROW(parse(packet, 256), Error);
 }
+
+TEST(WorkerReply, ValueGuardsAreValidWithoutAnOutputCapability) {
+  const auto id = NodeID::named("value-guard");
+  auto packet = prefix + std::string("\x00\x01", 2) +
+                std::string(id.bytes.begin(), id.bytes.end()) + std::string("\x00\x01", 2);
+  for (auto [code, reason] : {std::pair{8, "capacity"}, {9, "unicode"}, {10, "numeric"}}) {
+    packet[prefix.size()] = static_cast<char>(code);
+    try {
+      parse(packet);
+      FAIL() << "expected " << reason;
+    } catch (const GuardFailure &failure) {
+      EXPECT_EQ(failure.code, reason);
+      EXPECT_EQ(failure.node, id.str());
+      EXPECT_EQ(failure.index, 1u);
+      EXPECT_EQ(failure.site, 1u);
+    }
+  }
+  for (auto invalid : {6, 7, 11, 255}) {
+    packet[prefix.size()] = static_cast<char>(invalid);
+    try {
+      parse(packet);
+      FAIL();
+    } catch (const Error &error) {
+      EXPECT_EQ(error.code, "worker");
+    }
+  }
+}
 TEST(WorkerReply, CapturedOutputIsBoundedAndPublishedOnlyWithACompleteReply) {
   auto word = [](char byte) { return std::string(7, '\0') + byte; };
   auto header = prefix + std::string("\x00\x01\x01", 3);

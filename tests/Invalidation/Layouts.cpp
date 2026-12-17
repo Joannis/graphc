@@ -154,6 +154,49 @@ Array evidence(const Report &report) {
   return rows;
 }
 
+TEST(Layouts, ElementSignednessChangesAnUneditedCastAndItsCallers) {
+  Store store(":memory:");
+  Value item = Array{"cast", ref, 255};
+  Value list = Array{"vector", ref, 3, item};
+  auto seed = store.begin();
+  seed.put(makeType(L, Type::I8));
+  seed.put(shared(F, {}, Object{{"vector", ref}, {"capacity", 3}}, list));
+  seed.put(makeFunction(G, scalar, Array{"cast", "i64", Array{"at", call, 0}}));
+  seed.put(makeFunction(H, scalar, Array{"call", G.str()}));
+  seed.put(makeFunction(R, scalar, Array{"cast", "i64", Array{"at", list, 0}}));
+  seed.put(makeTest(T, H, {}, -1));
+  seed.put(makeContract(C, R, true, Array{"eq", result, -1}));
+  auto original = seed.commit();
+  auto check = [&](Snapshot view, int64_t expected, bool reuse) {
+    Engine cached(store, view), fresh(store, view, CacheMode::Disabled);
+    for (auto *engine : {&cached, &fresh}) {
+      registerVerification(*engine, Target::native(), runner);
+      EXPECT_EQ(verify(*engine).ok(), expected == -1);
+      EXPECT_EQ(runner.execute(*engine, H, {}), expected);
+      EXPECT_EQ(runner.execute(*engine, R, {}), expected);
+    }
+    for (auto id : {F, G, H, R}) {
+      EXPECT_EQ(view.at(id).revision, original.at(id).revision);
+      for (auto query : {"type_check", "mlir", "compile"})
+        EXPECT_EQ(cached.run(query, id).output, fresh.run(query, id).output);
+    }
+    EXPECT_EQ(evidence(verify(cached)), evidence(verify(fresh)));
+    EXPECT_GT(fresh.stats("type_check").executions, 0u);
+    if (reuse)
+      EXPECT_EQ(statistics(cached).at("query_executions"), 0);
+    else
+      EXPECT_GT(cached.stats("type_check").executions, 0u);
+  };
+  check(original, -1, false);
+  for (Type t : {Type::U8, Type::I16, Type::F32, Type::I8}) {
+    auto edit = store.begin();
+    edit.put(makeType(L, t));
+    auto view = edit.commit();
+    check(view, t == Type::I8 ? -1 : 255, t == Type::I8);
+    check(view, t == Type::I8 ? -1 : 255, true);
+  }
+}
+
 void invalidate(bool paged, bool nested = false) {
   TemporaryStore tmp;
   Objects before;

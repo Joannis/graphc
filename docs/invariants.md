@@ -27,6 +27,12 @@
 - Shared layout edges in a function signature affect its callers even when
   that function's own revision is unchanged. Check the expanded interface
   for calls, verification, worker frames and exported object declarations.
+- Preserve the declared numeric type even for equal-width frames. A word's
+  signedness and precision affect arithmetic, guards and proof obligations.
+  Integer extensions, floating-point zeros and unused slots must be canonical.
+- Count string elements by Unicode scalar. A sequence's runtime length must
+  fit its capacity. Never index the unused tail or expose stale elements.
+  Check the same bounds, padding and active values in execution and proof.
 - Resolve every typed constant against its declared type, including unused data.
   A cached list of declarations only selects roots. Check each record before signing.
   Every constant read tracks its resolved value in the selected snapshot. Carrying

@@ -176,7 +176,7 @@ def conflicts(call):
     call("abort", tx=tx)
 
 
-def compatible(call):
+def compatible(call, fresh):
     # A moved expression should receive the concurrent edit, even when its old
     # path now points at a different, type-compatible operand.
     edited = ["add", ["mul", ARG, 4], DOUBLE]
@@ -230,6 +230,16 @@ def compatible(call):
         selected = call("expressions", tx=tx, id=node, expression_id=uid, depth=0)
         assert selected["items"][0]["path"] == destination
         call("abort", tx=tx)
+        if name in ("wrapper", "reorder"):
+            # The candidate, base and both parents must all have wrapping
+            # arithmetic. Count the checks even when they came from cache.
+            assert merged["staging_stats"]["query_reused"] >= 3, merged
+            tx = fresh("begin")["tx"]
+            replace(fresh, tx, node, *target)
+            cold = fresh("merge", tx=tx, source=name)["staging_stats"]
+            assert cold["query_reused"] == 0 and cold["verification_executions"] >= 4, cold
+            assert fresh("query", tx=tx, id=node, fields=["body"])["body"] == expected
+            fresh("abort", tx=tx)
 
 
 def wrappers(call, base):
@@ -305,6 +315,64 @@ def restored_body(call):
     replace(call, tx, ROOT, "/2/2", 4)
     call("merge", tx=tx, source="restore")
     assert sites(call, ROOT, tx=tx)["/1/2"] == restored
+    call("abort", tx=tx)
+
+
+def guarded_move(call):
+    # The addition is integer arithmetic in all three input views. Only the
+    # combined layout changes make the reordered operation capable of failing.
+    def scalar(name):
+        return {"format": "graphc.type/1", "layout": name}
+
+    def layout(target):
+        return {"format": "graphc.type/2", "layout": {"record": {"v": {"ref": target}}}}
+
+    def field(i):
+        return ["field", ["arg", i], "v"]
+
+    tx = call("begin")["tx"]
+    a = call("create", tx=tx, kind="type", payload=scalar("i64"))["id"]
+    b = call("create", tx=tx, kind="type", payload=scalar("i64"))["id"]
+    point = call("create", tx=tx, kind="type", payload=layout(a))["id"]
+    payload = {
+        "interface": {"params": [{"ref": point}] * 3, "result": "i64"},
+        "effects": [],
+        "body": ["cast", "i64", ["add", field(0), field(1)]],
+    }
+    node = call("create", tx=tx, kind="function", payload=payload)["id"]
+    call("commit", tx=tx)
+    addition = sites(call, node)["/2"]
+
+    def addition_type(**view):
+        site = call("expressions", id=node, expression_id=addition, depth=0, **view)
+        return site["items"][0]["type"]
+
+    assert addition_type() == "i64"
+    call("branch", name="source")
+    tx = call("begin", branch="source")["tx"]
+    call("mutate", tx=tx, id=b, payload=scalar("f64"))
+    replace(call, tx, node, "/2/1/1", ["arg", 2])
+    assert addition_type(tx=tx) == "i64"
+    call("commit", tx=tx)
+
+    tx = call("begin")["tx"]
+    call("mutate", tx=tx, id=point, payload=layout(b))
+    replace(call, tx, node, "/2", ["add", field(1), field(0)])
+    assert addition_type(tx=tx) == "i64"
+    before = call("diff", tx=tx)
+    result = call("merge", tx=tx, source="source", error=True)
+    assert result["count"] == 1 and result["conflicts"] == [node]
+    assert result["conflict_details"] == [
+        {"id": node, "expression_id": addition, "path": "/2", "reason": "guarded_move"}
+    ]
+    assert call("diff", tx=tx) == before and addition_type(tx=tx) == "i64"
+    assert call("execute", tx=tx, id=node, args=[{"v": i} for i in [3, 5, 7]])["result"] == 8
+
+    # Applying the same edits explicitly produces a well-typed program.
+    call("mutate", tx=tx, id=b, payload=scalar("f64"))
+    replace(call, tx, node, "/2/2/1", ["arg", 2])
+    assert addition_type(tx=tx) == "f64"
+    assert call("verify", tx=tx)["ok"]
     call("abort", tx=tx)
 
 
@@ -408,7 +476,7 @@ def main():
             ids = combine(agent.call, base)
         with Client(server, db) as agent, Client(server, db, "--no-cache") as fresh:
             compare(agent.call, fresh.call, ids)
-            compatible(agent.call)
+            compatible(agent.call, fresh.call)
             wrappers(agent.call, base)
             restored_body(agent.call)
         with Client(server, db) as agent:
@@ -417,6 +485,8 @@ def main():
                 policies(agent.call, trusted.call, base)
         with Client(server, Path(work) / "limits.sqlite") as agent:
             limits(agent.call)
+        with Client(server, Path(work) / "guarded.sqlite", "--allow-spec-changes") as agent:
+            guarded_move(agent.call)
 
 
 if __name__ == "__main__":

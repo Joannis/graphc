@@ -65,3 +65,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0040 — Constants with shared types](rfcs/0040-constant-layouts.md)
 - [0041 — Protect helpers that control assertions](rfcs/0041-assertion-helpers.md)
 - [0042 — Stable expression identities and three-way merge](rfcs/0042-expression-identities.md)
+- [0043 — Dynamic collections, Unicode strings and numeric types](rfcs/0043-dynamic-values.md)

@@ -1,7 +1,9 @@
 #include "graphc/API/Session.h"
 #include "../TestStore.h"
 #include "graphc/API/JSON.h"
+#include <cstdio>
 #include <gtest/gtest.h>
+#include <limits>
 #include <sstream>
 
 namespace graphc::test {
@@ -21,7 +23,7 @@ Value create(const std::string &uuid, Value body) {
                                          {"effects", Array{}}}}}}};
 }
 
-TEST(Wire, StrictIntegerJSONAndBoundedFrames) {
+TEST(Wire, StrictNumericJSONAndBoundedFrames) {
   auto value = parseJSON(R"({"int":-9223372036854775808,"z":[true,null,"Δ","\u03b1"]})");
   EXPECT_EQ(value.at("int").integer(), INT64_MIN);
   EXPECT_EQ(value.at("z").array().at(3).string(), "α");
@@ -31,9 +33,39 @@ TEST(Wire, StrictIntegerJSONAndBoundedFrames) {
                      R"({"\udfff":false})", R"("\uD80")"})
     EXPECT_THROW(parseJSON(input), Error) << input;
   EXPECT_EQ(parseJSON(json(value)), value);
-  for (auto input :
-       {"", "1.0", "-9223372036854775809", "9223372036854775808", "01", "[1,]",
-        "{\"a\":1,\"a\":2}", "true false", "\"unfinished", "\"\\z\"", "{\"x\":[}"}) {
+  EXPECT_EQ(parseJSON("9223372036854775808").unsignedInteger(), uint64_t{1} << 63);
+  EXPECT_EQ(parseJSON("18446744073709551615").unsignedInteger(), UINT64_MAX);
+  EXPECT_EQ(parseJSON("-0.0"), Value(0.0));
+  EXPECT_NE(parseJSON("0.0"), Value(0));
+  EXPECT_EQ(parseJSON("1e+1"), Value(10.0));
+  EXPECT_EQ(parseJSON("1.7976931348623157E308"), Value(std::numeric_limits<double>::max()));
+  EXPECT_EQ(parseJSON("5e-324"), Value(std::numeric_limits<double>::denorm_min()));
+  for (const auto &number : Array{1.0, 0.0, 1e-300, -1.125, UINT64_MAX, INT64_MIN})
+    EXPECT_EQ(parseJSON(json(number)), number);
+  for (auto input : {"",
+                     "1.",
+                     ".0",
+                     "00.5",
+                     "+2",
+                     "-.3",
+                     "1e",
+                     "1E-",
+                     "1e+-1",
+                     "1.e2",
+                     "1e309",
+                     "1e-400",
+                     "NaN",
+                     "inf",
+                     "0x1p3",
+                     "-9223372036854775809",
+                     "18446744073709551616",
+                     "01",
+                     "[1,]",
+                     "{\"a\":1,\"a\":2}",
+                     "true false",
+                     "\"unfinished",
+                     "\"\\z\"",
+                     "{\"x\":[}"}) {
     EXPECT_THROW(parseJSON(input), Error) << input;
   }
   EXPECT_THROW(parseJSON(std::string(200, '[') + std::string(200, ']')), Error);
@@ -43,6 +75,25 @@ TEST(Wire, StrictIntegerJSONAndBoundedFrames) {
   EXPECT_TRUE(readFrame(input, line));
   EXPECT_EQ(line, "{}");
   EXPECT_FALSE(readFrame(input, line));
+}
+
+TEST(Wire, EscapedSurrogatePairsRoundTripAcrossAllUnicodePlanes) {
+  EXPECT_EQ(parseJSON(R"("\"\\\/\b\f\n\r\t\u0000")").string(),
+            std::string("\"\\/\b\f\n\r\t\0", 9));
+  auto text = Type::string(1);
+  for (unsigned plane = 1; plane <= 16; ++plane) {
+    for (unsigned offset : {0u, 1u, 0x3ffu, 0x400u, 0x7fffu, 0xffffu}) {
+      unsigned point = (plane << 16) + offset;
+      unsigned pair = point - 0x10000;
+      char input[24];
+      std::snprintf(input, sizeof(input), R"("\u%04x\u%04x")", 0xd800 + (pair >> 10),
+                    0xdc00 + (pair & 0x3ff));
+      auto raw = text.expand(std::vector<int64_t>{1, point});
+      EXPECT_EQ(parseJSON(input), raw) << input;
+      EXPECT_EQ(parseJSON(json(raw)), raw);
+      EXPECT_THROW(parseJSON("{" + json(raw) + ":1," + input + ":2}"), Error);
+    }
+  }
 }
 
 TEST(Session, ToolSelectionValidatesCatalogAndCompositeOperations) {
