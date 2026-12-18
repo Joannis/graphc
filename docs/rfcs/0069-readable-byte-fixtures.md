@@ -16,7 +16,7 @@ Append strings as their UTF-8 bytes and integers from 0 through 255 as
 one octet each, in order. An empty array means zero bytes. Reject other
 parts, including booleans. The key cannot be a GraphC record field.
 
-Expand within test arguments, expected results and replay data before
+Expand within test arguments, expected results, `input`, `expected_output` and replay data before
 the ordinary schema and type checks. This includes nested record fields.
 Never apply expansion to function bodies or metadata. Keep the existing
 source document, compiled value, transfer and transcript size limits.

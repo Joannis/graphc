@@ -58,6 +58,9 @@ Object build(Engine &engine, const SessionOptions &options, const packages::Lock
     throw Error("target", "application executables require a native target");
   const auto &host = *options.application;
   auto sig = readSignature(engine.view(), entry);
+  if (host.approvedPolicy && (!policy || !host.compile ||
+                              packages::obligationDigest(*policy) != *host.approvedPolicy))
+    throw Error("obligation_policy", "application policy differs from operator approval");
   if (!host.compile && host.links.isNull() && (transport || !sig.capabilities.empty()))
     throw Error("native_links",
                 "the entry requires operator-supplied --native links or --adapters approval");
@@ -77,13 +80,22 @@ Object build(Engine &engine, const SessionOptions &options, const packages::Lock
                 {"link_executions", 1}};
   try {
     auto links = host.compile ? host.compile(lock, dir) : host.links;
+    if (host.approvedPolicy) {
+      auto checked = links.object();
+      checked["format"] = packages::ObligationLinks;
+      checked.try_emplace("protocols", Object{});
+      checked["entry"] = entry.str();
+      checked["policy"] = host.approvedPolicy->hex();
+      checked["obligations"] = *policy;
+      links = std::move(checked);
+    }
     if (transport && (!links.find("transport") || links.at("transport").isNull() ||
                       links.at("transport").at("package") != *transport))
       throw Error("native_links", "service requires the selected transport " + *transport);
     NativeExecutable executable{};
     if (!links.isNull()) {
-      auto linked = packages::linkNative(engine.view(), engine.view(), entry, units,
-                                         options.target, links, destination, service,
+      auto linked = packages::linkNative(engine.view(), engine, entry, units, options.target,
+                                         links, destination, service,
                                          options.runner.memoryBytes, true, policy);
       executable = linked.executable;
       result["native"] = std::move(linked.resolution);

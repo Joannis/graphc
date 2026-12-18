@@ -124,6 +124,8 @@ Imports imports(const Value &contract) try {
         }
       }
     }
+    if (policy && policy->at("effect") == "protocol_write")
+      require(use == Ownership::Borrow, "protocol write must borrow a native resource");
     result.emplace(name, Import{std::move(sig), use, std::move(resource), v2});
     if (use != Ownership::Value) {
       if (auto *protocol = ownership.find("protocol")) {
@@ -245,14 +247,17 @@ const Release &pinnedRelease(const Installation *installed, const Value &binding
 // names. A pinned package contributes data describing its trust boundary.
 Selection select(const Value &document, const Target &target, const Installation *installed,
                  const Capabilities &required, bool service) try {
-  bool strict = document.at("format") == ResourceLinks;
+  bool approved = document.at("format") == ObligationLinks;
+  bool strict = approved || document.at("format") == ResourceLinks;
   bool extended = strict || document.at("format") == ServiceLinks;
-  if (document.object().size() != (strict     ? 6
+  if (document.object().size() != (approved   ? 9
+                                   : strict   ? 6
                                    : extended ? 5
                                               : 4) ||
       (!extended && document.at("format") != NativeLinks))
     throw Error("native_links",
-                "expected graphc.native-links/1, /2 or graphc.resource-links/1");
+                "expected graphc.native-links/1, /2, graphc.resource-links/1 or "
+                "graphc.obligation-links/1");
   if (!target.isNative() || document.at("target") != target.triple)
     throw Error("target", "native links must select the exact host target");
   auto &adapters = document.at("bindings").object();
@@ -540,11 +545,27 @@ void internal::checkForwarding(const Snapshot &snapshot, const Manifest &manifes
   require(forwarded, "unused native dependency " + name);
 }
 
-NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID entry,
+NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,
-                       bool service, size_t memoryBytes, bool requireLifetimes,
+                       bool service, size_t memoryBytes, bool application,
                        const Value *policy) {
+  const auto &program = engine.view();
+  bool approved = links.at("format") == ObligationLinks;
+  if (approved) {
+    const auto &rules = links.at("obligations");
+    if (links.at("entry") != entry.str() ||
+        links.at("policy") != obligationDigest(rules).hex() ||
+        (application && (!policy || *policy != rules)))
+      throw Error("obligation_policy", "entry or policy differs from operator approval");
+    // Checked source builds have already analyzed this exact policy.
+    // A snapshot build has no source descriptor and must repeat the analysis.
+    if (!application) {
+      Array outstanding;
+      (void)checkObligations(engine, entry, rules, outstanding);
+    }
+    policy = &rules;
+  }
   auto required = readSignature(program, entry).capabilities;
   auto installation = installed(source);
   std::set<NodeID> reachable;
@@ -595,13 +616,22 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
   }
   auto &receipt = selection.receipt;
   Object rules;
-  if (links.at("format") == ResourceLinks)
+  Array supplemented;
+  if (approved || links.at("format") == ResourceLinks)
     rules = links.at("protocols").object();
   for (auto &[name, binding] : plan.bindings) {
     auto &operation =
         receipt.at("bindings").at(binding.adapter).at("contract").at("operations").at(name);
     auto *pin = operation.find("obligations");
-    if (bool(pin) != bool(policy) || (pin && policy->at("operations").at(name) != *pin))
+    if (!pin && approved && !selection.owners.at(name).empty()) {
+      // Only a pinned package may have a separate, operator-approved rule.
+      // Direct native sites still need an explicit rule in the ABI contract.
+      if (policy->at("operations").at(name).at("effect") == "protocol_write" &&
+          binding.operation.ownership != Ownership::Borrow)
+        throw Error("obligation_policy", "protocol write needs a native borrow: " + name);
+      supplemented.emplace_back(name);
+    } else if (bool(pin) != bool(policy) ||
+               (pin && policy->at("operations").at(name) != *pin))
       throw Error("obligation_policy",
                   "native and application policies must agree for " + name);
     auto &ownership = operation.at("ownership");
@@ -620,8 +650,8 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
               "retaining a shared ticket requires random.read");
     }
   }
-  if (!rules.empty() || links.at("format") == ResourceLinks ||
-      (requireLifetimes && std::ranges::any_of(plan.bindings, [](const auto &item) {
+  if (!rules.empty() || approved || links.at("format") == ResourceLinks ||
+      (application && std::ranges::any_of(plan.bindings, [](const auto &item) {
          return item.second.operation.ownership != Ownership::Value;
        }))) {
     host::checkLifetimes(program, entry, plan, rules, service);
@@ -630,6 +660,11 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
   }
   if (policy) {
     receipt["format"] = "graphc.obligation-resolution/1";
+    if (approved) {
+      receipt["format"] = ApprovedResolution;
+      receipt["policy"] = links.at("policy");
+      receipt["supplemented"] = std::move(supplemented);
+    }
     receipt["obligations"] = *policy;
     if (auto *limit = policy->find("deadline_ms"))
       plan.deadlineMs = limit->unsignedInteger();
@@ -654,7 +689,8 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
   }
   receipt["entry"] = entry.str();
   receipt["service"] = service;
-  auto domain = policy                                           ? "obligation-resolution/1"
+  auto domain = approved                                         ? "obligation-resolution/2"
+                : policy                                         ? "obligation-resolution/1"
                 : receipt.at("format") == ResourceResolution     ? "resource-resolution/1"
                 : receipt.at("format") == TypedOptionsResolution ? "native-resolution/3"
                 : receipt.at("format") == ServiceResolution      ? "native-resolution/2"

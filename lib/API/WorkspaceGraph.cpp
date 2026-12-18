@@ -70,7 +70,7 @@ void append(Array &items, Object &refs, const Value &doc, NodeID module, bool te
     const auto &action = op.at("op").string();
     auto args = op.at("args").object();
     if (action == "graph.add_test")
-      for (auto name : {"args", "expected", "replay"})
+      for (auto name : {"args", "expected", "replay", "input", "expected_output"})
         if (auto field = args.find(name); field != args.end())
           expandBytes(field->second);
     if (tests && action == "graph.add_test" && !args.contains("id")) {

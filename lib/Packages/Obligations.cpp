@@ -78,15 +78,22 @@ struct Rule {
   Labels clears;
 };
 Rule parse(const Value &v, const CallInterface &sig) {
-  fields(v, {"format", "params", "result", "clears", "effect", "retry", "max_attempts", "key",
-             "timeout_ms", "must_check", "start", "use"});
-  require(v.at("format") == "graphc.operation/1", "expected graphc.operation/1");
+  bool sequence = v.at("format") == "graphc.operation/2";
+  if (sequence)
+    fields(v, {"format", "params", "result", "clears", "effect", "max_calls", "timeout_ms",
+               "must_check", "use"});
+  else {
+    require(v.at("format") == "graphc.operation/1", "expected graphc.operation/1 or /2");
+    fields(v, {"format", "params", "result", "clears", "effect", "retry", "max_attempts",
+               "key", "timeout_ms", "must_check", "start", "use"});
+  }
   Rule r;
   r.marks = signature(v, sig);
   r.clears = labels(v, "clears");
   r.effect = label(v, "effect");
-  require(r.effect == "read" || r.effect == "irreversible" || r.effect == "transactional" ||
-              r.effect == "lifecycle",
+  require(sequence ? r.effect == "protocol_write"
+                   : r.effect == "read" || r.effect == "irreversible" ||
+                         r.effect == "transactional" || r.effect == "lifecycle",
           "declare effect");
   r.retry = label(v, "retry", r.effect == "irreversible" ? "never" : "");
   r.attempts = bound(v, "max_attempts", 256, r.retry == "never" ? 1 : 256);
@@ -145,6 +152,12 @@ Rule parse(const Value &v, const CallInterface &sig) {
   }
   require(r.effect != "transactional" || v.find("use"),
           "transactional operations need a transaction ticket");
+  if (sequence) {
+    r.attempts = bound(v, "max_calls", protocol::MaxCalls);
+    require(r.attempts && v.find("use") && !sig.parameters.empty() && r.finish.empty() &&
+                sig.parameters.front() == nativeHandle(),
+            "protocol_write needs a bounded native resource borrow");
+  }
   return r;
 }
 // Preserve identities through lexical aliases and helper calls. A ticket
@@ -279,8 +292,11 @@ struct Analysis {
     if (++state.calls > protocol::MaxCalls)
       reject("obligation_limit", "native call budget exceeded");
     auto &usage = state.usage[name];
-    if (++usage.count > r.attempts)
+    if (++usage.count > r.attempts) {
+      if (r.effect == "protocol_write")
+        reject("obligation_limit", "protocol write limit for " + name);
       reject("retry_limit", "attempt limit for " + name);
+    }
     if (r.retry == "keyed") {
       auto key = args.at(r.key).identity;
       if (!key || (usage.key && usage.key != key))
@@ -292,7 +308,8 @@ struct Analysis {
     state.elapsed += r.timeout;
     for (auto &[_, item] : state.live)
       if (item.role == "transaction" &&
-          (r.effect == "irreversible" || (r.start && r.role == "task")))
+          (r.effect == "irreversible" || r.effect == "protocol_write" ||
+           (r.start && r.role == "task")))
         reject("transaction_effect", "defer " + name + " until after transaction resolution");
     if (r.start) {
       unsigned count = 0;
@@ -324,6 +341,8 @@ struct Analysis {
                name + " requires " + r.from + " with no pending transition");
       if (r.effect == "transactional" && owner.role != "transaction")
         reject("transaction_effect", "transaction ticket required");
+      if (r.effect == "protocol_write" && owner.role != "resource")
+        reject("obligation_kind", "protocol write requires a resource ticket");
       if (!r.finish.empty()) {
         if (!accepts(owner.role, r.finish))
           reject("obligation_finish", "invalid " + owner.role + " discharge by " + name);
@@ -484,6 +503,8 @@ struct Analysis {
             continue;
           auto &rule = rules.at(name);
           auto count = before.count + (u.count - before.count) * n;
+          if (count > rule.attempts && rule.effect == "protocol_write")
+            reject("obligation_limit", "loop exceeds protocol write limit for " + name);
           if (count > rule.attempts)
             reject("retry_limit", "loop exceeds attempt bound for " + name);
           if (rule.retry == "keyed" && n > 1)
@@ -643,7 +664,7 @@ struct Analysis {
     Object counts;
     for (auto &[key, u] : state.usage)
       counts[key] = u.count;
-    return {{"policy", hash("obligations/1", encode(v)).hex()},
+    return {{"policy", obligationDigest(v).hex()},
             {"peak_live", peak},
             {"acquisition_sites", created},
             {"reserved_ms", state.elapsed},
@@ -651,6 +672,7 @@ struct Analysis {
   }
 };
 } // namespace
+Digest obligationDigest(const Value &policy) { return hash("obligations/1", encode(policy)); }
 void validateOperation(const Value &rule, const CallInterface &sig) {
   (void)parse(rule, sig);
 }

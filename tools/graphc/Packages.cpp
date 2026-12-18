@@ -227,13 +227,15 @@ void approveAdapters(ApplicationHost &host, const std::filesystem::path &file,
   namespace fs = std::filesystem;
   namespace ws = api::workspace_graph;
   auto config = optionDocument(file.c_str(), "adapter");
-  if (config.object().size() != 5 + size_t(config.find("protocols") != nullptr) ||
-      config.at("format") != ApplicationHost::Adapters ||
+  bool checked = config.at("format") == ApplicationHost::CheckedAdapters;
+  if (config.object().size() != 5 + size_t(config.find("protocols") != nullptr) + checked ||
+      (!checked && config.at("format") != ApplicationHost::Adapters) ||
       config.at("bindings").object().size() > MaxCapabilities ||
       config.at("max_resources").unsignedInteger() > packages::MaxNativeResources)
-    throw Error(
-        "adapter",
-        "expected graphc.adapters/1 with workspace, bindings, max_resources and transport");
+    throw Error("adapter", "expected graphc.adapters/1 or /2 with workspace, bindings, "
+                           "max_resources and transport");
+  if (checked)
+    host.approvedPolicy = Digest::parse(config.at("policy").string());
   auto base = fs::absolute(file).parent_path();
   auto workspace = config.at("workspace").string();
   if (workspace.empty() || workspace.find('\0') != workspace.npos)

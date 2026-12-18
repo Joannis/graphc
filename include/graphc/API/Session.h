@@ -44,8 +44,10 @@ struct ApplicationHost {
   static constexpr std::string_view Format = "graphc.app/1";
   static constexpr std::string_view CheckedFormat = "graphc.app/2";
   static constexpr std::string_view Adapters = "graphc.adapters/1";
+  static constexpr std::string_view CheckedAdapters = "graphc.adapters/2";
   std::filesystem::path database;
   Value links;
+  std::optional<Digest> approvedPolicy;
   std::function<Value(const packages::Lockfile &, const std::filesystem::path &)> compile;
   bool directAdd = false;
 };

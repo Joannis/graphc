@@ -391,11 +391,13 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     NativeExecutable executable{};
     if (build.native) {
       auto linked =
-          packages::linkNative(source, engine.view(), *build.root, units, options.target,
+          packages::linkNative(source, engine, *build.root, units, options.target,
                                optionDocument(build.native, "native_links"),
                                *build.executable, build.service, options.runner.memoryBytes);
       executable = linked.executable;
       result["native"] = std::move(linked.resolution);
+      // Detached checked links also consult the type query for the selected entry.
+      result["stats"] = statistics(engine, read.verbose);
     } else {
       auto link = build.service ? linkService : linkExecutable;
       executable = link(engine.view(), *build.root, units, *build.executable,

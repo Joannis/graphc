@@ -24,6 +24,9 @@ inline constexpr unsigned MaxNativeOptions = 64;
 Type nativeHandle();
 struct Installation;
 inline constexpr std::string_view Obligations = "graphc.obligations/1";
+inline constexpr std::string_view ObligationLinks = "graphc.obligation-links/1";
+inline constexpr std::string_view ApprovedResolution = "graphc.obligation-resolution/2";
+Digest obligationDigest(const Value &);
 void validateOperation(const Value &, const CallInterface &);
 Object checkObligations(Engine &, NodeID, const Value &, Array &outstanding);
 bool checkApplicationResources(const Snapshot &, const Installation &, NodeID entry,
@@ -42,9 +45,9 @@ struct NativeBuild {
 
 // Only a trusted launcher may supply links. Check package ownership against
 // the complete source snapshot even when compiling a projected module.
-NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID entry,
+NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,
                        bool service = false, size_t memoryBytes = DefaultMemoryBytes,
-                       bool requireLifetimes = false, const Value *policy = nullptr);
+                       bool application = false, const Value *policy = nullptr);
 } // namespace graphc::packages

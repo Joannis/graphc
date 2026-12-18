@@ -268,6 +268,15 @@ The [policy reference](rfcs/0072-application-obligations.md) covers
 declarations, package pinning, native deadlines and analysis limits.
 Existing `graphc.app/1` projects keep their original behavior.
 
+An installed package may predate operation policies. For a checked
+application, the operator can independently approve its additional rules
+with `graphc.adapters/2`. Inspect the contracts, then pin the reviewed
+`semantic_obligations.policy` digest as `policy` alongside the adapter
+approvals. A checked link records the entry and full policy so snapshot
+builds repeat the checks. Existing package pins cannot be overridden.
+See [checked package links](rfcs/0074-checked-package-links.md) for
+bounded writes to a borrowed stream or statement.
+
 ### Manage native resources
 
 Check the operation's `ownership` and [protocol](rfcs/0068-resource-lifetimes.md).

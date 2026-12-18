@@ -104,6 +104,8 @@ Value describe(const SessionOptions &options, const Value &args) {
          "The launcher links that provider. Local external sites are forbidden."},
         {"typed_options_resolution", packages::TypedOptionsResolution},
         {"resource_links", packages::ResourceLinks},
+        {"obligation_links", packages::ObligationLinks},
+        {"approved_resolution", packages::ApprovedResolution},
         {"resource_policy",
          "Use protocols keyed by operation. Creators declare lifetime "
          "owned, shared or lease and optional initial state to. Borrow and release "
@@ -344,6 +346,7 @@ Value describe(const SessionOptions &options, const Value &args) {
                  options.application.has_value() && options.access == Access::Specification},
                 {"format", ApplicationHost::Format},
                 {"checked_format", ApplicationHost::CheckedFormat},
+                {"checked_adapters", ApplicationHost::CheckedAdapters},
                 {"obligations", Object{{"format", packages::Obligations},
                                        {"operations", Object{}},
                                        {"params", Array{}},
@@ -352,7 +355,10 @@ Value describe(const SessionOptions &options, const Value &args) {
                  "In graphc.app/2 declare obligations. Use graph.app_obligations "
                  "for unmatched tickets and errors. Each graphc.operation/1 "
                  "declares effect, optional start/use, must_check, retry, "
-                 "timeout_ms, params and result with unit and labels."},
+                 "timeout_ms, params and result with unit and labels. For a bounded "
+                 "sequence of writes on a borrowed native resource, graphc.operation/2 "
+                 "declares protocol_write, use and max_calls. A supplemental package rule "
+                 "requires separate operator approval of the merged policy."},
                 {"manifest", "graphc.app.json"},
                 {"lock", "graphc.lock"},
                 {"templates", Array{"command", "service"}},
@@ -372,8 +378,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                 {"lock", "graphc.workspace.lock"},
                 {"adapter", PackageWorkspace::AdapterFormat},
                 {"test_bytes", PackageWorkspace::BytesFormat},
-                {"byte_parts", "Use {graphc.bytes/1:[text,0,255]} in test args, expected or "
-                               "replay. Text contributes its UTF-8 bytes."},
+                {"byte_parts",
+                 "Use {graphc.bytes/1:[text,0,255]} in test args, expected, input, "
+                 "expected_output or replay. Text contributes its UTF-8 bytes."},
                 {"author",
                  "Use graph.package_init with name to scaffold a tested member. "
                  "Edit graph.json, tests.json, optional contracts.json and exports.json."},

@@ -274,6 +274,24 @@ def main(root, tools, cc):
         [sent, sent],
         error="retry_limit",
     )
+    stream = {"generation": 1, "nonce": 7}
+    writes = {
+        "start": ([], HANDLE, start("resource")),
+        "finish": ([HANDLE], "bool", use(finish="close")),
+        "write": (
+            [HANDLE], "i64",
+            {"format": "graphc.operation/2", "effect": "protocol_write", "max_calls": 2,
+             "use": {"kind": "item", "from": "ready"}},
+        ),
+    }
+    for count, error in [(2, None), (3, "obligation_limit")]:
+        check(
+            ["block", acquire, ["bind", "n", ["fold", count, count, 0, call("write", h)]],
+             finish, ["return", ["ref", "n"]]],
+            1, writes,
+            [("start", [], stream), *[("write", [stream], 1)] * count, ("finish", [stream], True)],
+            error=error,
+        )
     live(app, root, cli, cc, check)
     pinned = root / "pinned"
     pinned.mkdir()
@@ -345,6 +363,17 @@ def live(app, root, cli, cc, check):
     cmd = [cli, "build", "--native", path]
     built = run(app, *cmd)
     assert built["native"]["format"] == "graphc.obligation-resolution/1"
+    # A separate approval can supplement a pinned package. It cannot
+    # manufacture an ABI rule for an unbound external site.
+    approval = dict(
+        doc, format="graphc.obligation-links/1", protocols={}, entry=built["entry"],
+        policy=built["semantic_obligations"]["policy"], obligations=built["native"]["obligations"],
+    )
+    saved = declarations["test.work"].pop("obligations")
+    save(path, approval)
+    run(app, *cmd, error="obligation_policy")
+    declarations["test.work"]["obligations"] = saved
+    save(path, doc)
     exe = Path(built["binary"])
     flags = [item for name in declarations for item in ("--grant", name)]
     assert program(exe, *flags, "2") == 42

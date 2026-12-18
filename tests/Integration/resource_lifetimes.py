@@ -571,8 +571,55 @@ def application(root, tools, cc, policies=None):
         )
         == 65
     )
-    doc.update(format="graphc.resource-links/1", protocols={"test.close": {"from": "idle"}})
-    run(app, cli, "build", "--locked", "--native", save(path, doc), error="resource_protocol")
+    conflict = dict(doc, format="graphc.resource-links/1", protocols={"test.close": {"from": "idle"}})
+    run(app, cli, "build", "--locked", "--native", save(path, conflict), error="resource_protocol")
+    if policies:
+        return
+
+    # A checked consumer can supply additional rules for a legacy package
+    # only if the launcher independently approves that exact policy.
+    operation = {"format": "graphc.operation/1", "effect": "lifecycle"}
+    policy = {
+        "format": "graphc.obligations/1",
+        "operations": {
+            "test.open": dict(
+                operation,
+                start={"kind": "File", "state": "idle", "capacity": 1, "overflow": "reject"},
+            ),
+            "test.read": dict(operation, use={"kind": "File", "from": "idle", "to": "read"}),
+            "test.close": dict(operation, use={"kind": "File", "from": "read", "finish": "close"}),
+        },
+    }
+    checked = dict(descriptor, format="graphc.app/2", obligations=policy)
+    save(app / "graphc.app.json", checked)
+    report = run(app, cli, "obligations", "--locked")
+    assert not report["written"] and report["semantic_obligations"]["peak_live"] == 1
+    build = [cli, "build", "--locked", "--native", path]
+    save(path, doc)
+    run(app, *build, error="obligation_policy")
+    approved = dict(
+        doc, format="graphc.obligation-links/1", protocols={}, entry=report["entry"],
+        policy=report["semantic_obligations"]["policy"], obligations=policy,
+    )
+    for wrong in [dict(approved, policy="0" * 64), dict(approved, entry=kv.identity("open"))]:
+        save(path, wrong)
+        run(app, *build, error="obligation_policy")
+    save(path, approved)
+    selected = run(app, *build)
+    assert selected["native"]["format"] == "graphc.obligation-resolution/2"
+    assert selected["native"]["supplemented"] == sorted(ops)
+    assert selected["native"]["policy"] == approved["policy"]
+    for name, options in [("warm", []), ("fresh", ["--no-cache"])]:
+        linked = run(
+            app, cli, "build", selected["database"], "--native", path, "--policy", "tested",
+            "--root", report["entry"], "--exe", root / name, *options,
+        )
+        assert linked["native"] == selected["native"]
+        assert linked["artifact"] == selected["artifact"]
+        assert linked["stats"]["external_calls"] == 0
+        assert bool(linked["stats"]["test_executions"]) == bool(options)
+    save(app / "graphc.app.json", descriptor)
+    run(app, *build, error="obligation_policy")
 
 
 if __name__ == "__main__":

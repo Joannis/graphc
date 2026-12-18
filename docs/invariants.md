@@ -232,6 +232,9 @@
   operator contracts. Keep graph identity separate from link policy identity.
 - Require matching tickets and transitions at control-flow joins. Account for
   both outcomes regardless of observed replay. Unknown flows fail closed.
+- A supplemental operation rule needs an installed package and exact
+  operator approval. Preserve existing pins. Recheck the approved entry,
+  rules and native lifetimes when linking a detached snapshot.
 - The standalone command or service child owns its deadline timer. Expiry
   cannot establish rollback, task completion or a safe retry. Disable native
   transcript capture at classified boundaries.

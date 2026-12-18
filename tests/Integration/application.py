@@ -202,7 +202,11 @@ def byte_fixtures(directory):
         "interface": {"params": signature["params"], "result": "bytes"},
         "effects": "infer",
         "capabilities": caps,
-        "body": ["external", "demo.bytes", ["arg", 0]],
+        "body": [
+            "block",
+            ["do", ["emit_bytes", ["input_view"]]],
+            ["return", ["external", "demo.bytes", ["arg", 0]]],
+        ],
     }
     save(directory / "graph.json", graph)
     path = directory / "tests.json"
@@ -210,7 +214,9 @@ def byte_fixtures(directory):
     value = {"graphc.bytes/1": ["GET /", "π\r\n", 0, 255]}
     call = {"case": 0, "name": "demo.bytes", "args": [value], "result": value}
     tape = {"format": "graphc.replay/2", "capabilities": caps, "calls": [call]}
-    tests["changes"][0]["args"].update(args=[value], expected=value, replay=tape)
+    tests["changes"][0]["args"].update(
+        args=[value], expected=value, replay=tape, input=value, expected_output=value
+    )
     save(path, tests)
     first = run(directory, "install")
     assert first["stats"]["external_replayed"] == 1
