@@ -569,6 +569,11 @@ const std::vector<Method> &methods() {
        "if_review and specification access to install the verified solution.",
        {"packages"},
        {"preview", "if_review", "include_lock", "verbose"}},
+      {"graph.app_obligations",
+       "Inspect checked application obligations and outstanding discharge operations without "
+       "installing or linking.",
+       {},
+       {"locked", "verbose"}},
       {"graph.app_preview",
        "Resolve source imports, test the application and preview installation or build. "
        "Inspect operations, release pins and native assumptions before applying.",

@@ -126,6 +126,10 @@ std::string nativeBridge(const host::NativePlan *plan, Descriptors &types) {
   if (plan->bindings.empty())
     return source;
   define("GRAPHC_NATIVE_SITES", plan->sites.size());
+  if (plan->deadlineMs)
+    define("GRAPHC_DEADLINE_MS", plan->deadlineMs);
+  if (plan->classified)
+    define("GRAPHC_NO_TRANSCRIPT", 1);
   if (plan->pool)
     define("GRAPHC_LEASE_POOL", 1);
   define("GRAPHC_NATIVE_RESOURCES", plan->maxResources);
@@ -176,7 +180,9 @@ std::string nativeBridge(const host::NativePlan *plan, Descriptors &types) {
         table += std::to_string(bound) + ",";
     } else
       table += "0";
-    table += "}},\n";
+    table += "}," +
+             std::to_string(plan->timeouts.contains(name) ? plan->timeouts.at(name) : 0) +
+             "},\n";
   }
   source += table + "};\nstatic const struct native_site "
                     "native_sites[GRAPHC_NATIVE_SITES+1] = {\n";

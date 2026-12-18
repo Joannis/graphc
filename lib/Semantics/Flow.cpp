@@ -231,6 +231,15 @@ struct Expander {
         return Array{"if", std::move(test), tail(), std::move(early)};
       return Array{"if", std::move(test), std::move(early), tail()};
     }
+    if (op == "ignore_result") {
+      arity(2);
+      auto &why = a[2].string();
+      require(why.size() <= 256 && why.find_first_not_of(" \t\r\n") != std::string::npos,
+              "ignore_result needs a nonblank justification of at most 256 bytes");
+      auto test = Array{"is_ok", expr(1)};
+      scope.add(Slot::Hidden);
+      return Array{"let", Array{"if", std::move(test), true, false}, tail()};
+    }
     if (op == "do") {
       arity(1);
       auto step = expr(1);

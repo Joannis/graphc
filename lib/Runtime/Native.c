@@ -23,6 +23,7 @@ struct native_operation {
   uint64_t key[4];
   uint64_t layout;
   unsigned output_kind, output_bytes, input_bytes[8];
+  unsigned timeout_ms;
 };
 struct native_site {
   uint64_t high, low, position;
@@ -48,6 +49,9 @@ static int authorize_native(int *argc, char **argv) {
   for (int i = 1; i < *argc; ++i) {
 #ifdef GRAPHC_NATIVE_RECORD
     if (!strcmp(argv[i], "--record")) {
+#ifdef GRAPHC_NO_TRANSCRIPT
+      goto denied;
+#endif
       if (record_path || ++i == *argc || !*argv[i])
         goto denied;
       record_path = argv[i];
@@ -142,7 +146,53 @@ static void native_finish(void) {
   }
 }
 
+#ifdef GRAPHC_DEADLINE_MS
+#include <signal.h>
+#include <sys/time.h>
+#include <time.h>
+
+// Each standalone command and service child owns its process timer. A
+// callback may shorten the remaining deadline, never extend the parent.
+static int64_t native_until, callback_until;
+static int64_t monotonic_us(void) {
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now))
+    _exit(124);
+  return (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+static void expired(int sig) {
+  (void)sig;
+  _exit(124);
+}
+static void arm_deadline(unsigned ms) {
+  int64_t now = monotonic_us();
+  if (callback_until && now >= callback_until)
+    _exit(124);
+  callback_until = ms ? now + (int64_t)ms * 1000 : 0;
+  int64_t left =
+      (callback_until && callback_until < native_until ? callback_until : native_until) - now;
+  if (left <= 0)
+    _exit(124);
+  struct itimerval timer = {0};
+  timer.it_value.tv_sec = left / 1000000;
+  timer.it_value.tv_usec = left % 1000000;
+  if (setitimer(ITIMER_REAL, &timer, NULL))
+    _exit(124);
+}
+#else
+#define arm_deadline(ms) ((void)0)
+#endif
+
 static int native_begin(void) {
+#ifdef GRAPHC_DEADLINE_MS
+  sigset_t alarms;
+  sigemptyset(&alarms);
+  sigaddset(&alarms, SIGALRM);
+  if (signal(SIGALRM, expired) == SIG_ERR || sigprocmask(SIG_UNBLOCK, &alarms, NULL))
+    return 0;
+  native_until = monotonic_us() + (int64_t)GRAPHC_DEADLINE_MS * 1000;
+  arm_deadline(0);
+#endif
   if (atexit(native_finish))
     return 0;
   native_active = 1;
@@ -235,6 +285,7 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
     native_error("capability_limit", op->name, site);
   --native_grants[at->operation];
   ++native_calls;
+  arm_deadline(op->timeout_ms);
 #ifdef GRAPHC_NATIVE_RECORD
   record_args(op, &call);
 #endif
@@ -245,6 +296,7 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
     returning_lease = op->mode == NATIVE_RELEASE && handle->creator->mode == NATIVE_LEASE;
 #endif
     native_drop(handle);
+    arm_deadline(0);
 #ifdef GRAPHC_LEASE_POOL
     returning_lease = 0;
 #endif
@@ -272,6 +324,7 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
     ++native_live;
     frame[0] = native_issued;
     frame[1] = nonce;
+    arm_deadline(0);
 #ifdef GRAPHC_NATIVE_RECORD
     record_result(op, frame, NULL);
 #endif
@@ -282,6 +335,7 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
 #endif
   int status =
       op->provider2 ? op->provider2->invoke(&call) : op->provider->invoke(&call.base);
+  arm_deadline(0);
 #ifdef GRAPHC_LEASE_POOL
   taking_lease = 0;
 #endif

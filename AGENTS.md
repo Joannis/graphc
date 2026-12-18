@@ -24,3 +24,15 @@
   rejected builds and worker failure. Exercise live adapters in standalone children.
   Replay does not establish that a descriptor was closed or reset.
 - Follow docs/rfcs/0068-resource-lifetimes.md for protocol and trust boundaries.
+
+## Checked applications
+
+- For `graphc.app/2`, inspect `graph.app_obligations` while editing. Run
+  `graph.app_test` and the locked build before relying on a policy.
+- Check every Result and fallible status, or propagate it. Use
+  `ignore_result` only with a specific reason. Join tasks before reusing
+  a borrowed ticket. Resolve transactions before irreversible effects.
+- Preserve operation pins, units and classifications. Keep limits explicit.
+  Exercise each protocol outcome, retries, cancellation and timeout. Treat
+  sanitizer, reset, cancellation and retry guarantees as adapter assumptions
+  until independently established. See docs/rfcs/0072-application-obligations.md.

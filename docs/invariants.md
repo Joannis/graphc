@@ -224,3 +224,14 @@
   Accept returns only after normal completion and successful reply validation.
   Drop on timeout, cancellation, discard or failed commit. Never cache a
   descriptor or infer adapter behavior from transcript replay.
+
+## Checked applications
+
+- Reevaluate the effective obligation rules against reachable typed bodies at
+  each review and build. Preserve package declarations and require matching
+  operator contracts. Keep graph identity separate from link policy identity.
+- Require matching tickets and transitions at control-flow joins. Account for
+  both outcomes regardless of observed replay. Unknown flows fail closed.
+- The standalone command or service child owns its deadline timer. Expiry
+  cannot establish rollback, task completion or a safe retry. Disable native
+  transcript capture at classified boundaries.

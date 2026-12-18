@@ -52,7 +52,8 @@ Object execute(Engine &engine, const SessionOptions &options, const Value &reque
 
 Object build(Engine &engine, const SessionOptions &options, const packages::Lockfile &lock,
              NodeID entry, bool service, const std::optional<std::string> &transport,
-             const fs::path &directory, const Runner::ObjectPins *evidence) {
+             const fs::path &directory, const Runner::ObjectPins *evidence,
+             const Value *policy) {
   if (!options.target.isNative())
     throw Error("target", "application executables require a native target");
   const auto &host = *options.application;
@@ -81,9 +82,9 @@ Object build(Engine &engine, const SessionOptions &options, const packages::Lock
       throw Error("native_links", "service requires the selected transport " + *transport);
     NativeExecutable executable{};
     if (!links.isNull()) {
-      auto linked =
-          packages::linkNative(engine.view(), engine.view(), entry, units, options.target,
-                               links, destination, service, options.runner.memoryBytes, true);
+      auto linked = packages::linkNative(engine.view(), engine.view(), entry, units,
+                                         options.target, links, destination, service,
+                                         options.runner.memoryBytes, true, policy);
       executable = linked.executable;
       result["native"] = std::move(linked.resolution);
       auto document = dir / "links.json";

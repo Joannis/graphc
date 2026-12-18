@@ -123,7 +123,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Library/Records.cpp lib/Library/Queries.cpp lib/Library/Resolution.cpp
   lib/Library/Matching.cpp lib/Library/Compatibility.cpp lib/Library/Plan.cpp lib/Library/Dataflow.cpp
   lib/Packages/Manifest.cpp lib/Packages/Resolve.cpp lib/Packages/Package.cpp
-  lib/Packages/Upgrade.cpp lib/Packages/Native.cpp lib/Packages/Lifetimes.cpp
+  lib/Packages/Upgrade.cpp lib/Packages/Native.cpp lib/Packages/Lifetimes.cpp lib/Packages/Obligations.cpp
   lib/Verification/Policy.cpp lib/Verification/Requirements.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp

@@ -42,6 +42,7 @@ struct PackageWorkspace {
 // can opt into compiling explicitly reviewed local adapter sources.
 struct ApplicationHost {
   static constexpr std::string_view Format = "graphc.app/1";
+  static constexpr std::string_view CheckedFormat = "graphc.app/2";
   static constexpr std::string_view Adapters = "graphc.adapters/1";
   std::filesystem::path database;
   Value links;

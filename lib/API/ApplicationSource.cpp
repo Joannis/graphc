@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "Internal.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Runtime/Service.h"
 #include <algorithm>
 
@@ -160,14 +161,16 @@ Source Source::load(Files &files) {
   auto kind = config.at("kind").string();
   auto *transport = config.find("transport");
   auto *imports = config.find("imports");
-  if (config.at("format") != ApplicationHost::Format ||
+  auto *policy = config.find("obligations");
+  if (config.at("format") !=
+          (policy ? ApplicationHost::CheckedFormat : ApplicationHost::Format) ||
       (kind != "service" && kind != "command") ||
-      config.object().size() !=
-          3 + size_t(imports != nullptr) + size_t(transport != nullptr) ||
+      config.object().size() != 3 + size_t(imports != nullptr) +
+                                    size_t(transport != nullptr) +
+                                    size_t(policy != nullptr) ||
       (transport && kind != "service"))
-    throw Error(
-        "application",
-        "expected graphc.app/1 with kind, entry, optional imports and service transport");
+    throw Error("application", "expected graphc.app/1 or graphc.app/2 with obligations, "
+                               "kind, entry, optional imports and service transport");
   auto manifest = Manifest::parse(required(files, "package.json"));
   if (!manifest.module || !manifest.native.isNull() || !manifest.transport.isNull() ||
       !manifest.nativeDependency.empty())
@@ -175,6 +178,11 @@ Source Source::load(Files &files) {
   Source source{std::move(manifest), config.at("entry").string(),
                 kind == "service",   imports ? imports->object() : Object{},
                 std::nullopt,        {}};
+  if (policy) {
+    if (policy->at("format") != packages::Obligations)
+      throw Error("obligation_policy", "expected graphc.obligations/1");
+    source.policy = *policy;
+  }
   if (transport)
     source.transport = transport->string();
   for (auto name : {"graph.json", "tests.json"})

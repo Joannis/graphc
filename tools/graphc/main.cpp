@@ -237,6 +237,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"workspace_format", PackageWorkspace::Format},
                   {"test_bytes_format", PackageWorkspace::BytesFormat},
                   {"application_format", ApplicationHost::Format},
+                  {"checked_application_format", ApplicationHost::CheckedFormat},
+                  {"obligations_format", packages::Obligations},
                   {"application_adapters", ApplicationHost::Adapters},
                   {"adapter_format", PackageWorkspace::AdapterFormat},
                   {"native_package_format", packages::Manifest::NativeFormat},

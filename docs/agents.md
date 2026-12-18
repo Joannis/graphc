@@ -234,6 +234,38 @@ defines evaluation order and the limits of cleanup. Inspect `inferred` in
 the preview before staging. Declare direct external interfaces and grant
 them separately at launch. Query and patch the canonical expanded body.
 
+### Check application obligations
+
+For a command created with `graphc init --template command`, keep its entry
+and imports, change the descriptor format to `graphc.app/2` and add the
+following `obligations` value to `graphc.app.json`.
+
+```json
+{"format":"graphc.obligations/1","operations":{}}
+```
+
+Run `graph.app_obligations` in the project. This detached check reports
+the first violation and outstanding tickets, including the required
+finish actions. On success check `semantic_obligations.enabled`,
+`peak_live`, `reserved_ms` and `max_calls`. Use `graph.app_test` and
+`graph.app_build` for the full verification and native-link gates.
+
+- Branch on fallible statuses. Handle Result with `try` or `match`, or
+  return it. For deliberate exceptions use
+  `["ignore_result",expr,"specific reason"]`.
+- Pair every start with a finish. Join or cancel and join each task before
+  using its parent. Bound live work and give every external call a timeout
+  when declaring a deadline.
+- Handle both protocol outcomes. Resolve transactions before sending
+  irreversible effects. Reuse a single bound idempotency key across retries.
+- Mark numeric units and classifications at the entry and external
+  boundaries. Treat explicit label removal as a trusted transformation.
+  Avoid storing sensitive data in tests, logs or replay fixtures.
+
+The [policy reference](rfcs/0072-application-obligations.md) covers
+declarations, package pinning, native deadlines and analysis limits.
+Existing `graphc.app/1` projects keep their original behavior.
+
 ### Manage native resources
 
 Check the operation's `ownership` and [protocol](rfcs/0068-resource-lifetimes.md).

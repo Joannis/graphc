@@ -155,6 +155,10 @@ See the [agent workflow](docs/agents.md#build-an-application) and
 [application format](docs/rfcs/0065-application-projects.md) for
 imports, pinned native links and review before installation.
 
+Use [checked application contracts](docs/agents.md#check-application-obligations)
+to catch unhandled errors, unjoined tasks, invalid protocol transitions,
+unsafe retries, classified data flows, unit mismatches and budget overruns.
+
 ## Build your first native program
 
 The following graph defines two functions, two tests and two contracts. The

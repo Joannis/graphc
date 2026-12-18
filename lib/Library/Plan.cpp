@@ -120,12 +120,24 @@ std::optional<Object> nativeOwnership(const Snapshot &view, NodeID entry,
                                       const Value &request, std::span<const Match> calls) {
   if (!request.find("external") || request.at("external") != "native")
     return {};
+  // A plan has no application entry policy. Do not lose an operation pin
+  // when the same selection also needs a resource protocol check.
+  for (size_t i = 0; i < calls.size(); ++i) {
+    const auto &e = *calls[i].entry;
+    const auto &external = e.applicability->payload.at("external");
+    if (e.sig.capabilities.empty() || !packages::isNativeABI(external.at("abi")))
+      continue;
+    for (const auto &[name, sig] : e.sig.capabilities)
+      if (external.at("operations").at(name).find("obligations"))
+        return Object{
+            {"step", i}, {"operation", name}, {"reason", "requires_application_obligations"}};
+  }
   if (std::ranges::any_of(calls,
                           [](const Match &m) { return usesResourceProtocol(*m.entry); })) {
     auto installation = packages::installed(view);
     try {
-      if (installation &&
-          packages::checkApplicationResources(view, *installation, entry, false, true))
+      if (installation && packages::checkApplicationResources(view, *installation, entry,
+                                                              false, nullptr, true))
         return {};
       return Object{{"reason", "requires_resource_protocol_check"}};
     } catch (const Error &error) {
@@ -150,7 +162,8 @@ std::optional<Object> nativeOwnership(const Snapshot &view, NodeID entry,
       continue;
     const Value *step = steps ? &steps->array().at(i) : nullptr;
     for (const auto &[name, sig] : e.sig.capabilities) {
-      const auto &use = external.at("operations").at(name).at("ownership");
+      const auto &operation = external.at("operations").at(name);
+      const auto &use = operation.at("ownership");
       if (use == "value")
         continue;
       auto issue = [&](std::string reason) {
