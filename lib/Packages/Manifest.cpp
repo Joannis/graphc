@@ -179,7 +179,7 @@ bool Range::matches(const Version &candidate) const {
 Manifest Manifest::parse(const Value &input) {
   auto &format = input.at("format").string();
   if (format != Format && format != NativeFormat && format != TransportFormat &&
-      format != TypedOptionsFormat)
+      format != TypedOptionsFormat && format != ForwardingFormat)
     throw Error("manifest", "unsupported package manifest");
   Manifest manifest;
   manifest.name = input.at("name").string();
@@ -197,6 +197,11 @@ Manifest Manifest::parse(const Value &input) {
       throw Error("manifest", "a transport package needs an export module");
     manifest.transport = input.at("transport");
     validateTransportContract(manifest.transport);
+  } else if (format == ForwardingFormat) {
+    manifest.nativeDependency = input.at("native_dependency").string();
+    packageName(manifest.nativeDependency);
+    if (!manifest.module)
+      throw Error("manifest", "a forwarding package needs an export module");
   }
   const auto &deps = input.at("dependencies").object();
   if (deps.size() > 64)
@@ -207,6 +212,9 @@ Manifest Manifest::parse(const Value &input) {
       throw Error("package_cycle", "package depends on itself: " + name);
     manifest.dependencies.emplace(name, Range::parse(value.string()));
   }
+  if (!manifest.nativeDependency.empty() &&
+      !manifest.dependencies.contains(manifest.nativeDependency))
+    throw Error("manifest", "native_dependency must be a direct dependency");
   if (manifest.value() != input)
     throw Error("manifest", "expected canonical package manifest fields");
   return manifest;
@@ -235,6 +243,9 @@ Value Manifest::value() const {
   } else if (!transport.isNull()) {
     result["format"] = TransportFormat;
     result["transport"] = transport;
+  } else if (!nativeDependency.empty()) {
+    result["format"] = ForwardingFormat;
+    result["native_dependency"] = nativeDependency;
   }
   return result;
 }

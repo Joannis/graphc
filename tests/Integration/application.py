@@ -187,6 +187,46 @@ def imports(directory):
     run(restored, "test", error="package_digest")
 
 
+def byte_fixtures(directory):
+    run(directory, "init", "--template", "command")
+    graph = read(directory / "graph.json")
+    signature = {
+        "params": [{"view": "bytes"}],
+        "result": "bytes",
+        "buffers": {"inputs": [64], "result": 64, "lifetime": "call"},
+    }
+    caps = {"demo.bytes": signature}
+    graph["changes"][0]["args"]["payload"] = {
+        "interface": {"params": signature["params"], "result": "bytes"},
+        "effects": "infer",
+        "capabilities": caps,
+        "body": ["external", "demo.bytes", ["arg", 0]],
+    }
+    save(directory / "graph.json", graph)
+    path = directory / "tests.json"
+    tests = read(path)
+    value = {"graphc.bytes/1": ["GET /", "π\r\n", 0, 255]}
+    call = {"case": 0, "name": "demo.bytes", "args": [value], "result": value}
+    tape = {"format": "graphc.replay/2", "capabilities": caps, "calls": [call]}
+    tests["changes"][0]["args"].update(args=[value], expected=value, replay=tape)
+    save(path, tests)
+    first = run(directory, "install")
+    assert first["stats"]["external_replayed"] == 1
+    value.clear()
+    value["hex"] = ("GET /π\r\n".encode() + bytes([0, 255])).hex()
+    save(path, tests)
+    warm = run(directory, "test")
+    assert warm["snapshot"] == first["snapshot"] and warm["unchanged"]
+    assert not warm["stats"]["test_executions"] and not warm["stats"]["external_replayed"]
+    fresh = run(directory, "test", "--no-cache")
+    assert fresh["snapshot"] == warm["snapshot"] and not fresh["stats"]["query_reused"]
+    assert fresh["stats"]["test_executions"] == fresh["stats"]["external_replayed"] == 1
+    for parts in ([-1], [256], [True], [{}], "string"):
+        tests["changes"][0]["args"]["expected"] = {"graphc.bytes/1": parts}
+        save(path, tests)
+        run(directory, "test", error="bytes_fixture")
+
+
 def service(directory):
     run(directory, "init", "--template", "service")
     preview = run(directory, "build", "--preview", "--jobs", "2")
@@ -233,6 +273,6 @@ def service(directory):
 
 if __name__ == "__main__":
     os.environ.pop("GRAPHC_PACKAGES", None)
-    for check in (command, imports, service):
+    for check in (command, imports, byte_fixtures, service):
         with tempfile.TemporaryDirectory() as work:
             check(Path(work))

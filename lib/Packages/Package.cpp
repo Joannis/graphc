@@ -67,9 +67,12 @@ void checkMember(NodeID id, const Node &node, const Manifest &manifest) {
   if (library::reserved(node.payload)) {
     if (library::is(node, library::Applicability)) {
       const auto &external = node.payload.at("external");
+      // Check an inherited contract against its selected release in imports().
+      bool forwarding = !manifest.nativeDependency.empty();
       if (!external.isNull() &&
-          (!manifest.native.isNull() || isNativeABI(external.at("abi"))) &&
-          external != manifest.native)
+          (forwarding ? !isNativeABI(external.at("abi"))
+                      : ((!manifest.native.isNull() || isNativeABI(external.at("abi"))) &&
+                         external != manifest.native)))
         throw Error("native_contract", "semantic and package trust boundaries differ",
                     id.str());
     }
@@ -114,16 +117,18 @@ std::string artifact(const Manifest &manifest, const Library &library,
     remaining -= node.encodedBytes();
     records.emplace(id.str(), Array{decode(node.canonical()), node.bindingData()});
   }
-  return encode(Object{{"format", manifest.hasTypedOptions()  ? TypedOptionsArtifactFormat
-                                  : serviceBundle(manifest)   ? ServiceArtifactFormat
-                                  : !manifest.native.isNull() ? NativeArtifactFormat
-                                  : generic                   ? GenericArtifactFormat
-                                  : semantic                  ? SemanticArtifactFormat
-                                                              : ArtifactFormat},
-                       {"semantics", version},
-                       {"manifest", manifest.value()},
-                       {"header", header(library)},
-                       {"members", std::move(records)}});
+  return encode(
+      Object{{"format", !manifest.nativeDependency.empty() ? ForwardingArtifactFormat
+                        : manifest.hasTypedOptions()       ? TypedOptionsArtifactFormat
+                        : serviceBundle(manifest)          ? ServiceArtifactFormat
+                        : !manifest.native.isNull()        ? NativeArtifactFormat
+                        : generic                          ? GenericArtifactFormat
+                        : semantic                         ? SemanticArtifactFormat
+                                                           : ArtifactFormat},
+             {"semantics", version},
+             {"manifest", manifest.value()},
+             {"header", header(library)},
+             {"members", std::move(records)}});
 }
 
 using Labels = std::map<NodeID, std::map<std::string, Digest, std::less<>>>;
@@ -151,6 +156,8 @@ void addExports(Exports &exports, const Library &library) {
 // the dependency. Private tests and unexported claims cannot cross this edge.
 Object imports(const Snapshot &snapshot, const Manifest &manifest, const Library &library,
                const Installation &dependencies, const Exports &exports, bool packing) {
+  if (!manifest.nativeDependency.empty())
+    checkForwarding(snapshot, manifest, library, dependencies);
   Object expected;
   bool semantic = std::ranges::any_of(library.members, [&](auto id) {
     return library::is(snapshot.at(id), library::Implementation);
@@ -273,6 +280,7 @@ NodeID lockID() {
 
 internal::Bundle internal::Bundle::read(std::string_view bytes) {
   auto data = decode(bytes);
+  bool forwarding = data.at("format").string() == ForwardingArtifactFormat;
   bool typed = data.at("format").string() == TypedOptionsArtifactFormat;
   bool service = typed || data.at("format").string() == ServiceArtifactFormat;
   bool native = data.at("format").string() == NativeArtifactFormat;
@@ -280,7 +288,8 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   bool semantic = generic || data.at("format").string() == SemanticArtifactFormat;
   auto version = data.at("semantics").integer();
   if (data.object().size() != 5 ||
-      (!service && !native && !semantic && data.at("format").string() != ArtifactFormat) ||
+      (!forwarding && !service && !native && !semantic &&
+       data.at("format").string() != ArtifactFormat) ||
       version < BaseSemantics || version > SemanticsVersion)
     throw Error("package_format", "unsupported package format or language semantics");
   auto manifest = Manifest::parse(data.at("manifest"));
@@ -309,9 +318,10 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   }
   Exports exports;
   addExports(exports, library);
-  if (typed != manifest.hasTypedOptions() || service != serviceBundle(manifest) ||
+  if (forwarding != !manifest.nativeDependency.empty() ||
+      typed != manifest.hasTypedOptions() || service != serviceBundle(manifest) ||
       (!service && native != !manifest.native.isNull()) ||
-      (!service && !native && (generic != families || semantic != records)) ||
+      (!forwarding && !service && !native && (generic != families || semantic != records)) ||
       required != version || encode(data) != bytes)
     throw Error("package_format", "noncanonical package encoding");
   return {

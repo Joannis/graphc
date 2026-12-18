@@ -92,6 +92,10 @@ Value describe(const SessionOptions &options, const Value &args) {
                     "written. All transfer pointers expire at callback return."},
         {"package_format", packages::Manifest::NativeFormat},
         {"typed_options_package_format", packages::Manifest::TypedOptionsFormat},
+        {"forwarding_package_format", packages::Manifest::ForwardingFormat},
+        {"forwarding",
+         "A graph-only package may declare one direct native_dependency. "
+         "The launcher links that provider. Local external sites are forbidden."},
         {"typed_options_resolution", packages::TypedOptionsResolution},
         {"links_format", packages::NativeLinks},
         {"resolution_format", packages::NativeResolution},
@@ -345,6 +349,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                 {"manifest", "graphc.workspace.json"},
                 {"lock", "graphc.workspace.lock"},
                 {"adapter", PackageWorkspace::AdapterFormat},
+                {"test_bytes", PackageWorkspace::BytesFormat},
+                {"byte_parts", "Use {graphc.bytes/1:[text,0,255]} in test args, expected or "
+                               "replay. Text contributes its UTF-8 bytes."},
                 {"author",
                  "Use graph.package_init with name to scaffold a tested member. "
                  "Edit graph.json, tests.json, optional contracts.json and exports.json."},

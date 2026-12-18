@@ -411,6 +411,53 @@ void internal::checkNativeMembers(const Snapshot &snapshot, const Manifest &mani
   require(used.size() == declared.size(), "native operation has no package call site");
 }
 
+// A wrapper owns no native sites. Its semantic records must describe the
+// actual provider, including options, resource lifetimes and assumptions.
+// Check this on each resolved graph, independent of how it was authored.
+void internal::checkForwarding(const Snapshot &snapshot, const Manifest &manifest,
+                               const Library &wrapper, const Installation &dependencies) {
+  const auto &name = manifest.nativeDependency;
+  auto provider = dependencies.lock.packages.find(name);
+  require(provider != dependencies.lock.packages.end() &&
+              !provider->second.manifest.native.isNull(),
+          "expected a direct native provider " + name);
+  const auto &boundary = provider->second.manifest.native;
+  auto declared = imports(boundary);
+  bool forwarded = false;
+  for (auto id : wrapper.members) {
+    const auto &node = snapshot.at(id);
+    if (library::is(node, library::Applicability)) {
+      auto &contract = node.payload.at("external");
+      require(contract.isNull() || contract == boundary,
+              "inherited boundary differs from the selected provider " + name);
+    }
+    if (node.kind != NodeKind::Function)
+      continue;
+    eachCall(node, [&](size_t, const std::string &) {
+      throw Error("native_contract", "a forwarding package cannot own native sites",
+                  id.str());
+    });
+    for (auto &edge : node.dependencies) {
+      if (edge.kind != DependencyKind::Implementation ||
+          wrapper.members.contains(edge.target))
+        continue;
+      auto sig = readSignature(snapshot, edge.target);
+      if (sig.capabilities.empty())
+        continue;
+      auto owner = dependencies.owners.find(edge.target);
+      require(owner != dependencies.owners.end() && owner->second == name,
+              "native call must use the declared provider " + name);
+      for (auto &[operation, signature] : sig.capabilities) {
+        auto it = declared.find(operation);
+        require(it != declared.end() && it->second.signature == signature,
+                "provider has no matching site for " + operation);
+      }
+      forwarded = true;
+    }
+  }
+  require(forwarded, "unused native dependency " + name);
+}
+
 NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID entry,
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,

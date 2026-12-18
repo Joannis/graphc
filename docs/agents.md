@@ -324,6 +324,11 @@ Grant `--allow-spec-changes` only to authorized authors. See
 See [application projects](rfcs/0065-application-projects.md) for CLI
 equivalents and the approval format.
 
+In source test arguments, expected values and replay data use
+`{"graphc.bytes/1":["OK\r\n",0,255]}` for
+[readable byte fixtures](rfcs/0069-readable-byte-fixtures.md).
+GraphC converts them to standard hex before verification.
+
 ### Develop workspace packages
 
 Start `graph-mcp` in the working directory or select `--project DIR`.
@@ -624,6 +629,12 @@ also supports [typed options](rfcs/0066-typed-native-options.md) for a
 specific environment name, DNS name, numeric address or port.
 Keep credentials out of operator documents,
 snapshots, arguments, diagnostics and verification recordings.
+
+An application protocol can use `graphc.package/5` to
+[forward a native dependency](rfcs/0067-forwarded-native-contracts.md).
+Inspect `native_dependency` and the provider's actual manifest and link
+only that provider. The wrapper must call a public export and cannot add
+external sites or change its assumptions.
 
 ### Select a view
 

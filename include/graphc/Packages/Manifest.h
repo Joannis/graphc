@@ -38,6 +38,7 @@ struct Manifest {
   static constexpr std::string_view NativeFormat = "graphc.package/2";
   static constexpr std::string_view TransportFormat = "graphc.package/3";
   static constexpr std::string_view TypedOptionsFormat = "graphc.package/4";
+  static constexpr std::string_view ForwardingFormat = "graphc.package/5";
   std::string name;
   Version version;
   std::optional<NodeID> module;
@@ -45,6 +46,8 @@ struct Manifest {
   // A portable contract contains no adapter paths or grants.
   Value native{};
   Value transport{};
+  // Graph-only wrappers may forward one direct dependency's native ABI.
+  std::string nativeDependency{};
   static Manifest parse(const Value &);
   bool hasTypedOptions() const;
   Value value() const;

@@ -565,6 +565,63 @@ def adapters(directory):
     run(app, "build", "--locked", "--adapters", approval, error="adapter")
     assert run(app, "run", "--replay", tape)["result"] == ""
 
+    # A wrapper forwards an installed operation. It cannot turn itself into
+    # an adapter, even if it directly declares an identical operation.
+    package(directory, "init", "example.forward")
+    wrapper = directory / "example.forward"
+    forward = dict(
+        read(wrapper / "package.json"),
+        format="graphc.package/5",
+        native_dependency="example.native",
+    )
+    save(wrapper / "package.json", forward)
+    package(directory, "preview", error="manifest")
+    forward["dependencies"] = {"example.native": "0.2.0"}
+    save(wrapper / "package.json", forward)
+    package(directory, "preview", error="native_contract")
+    (wrapper / "contracts.json").unlink()
+    wrap_graph = read(wrapper / "graph.json")
+    wrap = wrap_graph["changes"][0]["args"]
+    wrap["payload"] = fn["payload"]
+    save(wrapper / "graph.json", wrap_graph)
+    cases = read(wrapper / "tests.json")
+    cases["changes"][0]["args"].update(args=[], expected="", replay=replay)
+    save(wrapper / "tests.json", cases)
+    package(directory, "preview", error="native_contract")
+    wrap["payload"] = {
+        "interface": {"params": [], "result": "string"},
+        "effects": "infer",
+        "body": ["block", ["return", ["call", fn["id"]]]],
+    }
+    save(wrapper / "graph.json", wrap_graph)
+    exports = read(wrapper / "exports.json")
+    entry = {"target": wrap["id"], "semantic": {"external": dict(contract, version="9")}}
+    save(wrapper / "exports.json", {"exports": {"identity": entry}})
+    package(directory, "preview", error="native_contract")
+    save(wrapper / "exports.json", exports)
+    proposal = package(directory, "preview")
+    assert proposal["trust"]["example.forward"] == {"native_dependency": "example.native"}
+    solution = package(directory, "build", "--if-review", proposal["review"])
+    unchanged(package(directory, "audit"))
+    consumer = directory / "consumer"
+    run(directory, "init", consumer, "--template", "command")
+    run(consumer, "add", "example.forward", "--packages", solution["sources"])
+    descriptor["imports"]["zero"][0] = "example.forward"
+    save(consumer / "graphc.app.json", descriptor)
+    for path in ("graph.json", "tests.json"):
+        shutil.copyfile(app / path, consumer / path)
+    ret = run(consumer, "build", "--locked", "--adapters", approval)
+    assert ret["operations"] == caps
+    assert ret["native"]["bindings"]["buffers"]["package"] == "example.native"
+    assert run(consumer, "run", "--replay", tape)["result"] == ""
+    result = subprocess.run(
+        [ret["binary"], "--grant", name, "--option", "setting", "APP"],
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert json.loads(result.stdout) == ""
+
 
 if __name__ == "__main__":
     for case in (local, paths_and_aliases, external, protocol, adapters):

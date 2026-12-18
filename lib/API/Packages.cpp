@@ -31,6 +31,8 @@ Value listInstalled(const Snapshot &snapshot, const Value &args) {
                     {"members", library.members.size()},
                     {"exports", std::move(exports)}};
         const auto &manifest = release.manifest;
+        if (!manifest.nativeDependency.empty())
+          item["native_dependency"] = manifest.nativeDependency;
         const auto &contract =
             manifest.transport.isNull() ? manifest.native : manifest.transport;
         if (!contract.isNull()) {

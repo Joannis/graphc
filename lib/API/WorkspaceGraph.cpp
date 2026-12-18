@@ -3,6 +3,7 @@
 #include "Internal.h"
 #include "graphc/Packages/Native.h"
 #include <algorithm>
+#include <llvm/ADT/StringExtras.h>
 #include <set>
 
 namespace graphc::api::workspace_graph {
@@ -18,6 +19,39 @@ Value create(NodeID id, std::string_view kind, std::string_view name, Value payl
 }
 
 Value changes(Value op) { return Object{{"changes", Array{std::move(op)}}}; }
+
+// Keep protocol transcripts readable in source. The reserved key cannot
+// collide with a typed record label. The graph and replay engine see only
+// ordinary canonical hex values. Never rewrite a function or its metadata.
+void expandBytes(Value &value) {
+  if (auto *list = std::get_if<Array>(&value.data)) {
+    for (auto &item : *list)
+      expandBytes(item);
+    return;
+  }
+  auto *fields = std::get_if<Object>(&value.data);
+  if (!fields)
+    return;
+  auto key = fields->find(PackageWorkspace::BytesFormat);
+  if (key == fields->end()) {
+    for (auto &[_, field] : *fields)
+      expandBytes(field);
+    return;
+  }
+  if (fields->size() != 1 || !std::holds_alternative<Array>(key->second.data))
+    throw Error("bytes_fixture", "expected a graphc.bytes/1 array");
+  std::string bytes;
+  for (const auto &part : key->second.array()) {
+    if (auto *text = std::get_if<std::string>(&part.data))
+      bytes += *text;
+    else if (auto *byte = std::get_if<int64_t>(&part.data);
+             byte && *byte >= 0 && *byte <= 255)
+      bytes.push_back(static_cast<char>(*byte));
+    else
+      throw Error("bytes_fixture", "expected UTF-8 fragments or octets in 0..255");
+  }
+  value = Object{{"hex", llvm::toHex(bytes, true)}};
+}
 
 void append(Array &items, Object &refs, const Value &doc, NodeID module, bool tests,
             bool segmented) {
@@ -35,6 +69,10 @@ void append(Array &items, Object &refs, const Value &doc, NodeID module, bool te
     auto fields = op.object();
     const auto &action = op.at("op").string();
     auto args = op.at("args").object();
+    if (action == "graph.add_test")
+      for (auto name : {"args", "expected", "replay"})
+        if (auto field = args.find(name); field != args.end())
+          expandBytes(field->second);
     if (tests && action == "graph.add_test" && !args.contains("id")) {
       auto suffix = std::to_string(index);
       args["id"] = segmented ? module.str().substr(0, 24) + "1" +
@@ -75,8 +113,8 @@ Array terms(std::string_view key) {
   return Array(tokens.begin(), tokens.end());
 }
 
-Object descriptor(const Manifest &manifest, std::string label, const Node &fn,
-                  const Signature &signature, const Value &entry) {
+Object descriptor(const Manifest &manifest, const Value &boundary, std::string label,
+                  const Node &fn, const Signature &signature, const Value &entry) {
   Object data;
   if (std::holds_alternative<Object>(entry.data))
     if (auto *semantic = entry.find("semantic"))
@@ -89,17 +127,17 @@ Object descriptor(const Manifest &manifest, std::string label, const Node &fn,
                    text(fn.metadata, "description", manifest.name + " " + label));
   data.try_emplace("terms", terms(data.at("key").string()));
   if (!signature.capabilities.empty()) {
-    if (manifest.native.isNull())
+    if (boundary.isNull())
       throw Error("native_contract",
                   "a buffered or native export needs a matching package contract",
                   fn.id.str());
     data.try_emplace("strategy", "linked");
-    data.try_emplace("targets", manifest.native.at("targets"));
+    data.try_emplace("targets", boundary.at("targets"));
     data.try_emplace("limitations",
                      Array{"Handles expire at the end of one command or service step."});
-    if (data.contains("external") && data.at("external") != manifest.native)
+    if (data.contains("external") && data.at("external") != boundary)
       throw Error("native_contract", "conflicting external contracts", fn.id.str());
-    data["external"] = manifest.native;
+    data["external"] = boundary;
   }
   return data;
 }
@@ -183,6 +221,16 @@ Module assemble(Transaction &tx, const Member &member) {
           uuid);
   }
   const auto &m = member.manifest;
+  auto boundary = m.native;
+  if (!m.nativeDependency.empty()) {
+    auto deps = packages::installed(graph);
+    if (!deps || !deps->lock.packages.contains(m.nativeDependency))
+      throw Error("native_contract", "missing native dependency " + m.nativeDependency);
+    boundary = deps->lock.packages.at(m.nativeDependency).manifest.native;
+    if (boundary.isNull())
+      throw Error("native_contract",
+                  "expected a direct native provider " + m.nativeDependency);
+  }
   Module api;
   if (auto *entry = member.exports.find("entry"))
     api.entry = entry->string();
@@ -204,7 +252,7 @@ Module assemble(Transaction &tx, const Member &member) {
       else
         examples.push_back(law);
     }
-    auto data = descriptor(m, label, graph.at(subject), item.signature, entry);
+    auto data = descriptor(m, boundary, label, graph.at(subject), item.signature, entry);
     std::optional<library::BindingIDs> ids;
     if (member.exports.find("identity"))
       ids = segments(*m.module, subject, !item.signature.capabilities.empty());

@@ -34,6 +34,7 @@ private:
 struct PackageWorkspace {
   static constexpr std::string_view Format = "graphc.workspace/1";
   static constexpr std::string_view AdapterFormat = "graphc.adapter/1";
+  static constexpr std::string_view BytesFormat = "graphc.bytes/1";
   std::filesystem::path root, output;
 };
 

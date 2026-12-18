@@ -53,6 +53,9 @@
 - Validate [typed native options](rfcs/0066-typed-native-options.md)
   before dispatch. Preserve the path rule for plain option labels. No
   graph argument, DNS response or replay can grant a live destination.
+- A [forwarding package](rfcs/0067-forwarded-native-contracts.md) may
+  inherit only a direct native provider's exact contract. Reject native
+  sites in the wrapper. Check the original provider at every link site.
 - Resolve an inferred store and local catalog within one trusted project.
   Refuse ambiguous paths and never infer grants, policy or editing privileges.
   A new `graphc init` installation must derive its catalog from bundled recipes

@@ -164,7 +164,8 @@ Source Source::load(Files &files) {
         "application",
         "expected graphc.app/1 with kind, entry, optional imports and service transport");
   auto manifest = Manifest::parse(required(files, "package.json"));
-  if (!manifest.module || !manifest.native.isNull() || !manifest.transport.isNull())
+  if (!manifest.module || !manifest.native.isNull() || !manifest.transport.isNull() ||
+      !manifest.nativeDependency.empty())
     throw Error("application", "expected a graphc.package/1 root with a stable module UUID");
   Source source{std::move(manifest), config.at("entry").string(),
                 kind == "service",   imports ? imports->object() : Object{},

@@ -47,6 +47,9 @@ Array delta(const Lockfile *previous, const Lockfile &lock, bool scoped) {
     auto boundary = [](const Release *r) -> Value {
       if (!r)
         return {};
+      auto &m = r->manifest;
+      if (!m.nativeDependency.empty())
+        return m.nativeDependency;
       return r->manifest.native.isNull() ? r->manifest.transport : r->manifest.native;
     };
     changes.emplace_back(Object{{"name", name},
@@ -61,6 +64,10 @@ Object trust(const Lockfile &solution) {
   Object result;
   for (const auto &[name, item] : solution.packages) {
     auto &m = item.manifest;
+    if (!m.nativeDependency.empty()) {
+      result[name] = Object{{"native_dependency", m.nativeDependency}};
+      continue;
+    }
     auto &contract = m.native.isNull() ? m.transport : m.native;
     if (contract.isNull())
       continue;
