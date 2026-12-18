@@ -91,6 +91,8 @@ Value describe(const SessionOptions &options, const Value &args) {
                     "Read GCNativeCallV2.inputs by parameter index. Fill output and set "
                     "written. All transfer pointers expire at callback return."},
         {"package_format", packages::Manifest::NativeFormat},
+        {"typed_options_package_format", packages::Manifest::TypedOptionsFormat},
+        {"typed_options_resolution", packages::TypedOptionsResolution},
         {"links_format", packages::NativeLinks},
         {"resolution_format", packages::NativeResolution},
         {"handle", packages::nativeHandle().value()},
@@ -133,10 +135,11 @@ Value describe(const SessionOptions &options, const Value &args) {
                  "Use --service with a pinned transport. Pass its --grant NAME and "
                  "all --option NAME /absolute/path entries at launch. The supervisor "
                  "negotiates before accepted and owns one stream per peer."}}},
-        {"options", "Native contracts may declare options, an array of path labels. Use "
+        {"options", "Plain option labels require absolute paths. graphc.package/4 also "
+                    "accepts {name,kind} for environment, hostname, address and port. Use "
                     "graphc.native-links/2 with library_dirs on every binding and transport "
                     "set to null for an ordinary command or plain TCP. The launcher must "
-                    "supply each --option NAME /absolute/path exactly once. See "
+                    "supply each --option NAME VALUE exactly once. See "
                     "graphc/Runtime/NativeOptions.h."},
         {"discovery",
          "Use stdlib.find with external=native and trust_external=true to plan "

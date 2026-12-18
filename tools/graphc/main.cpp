@@ -239,6 +239,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"application_adapters", ApplicationHost::Adapters},
                   {"adapter_format", PackageWorkspace::AdapterFormat},
                   {"native_package_format", packages::Manifest::NativeFormat},
+                  {"typed_options_package_format", packages::Manifest::TypedOptionsFormat},
+                  {"typed_options_resolution", packages::TypedOptionsResolution},
                   {"native_abi", packages::NativeABI},
                   {"buffered_native_abi", packages::BufferedNativeABI},
                   {"native_link_format", packages::NativeLinks},

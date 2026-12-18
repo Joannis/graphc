@@ -618,8 +618,11 @@ The format is `graphc.replay/2` when any declared operation has buffers,
 
 If `manifest.native.options` is present, use `graphc.native-links/2`.
 Include `library_dirs` on every binding and set `transport` to `null`
-for commands and plain TCP. The launcher must pass one `--option NAME
-/absolute/path` for each option. Keep credentials out of operator documents,
+for commands and plain TCP. The launcher must pass one `--option NAME VALUE`
+per option. A string label requires an absolute path. `graphc.package/4`
+also supports [typed options](rfcs/0066-typed-native-options.md) for a
+specific environment name, DNS name, numeric address or port.
+Keep credentials out of operator documents,
 snapshots, arguments, diagnostics and verification recordings.
 
 ### Select a view

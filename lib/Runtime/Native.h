@@ -29,6 +29,10 @@ struct Transport {
   std::string capability, library, version;
 };
 
+struct NativeOption {
+  std::string name, kind;
+};
+
 // A checked, invocation-specific linker input. Launch paths and credentials
 // never enter the graph, generated source or link receipt.
 struct NativePlan {
@@ -36,7 +40,14 @@ struct NativePlan {
   std::map<std::string, Binding, std::less<>> bindings;
   std::vector<Site> sites;
   std::vector<std::string> objects;
-  std::vector<std::string> libraries, libraryDirectories, options;
+  std::vector<std::string> libraries, libraryDirectories;
+  std::vector<NativeOption> options;
+  bool hasTypedOptions() const {
+    for (auto &option : options)
+      if (option.kind != "path")
+        return true;
+    return false;
+  }
   std::optional<Transport> transport;
 };
 

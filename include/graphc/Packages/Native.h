@@ -13,6 +13,7 @@ inline constexpr std::string_view NativeResolution = "graphc.native-resolution/1
 inline constexpr std::string_view TransportABI = "graphc.transport/1";
 inline constexpr std::string_view ServiceLinks = "graphc.native-links/2";
 inline constexpr std::string_view ServiceResolution = "graphc.native-resolution/2";
+inline constexpr std::string_view TypedOptionsResolution = "graphc.native-resolution/3";
 inline constexpr unsigned MaxNativeResources = 64;
 inline constexpr unsigned MaxNativeOptions = 64;
 

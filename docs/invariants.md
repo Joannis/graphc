@@ -50,6 +50,9 @@
 - A package cannot choose a registry or grant itself host services. Source
   trust belongs to the launcher. Keep remote fetch separate from sessions,
   verification and graph execution.
+- Validate [typed native options](rfcs/0066-typed-native-options.md)
+  before dispatch. Preserve the path rule for plain option labels. No
+  graph argument, DNS response or replay can grant a live destination.
 - Resolve an inferred store and local catalog within one trusted project.
   Refuse ambiguous paths and never infer grants, policy or editing privileges.
   A new `graphc init` installation must derive its catalog from bundled recipes

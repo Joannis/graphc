@@ -40,6 +40,18 @@ template <class Check> void labels(const Value &list, bool optional, Check valid
             "invalid or repeated descriptor");
 }
 
+// Names and kinds enter the standalone host as C string constants. Keep
+// the original path-only contract for every untyped option and transport.
+host::NativeOption launchOption(const Value &item, bool typed) {
+  if (!typed || std::holds_alternative<std::string>(item.data))
+    return {item.string(), "path"};
+  const auto &kind = item.at("kind").string();
+  require(item.object().size() == 2 && (kind == "environment" || kind == "hostname" ||
+                                        kind == "address" || kind == "port"),
+          "expected a named environment, hostname, address or port option");
+  return {item.at("name").string(), kind};
+}
+
 void boundary(const Value &contract) {
   require(Type::validLabel(contract.at("library").string()) &&
               version(contract.at("version").string()),
@@ -51,8 +63,16 @@ void boundary(const Value &contract) {
   labels(contract.at("assumptions"), false, [](const std::string &text) {
     return !text.empty() && text.size() <= 256 && text.find('\0') == std::string::npos;
   });
-  if (auto *options = contract.find("options"))
-    labels(*options, false, Type::validLabel);
+  if (auto *options = contract.find("options")) {
+    auto &list = options->array();
+    require(!list.empty() && list.size() <= 32, "invalid option count");
+    std::set<std::string> names;
+    for (const auto &item : list) {
+      auto option = launchOption(item, isNativeABI(contract.at("abi")));
+      require(Type::validLabel(option.name) && names.insert(option.name).second,
+              "invalid or repeated launch option");
+    }
+  }
 }
 
 Imports imports(const Value &contract) try {
@@ -155,11 +175,13 @@ void stageAdapter(host::NativePlan &plan, const Value &binding, const Value &con
   if (auto *options = contract.find("options")) {
     if (!extended)
       throw Error("native_links", "native launch options require graphc.native-links/2");
-    for (const auto &option : options->array()) {
+    for (const auto &item : options->array()) {
+      auto option = launchOption(item, isNativeABI(contract.at("abi")));
       if (plan.options.size() == MaxNativeOptions ||
-          std::ranges::find(plan.options, option.string()) != plan.options.end())
+          std::ranges::find(plan.options, option.name, &host::NativeOption::name) !=
+              plan.options.end())
         throw Error("native_links", "too many options or ambiguous launch option");
-      plan.options.push_back(option.string());
+      plan.options.push_back(std::move(option));
     }
   }
   if (extended) {
@@ -276,7 +298,10 @@ Selection select(const Value &document, const Target &target, const Installation
   }
   for (const auto &[name, _] : required)
     authorize(plan.bindings.contains(name), "missing native grant: " + name);
-  selection.receipt = Object{{"format", extended ? ServiceResolution : NativeResolution},
+  auto format = plan.hasTypedOptions() ? TypedOptionsResolution
+                : extended             ? ServiceResolution
+                                       : NativeResolution;
+  selection.receipt = Object{{"format", format},
                              {"target", target.identity()},
                              {"max_calls", protocol::MaxCalls},
                              {"max_resources", resources},
@@ -441,8 +466,9 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
   auto &receipt = selection.receipt;
   receipt["entry"] = entry.str();
   receipt["service"] = service;
-  auto domain = receipt.at("format") == ServiceResolution ? "native-resolution/2"
-                                                          : "native-resolution/1";
+  auto domain = receipt.at("format") == TypedOptionsResolution ? "native-resolution/3"
+                : receipt.at("format") == ServiceResolution    ? "native-resolution/2"
+                                                               : "native-resolution/1";
   receipt["digest"] = hash(domain, encode(receipt)).hex();
   return {host::linkBound(program, entry, units, plan, destination, service, memoryBytes),
           std::move(receipt)};

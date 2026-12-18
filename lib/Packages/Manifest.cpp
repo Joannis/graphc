@@ -178,7 +178,8 @@ bool Range::matches(const Version &candidate) const {
 
 Manifest Manifest::parse(const Value &input) {
   auto &format = input.at("format").string();
-  if (format != Format && format != NativeFormat && format != TransportFormat)
+  if (format != Format && format != NativeFormat && format != TransportFormat &&
+      format != TypedOptionsFormat)
     throw Error("manifest", "unsupported package manifest");
   Manifest manifest;
   manifest.name = input.at("name").string();
@@ -186,7 +187,7 @@ Manifest Manifest::parse(const Value &input) {
   manifest.version = Version::parse(input.at("version").string());
   if (const auto *module = input.find("module"))
     manifest.module = NodeID::parse(module->string());
-  if (format == NativeFormat) {
+  if (format == NativeFormat || format == TypedOptionsFormat) {
     if (!manifest.module)
       throw Error("manifest", "a native package needs an export module");
     manifest.native = input.at("native");
@@ -211,6 +212,13 @@ Manifest Manifest::parse(const Value &input) {
   return manifest;
 }
 
+bool Manifest::hasTypedOptions() const {
+  const auto *options = native.isNull() ? nullptr : native.find("options");
+  return options && std::ranges::any_of(options->array(), [](const Value &item) {
+           return std::holds_alternative<Object>(item.data);
+         });
+}
+
 Value Manifest::value() const {
   Object deps;
   for (const auto &[name, range] : dependencies)
@@ -222,7 +230,7 @@ Value Manifest::value() const {
   if (module)
     result["module"] = module->str();
   if (!native.isNull()) {
-    result["format"] = NativeFormat;
+    result["format"] = hasTypedOptions() ? TypedOptionsFormat : NativeFormat;
     result["native"] = native;
   } else if (!transport.isNull()) {
     result["format"] = TransportFormat;

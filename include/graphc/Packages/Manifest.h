@@ -37,6 +37,7 @@ struct Manifest {
   static constexpr std::string_view Format = "graphc.package/1";
   static constexpr std::string_view NativeFormat = "graphc.package/2";
   static constexpr std::string_view TransportFormat = "graphc.package/3";
+  static constexpr std::string_view TypedOptionsFormat = "graphc.package/4";
   std::string name;
   Version version;
   std::optional<NodeID> module;
@@ -45,6 +46,7 @@ struct Manifest {
   Value native{};
   Value transport{};
   static Manifest parse(const Value &);
+  bool hasTypedOptions() const;
   Value value() const;
 };
 

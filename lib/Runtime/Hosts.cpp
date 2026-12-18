@@ -113,8 +113,14 @@ std::string nativeBridge(const host::NativePlan *plan, Descriptors &types) {
     define("GRAPHC_OPTION_COUNT", plan->options.size());
     source += "static const char *const option_names[] = {";
     for (auto &option : plan->options)
-      source += "\"" + option + "\",";
+      source += "\"" + option.name + "\",";
     source += "NULL};\n";
+    if (plan->hasTypedOptions()) {
+      source += "#define GRAPHC_TYPED_OPTIONS 1\nstatic const char *const option_kinds[] = {";
+      for (auto &option : plan->options)
+        source += "\"" + option.kind + "\",";
+      source += "NULL};\n";
+    }
     source.append(host::Options);
   }
   if (plan->bindings.empty())

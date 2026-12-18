@@ -8,6 +8,7 @@ inline constexpr std::string_view SemanticArtifactFormat = "graphc.bundle/2";
 inline constexpr std::string_view GenericArtifactFormat = "graphc.bundle/3";
 inline constexpr std::string_view NativeArtifactFormat = "graphc.bundle/4";
 inline constexpr std::string_view ServiceArtifactFormat = "graphc.bundle/5";
+inline constexpr std::string_view TypedOptionsArtifactFormat = "graphc.bundle/6";
 inline constexpr std::string_view InstalledFormat = "graphc.installation/1";
 
 struct Bundle {

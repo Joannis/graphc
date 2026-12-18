@@ -537,6 +537,34 @@ def adapters(directory):
         assert replayed["result"] == "" and replayed["stats"]["external_calls"] == 0
         assert agent.call("app_run", grant=name, error=True)["error"] == "field"
 
+    updated = dict(manifest, format="graphc.package/4", native=contract, version="0.2.0")
+    save(member / "package.json", updated)
+    package(directory, "preview", error="manifest")
+    contract["options"] = [{"name": "setting", "kind": "environment"}]
+    save(member / "package.json", dict(updated, format="graphc.package/2"))
+    package(directory, "preview", error="manifest")
+    save(member / "package.json", updated)
+    changed = package(directory, "preview")
+    assert changed["changes"][0]["trust_changed"]
+    new = package(directory, "build", "--if-review", changed["review"])
+    assert new["lock_digest"] != built["lock_digest"]
+    assert new["trust"]["example.native"]["options"] == contract["options"]
+    fresh = package(directory, "test", "--no-cache")
+    assert fresh["snapshot"] == new["snapshot"] and not fresh["stats"]["query_reused"]
+    unchanged(package(directory, "audit"))
+    restored = directory / "restored"
+    restored.mkdir()
+    for path in ("package.json", "graph.json", "graphc.app.json", "tests.json"):
+        shutil.copyfile(app / path, restored / path)
+    run(restored, "install", "--packages", new["sources"])
+    selected = run(restored, "build", "--locked", "--adapters", approval)
+    assert selected["native"]["format"] == "graphc.native-resolution/3"
+    assert selected["native"]["digest"] != linked["native"]["digest"]
+    assert selected["artifact"] == linked["artifact"]
+    # A new option declaration cannot replace the old app's pinned provider.
+    run(app, "build", "--locked", "--adapters", approval, error="adapter")
+    assert run(app, "run", "--replay", tape)["result"] == ""
+
 
 if __name__ == "__main__":
     for case in (local, paths_and_aliases, external, protocol, adapters):

@@ -572,6 +572,64 @@ def standalone(root, cli, cc, app, exports):
     program(configured, *flags, *option, *option, "42", error="capability_denied")
     assert program(configured, *flags, *option, "42") == 68.0
     assert program(configured, *option, "42", *flags) == 68.0
+    program(
+        configured, *flags, "--option", "calibration", "relative", "42", error="capability_denied"
+    )
+
+    kinds = ["environment", "hostname", "address", "port"]
+    named = [{"name": kind, "kind": kind} for kind in kinds]
+    typed = root / "typed"
+    for bad in (
+        [{"name": "calibration", "kind": "environment"}],
+        [{"name": "bad", "kind": "shell"}],
+        [{"name": "bad", "kind": "port", "default": "80"}],
+        [{"name": 'bad"', "kind": "address"}],
+    ):
+        binding["contract"]["options"] = ["calibration", *bad]
+        run(root, *command, save(path, config), "--exe", typed, error="native_contract")
+        assert not typed.exists()
+    binding["contract"]["options"] = ["calibration", *named]
+    report = run(root, *command, save(path, config), "--exe", typed)
+    assert report["native"]["format"] == "graphc.native-resolution/3"
+    assert report["native"]["bindings"]["probe"]["contract"]["options"] == ["calibration", *named]
+
+    def selected(variable="APP_3", hostname="localhost", address="127.0.0.1", port="8080"):
+        result = []
+        for kind, value in zip(kinds, (variable, hostname, address, port), strict=True):
+            result.extend(("--option", kind, value))
+        return result
+
+    assert program(typed, *flags, *option, *selected(), "42") == 68.0
+    assert (
+        program(typed, *flags, *option, *selected("_", "test.local.", "::1", "65535"), "42") == 68.0
+    )
+    for args in (
+        [],
+        selected("A=b"),
+        selected("1VAR"),
+        selected("a" * 256),
+        selected(hostname="-invalid"),
+        selected(hostname="a..b"),
+        selected(hostname="x-" + ".test"),
+        selected(hostname="x" * 64),
+        selected(address="localhost"),
+        selected(address="127.0.0.1:42"),
+        selected(port="0"),
+        selected(port="01"),
+        selected(port="65536"),
+        selected(port="80x"),
+    ):
+        program(typed, *flags, *option, *args, "42", error="capability_denied")
+    program(
+        typed,
+        *flags,
+        "--option",
+        "calibration",
+        "relative",
+        *selected(),
+        "42",
+        error="capability_denied",
+    )
 
     mismatch = root / "mismatch"
     run(root, *command, links(op, grants, "2"), "--exe", mismatch)

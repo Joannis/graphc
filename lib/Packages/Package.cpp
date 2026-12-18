@@ -114,7 +114,8 @@ std::string artifact(const Manifest &manifest, const Library &library,
     remaining -= node.encodedBytes();
     records.emplace(id.str(), Array{decode(node.canonical()), node.bindingData()});
   }
-  return encode(Object{{"format", serviceBundle(manifest)     ? ServiceArtifactFormat
+  return encode(Object{{"format", manifest.hasTypedOptions()  ? TypedOptionsArtifactFormat
+                                  : serviceBundle(manifest)   ? ServiceArtifactFormat
                                   : !manifest.native.isNull() ? NativeArtifactFormat
                                   : generic                   ? GenericArtifactFormat
                                   : semantic                  ? SemanticArtifactFormat
@@ -272,7 +273,8 @@ NodeID lockID() {
 
 internal::Bundle internal::Bundle::read(std::string_view bytes) {
   auto data = decode(bytes);
-  bool service = data.at("format").string() == ServiceArtifactFormat;
+  bool typed = data.at("format").string() == TypedOptionsArtifactFormat;
+  bool service = typed || data.at("format").string() == ServiceArtifactFormat;
   bool native = data.at("format").string() == NativeArtifactFormat;
   bool generic = data.at("format").string() == GenericArtifactFormat;
   bool semantic = generic || data.at("format").string() == SemanticArtifactFormat;
@@ -307,7 +309,7 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   }
   Exports exports;
   addExports(exports, library);
-  if (service != serviceBundle(manifest) ||
+  if (typed != manifest.hasTypedOptions() || service != serviceBundle(manifest) ||
       (!service && native != !manifest.native.isNull()) ||
       (!service && !native && (generic != families || semantic != records)) ||
       required != version || encode(data) != bytes)
