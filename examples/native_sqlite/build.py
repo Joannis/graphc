@@ -167,19 +167,29 @@ def package_graph():
 
 
 def round_trip(exports, value):
-    handle = ["local", 0]
+    handle = ["ref", "database"]
+    missing = ["error", "i64", ["literal", {"enum": ["missing"]}, "missing"]]
     return [
-        "let",
-        ["call", exports["open"]],
+        "block",
         [
-            "assert",
-            ["call", exports["put"], handle, 7, value],
+            "bind",
+            "found",
             [
-                "let",
-                ["unwrap", ["call", exports["get"], handle, 7]],
-                ["assert", ["call", exports["close"], ["local", 1]], ["local", 0]],
+                "block",
+                [
+                    "using",
+                    "database",
+                    ["call", exports["open"]],
+                    ["call", exports["close"], handle],
+                    missing,
+                ],
+                ["require", ["call", exports["put"], handle, 7, value], missing],
+                ["return", ["call", exports["get"], handle, 7]],
             ],
         ],
+        # Leave the scope before reporting a failed command.
+        ["try", "answer", ["ref", "found"], ["assert", False, 0]],
+        ["return", ["ref", "answer"]],
     ]
 
 
@@ -292,10 +302,13 @@ def build(cli, cc, work):
         "digest": package["digest"],
         **adapter(cc, HERE / "adapter.c", work / "adapter.o"),
         "libraries": ["sqlite3"],
+        "library_dirs": [],
         "grants": dict.fromkeys(CAPS, 1),
     }
     config = {
-        "format": "graphc.native-links/1",
+        "format": "graphc.resource-links/1",
+        "transport": None,
+        "protocols": {},
         "target": graph(cli, "version")["target"],
         "max_resources": 1,
         "bindings": {"kv": binding},

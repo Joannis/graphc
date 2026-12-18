@@ -129,14 +129,17 @@ From an empty directory, with `graphc` on your path, create and check a
 service using the bundled HTTP and TCP packages.
 
 ```sh
-graphc init --template service --name demo.hello
+graphc init --template service --name demo.hello --checked
+graphc obligations --locked
 graphc test
 graphc build
 graphc run --locked
 graphc run --locked -- --listen 127.0.0.1:8080
 ```
 
-The first run returns a bind action in the isolated worker. The second
+Inspect `semantic_obligations` for the checked entry, its policy and
+any outstanding obligations. The first run returns a bind action in
+the isolated worker. The second
 starts a separate executable. Try `curl http://127.0.0.1:8080/` in
 another shell and stop the server with Ctrl-C. Use `--template command`
 for an application that initially returns 42.
@@ -825,7 +828,10 @@ python3 examples/native_sqlite/build.py --bin build/dev "$work/sql"
 ```
 
 The command opens a private in-memory database, writes and reads an
-integer, closes the database and prints `42`. Try removing a grant to
+integer, closes the database and prints `42`. A [resource link](docs/rfcs/0068-resource-lifetimes.md)
+checks the `using` scope. The graph attempts to close on a failed write
+or a missing row as well. A failed close prevents the command from
+reporting success. Try removing a grant to
 see `capability_denied`. Inspect `links.json` for operator choices and
 `resolution.json` for the resulting pins. To relink the same graph,
 provide the reviewed link file again.

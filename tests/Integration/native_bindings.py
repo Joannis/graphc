@@ -47,7 +47,9 @@ def published(root, tools, cc):
     config = json.loads((root / "links.json").read_text())
     binding = config["bindings"]["kv"]
     receipt = linked["native"]
-    assert receipt["format"] == "graphc.native-resolution/1"
+    assert receipt["format"] == "graphc.resource-resolution/1"
+    assert receipt["protocols"] == {}
+    assert receipt == json.loads((root / "resolution.json").read_text())
     assert receipt["max_calls"] == 256
     assert receipt["bindings"]["kv"]["contract"] == kv.MANIFEST["native"]
     assert binding["sha256"] == receipt["bindings"]["kv"]["sha256"]
@@ -59,7 +61,7 @@ def published(root, tools, cc):
         desc = call("describe", topic="native")
         assert desc["abi"] == "graphc.native/1"
         assert desc["handle"] == kv.CAPS["sqlite.open"]["result"]
-        assert desc["links_format"] == config["format"]
+        assert desc["resource_links"] == config["format"]
         item = call("packages", name="example.sqlite")["items"][0]
         assert item["native"]["operations"] == 4 and "manifest" not in item
         full = call("packages", name="example.sqlite", verbose=True)["items"][0]
@@ -149,6 +151,15 @@ def published(root, tools, cc):
     run(root, cli, "run", app, "--native", option, "--", "42", error="usage")
     run(root, cli, "run", app, "--", "42", error="capability_denied")
     assert not path.exists()
+    # The remaining fixtures intentionally exercise legacy link semantics,
+    # including malformed graphs rejected statically by a resource link.
+    config["format"] = "graphc.native-links/1"
+    del config["protocols"], config["transport"], binding["library_dirs"]
+    save(root / "links.json", config)
+    legacy = run(root, *build, "--exe", root / "legacy")
+    save(root / "legacy-resolution.json", legacy["native"])
+    assert legacy["native"]["format"] == "graphc.native-resolution/1"
+    assert legacy["artifact"] == linked["artifact"] and not legacy["stats"]["test_executions"]
     return app, config, full["exports"]
 
 
@@ -374,7 +385,7 @@ def upgrades(root, cli, original, config):
     run(root, cli, "snapshot", "import", app, archive, "--allow-spec-changes")
     command = [cli, "build", app, *policy, "--native"]
     before = run(root, *command, grants, "--exe", root / "restored")
-    assert before["native"] == json.loads((root / "resolution.json").read_text())
+    assert before["native"] == json.loads((root / "legacy-resolution.json").read_text())
 
     # A module projection excludes the installation receipt. Authority must
     # still be checked in the source snapshot, even with implicit DB selection.
@@ -507,7 +518,7 @@ def lifetimes(root, cli, app, config, exports):
                 assert answer == {"error": "missing"}
 
 
-def standalone(root, cli, cc, app, exports):
+def standalone(root, cli, cc, app):
     """Reuse an existing unmodified external graph and supply a launcher-owned contract."""
     db = root / "sensor.sqlite"
     kv.graph(
@@ -662,7 +673,7 @@ def standalone(root, cli, cc, app, exports):
             "record",
             {
                 "temperature": ["external", name, ["arg", 0]],
-                "value": kv.round_trip(exports, ["arg", 1]),
+                "value": ["call", kv.identity("main"), ["arg", 1]],
             },
         ],
     )
@@ -814,7 +825,7 @@ def standalone(root, cli, cc, app, exports):
             }
 
 
-def memory_interop(root, cli, app, exports):
+def memory_interop(root, cli, app):
     # The graph can hold a loan across the call. Only a scalar length goes
     # to SQLite. Looking up the final byte still needs the live view.
     view = {"view": "bytes"}
@@ -823,7 +834,7 @@ def memory_interop(root, cli, app, exports):
         "effects": ["memory"],
         "capabilities": kv.CAPS,
     }
-    length = kv.round_trip(exports, ["length", ["arg", 0]])
+    length = ["call", kv.identity("main"), ["length", ["arg", 0]]]
     body = ["let", length, ["at", ["arg", 0], ["sub", ["local", 0], 1]]]
     change = kv.create("last", signature, body)
     data = {"hex": "00ff1c"}
@@ -879,7 +890,7 @@ def native_service(root, tools, app, exports):
                 expr = ["if", on(tag), result, expr]
             return expr
 
-        respond = step(kv.round_trip(exports, ["byte", 0]), action("close", peer))
+        respond = step(["call", kv.identity("main"), ["byte", 0]], action("close", peer))
         entry["body"] = ["record", {"action": respond, "state": ["arg", 1]}]
         tx = call("begin")["tx"]
         fn = call("create", tx=tx, name="service", kind="function", payload=entry)["id"]
@@ -986,10 +997,10 @@ def main():
         reject_links(root, tools / "graphc", app, config)
         semantic_native(root, tools, config)
         upgrades(root, tools / "graphc", app, config)
-        memory_interop(root, tools / "graphc", app, exports)
+        memory_interop(root, tools / "graphc", app)
         native_service(root, tools, app, exports)
         lifetimes(root, tools / "graphc", app, config, exports)
-        standalone(root, tools / "graphc", args.cc, app, exports)
+        standalone(root, tools / "graphc", args.cc, app)
         # A linked command no longer needs the project, registry or adapter object.
         detached = (root / "lookup").rename(Path(work) / "detached")
         shutil.rmtree(root)
