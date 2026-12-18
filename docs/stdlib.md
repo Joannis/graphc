@@ -73,7 +73,7 @@ the `std.encoding` 2.0.0 to 2.1.0 upgrade preserves every descriptor.
 | `std.testing` | Assertions for scalar, text, byte and sorted values, repeatable integer samples and first failing case lookup. |
 | `std.net` | Typed TCP listener and peer actions and a serial service lifecycle. |
 | `std.http` | HTTP/1.1 request framing, header lookup, routing, URL decoding, binary bodies and response writers. |
-| `std.resource` | Ticket counts, admission to bounded pools and connection reuse decisions. |
+| `std.resource` | Ticket counts, pool admission, connection reuse and service action lifetimes. |
 
 Collection arguments use [ownership and loans](rfcs/0047-owned-collections.md).
 For example, `filter_range` borrows its source and returns a fresh vector.
@@ -198,7 +198,7 @@ and [integration checks](../tests/Integration/standard_library.py).
 
 ## Resource lifetimes
 
-Inspect `graphc stdlib list std.resource`. The package exports four pure
+Inspect `graphc stdlib list std.resource`. Version 2.1 exports five pure
 functions. They operate on observations supplied by the caller.
 
 | Function | Contract |
@@ -207,8 +207,12 @@ functions. They operate on observations supplied by the caller.
 | `after_retain(live)` | Add one for counts 1 through 63, otherwise return −1. |
 | `after_release(live)` | Subtract one for counts 1 through 64, otherwise return −1. |
 | `reusable(healthy, reset, transaction_pending)` | Require health, successful reset and no pending transaction. |
+| `current_action(event, action)` | Compare a proposed TCP action against the service event and its current listener and peer. |
 
-The predicates neither inspect descriptors nor change reference counts.
+The [service template](rfcs/0071-service-action-lifetimes.md) checks
+`current_action` before returning. The supervisor still validates the
+live descriptor, task, output and grant. The pure predicates neither
+inspect descriptors nor change reference counts.
 Only a granted native operation can issue a ticket. See the
 [agent guide](agents.md#manage-native-resources) for checked cleanup.
 Existing standard project locks keep their dependency selection. Add

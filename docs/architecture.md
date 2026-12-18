@@ -114,3 +114,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0068 — Resource lifetimes and service leases](rfcs/0068-resource-lifetimes.md)
 - [0069 — Readable byte fixtures](rfcs/0069-readable-byte-fixtures.md)
 - [0070 — Resource lifetimes in semantic composition](rfcs/0070-native-composition-lifetimes.md)
+- [0071 — Service action lifetimes](rfcs/0071-service-action-lifetimes.md)

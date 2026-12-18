@@ -15,7 +15,7 @@ and query formats. There is no global application cache key.
 `graphc init --template command` creates an example returning 42.
 `graphc init --template service` creates an HTTP handler and four
 fixtures covering startup, an incomplete request, GET and HEAD. It uses
-the bundled `std.net` and `std.http` releases. Plain `graphc init`
+the bundled `std.net`, `std.http` and [`std.resource`](0071-service-action-lifetimes.md) releases. Plain `graphc init`
 retains its bundled-library bootstrap behavior. Scaffolding refuses
 collisions with source files, a managed application or a populated store.
 

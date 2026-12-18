@@ -23,6 +23,7 @@ Array tests(Array cases) {
 // The worker can exercise the entire handler before a listener is granted.
 Object serviceTemplate(Object &imports, Array &cases) {
   imports = {{"advance", Array{"std.net", "advance"}},
+             {"current", Array{"std.resource", "current_action"}},
              {"send", Array{"std.net", "send"}},
              {"read", Array{"std.http", "read_request"}},
              {"headers", Array{"std.http", "response_head"}}};
@@ -48,9 +49,11 @@ Object serviceTemplate(Object &imports, Array &cases) {
       Array{"do", Array{"if", Array{"and", ok, Array{"not", Array{"field", request, "head"}}},
                         Array{"emit_text", message}, 0}},
       Array{"return", Array{"call", "$send", Array{"field", event, "peer"}, 5000}}};
-  auto reply =
-      Object{{"action", Array{"if", received, handle, advance}}, {"state", Array{"arg", 1}}};
-  auto body = Array{"block", Array{"return", Array{"record", std::move(reply)}}};
+  auto action = Array{"ref", "action"};
+  auto reply = Object{{"action", action}, {"state", Array{"arg", 1}}};
+  auto body = Array{"block", Array{"bind", "action", Array{"if", received, handle, advance}},
+                    Array{"return", Array{"assert", Array{"call", "$current", event, action},
+                                          Array{"record", std::move(reply)}}}};
 
   auto test = [&](Value data, std::string input, std::string op, int limit,
                   std::string output = {}) {
@@ -107,9 +110,11 @@ Value scaffold(Files &files, const Value &args) {
     throw Error("application", "expected command or service template");
   auto name = text(args, "name", "local.app");
   Manifest manifest{name, Version::parse("0.1.0"), NodeID::random(), {}};
-  if (service)
+  if (service) {
     for (auto dependency : {"std.net", "std.http"})
       manifest.dependencies.emplace(dependency, Range::parse("^2.0.0"));
+    manifest.dependencies.emplace("std.resource", Range::parse("^2.1.0"));
+  }
   (void)Manifest::parse(manifest.value());
   for (const auto *path :
        {"graphc.app.json", "graphc.workspace.json", "package.json", "graphc.lock",

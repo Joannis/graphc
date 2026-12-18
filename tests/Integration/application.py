@@ -229,6 +229,10 @@ def byte_fixtures(directory):
 
 def service(directory):
     run(directory, "init", "--template", "service")
+    assert read(directory / "graphc.app.json")["imports"]["current"] == [
+        "std.resource",
+        "current_action",
+    ]
     preview = run(directory, "build", "--preview", "--jobs", "2")
     built = run(directory, "build", "--if-review", preview["review"], "--jobs", "2")
     assert built["kind"] == "service" and built["entry"] == preview["entry"]

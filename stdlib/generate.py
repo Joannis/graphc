@@ -12,10 +12,10 @@ from .http import http_package
 from .json import json_package
 from .net import net_package
 from .numeric import math_package, time_package
+from .resources import resource_package, service_resources
 from .services import io_package, testing_package
 from .specializations import numeric, sorting
 from .strings import string_package
-from .resources import resource_package
 
 
 def packages(*, historical=False):
@@ -78,6 +78,7 @@ def releases():
     yield net_package()
     yield http_package()
     yield resource_package()
+    yield service_resources()
 
 
 def main(output):

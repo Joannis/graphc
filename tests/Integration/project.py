@@ -121,7 +121,7 @@ def discovery(base):
 def bootstrap(base, root, inner):
     first = json.loads(run(inner, cli, "init", "--jobs", "4"))
     assert first["ok"] and not first["unchanged"] and first["catalog_built"]
-    assert first["installed"] == 11 and first["releases"] >= 27
+    assert first["installed"] == 11 and first["releases"] >= 28
     assert first["verification"]["ok"] and first["verification"]["policy"] == "tested"
     assert first["verification"]["stats"]["test_executions"] > 0
     assert first["verification"]["stats"]["external_calls"] == 0
@@ -172,6 +172,24 @@ def bootstrap(base, root, inner):
     legacy = base / "previous bootstrap"
     (legacy / ".graphc").mkdir(parents=True)
     old = json.loads(pins)
+    # A previous release of an existing package must keep its catalog index
+    # too, even after deleting the catalog and rebuilding from the same lock.
+    resource = old["packages"]["std.resource"]
+    assert resource["manifest"]["version"] == "2.1.0"
+    resource["manifest"]["version"] = "2.0.0"
+    resource["digest"] = "ef139bbc3cd2af652645949e7fb55d75a9c3a311da72dce530680fe1bfc39b41"
+    owned = base / "resource bootstrap"
+    metadata = owned / ".graphc"
+    metadata.mkdir(parents=True)
+    (metadata / lock.name).write_text(json.dumps(old))
+    restored = json.loads(run(owned, cli, "init"))
+    assert restored["installed"] == 11 and restored["releases"] == 27
+    previous_index = (metadata / config.name).read_bytes()
+    shutil.rmtree(metadata / "catalog")
+    repair = json.loads(run(owned, cli, "init"))
+    assert repair["unchanged"] and repair["catalog_built"]
+    assert repair["lock_digest"] == restored["lock_digest"]
+    assert (metadata / config.name).read_bytes() == previous_index
     del old["root"]["dependencies"]["std.resource"]
     del old["packages"]["std.resource"]
     previous = base / "before resource library"
@@ -220,7 +238,7 @@ def adopt_services(root, config, lock, existing, current):
     review = json.loads(run(root, cli, *args, "--preview"))
     assert review["ok"] and not review["staged"] and not review["compatibility"]["affected"]
     assert review["changes"] == [
-        {"from": None, "name": name, "to": "2.0.0"}
+        {"from": None, "name": name, "to": "2.1.0" if name == "std.resource" else "2.0.0"}
         for name in ("std.http", "std.net", "std.resource")
     ]
     for metric in ("compilation_executions", "test_executions"):

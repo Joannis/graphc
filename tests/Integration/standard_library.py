@@ -31,7 +31,6 @@ NAMES = {
 }
 # Public package identities from the pre-semantic library (7898823).
 ORIGINAL = {
-    "std.resource@2.0.0": "ef139bbc3cd2af652645949e7fb55d75a9c3a311da72dce530680fe1bfc39b41",
     "std.math@1.0.0": "b7ddd0d1a62ceb965ea8abf58665df1c4cb3e90126c126390877d3efc6e59337",
     "std.time@1.0.0": "3fde724d8f4b392ff130cfd5a7713af8d1f6f5aec608e2d16a7c9850f186378e",
     "std.collections@1.0.0": "c56ceef46bc5f0778f6e767bef7d7a8360ff811c91493baa76c67b827f2e726a",
@@ -62,6 +61,9 @@ ORIGINAL = {
     # Service actions and HTTP/1.1 wire functions.
     "std.net@2.0.0": "9c3da82a339347b7284176584178ee254b0f118d1b6c43ac214fd275d4f1f448",
     "std.http@2.0.0": "bd8199d43d0c5a8f0425857758b45f7b4e881b42b76b799043814d6f841e8563",
+    # Native lifetime decisions and supervisor action validation.
+    "std.resource@2.0.0": "ef139bbc3cd2af652645949e7fb55d75a9c3a311da72dce530680fe1bfc39b41",
+    "std.resource@2.1.0": "e5a6c3ea9e91d7d53e15ea8cee06521676b6a1d8970b2ccfa589e0580ea5c6e4",
 }
 MIN, MAX = -(2**63), 2**63 - 1
 FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
