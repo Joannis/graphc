@@ -1,0 +1,393 @@
+#include "../TestStore.h"
+#include "graphc/API/Session.h"
+#include "graphc/Verification/Library.h"
+#include <gtest/gtest.h>
+
+namespace graphc::test {
+namespace {
+
+const Signature unary{{Type::I64}, Type::I64};
+const Value x = Array{"arg", 0}, out = Array{"result"};
+const Runner runner{GRAPHC_RUNNER};
+const auto subject = NodeID::named("library identity");
+const auto law = NodeID::named("library identity law");
+const auto fixture = NodeID::named("library identity example");
+
+struct SemanticLibrary : ::testing::Test {
+  TemporaryStore tmp;
+  Store store{tmp.file};
+  Session api{store, {.runner = runner, .access = Access::Specification}};
+  Node contract = makeContract(law, subject, true, Array{"eq", out, x});
+  std::vector<Node> members = library::bindings(subject, unary,
+                                                Object{{"key", "example.identity"},
+                                                       {"description", "Keep the input."},
+                                                       {"properties", Array{"identity"}}},
+                                                std::array{fixture}, &contract);
+
+  void SetUp() override {
+    auto tx = store.begin();
+    tx.put(makeFunction(subject, unary, x));
+    tx.put(contract);
+    tx.put(makeTest(fixture, subject, {1}, 1));
+    for (auto &node : members)
+      tx.put(node);
+    (void)tx.commit();
+  }
+
+  Value plan(Array extra = {}) {
+    extra.emplace_back("formal_proof");
+    auto plan =
+        api.call("stdlib.specialize", Object{{"params", Array{"i64"}},
+                                             {"output", "i64"},
+                                             {"effects", Array{}},
+                                             {"properties", Array{"identity"}},
+                                             {"evidence", extra},
+                                             {"constraints", Object{{"allocations", 0}}}});
+    EXPECT_EQ(plan.at("status"), Value("compatible"));
+    auto tx = api.call("graph.begin").at("tx");
+    api.call("graph.batch", Object{{"tx", tx}, {"changes", plan.at("changes")}});
+    EXPECT_EQ(api.call("graph.commit", Object{{"tx", tx}}).at("ok"), Value(true));
+    return plan;
+  }
+
+  // Verify a changed snapshot in an already populated store and from scratch.
+  void stale(const Snapshot &snapshot, NodeID entry) {
+    for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+      Engine engine(store, snapshot, mode);
+      registerVerification(engine, Target::native(), runner);
+      auto report = verifyTarget(engine, entry);
+      ASSERT_FALSE(report.ok());
+      ASSERT_FALSE(report.diagnostics.empty());
+      const auto &code = report.diagnostics.front().at("error");
+      EXPECT_TRUE(code == "stale_resolution" || code == "library") << code.string();
+    }
+  }
+};
+
+TEST_F(SemanticLibrary, RecordsHaveCheckedKindsEdgesAndSubjects) {
+  auto before = store.head();
+  library::validate(before);
+  ASSERT_EQ(members.size(), 5u);
+  for (auto &member : members) {
+    EXPECT_TRUE(library::reserved(member.payload));
+    auto data = member.payload.object();
+    data["unrecognized"] = true;
+    EXPECT_THROW(library::record(member.id, data), Error);
+    auto tx = store.begin();
+    auto wrong =
+        member.kind == NodeKind::Interface ? NodeKind::Operation : NodeKind::Interface;
+    auto other = NodeID::named("wrong record kind");
+    tx.put(Node(other, wrong, member.payload, member.dependencies));
+    EXPECT_THROW(library::validate(tx.preview()), Error);
+    tx.erase(other);
+    auto tag = member.payload.at("format").string();
+    Node disguised(NodeID::named("unrelated kind"), NodeKind::External, member.payload,
+                   member.dependencies);
+    EXPECT_FALSE(library::is(disguised, tag));
+    tx.put(disguised);
+    EXPECT_THROW(library::validate(tx.preview()), Error);
+    tx.erase(disguised.id);
+    if (!member.dependencies.empty()) {
+      tx.put(Node(member.id, member.kind, member.payload));
+      EXPECT_THROW(library::validate(tx.preview()), Error);
+    }
+  }
+  auto &evidence = members[3];
+  auto bad = evidence.payload.object();
+  bad["format"] = "graphc.evidence/2";
+  EXPECT_TRUE(library::reserved(bad));
+  EXPECT_THROW(library::record(evidence.id, bad), Error);
+  bad["format"] = library::Evidence;
+  auto independent = store.begin();
+  auto local = NodeID::named("unattached verification record");
+  bad["obligations"] = Array{subject.str()};
+  independent.put(library::record(local, bad));
+  EXPECT_THROW(library::validate(independent.preview()), Error);
+  bad["obligations"] = Array{};
+  bad["challenges"] = Array{Object{{"requires", true}, {"ensures", true}}};
+  independent.put(library::record(local, bad));
+  EXPECT_THROW(library::validate(independent.preview()), Error);
+  independent.erase(local);
+  for (size_t i = 0; i <= library::MaxRetainedChallenges; ++i) {
+    auto question = library::retainedChallenge(
+        subject, Object{{"requires", true}, {"ensures", Array{"eq", out, i}}});
+    independent.put(question);
+    if (i < library::MaxRetainedChallenges) {
+      EXPECT_NO_THROW(library::validate(independent.preview()));
+    }
+  }
+  EXPECT_THROW(library::validate(independent.preview()), Error);
+  auto tx = store.begin();
+  const auto other = NodeID::named("unrelated function");
+  tx.put(makeFunction(other, unary, x));
+  tx.put(makeTest(fixture, other, {1}, 1));
+  EXPECT_THROW(library::validate(tx.preview()), Error);
+  bad["obligations"] = Array{law.str()};
+  tx.put(library::record(evidence.id, bad));
+  EXPECT_THROW(library::validate(tx.preview()), Error);
+  EXPECT_EQ(store.head().digest(), before.digest());
+}
+
+TEST_F(SemanticLibrary, ProjectionUsesTypedConjunctsAndNeverCastsLiterals) {
+  auto selected = NodeID::named("library.length");
+  Signature count{{Type::view(Type::string())}, Type::I64, {.memory = true}};
+  Value length = Array{"length", x};
+  auto definition = makeFunction(selected, count, length);
+  auto positive = Array{"ge", out, 0};
+  auto claim = makeContract(NodeID::named("count.law"), selected, true,
+                            Array{"and", Array{"eq", out, length}, positive});
+  auto sample = makeTest(NodeID::named("count.test"), selected, {"a"}, 1);
+  auto tx = store.begin();
+  tx.put(definition);
+  tx.put(sample);
+  tx.put(claim);
+  for (auto &node : library::bindings(
+           selected, count, Object{{"key", "example.count"}, {"description", "Scalar count"}},
+           std::array{sample.id}, &claim))
+    tx.put(node);
+  (void)tx.commit();
+  auto run = [&](Session &session, std::string type, int value) {
+    return session.call("stdlib.check_compatibility",
+                        Object{{"id", selected.str()},
+                               {"ensures", Array{"ge", out, Array{"literal", type, value}}},
+                               {"verbose", true}});
+  };
+  Session fresh(store, {.runner = runner, .cache = CacheMode::Disabled});
+  auto cold = run(api, "i64", 0);
+  auto warm = run(api, "i64", 0);
+  auto independent = run(fresh, "i64", 0);
+  EXPECT_EQ(cold.at("items").array().front().at("status"), Value("compatible"));
+  EXPECT_EQ(warm.at("items"), independent.at("items"));
+  EXPECT_EQ(warm.at("stats").at("queries").at("contract_implication").at("reused").integer(),
+            1);
+  EXPECT_EQ(warm.at("stats").at("solver_checks").integer(), 0);
+  EXPECT_EQ(independent.at("stats").at("query_reused").integer(), 0);
+  for (auto [type, n] : {std::pair{"u64", 0}, std::pair{"i32", 0}, std::pair{"i64", 1}}) {
+    auto invalid = run(api, type, n);
+    EXPECT_EQ(invalid.at("items").array().front().at("status"), Value("unknown"));
+    EXPECT_EQ(invalid.at("items"), run(fresh, type, n).at("items"));
+  }
+}
+
+TEST_F(SemanticLibrary, FreshArenaBoundsAreNeverStageSummaries) {
+  const auto allocator = NodeID::named("library.allocate");
+  Signature sig{{}, Type::I64, {.memory = true}};
+  auto tx = store.begin();
+  tx.put(makeFunction(allocator, sig, Array{"try_alloc", Array{"alloc", "bytes", 1}, 0, 0}));
+  auto bound = makeContract(NodeID::named("allocator.bound"), allocator, true,
+                            Array{"le", Array{"memory_peak"}, 49});
+  auto sample = makeTest(NodeID::named("allocator.test"), allocator, {}, 0);
+  tx.put(bound);
+  tx.put(sample);
+  for (auto &node : library::bindings(
+           allocator, sig,
+           Object{{"key", "example.allocate"}, {"description", "Try allocating a byte."}},
+           std::array{sample.id}, &bound))
+    tx.put(node);
+  (void)tx.commit();
+  Object hard{{"id", allocator.str()},
+              {"constraints", Object{{"maximum_auxiliary_memory", 49}}}};
+  Session disabled(store, {.runner = runner, .cache = CacheMode::Disabled});
+  auto check = [&](Session &session) {
+    auto answer = session.call("stdlib.select_implementation", hard);
+    auto &memory = answer.at("selected").at("resources").at("auxiliary_memory");
+    EXPECT_EQ(memory.at("scope"), Value("fresh_arena"));
+    EXPECT_EQ(memory.at("upper"), Value(49));
+    for (const auto &request :
+         {hard, Object{{"id", allocator.str()}, {"evidence", Array{"memory_analysis"}}}}) {
+      auto plan = session.call("stdlib.specialize", request);
+      EXPECT_EQ(plan.at("status"), Value("unknown"));
+      EXPECT_TRUE(plan.at("changes").array().empty());
+      EXPECT_EQ(plan.at("obligations").array().front().at("code"),
+                Value("entry_only_memory_contract"));
+    }
+    return answer;
+  };
+  auto cold = check(api), warm = check(api), fresh = check(disabled);
+  EXPECT_EQ(cold.at("selected"), warm.at("selected"));
+  EXPECT_EQ(warm.at("selected"), fresh.at("selected"));
+  EXPECT_EQ(warm.at("stats").at("solver_checks").integer(), 0);
+  EXPECT_GT(fresh.at("stats").at("solver_checks").integer(), 0);
+  // An author cannot upgrade a structural wrapper to an entry-only bound
+  // by adding a constraint directly to an otherwise valid manifest.
+  auto structural = api.call("stdlib.specialize", Object{{"id", allocator.str()}});
+  ASSERT_EQ(structural.at("status"), Value("compatible"));
+  auto draft = api.call("graph.begin").at("tx");
+  api.call("graph.batch", Object{{"tx", draft}, {"changes", structural.at("changes")}});
+  EXPECT_EQ(api.call("graph.commit", Object{{"tx", draft}}).at("ok"), Value(true));
+  auto patched = store.begin();
+  auto manifest = NodeID::parse(structural.at("resolution").at("id").string());
+  auto data = patched.find(manifest)->payload.object();
+  auto inputs = data.at("request").object();
+  inputs["constraints"] = hard.at("constraints");
+  data["request"] = inputs;
+  patched.put(library::record(manifest, data));
+  stale(patched.preview(), NodeID::parse(structural.at("entry").string()));
+  // Changing the allocation keeps the signature and claim. Its proof
+  // must be rechecked before using the bound in another selection.
+  auto edit = store.begin();
+  edit.put(
+      makeFunction(allocator, sig, Array{"try_alloc", Array{"alloc", "bytes", 2}, 0, 0}));
+  (void)edit.commit();
+  auto changed = api.call("stdlib.select_implementation", hard);
+  EXPECT_TRUE(changed.at("selected").isNull());
+  EXPECT_GT(changed.at("stats").at("solver_checks").integer(), 0);
+  EXPECT_EQ(changed.at("excluded"),
+            disabled.call("stdlib.select_implementation", hard).at("excluded"));
+}
+
+TEST_F(SemanticLibrary, ManifestRechecksEvidenceRequirementsAndWrapperTheorem) {
+  auto selected = plan({"unit", "target_validation"});
+  auto entry = NodeID::parse(selected.at("entry").string());
+  auto manifest = NodeID::parse(selected.at("resolution").at("id").string());
+  const auto before = store.head();
+  const auto &data = before.at(manifest).payload;
+  const auto &pin = data.at("contract");
+  ASSERT_FALSE(pin.isNull());
+  auto original = data.at("steps").array().front().object();
+  ASSERT_EQ(original.at("evidence").array().size(), 2u);
+  ASSERT_FALSE(original.at("objects").array().empty());
+  auto check = [&](Object payload) {
+    auto fork = store.begin();
+    fork.put(library::record(manifest, payload));
+    stale(fork.preview(), entry);
+  };
+  for (auto field : {"evidence", "objects"}) {
+    auto step = original;
+    step[field] = Array{};
+    auto payload = data.object();
+    payload["steps"] = Array{step};
+    check(payload);
+  }
+  for (auto field : {"key", "artifact", "revision"}) {
+    auto proof = pin.object();
+    proof[field] = std::string(64, '0');
+    auto payload = data.object();
+    payload["contract"] = proof;
+    check(payload);
+  }
+  auto payload = data.object();
+  payload["contract"] = {};
+  check(payload);
+  for (auto &[key, value] : Object{{"properties", Array{"positive"}},
+                                   {"params", Array{"f64"}},
+                                   {"target", "cuda"},
+                                   {"capability", "other.name"},
+                                   {"required_effects", Array{"filesystem.read"}},
+                                   {"constraints", Object{{"maximum_latency_ns", 5}}}}) {
+    auto request = data.at("request").object();
+    request[key] = value;
+    payload = data.object();
+    payload["request"] = request;
+    check(payload);
+  }
+  auto changed = store.begin();
+  changed.put(
+      makeContract(NodeID::parse(pin.at("obligation").string()), entry, true, true, {law}));
+  stale(changed.preview(), entry);
+  EXPECT_EQ(store.head().digest(), before.digest());
+}
+
+TEST_F(SemanticLibrary, AChangedSubjectCannotReuseTheSameNegativeResult) {
+  Value increment = Array{"add", x, 1};
+  auto note = library::retainedChallenge(
+      subject, Object{{"requires", true}, {"ensures", Array{"eq", out, increment}}});
+  auto known = store.begin();
+  known.put(note);
+  (void)known.commit();
+  auto probe = [&](Session &session, bool changed) -> Value {
+    auto tx = session.call("graph.begin").at("tx");
+    if (changed)
+      session.call("graph.mutate",
+                   Object{{"tx", tx}, {"id", subject.str()}, {"body", increment}});
+    auto observed =
+        session.call("stdlib.get_counterexamples", Object{{"tx", tx}, {"id", note.id.str()}});
+    auto eligible = session.call(
+        "stdlib.find",
+        Object{{"tx", tx}, {"id", subject.str()}, {"properties", Array{"identity"}}});
+    EXPECT_EQ(eligible.at("total").integer(), changed ? 0 : 1);
+    session.call("graph.abort", Object{{"tx", tx}});
+    return observed.at("items").array().front().at("challenges").array().front();
+  };
+  Session fresh(
+      store,
+      {.runner = runner, .cache = CacheMode::Disabled, .access = Access::Specification});
+  auto before = probe(api, false), warm = probe(api, false);
+  EXPECT_EQ(before.at("status"), Value("disproven"));
+  EXPECT_EQ(before.at("key"), warm.at("key"));
+  EXPECT_EQ(before.at("details"), warm.at("details"));
+  EXPECT_EQ(warm.at("stats").at("solver_checks").integer(), 0);
+  auto fixed = probe(api, true), independently = probe(fresh, true);
+  EXPECT_NE(fixed.at("key"), before.at("key"));
+  EXPECT_EQ(fixed.at("status"), Value("proven"));
+  EXPECT_GT(fixed.at("stats").at("solver_checks").integer(), 0);
+  for (auto field : {"key", "status", "evidence"})
+    EXPECT_EQ(fixed.at(field), independently.at(field));
+  EXPECT_EQ(independently.at("stats").at("query_reused").integer(), 0);
+  EXPECT_EQ(probe(api, false).at("key"), before.at("key"));
+}
+
+TEST_F(SemanticLibrary, ImpossibleOrPartialRequestDomainsCannotPassStructuralSelection) {
+  for (auto pre : Array{Array{"lt", x, x}, Array{"gt", Array{"div", 1, x}, 0}}) {
+    auto result = api.call("stdlib.select_implementation",
+                           Object{{"id", subject.str()}, {"requires", pre}});
+    EXPECT_TRUE(result.at("selected").isNull());
+    EXPECT_EQ(result.at("excluded").array().front().at("status"), Value("unknown"));
+  }
+}
+
+TEST_F(SemanticLibrary, SelectedEvidenceDependsOnExactTestsAndApplicability) {
+  auto selected = plan({"unit"});
+  auto entry = NodeID::parse(selected.at("entry").string());
+  auto base = store.head();
+  auto test = store.begin();
+  test.put(makeTest(fixture, subject, {2}, 2));
+  stale(test.preview(), entry);
+  auto app = store.begin();
+  auto data = members[2].payload.object();
+  data["targets"] = Array{"unsupported_cpu"};
+  app.put(library::record(members[2].id, data));
+  stale(app.preview(), entry);
+  auto changed = store.begin();
+  changed.put(makeFunction(subject, unary, Array{"add", x, 0}));
+  stale(changed.preview(), entry);
+  for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+    Engine engine(store, base, mode);
+    registerVerification(engine, Target::native(), runner);
+    ASSERT_TRUE(verifyTarget(engine, entry).ok());
+    auto wrong = verifyTarget(engine, entry, 1, Policy::Tested);
+    ASSERT_FALSE(wrong.ok());
+    EXPECT_EQ(wrong.diagnostics.front().at("error"), Value("stale_resolution"));
+  }
+}
+
+TEST_F(SemanticLibrary, UnselectedTestsAndSearchTermsDoNotInvalidatePinnedResults) {
+  auto selected = plan();
+  auto entry = selected.at("entry");
+  Object request{{"id", entry}, {"verbose", true}};
+  auto before = api.call("graph.compile", request);
+  auto updated = store.begin();
+  updated.put(makeTest(fixture, subject, {2}, 2));
+  auto description = members[0].payload.object();
+  description["terms"] = Array{"unchanged"};
+  updated.put(library::record(members[0].id, description));
+  (void)updated.commit();
+  auto after = api.call("graph.compile", request);
+  Session fresh(store, {.runner = runner, .cache = CacheMode::Disabled});
+  auto independent = fresh.call("graph.compile", request);
+  for (auto key : {"items", "resolutions"}) {
+    EXPECT_EQ(before.at(key), after.at(key));
+    EXPECT_EQ(after.at(key), independent.at(key));
+  }
+  for (auto key : {"solver_checks", "test_executions", "compilation_executions"})
+    EXPECT_EQ(after.at("stats").at(key).integer(), 0);
+  EXPECT_GT(independent.at("stats").at("solver_checks").integer(), 0);
+  EXPECT_EQ(independent.at("stats").at("compilation_executions").integer(), 2);
+  EXPECT_EQ(independent.at("stats").at("query_reused").integer(), 0);
+  auto verify = api.call("graph.verify", Object{{"verbose", true}});
+  ASSERT_EQ(verify.at("ok"), Value(true));
+  EXPECT_EQ(verify.at("stats").at("test_executions").integer(), 1);
+  EXPECT_EQ(verify.at("stats").at("solver_checks").integer(), 0);
+}
+} // namespace
+} // namespace graphc::test

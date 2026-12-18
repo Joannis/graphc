@@ -45,12 +45,15 @@ const std::vector<Method> &steps() {
 }
 std::string_view fieldType(std::string_view key) {
   if (key == "payload" || key == "metadata" || key == "refs" || key == "replay" ||
-      key == "stream" || key == "manifest" || key == "lock")
+      key == "stream" || key == "manifest" || key == "lock" || key == "request" ||
+      key == "constraints")
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
       key == "fields" || key == "edits" || key == "ids" || key == "roots" ||
       key == "params" || key == "steps" || key == "left_contracts" ||
-      key == "right_contracts")
+      key == "right_contracts" || key == "requests" || key == "properties" ||
+      key == "evidence" || key == "objectives" || key == "features" ||
+      key == "required_effects")
     return "array";
   if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
       key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
@@ -58,11 +61,12 @@ std::string_view fieldType(std::string_view key) {
       key == "min_count" || key == "expect" || key == "memory_bytes")
     return "integer";
   if (key == "verbose" || key == "preview" || key == "summary_only" || key == "live" ||
-      key == "verify" || key == "include_lock")
+      key == "verify" || key == "include_lock" || key == "trust_external")
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
       key == "expected_output" || key == "data" || key == "type" || key == "pattern" ||
-      key == "replacement" || key == "result" || key == "requires" || key == "equivalence")
+      key == "replacement" || key == "result" || key == "requires" || key == "equivalence" ||
+      key == "output" || key == "ensures" || key == "effects" || key == "evidence_policy")
     return "";
   return "string";
 }
@@ -85,6 +89,16 @@ Object property(std::string_view key, const ToolSelection &selection) {
   Object result;
   if (!fieldType(key).empty())
     result["type"] = fieldType(key);
+  if (key == "request")
+    result["description"] =
+        "One semantic request. Use input or params, output, optional "
+        "text, requires, ensures (predicate), properties (proved laws), effects (allowlist), "
+        "constraints (bounds), evidence, target and objectives. Types may contain $T.";
+  if (key == "requests") {
+    result["items"] = property("request", selection);
+    result["minItems"] = 1;
+    result["maxItems"] = 8;
+  }
   if (key == "id" || key == "subject" || key == "target" || key == "helper_id" ||
       key == "module" || key == "upload" || key == "expression_id")
     result["format"] = "uuid";
@@ -418,7 +432,90 @@ Object property(std::string_view key, const ToolSelection &selection) {
 } // namespace
 
 const std::vector<Method> &methods() {
+  static const Fields semantic = view(
+      {"id",         "request",        "requests",        "verbose",     "text",
+       "capability", "input",          "params",          "output",      "requires",
+       "ensures",    "properties",     "effects",         "constraints", "target",
+       "features",   "evidence",       "evidence_policy", "objectives",  "required_effects",
+       "external",   "trust_external", "memory_bytes"},
+      true);
   static const std::vector<Method> methods{
+      {"stdlib.search",
+       "Rank capabilities using terms or descriptions. Text only guides retrieval.",
+       {},
+       semantic},
+      {"stdlib.find",
+       "Discover implementations by type, formal guarantees, effects, resources and target.",
+       {},
+       semantic},
+      {"stdlib.describe",
+       "Inspect the five independent semantic graph identities for an implementation.",
+       {},
+       semantic},
+      {"stdlib.get_contract",
+       "Read a typed precondition and postcondition. Null denotes an unproved result.",
+       {},
+       semantic},
+      {"stdlib.get_implementations",
+       "List strategies, targets and limitations for a capability or a semantic query.",
+       {},
+       semantic},
+      {"stdlib.get_evidence",
+       "Inspect ordinary cached verification artifacts. Set request.verify to run missing "
+       "checks.",
+       {},
+       semantic},
+      {"stdlib.get_assumptions",
+       "Read domain restrictions, permission requirements and external trust assumptions.",
+       {},
+       semantic},
+      {"stdlib.get_counterexamples",
+       "Inspect reusable counterexamples or test a law. Set request.retain to propose "
+       "a local challenge record for a refuted law.",
+       {},
+       semantic},
+      {"stdlib.check_compatibility",
+       "Check precondition coverage and postcondition implication with precise "
+       "incompatibilities.",
+       {},
+       semantic},
+      {"stdlib.compose",
+       "Plan a bounded typed pipeline and return proposed graph.batch inputs and unresolved "
+       "obligations.",
+       {},
+       semantic},
+      {"stdlib.specialize",
+       "Instantiate a typed request for a target or replay a pinned resolution without "
+       "reselection.",
+       {},
+       semantic},
+      {"stdlib.select_implementation",
+       "Select only a compatible implementation under mandatory constraints and preferences.",
+       {},
+       semantic},
+      {"stdlib.estimate_resources",
+       "Distinguish static bounds from estimates, measurements and unknown costs.",
+       {},
+       semantic},
+      {"stdlib.explain_selection",
+       "Explain selection costs, eligibility checks and unsatisfied requirements.",
+       {},
+       semantic},
+      {"stdlib.compare_implementations",
+       "Compare two implementation IDs in request.ids, including contract subsumption in "
+       "both directions.",
+       {},
+       semantic},
+      {"stdlib.find_missing_capabilities",
+       "Identify unresolved requirements and repeated graph patterns for possible "
+       "generalization.",
+       {},
+       semantic},
+      {"stdlib.propose",
+       "Verify a proposed local binding and prepare registration under specification "
+       "authority.",
+       {},
+       semantic},
       {"graph.describe",
        "Discover node payloads, expression grammar, policy or a ready-to-stage example.",
        {},
@@ -733,6 +830,93 @@ void validate(std::string_view op, const Value &args) {
     throw Error("range", "expected a positive source commit");
 }
 
+// A few field names are shared with execution and signature migration.
+// Their semantic search schemas describe type patterns and assumptions.
+static void semanticFields(Object &fields, std::string_view op) {
+  Object uuid{{"type", "string"}, {"format", "uuid"}};
+  Object terms{{"type", "array"}, {"items", Object{{"type", "string"}}}, {"maxItems", 32}};
+  for (auto name : {"properties", "features", "evidence", "objectives"})
+    fields[name] = terms;
+  auto sites = terms;
+  sites["description"] =
+      "Require these operation sites in the typed closure. Execution may be conditional.";
+  fields["required_effects"] = std::move(sites);
+  fields["external"] = Object{{"enum", Array{"live", "replay"}}};
+  fields["input"] = Object{{"description", "A single GraphC type. Exclusive with params."}};
+  fields["params"] = Object{
+      {"type", "array"},
+      {"maxItems", MaxParameters},
+      {"description", "Ordered GraphC input type patterns. Repeated $T binds one type."}};
+  fields["output"] = Object{{"description", "GraphC result type pattern."}};
+  fields["target"] =
+      Object{{"type", "string"},
+             {"description", "native, arm64, x86_64 or a supported target triple"}};
+  fields["requires"] = Object{{"type", Array{"boolean", "array"}},
+                              {"description", "Typed precondition over arguments."}};
+  fields["ensures"] = Object{{"type", Array{"boolean", "array"}},
+                             {"description", "Typed postcondition or list of named laws."}};
+  auto allowed = terms;
+  allowed["maxItems"] = 64;
+  fields["effects"] =
+      Object{{"oneOf", Array{allowed, Object{{"enum", Array{"pure", "none"}}}}},
+             {"description", "Allowlist of effects. Use [] for purity."}};
+  fields["constraints"] =
+      Object{{"type", "object"},
+             {"maxProperties", 32},
+             {"description", "Mandatory bounds and numerical requirements."}};
+  fields["memory_bytes"] = Object{
+      {"type", "integer"},
+      {"minimum", 0},
+      {"maximum", MaxMemoryBytes},
+      {"description",
+       "Assume at least this many fresh arena bytes. Use constraints for upper bounds."}};
+  Object extra;
+  if (op == "stdlib.compose" || op == "stdlib.specialize") {
+    extra["entry"] = uuid;
+    extra["depth"] = Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 8}};
+    extra["via"] = Object{{"type", "array"},
+                          {"maxItems", 7},
+                          {"description", "Intermediate result type patterns."}};
+    extra["test"] =
+        Object{{"type", "object"}, {"description", "Wrapper test payload without subject."}};
+    extra["resolution"] = Object{
+        {"type", "object"},
+        {"required", Array{"id", "revision"}},
+        {"description", "Replay only this resolution. Exclusive with other request fields."}};
+  } else if (op == "stdlib.get_evidence") {
+    extra["obligation"] = uuid;
+    extra["verify"] = Object{{"type", "boolean"}, {"default", false}};
+  } else if (op == "stdlib.get_counterexamples") {
+    extra["retain"] = Object{{"type", "boolean"},
+                             {"default", false},
+                             {"description", "Propose a local record for a refuted law. "
+                                             "Requires a unique id and a predicate."}};
+  } else if (op == "stdlib.compare_implementations") {
+    extra["ids"] = Object{{"type", "array"},
+                          {"items", uuid},
+                          {"minItems", 2},
+                          {"maxItems", 2},
+                          {"description", "Previous and proposed implementation UUIDs."}};
+    extra["from"] =
+        Object{{"type", "integer"}, {"minimum", 1}, {"description", "Previous commit."}};
+  } else if (op == "stdlib.propose") {
+    extra["subject"] = uuid;
+    extra["contract"] = uuid;
+    extra["replace"] = uuid;
+    extra["tests"] = Object{{"type", "array"}, {"items", uuid}};
+    extra["description"] =
+        Object{{"type", "object"}, {"required", Array{"key", "description"}}};
+  }
+  auto schema = fields.at("request").object();
+  if (!extra.empty())
+    schema["properties"] = std::move(extra);
+  fields["request"] = std::move(schema);
+  fields["requests"] = Object{{"type", "array"},
+                              {"minItems", 1},
+                              {"maxItems", 8},
+                              {"items", Object{{"$ref", "#/properties/request"}}}};
+}
+
 Array toolList(const ToolSelection &selection) {
   Array tools;
   for (const auto &method : methods()) {
@@ -746,6 +930,8 @@ Array toolList(const ToolSelection &selection) {
     }
     for (auto key : method.optional)
       fields.emplace(key, property(key, selection));
+    if (method.name.starts_with("stdlib."))
+      semanticFields(fields, method.name);
     Object schema{{"type", "object"},
                   {"properties", std::move(fields)},
                   {"required", std::move(required)},

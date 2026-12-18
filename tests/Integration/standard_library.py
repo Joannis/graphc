@@ -17,6 +17,18 @@ NAMES = {
     "std." + name
     for name in ("collections", "encoding", "io", "json", "math", "string", "testing", "time")
 }
+# Public package identities from the pre-semantic library (7898823).
+ORIGINAL = {
+    "std.math@1.0.0": "b7ddd0d1a62ceb965ea8abf58665df1c4cb3e90126c126390877d3efc6e59337",
+    "std.time@1.0.0": "3fde724d8f4b392ff130cfd5a7713af8d1f6f5aec608e2d16a7c9850f186378e",
+    "std.collections@1.0.0": "c56ceef46bc5f0778f6e767bef7d7a8360ff811c91493baa76c67b827f2e726a",
+    "std.string@1.0.0": "0bbe83f2661c7ee1b97716fda6d38271be187dea07ef144f7126eb1afe6872fc",
+    "std.encoding@1.0.0": "39f6e04ee8864790c61bbbc32786436fea49a7ba5bbe3cb68192c538bbda961e",
+    "std.encoding@1.1.0": "29e0b28bc44714697c13d6e7ad11173045809762b605fe0af7ea1bbce890e293",
+    "std.io@1.0.0": "dad500684073c631b382d576349466441b8664339a0f8dbf517f60f569a23829",
+    "std.testing@1.0.0": "3dba2c606f7614456af50fee990a09f6c67dd2bf51014070964ad1f264a2249e",
+    "std.json@1.0.0": "f52de0a0d73416eb5ff36bc23dc91f3ed6e5531b9204fd0f772502e971b67076",
+}
 MIN, MAX = -(2**63), 2**63 - 1
 FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
 
@@ -74,7 +86,15 @@ class Client:
         releases = self.command("stdlib", "list")["releases"]
         assert {lib["manifest"]["name"] for lib in releases} == NAMES
         encodings = self.command("stdlib", "list", "std.encoding")["releases"]
-        assert [x["manifest"]["version"] for x in encodings] == ["1.0.0", "1.1.0"]
+        assert [x["manifest"]["version"] for x in encodings] == ["1.0.0", "1.1.0", "2.0.0", "2.1.0"]
+        assert encodings[0]["exports"] == encodings[1]["exports"]
+        encodings = encodings[2:]
+        # Implementation history can advance without changing the public
+        # graph signature, capability, specification or contract pins.
+        revisions = [release["exports"]["hex_value"].pop("semantic") for release in encodings]
+        assert [ref.pop("version") for ref in revisions] == [1, 2]
+        assert revisions[0].pop("revision") != revisions[1].pop("revision")
+        assert revisions[0] == revisions[1]
         assert encodings[0]["exports"] == encodings[1]["exports"]
         assert encodings[0]["exports"]["hex_value"]["contracts"]
         self.command("stdlib", "list", "std.unknown", error="package")
@@ -84,6 +104,12 @@ class Client:
             for name, descriptor in lib["exports"].items():
                 symbol = lib["manifest"]["name"].removeprefix("std.") + "." + name
                 assert descriptor["description"] and "interface" in descriptor
+                current = lib["manifest"]["version"].startswith("2.")
+                assert ("semantic" in descriptor) == current
+                if current:
+                    assert descriptor["semantic"]["subject"] == descriptor["target"]
+                if symbol in self.ids:
+                    assert descriptor["target"] == self.ids[symbol]
                 self.ids[symbol] = descriptor["target"]
         assert len(set(self.ids.values())) == len(self.ids)
         catalog = self.root / "catalog"
@@ -94,6 +120,12 @@ class Client:
         assert built["count"] == len(releases) and built["config"] == json.loads(
             sources.read_text()
         )
+        original = {
+            f"{r['manifest']['name']}@{r['manifest']['version']}": r["digest"]
+            for r in built["releases"]
+            if r["manifest"]["version"].startswith("1.")
+        }
+        assert original == ORIGINAL
         for release in built["releases"]:
             check = release["verification"]
             assert check["ok"] and check["policy"] == "tested" and check["obligations"] > 0
@@ -112,7 +144,7 @@ class Client:
                     "format": "graphc.package/1",
                     "name": "tests.standard",
                     "version": "1.0.0",
-                    "dependencies": {name: "^1.0.0" for name in sorted(NAMES)},
+                    "dependencies": {name: "^2.0.0" for name in sorted(NAMES)},
                 }
             )
         )

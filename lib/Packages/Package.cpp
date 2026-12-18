@@ -1,5 +1,7 @@
 #include "../Verification/Component.h"
 #include "Internal.h"
+#include "graphc/Verification/Library.h"
+#include <algorithm>
 
 namespace graphc::packages {
 namespace {
@@ -26,6 +28,12 @@ Library readHeader(const Value &input) {
 void checkMember(NodeID id, const Node &node, const Manifest &manifest) {
   if (id == lockID() || id == manifest.module)
     throw Error("package_collision", "reserved package UUID", id.str());
+  if (library::reserved(node.payload)) {
+    if (!library::is(node, library::Resolution) &&
+        library::record(id, node.payload).revision == node.revision)
+      return;
+    throw Error("package", "invalid semantic library record", id.str());
+  }
   switch (node.kind) {
   case NodeKind::Function:
   case NodeKind::Type:
@@ -47,41 +55,52 @@ std::string artifact(const Manifest &manifest, const Library &library,
     throw Error("limit", "expected 1..65536 library members");
   size_t remaining = MaxArtifactBytes;
   Object records;
+  bool semantic = false;
   for (auto id : library.members) {
     auto &node = snapshot.at(id);
     checkMember(id, node, manifest);
+    semantic |= library::reserved(node.payload);
     if (node.encodedBytes() > remaining)
       throw Error("limit", "package exceeds 16 MiB");
     remaining -= node.encodedBytes();
     records.emplace(id.str(), Array{decode(node.canonical()), node.bindingData()});
   }
-  return encode(Object{{"format", ArtifactFormat},
+  return encode(Object{{"format", semantic ? SemanticArtifactFormat : ArtifactFormat},
                        {"semantics", SemanticsVersion},
                        {"manifest", manifest.value()},
                        {"header", header(library)},
                        {"members", std::move(records)}});
 }
 
-using Exports = std::map<NodeID, std::map<std::string, Digest, std::less<>>>;
+using Labels = std::map<NodeID, std::map<std::string, Digest, std::less<>>>;
+struct Exports {
+  Labels functions, guarantees;
+};
 
 void addExports(Exports &exports, const Library &library) {
   for (const auto &[label, descriptor] : library.api.exports) {
     if (!library.members.contains(descriptor.target))
       throw Error("package_export", "an exported function must belong to its package",
                   descriptor.target.str());
-    for (const auto &[id, pin] : descriptor.contracts)
+    auto digest = hash("package-export/1", encode(descriptor.description()));
+    for (const auto &[id, pin] : descriptor.contracts) {
       if (!library.members.contains(id))
         throw Error("package_export", "a guarantee must belong to its package", id.str());
-    exports[descriptor.target].emplace(
-        label, hash("package-export/1", encode(descriptor.description())));
+      exports.guarantees[id].emplace(label, digest);
+    }
+    exports.functions[descriptor.target].emplace(label, digest);
   }
 }
 
-// Only function calls cross library boundaries. Record the reviewed public
-// label, function UUID and full ABI with guarantee revisions in the importer.
+// Pin the entire public descriptor for both a call and a contract premise.
+// A contract import in a semantic bundle must be explicitly published by
+// the dependency. Private tests and unexported claims cannot cross this edge.
 Object imports(const Snapshot &snapshot, const Manifest &manifest, const Library &library,
                const Installation &dependencies, const Exports &exports, bool packing) {
   Object expected;
+  bool semantic = std::ranges::any_of(library.members, [&](auto id) {
+    return library::is(snapshot.at(id), library::Implementation);
+  });
   for (auto id : library.members) {
     const auto &node = snapshot.at(id);
     for (const auto &edge : node.dependencies) {
@@ -89,10 +108,14 @@ Object imports(const Snapshot &snapshot, const Manifest &manifest, const Library
       if (library.members.contains(target))
         continue;
       auto owner = dependencies.owners.find(target);
-      auto names = exports.find(target);
-      if (node.kind != NodeKind::Function || edge.kind != DependencyKind::Implementation ||
-          owner == dependencies.owners.end() ||
-          !manifest.dependencies.contains(owner->second) || names == exports.end())
+      bool call =
+          node.kind == NodeKind::Function && edge.kind == DependencyKind::Implementation;
+      bool premise = semantic && node.kind == NodeKind::Contract &&
+                     edge.kind == DependencyKind::Contract;
+      const auto &published = premise ? exports.guarantees : exports.functions;
+      auto names = published.find(target);
+      if ((!call && !premise) || owner == dependencies.owners.end() ||
+          !manifest.dependencies.contains(owner->second) || names == published.end())
         throw Error("package_private", "undeclared or private package dependency",
                     target.str());
       auto key = target.str();
@@ -116,11 +139,40 @@ Object imports(const Snapshot &snapshot, const Manifest &manifest, const Library
 
 void checkConsumers(const Snapshot &snapshot, const Installation &installation,
                     const Exports &exports) {
+  // Only pinned public guarantees and records of direct exports are visible
+  // to downstream contracts and semantic resolution records respectively.
+  std::set<NodeID> guarantees, strategies, descriptions;
+  for (const auto &[name, range] : installation.lock.root.dependencies)
+    for (const auto &[key, item] : installation.libraries.at(name).api.exports) {
+      for (auto &[contract, revision] : item.contracts)
+        guarantees.insert(contract);
+      for (auto edge : snapshot.incoming(item.target)) {
+        auto it = installation.owners.find(edge.target);
+        if (it == installation.owners.end() || it->second != name)
+          continue;
+        const auto &node = snapshot.at(edge.target);
+        if (node.kind != NodeKind::Operation || !library::is(node, library::Implementation))
+          continue;
+        strategies.insert(node.id);
+        for (auto field : {"capability", "specification"})
+          descriptions.insert(NodeID::parse(node.payload.at(field).string()));
+      }
+    }
   for (const auto &[id, owner] : installation.owners)
     for (const auto &edge : snapshot.incoming(id)) {
       if (edge.target == lockID() || installation.owners.contains(edge.target))
         continue;
-      if (!installation.lock.root.dependencies.contains(owner) || !exports.contains(id))
+      const auto &consumer = snapshot.at(edge.target);
+      if (installation.lock.root.dependencies.contains(owner) &&
+          ((guarantees.contains(id) && consumer.kind == NodeKind::Contract &&
+            edge.kind == DependencyKind::Contract) ||
+           (strategies.contains(id) && library::is(consumer, library::Resolution) &&
+            edge.kind == DependencyKind::Environment) ||
+           (descriptions.contains(id) && (library::is(consumer, library::Implementation) ||
+                                          library::is(consumer, library::Specification)))))
+        continue;
+      if (!installation.lock.root.dependencies.contains(owner) ||
+          !exports.functions.contains(id))
         throw Error("package_private",
                     "application references a private or transitive binding", id.str());
     }
@@ -161,7 +213,9 @@ NodeID lockID() {
 
 internal::Bundle internal::Bundle::read(std::string_view bytes) {
   auto data = decode(bytes);
-  if (data.object().size() != 5 || data.at("format").string() != ArtifactFormat ||
+  bool semantic = data.at("format").string() == SemanticArtifactFormat;
+  if (data.object().size() != 5 ||
+      (!semantic && data.at("format").string() != ArtifactFormat) ||
       data.at("semantics").integer() != SemanticsVersion)
     throw Error("package_format", "unsupported package format or language semantics");
   auto manifest = Manifest::parse(data.at("manifest"));
@@ -172,6 +226,7 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   if (members.empty() || members.size() > MaxMembers)
     throw Error("limit", "expected 1..65536 library members");
   Bindings nodes;
+  bool records = false;
   for (const auto &[key, record] : members) {
     auto id = NodeID::parse(key);
     const auto &item = record.array();
@@ -180,12 +235,13 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
     auto node =
         std::make_shared<Node>(Node::fromBytes(id, encode(item.front()), item.back()));
     checkMember(id, *node, manifest);
+    records |= library::reserved(node->payload);
     nodes.emplace(id, std::move(node));
     library.members.insert(id);
   }
   Exports exports;
   addExports(exports, library);
-  if (encode(data) != bytes)
+  if (semantic != records || encode(data) != bytes)
     throw Error("package_format", "noncanonical package encoding");
   return {{std::move(manifest), identity(bytes)}, std::move(library), std::move(nodes)};
 }

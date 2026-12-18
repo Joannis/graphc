@@ -28,6 +28,7 @@ from .graph import (
     length,
     let,
     mut,
+    result,
     seq,
     sub,
     view,
@@ -44,6 +45,8 @@ PUNCT = {
 }
 KIND = {"enum": ["null", "true", "false", "number", "string", *PUNCT.values()]}
 TOKENS = {"vector": {"record": {"kind": KIND, "start": I64, "end": I64, "depth": I64}}}
+DOCUMENT = {"record": {"source": TEXT, "tokens": TOKENS}}
+USER = {"record": {"id": I64, "name": TEXT}}
 MODES = {"vector": BOOL}
 STATE = {"record": {"depth": I64, "expect": I64}}
 MAX_DEPTH = 256
@@ -63,6 +66,10 @@ def span(source, start, end):
 
 def one_of(value, *values):
     return either(*(eq(value, allowed) for allowed in values))
+
+
+def is_whitespace(ch):
+    return one_of(ch, 9, 10, 13, 32)
 
 
 def number():
@@ -143,7 +150,7 @@ def lex():
                     choose(eq(ch, 92), state(slash, start, True), choose(eq(ch, 34), close, s)),
                 ),
             )
-            space = one_of(ch, 9, 10, 13, 32)
+            space = is_whitespace(ch)
             boundary = either(space, eq(ch, 34), one_of(ch, *map(ord, PUNCT)))
             label = kind("comma")
             for mark, name in PUNCT.items():
@@ -393,10 +400,75 @@ def serialize(object_map, fragments=False):
     return build(TEXT, 0, fill)
 
 
+def validate_user():
+    """Validate a closed object schema. The document may come from an untrusted caller."""
+    source, items = field(a, "source"), field(a, "tokens")
+
+    def part(i):
+        item = at(items, i)
+        return span(source, field(item, "start"), field(item, "end"))
+
+    def matches(key, word):
+        return choose(
+            eq(length(key), len(word)),
+            both(*(eq(at(key, i), ord(ch)) for i, ch in enumerate(word))),
+            False,
+        )
+
+    def record(number, name):
+        return [
+            "record",
+            {
+                "id": call("std.json.parse_i64", part(number)),
+                "name": call("std.json.parse_string", part(name)),
+            },
+        ]
+
+    def keys(first, second):
+        return choose(
+            matches(first, "id"),
+            guard(matches(second, "name"), record(3, 7)),
+            guard(both(matches(first, "name"), matches(second, "id")), record(7, 3)),
+        )
+
+    # Avoid trusting caller-supplied spans, depth or token kinds. A pair
+    # of scalar fields uses exactly nine tokens in either order.
+    return let(
+        call("std.json.parse", source),
+        lambda checked: guard(
+            both(eq(length(items), 9), eq(length(checked), 9)),
+            guard(
+                both(
+                    eq(field(at(checked, 0), "kind"), kind("object_open")),
+                    each(items, True, lambda ok, token, i: both(ok, eq(token, at(checked, i)))),
+                    eq(field(at(items, 4), "kind"), kind("comma")),
+                ),
+                let(
+                    call("std.json.parse_string", part(1)),
+                    lambda first: let(
+                        call("std.json.parse_string", part(5)), lambda second: keys(first, second)
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
 def json_package():
     p = Package("json", dependencies=["collections", "encoding", "string"])
     add_lines(p)
     text = view(TEXT)
+    p.add(
+        "is_whitespace",
+        [I64],
+        BOOL,
+        is_whitespace(a),
+        "Recognize the four JSON whitespace scalars outside a token.",
+        case([9], True),
+        case([12], False),
+        case([160], False),
+        ensures=eq(result, either(between(a, 9, 10), eq(a, 13), eq(a, 32))),
+    )
     p.memory(
         "atom",
         [text],
@@ -556,5 +628,45 @@ def json_package():
         "Decode a JSON boolean token.",
         case(["false"], False),
         case(["true"], True),
+    )
+    p.memory(
+        "parse_document",
+        [TEXT],
+        DOCUMENT,
+        let(
+            call("std.json.parse", ["borrow", a]),
+            lambda items: ["record", {"source": ["move", a], "tokens": ["move", items]}],
+        ),
+        "Parse JSON into a document with owned source text and validated token spans.",
+        case([doc], {"source": doc, "tokens": tokens}),
+    )
+    sample = '{"id":7,"name":"Ada"}'
+    labels = [
+        "object_open",
+        "string",
+        "colon",
+        "number",
+        "comma",
+        "string",
+        "colon",
+        "string",
+        "object_close",
+    ]
+    offsets = [0, 1, 5, 6, 7, 8, 14, 15, 20, 21]
+    example = {
+        "source": sample,
+        "tokens": [
+            {"kind": label, "start": offsets[i], "end": offsets[i + 1], "depth": int(0 < i < 8)}
+            for i, label in enumerate(labels)
+        ],
+    }
+    p.memory(
+        "validate_user",
+        [view(DOCUMENT)],
+        USER,
+        validate_user(),
+        "Validate a closed JSON user schema. Require exactly id (i64) and name (string).",
+        case([example], {"id": 7, "name": "Ada"}),
+        semantic={"limitations": ["Reject unknown, missing and duplicate keys."]},
     )
     return p

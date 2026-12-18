@@ -34,6 +34,7 @@ from .graph import (
     sub,
     view,
 )
+from .specializations import ORDER
 
 
 def group_push():
@@ -113,6 +114,7 @@ def collections_package():
         "Keep the items inside an inclusive ordered interval in their original order.",
         case([[5, -4, 1, 3, 8], 1, 5], [5, 1, 3]),
         case([[], 1, 2], []),
+        requires=["le", b, c],
     )
     p.memory(
         "scale",
@@ -170,6 +172,13 @@ def collections_package():
         case([[4, 2, 0, 2]], [0, 2, 2, 4]),
         case([[]], []),
         prop(eq(length(result), length(a))),
+        semantic=ORDER
+        | {
+            "strategy": "heapsort",
+            "constraints": {"in_place": True, "order": "ascending"},
+            "estimates": {"worst_case_time": "O(n log n)"},
+            "limitations": ["Unstable on ties. The unbounded vector permutation is not proved."],
+        },
     )
     p.memory(
         "group_push",

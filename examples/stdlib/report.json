@@ -3,7 +3,7 @@
   "name": "demo.report",
   "version": "1.0.0",
   "dependencies": {
-    "std.collections": "^1.0.0",
-    "std.json": "^1.0.0"
+    "std.collections": "^2.0.0",
+    "std.json": "^2.0.0"
   }
 }

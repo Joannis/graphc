@@ -219,6 +219,12 @@ to the CLI session or MCP server. `graphc stdlib list [PACKAGE]` describes
 the public names, UUIDs, effects and guarantees. The graph still selects
 its packages through a manifest or lock.
 
+For [semantic discovery](semantic-library.md), start with `graph.describe`
+and `topic: "stdlib"`. Pass the returned `example` to `stdlib.find`. Use
+`stdlib.check_compatibility` for unresolved requirements. Inspect contract
+and evidence references before reviewing a plan from `stdlib.compose`.
+Plans and proposals return candidate edits. They do not update a draft.
+
 Call `graph.packages` to list installed releases and public UUIDs. Use
 `name` to select one package, `verbose` to inspect signatures, guarantees
 and imports, and `include_lock` to retrieve its exact dependency lock.

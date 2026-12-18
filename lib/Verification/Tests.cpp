@@ -4,6 +4,7 @@
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Semantics/Storage.h"
+#include "graphc/Verification/Library.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
 
@@ -407,6 +408,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   registerCompiler(engine, target);
   registerFixtures(engine);
   detail::registerContracts(engine, solver);
+  library::registerQueries(engine, target, solver);
   engine.define("run_test", GRAPHC_TEST_VERSION,
                 Object{{"target", target.identity()},
                        {"runtime", runner.identity()},

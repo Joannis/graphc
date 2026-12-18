@@ -1,0 +1,33 @@
+#pragma once
+
+#include "graphc/Verification/Verification.h"
+
+namespace graphc::library {
+// Reserved graph records. Each has an independent UUID, revision and edges.
+// Evidence contains references to ordinary obligations, never a verdict.
+inline constexpr std::string_view Capability = "graphc.capability/1";
+inline constexpr std::string_view Specification = "graphc.specification/1";
+inline constexpr std::string_view Implementation = "graphc.implementation/1";
+inline constexpr std::string_view Applicability = "graphc.applicability/1";
+inline constexpr std::string_view Evidence = "graphc.evidence/1";
+inline constexpr std::string_view Resolution = "graphc.resolution/1";
+
+bool reserved(const Value &payload);
+bool is(const Node &, std::string_view format);
+Node record(NodeID, const Value &payload, Value metadata = Object{});
+// A local challenge remembers a question, never a trusted verdict.
+inline constexpr size_t MaxRetainedChallenges = 8;
+Node retainedChallenge(NodeID subject, const Value &law);
+void validate(const Snapshot &);
+void registerQueries(Engine &, const Target &, SolverOptions);
+Node pipeline(const Snapshot &, NodeID entry, std::span<const NodeID> subjects);
+Digest policyKey(const EvidencePolicy &);
+Array targetObjects(Engine &, NodeID);
+Array checkResolutions(Engine &, const EvidencePolicy &, std::optional<NodeID> root = {},
+                       bool live = false, std::optional<uint64_t> runtimeMemory = {});
+
+// Generate the five bindings for an already typed declaration. Only
+// contract nodes with matching subjects and formulas can back a guarantee.
+std::vector<Node> bindings(NodeID subject, const Signature &, const Value &description,
+                           std::span<const NodeID> tests, const Node *contract);
+} // namespace graphc::library

@@ -2,6 +2,7 @@
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Runtime/Protocol.h"
+#include "graphc/Verification/Library.h"
 
 namespace graphc {
 Value Session::execute(const Value &args) {
@@ -22,6 +23,10 @@ Value Session::execute(const Value &args) {
   if (bool(args.find("args")) == bool(inputs))
     throw Error("arguments", "supply exactly one of args or inputs", subject.str());
   Object result{{"id", subject.str()}};
+  auto resolutions = library::checkResolutions(engine, options.policy, subject,
+                                               api::flag(args, "live"), runner.memoryBytes);
+  if (!resolutions.empty())
+    result["resolutions"] = std::move(resolutions);
   std::optional<Input> supplied;
   const Input *input = nullptr;
   if (auto *data = args.find("input")) {
@@ -87,6 +92,8 @@ Value Session::execute(const Value &args) {
     engine.event("jit_link");
     auto response = streamOutput->value().object();
     response["id"] = subject.str();
+    if (result.contains("resolutions"))
+      response["resolutions"] = std::move(result.at("resolutions"));
     response["stats"] = statistics(engine, api::flag(args, "verbose"));
     return response;
   }

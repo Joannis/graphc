@@ -25,7 +25,7 @@ using namespace graphc;
 Value help(std::string_view command = {}) {
   Object commands{
       {"version", "graphc version"},
-      {"tools", "graphc tools [graph.METHOD]"},
+      {"tools", "graphc tools [graph.METHOD|stdlib.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build DB [--target TRIPLE] [--root UUID | --entry NAME] [--out "
                 "NEW_DIR | --library NEW_DIR | --exe "
@@ -37,7 +37,8 @@ Value help(std::string_view command = {}) {
       {"verify", "graphc verify DB [--target TRIPLE] [--module UUID] [view] [options]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
-      {"call", "graphc call DB graph.METHOD [--args JSON] [options] [< args.json]"},
+      {"call",
+       "graphc call DB graph.METHOD|stdlib.METHOD [--args JSON] [options] [< args.json]"},
       {"preview", "graphc preview DB [options] < changes.json"},
       {"apply", "graphc apply DB [options] < changes.json"},
       {"stdlib",
@@ -73,6 +74,9 @@ Value help(std::string_view command = {}) {
   if (selected == commands.end())
     throw Error("usage", "unknown command");
   Object result{{"usage", std::move(selected->second)}};
+  if (command == "call" || command == "stdlib")
+    result["discovery"] = "After installation, use graph.describe with topic stdlib and "
+                          "stdlib.find with a semantic request.";
   if (command == "preview" || command == "apply")
     result["input"] = "Read a graph.preview changes batch or a graph.refactor steps plan. "
                       "Set equivalence to true on a plan to require a proof. "

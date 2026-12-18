@@ -1,0 +1,422 @@
+#include "../Library/Plan.h"
+#include "Library.h"
+#include <algorithm>
+#include <set>
+
+namespace graphc::api::stdlib {
+namespace {
+constexpr size_t MaxPaths = 512, MaxEdges = 8192, MaxPlans = 16;
+
+struct Path {
+  std::vector<Match> calls;
+  Object bindings;
+  Array links;
+  int64_t score = 0;
+  std::set<std::string> missing{};
+  std::optional<Value> additional{};
+};
+Object blocked(std::string code, Value detail = {}, std::string status = "unknown") {
+  return {{"status", status},
+          {"changes", Array{}},
+          {"entry", {}},
+          {"obligations",
+           Array{Object{{"code", std::move(code)}, {"detail", std::move(detail)}}}}};
+}
+
+Value replay(Catalog &catalog, const Value &request) {
+  if (request.object().size() != 1)
+    throw Error("field", "a pinned resolution is exclusive with reselection inputs");
+  const auto &ref = request.at("resolution");
+  const auto &manifest = catalog.engine.view().at(id(ref));
+  if (!library::is(manifest, library::Resolution) ||
+      ref.at("revision") != manifest.revision.hex())
+    throw Error("stale_resolution", "resolution identity or revision changed");
+  auto entry = id(manifest.payload, "entry");
+  if (auto *data = ref.find("manifest"); data && *data != manifest.payload)
+    throw Error("stale_resolution", "manifest contents differ");
+  auto target = Target::forTriple(text(manifest.payload.at("target"), "triple"),
+                                  catalog.options.target.optimization);
+  auto selected =
+      library::checkResolutions(catalog.onTarget(target), catalog.options.policy, entry);
+  return Object{{"status", "compatible"}, {"entry", entry.str()},
+                {"changes", Array{}},     {"resolution", ref},
+                {"replayed", true},       {"selections", std::move(selected)}};
+}
+
+// Plan the wrapper on a disposable transaction. The caller must still pass
+// all normal authorization, staging, publication and runtime checks.
+Object materialize(Catalog &catalog, const Value &request, const Target &target,
+                   const Path &path) {
+  auto &engine = catalog.onTarget(target);
+  auto &view = engine.view();
+  auto scratch = catalog.draft->fork();
+  bool formal = proofRequested(request);
+  std::vector<NodeID> subjects;
+  std::set<NodeID> premises;
+  Array steps, changes, obligations, stages;
+  std::set<std::string> effects;
+  for (size_t i = 0; i < path.calls.size(); i++) {
+    auto &m = path.calls[i];
+    auto &e = *m.entry;
+    if (m.requiresFreshArena())
+      return blocked("entry_only_memory_contract", e.subject.str());
+    subjects.push_back(e.subject);
+    bool needed = formal || m.checks.contains("contract") ||
+                  (i + 1 < path.calls.size() &&
+                   path.calls[i + 1].entry->specification->payload.at("requires") != true);
+    if (needed) {
+      auto claim = e.contract(view);
+      if (!claim)
+        return blocked("missing_callee_contract", e.subject.str());
+      premises.insert(*claim);
+    }
+    steps.emplace_back(library::selectionStep(engine, m, request, needed));
+    stages.emplace_back(m.value());
+    for (const auto &effect : m.effects)
+      effects.insert(effect.string());
+    if (!e.sig.capabilities.empty())
+      obligations.emplace_back(
+          Object{{"code", "provider_assumptions"},
+                 {"step", i},
+                 {"assumptions", e.applicability->payload.at("external").at("assumptions")}});
+  }
+  auto normalized = request.object();
+  normalized.erase("test");
+  normalized.erase("entry");
+  normalized["target"] = target.triple;
+  auto policy = library::policyKey(catalog.options.policy).hex();
+  auto digest =
+      hash("library/pipeline/1", encode(Array{normalized, steps, target.identity(), policy}))
+          .hex();
+  auto entry =
+      request.find("entry") ? id(request, "entry") : NodeID::named("library/entry/" + digest);
+  auto put = [&](const Node &node) {
+    if (auto *existing = scratch.find(node.id)) {
+      if (existing->revision != node.revision)
+        throw Error("conflict", "resolution cannot overwrite an existing binding",
+                    node.id.str());
+      return;
+    }
+    scratch.putExact(node);
+    changes.emplace_back(creation(node));
+  };
+  auto fn = library::pipeline(view, entry, subjects);
+  put(fn);
+  std::optional<NodeID> theorem, fixture;
+  auto sig = Signature::fromPayload(fn.payload);
+  if (formal) {
+    if (!postcondition(sig, request))
+      return blocked("unmodeled_property", request.at("properties"));
+    auto claim = library::programContract(entry, sig, request, premises);
+    theorem = claim.id;
+    put(claim);
+  } else {
+    obligations.emplace_back(Object{{"code", "end_to_end_behavior_unproved"}});
+  }
+  if (sig.effects.memory)
+    obligations.emplace_back(Object{{"code", "shared_arena_budget"}});
+  if (sig.effects.output)
+    obligations.emplace_back(Object{{"code", "aggregate_output_capacity"}});
+  if (auto *test = request.find("test")) {
+    if (target != catalog.options.target || !target.isNative())
+      return blocked("target_test_unavailable");
+    auto payload = test->object();
+    if (!payload.emplace("subject", entry.str()).second)
+      throw Error("field", "test subject is derived");
+    fixture = NodeID::named("library/test/" + entry.str() + "/" +
+                            hash("test/1", encode(payload)).hex());
+    put(testNode(*fixture, std::move(payload)));
+  } else if (catalog.options.policy.global().contains(Requirement::Unit))
+    obligations.emplace_back(Object{{"code", "wrapper_test_required"}});
+  Engine checked(catalog.store, scratch.preview(), catalog.options.cache);
+  (void)packages::installed(checked.view());
+  registerVerification(checked, target, catalog.options.runner, catalog.options.solver);
+  checked.run("type_check", entry);
+  library::checkResolutions(checked, catalog.options.policy, entry);
+  Array evidence;
+  Value proof;
+  for (auto item : {theorem, fixture}) {
+    if (!item)
+      continue;
+    auto verified = checkObligation(checked, *item);
+    if (verified.status != Status::Proven && verified.status != Status::Passed)
+      return blocked("unestablished_composition", verified.value(),
+                     verified.status == Status::Disproven || verified.status == Status::Failed
+                         ? "incompatible"
+                         : "unknown");
+    if (item == theorem)
+      proof = library::evidencePin(checked.view(), verified);
+    evidence.emplace_back(verified.value());
+  }
+  auto manifestID = NodeID::named("library/resolution/" + entry.str());
+  auto manifest = library::record(manifestID, Object{{"format", library::Resolution},
+                                                     {"entry", entry.str()},
+                                                     {"target", target.identity()},
+                                                     {"policy", policy},
+                                                     {"body", fn.revision.hex()},
+                                                     {"request", normalized},
+                                                     {"contract", proof},
+                                                     {"steps", steps}});
+  put(manifest);
+  auto candidate = scratch.preview();
+  (void)packages::installed(candidate);
+  library::validate(candidate);
+  return {{"status", "compatible"},
+          {"entry", entry.str()},
+          {"signature", sig.description()},
+          {"effects", Array(effects.begin(), effects.end())},
+          {"resolution", Object{{"id", manifestID.str()},
+                                {"revision", manifest.revision.hex()},
+                                {"manifest", manifest.payload}}},
+          {"strategy", subjects.size() > 1     ? "compose"
+                       : path.bindings.empty() ? "direct"
+                                               : "instantiate"},
+          {"bindings", path.bindings},
+          {"steps", std::move(stages)},
+          {"connections", path.links},
+          {"changes", std::move(changes)},
+          {"evidence", std::move(evidence)},
+          {"obligations", std::move(obligations)},
+          {"plan_stats", statistics(checked)}};
+}
+} // namespace
+
+Value Catalog::compose(std::string_view op, const Value &request) {
+  if (request.find("resolution"))
+    return replay(*this, request);
+  if (!draft)
+    throw Error("view", "a candidate transaction requires a branch or draft");
+  if (!request.find("id") && !request.find("capability") && !request.find("output"))
+    throw Error("field", "choose a requested output, capability or implementation");
+  auto target = targetFor(options.target, request);
+  if (!target)
+    return blocked("unsupported_target", request.at("target"), "incompatible");
+  size_t depth = request.find("depth") ? request.at("depth").unsignedInteger() : 6;
+  if (depth == 0 || depth > 8)
+    throw Error("range", "composition depth must be 1..8");
+  Array via;
+  if (auto *intermediate = request.find("via"))
+    via = intermediate->array();
+  if (!via.empty() && via.size() >= depth)
+    throw Error("range", "waypoints exceed composition depth");
+  Array exclusions;
+  std::optional<Object> rejected;
+  size_t attempted = 0;
+  auto attempt = [&](const Path &path) -> std::optional<Object> {
+    if (attempted == MaxPlans)
+      return blocked("search_limit", Object{{"attempted", attempted},
+                                            {"first_failure", rejected->at("obligations")}});
+    ++attempted;
+    Object proposal;
+    try {
+      auto inputs = request.object();
+      if (path.additional)
+        inputs["requires"] = *path.additional;
+      proposal = materialize(*this, inputs, *target, path);
+    } catch (const Error &error) {
+      // Another statically eligible connection can use a different transfer,
+      // provider interface or generic instance. Keep searching in that case.
+      if (error.code != "composition" && error.code != "type" && error.code != "ownership" &&
+          error.code != "unsupported" && error.code != "arity" && error.code != "test")
+        throw;
+      proposal = blocked("unverified_candidate", diagnostic(error));
+    }
+    if (proposal.at("status") == "compatible") {
+      if (path.additional) {
+        proposal["status"] = "conditional";
+        std::get<Array>(proposal.at("obligations").data)
+            .emplace_back(
+                Object{{"code", "additional_precondition"}, {"requires", *path.additional}});
+      }
+      return proposal;
+    }
+    if (!rejected)
+      rejected = std::move(proposal);
+    return {};
+  };
+  if (via.empty()) {
+    for (auto &m : find(request)) {
+      if (!m.accepted()) {
+        if (exclusions.size() < 6)
+          exclusions.emplace_back(
+              Object{{"id", m.entry->implementation->id.str()}, {"reasons", m.reasons}});
+        continue;
+      }
+      if (auto solution = attempt(Path{{m}, m.substitutions, {}}))
+        return *solution;
+    }
+  }
+  if (op == "specialize" || depth == 1 || !request.find("params") ||
+      !request.find("output") || request.find("capability") || request.find("id")) {
+    if (!via.empty())
+      throw Error("field", "waypoints require an unnamed input and output composition");
+    if (rejected)
+      return *rejected;
+    return blocked("unsatisfied_selection", std::move(exclusions));
+  }
+  // Breadth first, no recursion and no repeated implementation in a path.
+  // Never deduplicate paths just by their output type: guarantees can differ.
+  Object common = library::stageRequirements(request);
+  std::vector<Path> paths(1);
+  if (auto *required = request.find("required_effects"))
+    for (auto &site : required->array())
+      paths.front().missing.insert(site.string());
+  // An operation that no unary continuation can perform must occur in
+  // the first stage. Infer sites from typed bodies, not capability labels.
+  std::set<std::string> later;
+  if (!paths.front().missing.empty())
+    for (auto &e : index->entries)
+      if (e.direct && e.sig.parameters.size() == 1) {
+        auto profile = decode(engine.run("library_profile", e.subject).bytes);
+        for (auto &site : profile.at("sites").array())
+          later.insert(site.string());
+      }
+  size_t edges = 0, expanded = 0;
+  std::map<std::pair<bool, NodeID>, Match> stages;
+  std::map<std::pair<NodeID, NodeID>, Object> connections;
+  std::optional<Path> conditional;
+  bool truncated = false;
+  for (size_t length = 1; length <= depth && !paths.empty(); ++length) {
+    std::vector<Path> next, complete;
+    for (const auto &prior : paths) {
+      if (++expanded > MaxPaths) {
+        truncated = true;
+        break;
+      }
+      std::vector<size_t> candidates;
+      if (!prior.calls.empty())
+        candidates = index->continuations(prior.calls.back().entry->sig.result);
+      for (auto offset : prior.calls.empty() ? index->visible : candidates) {
+        const auto &e = index->entries[offset];
+        Object bindings = prior.bindings;
+        auto spec = common;
+        if (prior.calls.empty()) {
+          if (!unify(request.at("params"), e.sig.value().at("params"), bindings))
+            continue;
+          if (auto *pre = request.find("requires"))
+            spec["requires"] = *pre;
+        } else {
+          if (std::ranges::any_of(prior.calls, [&](auto &m) { return m.entry == &e; }))
+            continue;
+          spec["requires"] = e.specification->payload.at("requires");
+        }
+        if (++edges > MaxEdges) {
+          truncated = true;
+          break;
+        }
+        auto output = e.sig.result.value();
+        if (!via.empty() && length <= via.size() && !unify(via[length - 1], output, bindings))
+          continue;
+        auto finalBindings = bindings;
+        bool done = length > 1 && length > via.size() &&
+                    unify(request.at("output"), output, finalBindings);
+        bool terminal = length == depth || (!via.empty() && length > via.size());
+        if (!done && terminal)
+          continue;
+        auto stage = std::pair{prior.calls.empty(), e.implementation->id};
+        auto it = stages.find(stage);
+        if (it == stages.end())
+          it = stages.emplace(stage, evaluate(e, spec)).first;
+        auto candidate = prior;
+        auto m = it->second;
+        // A structural request with no explicit domain can be answered by
+        // a conditional plan. Never narrow a caller-supplied domain, relax
+        // a mandatory law, assume an internal link or invent a grant.
+        if (prior.calls.empty() && !request.find("requires") && !proofRequested(request) &&
+            m.status == "conditional" && m.reasons.size() == 1 &&
+            m.reasons.front().at("code") == "additional_precondition" &&
+            e.specification->payload.at("ensures").isNull()) {
+          candidate.additional = e.specification->payload.at("requires");
+          spec["requires"] = *candidate.additional;
+          m = evaluate(e, spec);
+        }
+        if (!m.accepted()) {
+          if (exclusions.size() < 12)
+            exclusions.emplace_back(
+                Object{{"id", e.implementation->id.str()}, {"reasons", m.reasons}});
+          continue;
+        }
+        for (auto &site : m.sites)
+          candidate.missing.erase(site.string());
+        if (!candidate.missing.empty()) {
+          if (terminal || !std::ranges::includes(later, candidate.missing))
+            continue;
+          done = false;
+        }
+        if (!prior.calls.empty()) {
+          const auto &last = *prior.calls.back().entry;
+          auto pair = std::pair{last.implementation->id, e.implementation->id};
+          auto found = connections.find(pair);
+          if (found == connections.end())
+            found = connections.emplace(pair, library::connection(onTarget(*target), last, e))
+                        .first;
+          const auto &connection = found->second;
+          if (connection.at("status") != "compatible") {
+            if (exclusions.size() < 12)
+              exclusions.emplace_back(connection);
+            continue;
+          }
+          candidate.links.emplace_back(connection);
+        }
+        candidate.score += m.score;
+        candidate.calls.emplace_back(std::move(m));
+        candidate.bindings = std::move(bindings);
+        if (done && complete.size() < MaxPaths) {
+          complete.push_back(candidate);
+          complete.back().bindings = std::move(finalBindings);
+        } else if (done)
+          truncated = true;
+        if (!terminal) {
+          if (next.size() < MaxPaths)
+            next.emplace_back(std::move(candidate));
+          else
+            truncated = true;
+        }
+      }
+      if (edges > MaxEdges)
+        break;
+    }
+    std::stable_sort(complete.begin(), complete.end(),
+                     [](auto &a, auto &b) { return a.score > b.score; });
+    for (auto &candidate : complete) {
+      if (candidate.additional) {
+        if (!conditional)
+          conditional = std::move(candidate);
+        continue;
+      }
+      if (auto solution = attempt(candidate)) {
+        solution->emplace("search", Object{{"expanded", expanded},
+                                           {"edges", edges},
+                                           {"attempted", attempted},
+                                           {"truncated", truncated}});
+        return *solution;
+      }
+    }
+    if (expanded >= MaxPaths || edges > MaxEdges) {
+      truncated |= !next.empty();
+      break;
+    }
+    std::stable_sort(next.begin(), next.end(), [](auto &a, auto &b) {
+      if (a.missing.size() != b.missing.size())
+        return a.missing.size() < b.missing.size();
+      return a.score > b.score;
+    });
+    paths = std::move(next);
+  }
+  if (conditional)
+    if (auto solution = attempt(*conditional)) {
+      solution->emplace("search", Object{{"expanded", expanded},
+                                         {"edges", edges},
+                                         {"attempted", attempted},
+                                         {"truncated", truncated}});
+      return *solution;
+    }
+  if (rejected)
+    return *rejected;
+  return blocked(truncated ? "search_limit" : "no_verified_composition",
+                 Object{{"depth", depth},
+                        {"expanded", expanded},
+                        {"edges", edges},
+                        {"excluded", std::move(exclusions)}});
+}
+} // namespace graphc::api::stdlib

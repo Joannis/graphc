@@ -5,6 +5,9 @@
 #include <set>
 
 namespace graphc {
+namespace api::stdlib {
+struct Index;
+}
 namespace packages {
 class Sources;
 }
@@ -49,6 +52,7 @@ public:
 private:
   Store &store;
   SessionOptions options;
+  std::shared_ptr<const api::stdlib::Index> libraryIndex;
   std::map<std::string, std::unique_ptr<Transaction>, std::less<>> drafts;
   std::map<Digest, Output> outputs;
   std::optional<StreamResult> streamOutput;

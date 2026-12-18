@@ -9,25 +9,58 @@ from .encoding import encoding_package
 from .json import json_package
 from .numeric import math_package, time_package
 from .services import io_package, testing_package
+from .specializations import numeric, sorting
 from .strings import string_package
 
 
-def packages():
+def packages(*, historical=False):
     # Build dependencies first. The ordinary package resolver chooses releases.
-    yield math_package()
+    math = math_package()
+    if not historical:
+        numeric(math)
+    yield math
     yield time_package()
-    yield collections_package()
+    collections = collections_package()
+    if not historical:
+        sorting(collections)
+    yield collections
     yield string_package()
-    yield encoding_package("1.0.0")
-    yield encoding_package("1.1.0")
+    yield encoding_package("2.0.0")
+    yield encoding_package("2.1.0")
     yield io_package()
     yield testing_package()
     yield json_package()
 
 
+def releases():
+    # Reconstitute the original release line from the shared function bodies.
+    # Do not change old obligations or imports when attaching new guarantees.
+    # The acceptance test pins the digests of all nine original bundles.
+    additions = {
+        "std.encoding": ("u16_be_direct", "u16_be_buffered"),
+        "std.io": ("page_size",),
+        "std.json": ("is_whitespace", "parse_document", "validate_user"),
+        "std.string": ("scalar_count",),
+    }
+    for package in packages(historical=True):
+        manifest = package.manifest
+        manifest["version"] = {"2.0.0": "1.0.0", "2.1.0": "1.1.0"}[manifest["version"]]
+        manifest["dependencies"] = dict.fromkeys(manifest["dependencies"], "^1.0.0")
+        for name in additions.get(package.name, ()):
+            del package.functions[name]
+        for name, fn in package.functions.items():
+            fn.pop("semantic", None)
+            if package.name == "std.time" or (
+                package.name == "std.math" and name in ("checked_add", "checked_sub")
+            ):
+                fn.pop("contract", None)
+        yield package
+    yield from packages()
+
+
 def main(output):
     sources = []
-    for package in packages():
+    for package in releases():
         data = json.dumps(package.source(), sort_keys=True, separators=(",", ":"), allow_nan=False)
         if ')GCSTD"' in data:
             raise ValueError("invalid graph source delimiter")

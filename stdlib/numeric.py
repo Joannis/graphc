@@ -32,9 +32,16 @@ from .graph import (
 )
 
 
+def can_add(x, y):
+    return choose(["ge", x, 0], ["le", y, sub(MAX, x)], ["ge", y, sub(MIN, x)])
+
+
+def can_subtract(x, y):
+    return choose(["ge", y, 0], ["ge", x, add(MIN, y)], ["le", x, add(MAX, y)])
+
+
 def checked_add(x, y):
-    valid = choose(["ge", x, 0], ["le", y, sub(MAX, x)], ["ge", y, sub(MIN, x)])
-    return guard(valid, add(x, y))
+    return guard(can_add(x, y), add(x, y))
 
 
 def gcd():
@@ -92,9 +99,10 @@ def math_package():
             name + "_of",
             [view(NUMBERS)],
             I64,
-            each(a, at(a, 0), lambda acc, x, _: choose([op, acc, x], acc, x)),
+            each(a, at(a, 0), lambda acc, x, _, op=op: choose([op, acc, x], acc, x)),
             f"Return the {name}imum element of a nonempty vector.",
             case([[-1, -5, 2, 9, 3]], expected),
+            requires=["gt", length(a), 0],
         )
     p.add(
         "abs",
@@ -125,14 +133,19 @@ def math_package():
         checked_add(a, b),
         "Add two signed integers, rejecting overflow.",
         case([MIN, MAX], -1),
+        requires=can_add(a, b),
+        ensures=eq(result, add(a, b)),
+        semantic={"challenges": [{"requires": True, "ensures": True}]},
     )
     p.add(
         "checked_sub",
         [I64, I64],
         I64,
-        guard(choose(["ge", b, 0], ["ge", a, add(MIN, b)], ["le", a, add(MAX, b)]), sub(a, b)),
+        guard(can_subtract(a, b), sub(a, b)),
         "Subtract the second signed integer from the first, rejecting overflow.",
         case([-1, MAX], MIN),
+        requires=can_subtract(a, b),
+        ensures=eq(result, sub(a, b)),
     )
     p.add(
         "checked_mul",
@@ -176,6 +189,13 @@ def math_package():
         ),
         "Divide the checked sum by the number of items in a nonempty vector.",
         case([[4, -1]], 1.5),
+        requires=["gt", length(a), 0],
+        semantic={
+            "numeric": "binary64",
+            "limitations": [
+                "The i64 sum must fit. Conversions and division can round. No absolute error bound."
+            ],
+        },
     )
     p.memory(
         "variance",
@@ -185,6 +205,13 @@ def math_package():
         "Compute the population variance of a nonempty vector in one pass.",
         case([[2, 4, 4, 4, 5, 5, 7, 9]], 4.0),
         case([[1]], 0.0),
+        requires=["gt", length(a), 0],
+        semantic={
+            "numeric": "binary64",
+            "limitations": [
+                "Rounded one-pass update. Order affects rounding. No absolute error bound."
+            ],
+        },
     )
     return p
 
@@ -213,6 +240,7 @@ def time_package():
         case([-1], -1),
         case([MIN], floor),
         case([MAX], ceiling),
+        ensures=eq(result, sub(["div", a, second], choose(["lt", rem, 0], 1, 0))),
     )
     p.add(
         "nanosecond",
@@ -223,6 +251,7 @@ def time_package():
         case([-1], second - 1),
         case([MIN], low),
         prop(between(result, 0, second - 1)),
+        ensures=eq(result, choose(["lt", rem, 0], add(rem, second), rem)),
     )
     valid = both(
         between(a, floor, ceiling),
@@ -239,6 +268,8 @@ def time_package():
         case([-1, second - 1], -1),
         case([floor, low], MIN),
         case([ceiling, high], MAX),
+        requires=valid,
+        ensures=eq(result, add(mul(a, second), b)),
     )
     p.add(
         "after",
@@ -247,6 +278,9 @@ def time_package():
         call("std.math.checked_add", a, b),
         "Add a duration to a timestamp in nanoseconds, rejecting overflow.",
         case([-10, 5], -5),
+        requires=can_add(a, b),
+        ensures=eq(result, add(a, b)),
+        assumptions=("std.math.checked_add",),
     )
     p.add(
         "between",
@@ -255,6 +289,9 @@ def time_package():
         call("std.math.checked_sub", b, a),
         "Return the signed duration from start to end in nanoseconds.",
         case([3, -10], -13),
+        requires=can_subtract(b, a),
+        ensures=eq(result, sub(b, a)),
+        assumptions=("std.math.checked_sub",),
     )
     name = "time.unix_ns"
     caps = {name: {"params": [], "result": I64}}

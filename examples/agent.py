@@ -48,7 +48,8 @@ class Client:
         return reply["result"]
 
     def call(self, operation, /, *, error=False, **arguments):
-        reply = self.rpc("tools/call", {"name": "graph." + operation, "arguments": arguments})
+        name = operation if operation.startswith("stdlib.") else "graph." + operation
+        reply = self.rpc("tools/call", {"name": name, "arguments": arguments})
         data = reply["structuredContent"]
         if self.structured_only:
             assert reply["content"] == []

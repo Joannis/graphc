@@ -9,6 +9,7 @@
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Verification/Library.h"
 #include <algorithm>
 
 namespace graphc {
@@ -33,6 +34,13 @@ Value metadata(const Value &args, const Node *old) {
 Node buildNode(NodeID uuid, NodeKind kind, Value payload, Value meta, const Value &args,
                const Node *old) {
   const auto *edges = args.find("dependencies");
+  if (library::reserved(payload)) {
+    auto node = library::record(uuid, payload, std::move(meta));
+    if (edges || kind != node.kind)
+      throw Error("library", "semantic records require their declared kind and derived edges",
+                  uuid.str());
+    return node;
+  }
   if (kind == NodeKind::Type && TypeDefinition::reserved(payload)) {
     if (edges)
       throw Error("field", "layout edges are derived from descriptors", uuid.str());
@@ -168,6 +176,7 @@ void validateStaged(Store &store, const SessionOptions &options, const Snapshot 
   (void)packages::installed(candidate);
   detail::authorizeEdit(before, candidate, options.access,
                         options.cache == CacheMode::Persistent ? &store : nullptr);
+  library::validate(candidate);
   registerSemantics(engine);
   for (auto uuid : changed) {
     auto *node = candidate.find(uuid);

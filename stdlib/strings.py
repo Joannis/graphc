@@ -80,6 +80,10 @@ def find():
     return choose(eq(length(b), 0), 0, choose(["gt", length(b), length(a)], -1, match))
 
 
+def is_scalar(x):
+    return both(between(x, 0, 0x10FFFF), ["not", between(x, 0xD800, 0xDFFF)])
+
+
 def split():
     def fill(items):
         def part(start, end):
@@ -88,8 +92,7 @@ def split():
         start = each(a, 0, lambda pos, ch, i: choose(eq(ch, b), seq(part(pos, i), add(i, 1)), pos))
         return let(start, lambda pos: part(pos, length(a)))
 
-    scalar = both(between(b, 0, 0x10FFFF), ["not", between(b, 0xD800, 0xDFFF)])
-    return guard(scalar, build(STRINGS, 0, fill))
+    return guard(is_scalar(b), build(STRINGS, 0, fill))
 
 
 def join():
@@ -180,6 +183,17 @@ def string_package():
     p = Package("string")
     text = view(TEXT)
     p.memory(
+        "scalar_count",
+        [text],
+        I64,
+        length(a),
+        "Count Unicode scalars, including embedded zeroes and combining marks.",
+        case(["🍊a\u0301\0"], 4),
+        case([""], 0),
+        ensures=both(eq(result, length(a)), ["ge", result, 0]),
+        semantic={"properties": ["nonnegative"]},
+    )
+    p.memory(
         "equal",
         [text, text],
         BOOL,
@@ -222,6 +236,7 @@ def string_package():
         copy(TEXT, ["slice", a, b, c]),
         "Copy a substring by start offset and scalar count.",
         case(["a🦊e", 1, 1], "🦊"),
+        requires=both(between(b, 0, length(a)), between(c, 0, sub(length(a), b))),
     )
     p.memory(
         "split",
@@ -231,6 +246,7 @@ def string_package():
         "Split on a Unicode scalar, retaining empty fields.",
         case(["🙃α🙃🙃", ord("🙃")], ["", "α", "", ""]),
         case(["", 44], [""]),
+        requires=is_scalar(b),
     )
     p.memory(
         "join",
@@ -258,7 +274,7 @@ def string_package():
             build(
                 TEXT,
                 length(a),
-                lambda out: each(
+                lambda out, lo=lo, delta=delta: each(
                     a,
                     0,
                     lambda _, ch, i: [

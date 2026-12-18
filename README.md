@@ -558,6 +558,13 @@ Use `graphc package lock` to save the selected releases. See
 [package resolution](docs/rfcs/0049-versioned-packages.md) and
 [library verification](docs/rfcs/0050-standard-library.md).
 
+Agents can [discover and compose capabilities](docs/semantic-library.md)
+without knowing package or function names. Use `stdlib.find` to search
+by typed laws and bounds, `stdlib.compose` to plan an executable graph
+and `stdlib.specialize` to pin a target or replay a selection. The
+[demonstrations](tests/Integration/semantic_library.py) exercise contract
+implication, resource limits, counterexample reuse and cross-compilation.
+
 ## Group a JSON Lines stream by string key
 
 [This application](examples/stdlib/group_jsonl.json) calls `std.json` and

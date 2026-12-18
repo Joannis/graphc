@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "Library.h"
 #include "Structural.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Verification/Component.h"
@@ -14,15 +15,20 @@ Target selectedTarget(const SessionOptions &options, const Value &args) {
   return options.target;
 }
 
-Value compile(Engine &engine, const Target &target, unsigned jobs, const Value &args) {
+Value compile(Engine &engine, const Target &target, const SessionOptions &options,
+              const Value &args) {
   (void)packages::installed(engine.view());
-  registerCompiler(engine, target);
+  registerVerification(engine, target, options.runner, options.solver);
+  std::optional<NodeID> root;
+  if (args.find("id") || args.find("entry"))
+    root = selectedFunction(engine, args);
+  auto selected = library::checkResolutions(engine, options.policy, root);
   auto emit = text(args, "emit", "object");
   bool verbose = flag(args, "verbose");
   if (emit != "object") {
     if (emit != "mlir" && emit != "llvm_ir")
       throw Error("emit", "expected object, mlir or llvm_ir");
-    auto subject = selectedFunction(engine, args);
+    auto subject = root ? *root : selectedFunction(engine, args);
     auto result = engine.run(emit, subject);
     if (result.bytes.size() > 512 * 1024)
       throw Error("limit", "IR exceeds the response limit");
@@ -30,20 +36,19 @@ Value compile(Engine &engine, const Target &target, unsigned jobs, const Value &
                   {"target", target.triple},
                   {"format", emit},
                   {"ir", std::move(result.bytes)},
+                  {"resolutions", std::move(selected)},
                   {"digest", result.output.hex()},
                   {"stats", statistics(engine, verbose)}};
   }
-  std::optional<NodeID> root;
-  if (args.find("id") || args.find("entry"))
-    root = selectedFunction(engine, args);
   Page results(args);
-  for (const auto &unit : compileUnits(engine, root, jobs, UnitOutput::DigestOnly))
+  for (const auto &unit : compileUnits(engine, root, options.jobs, UnitOutput::DigestOnly))
     results.append([&] {
       return Object{
           {"id", unit.id.str()}, {"object", unit.digest.hex()}, {"size", unit.size}};
     });
   return std::move(results).finish(
       {{"target", target.triple},
+       {"resolutions", std::move(selected)},
        {"snapshot", engine.view().digest().hex()},
        {"stats", statistics(engine, verbose)},
        {"persisted", engine.cacheMode() == CacheMode::Persistent}});
@@ -63,7 +68,7 @@ void boundReport(Object &result, const Value &args) {
 Value run(Engine &engine, const SessionOptions &options, std::string_view op,
           const Value &args) {
   if (op == "graph.compile")
-    return compile(engine, selectedTarget(options, args), options.jobs, args);
+    return compile(engine, selectedTarget(options, args), options, args);
   registerVerification(engine, options.target, options.runner, options.solver);
   if (op == "graph.smt") {
     (void)packages::installed(engine.view());
@@ -98,7 +103,7 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     throw Error("policy", "a snapshot policy cannot be checked on a single target");
   auto required = args.find("policy") ? EvidencePolicy(policy(args.at("policy").string()))
                                       : options.policy;
-  auto report = filter ? verifyTarget(engine, *filter, options.jobs)
+  auto report = filter ? verifyTarget(engine, *filter, options.jobs, options.policy)
                        : verify(engine, required, options.jobs);
   if (op == "graph.verify") {
     auto result = report.value(engine, flag(args, "verbose")).object();
@@ -142,6 +147,16 @@ Value Session::call(std::string_view op, const Value &args) {
   if (!options.tools.all() && !options.tools.includes(op))
     throw Error("operation", "graph operation unavailable in this session");
   api::validate(op, args);
+  if (op.starts_with("stdlib.")) {
+    if (args.find("snapshot"))
+      return api::stdlib::Catalog(store, options, view(args), nullptr, &libraryIndex)
+          .run(op, args);
+    auto scratch = args.find("tx") ? draft(args)->fork()
+                                   : store.begin(api::text(args, "branch", "main"));
+    auto snapshot = args.find("tx") ? scratch.preview() : scratch.base();
+    return api::stdlib::Catalog(store, options, std::move(snapshot), &scratch, &libraryIndex)
+        .run(op, args);
+  }
   if (op == "graph.packages" || op.starts_with("graph.package_"))
     return package(op, args);
   if (op == "graph.input")

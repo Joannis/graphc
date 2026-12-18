@@ -71,8 +71,10 @@ Report verify(Engine &engine, const EvidencePolicy &required = Policy::Default,
               unsigned jobs = 1);
 // Scoped checks never discharge a snapshot-wide policy.
 std::vector<NodeID> obligationsFor(const Snapshot &snapshot, NodeID target);
-Report verifyTarget(Engine &engine, NodeID target, unsigned jobs = 1);
+Report verifyTarget(Engine &engine, NodeID target, unsigned jobs = 1,
+                    const EvidencePolicy &launchPolicy = Policy::Default);
 std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation);
+Evidence checkObligation(Engine &engine, NodeID obligation);
 Value statistics(const Engine &engine, bool verbose = false);
 Value describeLocation(const DiagnosticLocation &location);
 Value diagnostic(const Error &error);

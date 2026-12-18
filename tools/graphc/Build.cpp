@@ -6,6 +6,7 @@
 #include "graphc/Runtime/Library.h"
 #include "graphc/Runtime/Output.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Verification/Library.h"
 #include <algorithm>
 #include <cerrno>
 #include <iostream>
@@ -61,7 +62,7 @@ Digest objectSet(const Target &target, const std::vector<CompiledUnit> &units) {
 
 Object emit(const std::filesystem::path &directory, bool library,
             const std::vector<CompiledUnit> &units, Engine &engine, const Target &target,
-            Digest digest, const ExportTable &exports) {
+            Digest digest, const ExportTable &exports, const Array &resolutions) {
   const auto &snapshot = engine.view();
   // Validate all host adapters before creating any files or directories.
   auto declarations = cHeader(engine, units);
@@ -82,6 +83,22 @@ Object emit(const std::filesystem::path &directory, bool library,
   if (memory) {
     header["format"] = 2;
     header["memory_runtime"] = "graphc_memory.c";
+  }
+  if (!resolutions.empty()) {
+    // Keep provenance with the build without making instruction selection
+    // depend on search vocabulary or evidence metadata.
+    header["format"] = 3;
+    header["resolutions"] = resolutions;
+    header["resolution_file"] = "resolutions.jsonl";
+    std::string records;
+    for (const auto &pin : resolutions) {
+      auto id = NodeID::parse(pin.at("id").string());
+      records += json(Object{{"id", pin.at("id")},
+                             {"revision", pin.at("revision")},
+                             {"manifest", snapshot.at(id).payload}}) +
+                 "\n";
+    }
+    writeExclusive(directory / "resolutions.jsonl", records);
   }
   if (library) {
     auto archive = staticLibrary(target, units);
@@ -220,6 +237,9 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       checked.emplace(NodeID::parse(entry.at("subject").string()),
                       Digest::parse(entry.at("object").string()));
   }
+  auto resolutions = library::checkResolutions(
+      engine, options.policy, build.root, run && options.grants.has_value(),
+      run ? std::optional<uint64_t>(options.runner.memoryBytes) : std::nullopt);
   if (run) {
     auto sig = readSignature(engine.view(), *build.root);
     if (sig.effects.input != build.standardInput)
@@ -240,6 +260,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                                           settings, requireObjects ? &checked : nullptr);
       engine.event("jit_link");
       auto result = stream.value().object();
+      if (!resolutions.empty())
+        result["resolutions"] = std::move(resolutions);
       result["ok"] = true;
       result["entry"] = build.root->str();
       result["snapshot"] = engine.view().digest().hex();
@@ -298,6 +320,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                   {"snapshot", engine.view().digest().hex()},
                   {"stats", statistics(engine, read.verbose)}};
     calls.describe(result);
+    if (!resolutions.empty())
+      result["resolutions"] = std::move(resolutions);
     if (sig.effects.memory)
       result["memory"] = memory.value();
     if (file) {
@@ -349,8 +373,10 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (build.root)
     result["entry"] = build.root->str();
   if (build.output)
-    result.merge(
-        emit(*build.output, build.library, units, engine, options.target, digest, exports));
+    result.merge(emit(*build.output, build.library, units, engine, options.target, digest,
+                      exports, resolutions));
+  if (!resolutions.empty())
+    result["resolutions"] = std::move(resolutions);
   if (build.executable) {
     auto executable = linkExecutable(engine.view(), *build.root, units, *build.executable,
                                      options.runner.memoryBytes);

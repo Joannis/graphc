@@ -35,6 +35,12 @@
 - A package cannot choose a registry or grant itself host services. Source
   trust belongs to the launcher. Keep remote fetch separate from sessions,
   verification and graph execution.
+- A semantic library name can retrieve candidates. Require typed implication
+  for requested guarantees and a checked bound for each hard resource limit.
+  Keep assumptions, provable properties, estimates and observations distinct.
+- Replay the exact selected implementations, ordered calls, policy, target
+  and evidence of a resolved program. A new alternative must not influence
+  an existing selection. Reject stale pins before lowering or execution.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
 - Follow every by-value layout declaration to its leaves. Validate the exact

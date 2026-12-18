@@ -4,6 +4,7 @@
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Semantics/Storage.h"
+#include "graphc/Verification/Library.h"
 
 namespace graphc::api {
 namespace {
@@ -24,13 +25,73 @@ Value create(const Node &node, std::string label) {
 } // namespace
 
 Array topics() {
-  return {"overview", "function",     "types",    "expressions", "contract", "test",
-          "policy",   "module",       "example",  "input",       "constant", "batch",
-          "layout",   "capabilities", "refactor", "equivalence", "memory",   "packages"};
+  return {"overview",    "function", "types",    "expressions",  "contract",
+          "test",        "policy",   "module",   "example",      "input",
+          "constant",    "batch",    "layout",   "capabilities", "refactor",
+          "equivalence", "memory",   "packages", "stdlib"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "stdlib") {
+    Array tools;
+    for (auto &tool : methods())
+      if (tool.name.starts_with("stdlib.") && options.tools.includes(tool.name))
+        tools.emplace_back(tool.name);
+    Object triple{{"array", "i32"}, {"length", 3}};
+    return Object{
+        {"operations", tools},
+        {"records",
+         Array{library::Capability, library::Specification, library::Implementation,
+               library::Evidence, library::Applicability, library::Resolution}},
+        {"catalog", "Install a launcher-selected package set. Only direct exports and local "
+                    "bindings are selectable."},
+        {"discovery", "Use stdlib.search for lexical hints. stdlib.find checks typed "
+                      "requirements. Pass a request object or up to eight requests. Use "
+                      "offset, limit, verbose and a pinned snapshot."},
+        {"example", Object{{"input", triple},
+                           {"output", triple},
+                           {"properties", Array{"sorted", "permutation"}},
+                           {"effects", Array{}},
+                           {"constraints", Object{{"allocations", 0}}},
+                           {"evidence", Array{"formal_proof"}}}},
+        {"types", "Use input for one argument or params for a list. A repeated $T must have "
+                  "one binding. Use {var:T,requires:integer} or {var:N,min:1,max:4} for "
+                  "constrained variables."},
+        {"status", Array{"compatible", "conditional", "incompatible", "unknown"}},
+        {"contracts", "Use typed requires and ensures predicates from topic contract. Named "
+                      "properties expand to typed predicates. Only proved implications "
+                      "discharge formal requirements."},
+        {"properties",
+         Array{"sorted", "permutation", "stable", "length_preserved", "identity",
+               "nonnegative", "positive", "total", "modular_sum", "big_endian_u16"}},
+        {"evidence", Array{"type_check", "effect_analysis", "memory_analysis", "formal_proof",
+                           "unit", "property", "fuzz", "integration", "target_validation"}},
+        {"targets", Target::triples()},
+        {"target_validation",
+         "LLVM object emission only. Worker tests require a matching native target."},
+        {"counterexamples", "Use stdlib.get_counterexamples with id and a proposed law. "
+                            "Set retain to propose a local challenge after a refutation. "
+                            "Apply its changes with specification authority."},
+        {"effects",
+         "effects permits operations. [] requires purity. required_effects requires actual "
+         "operation sites, which may be conditional. Choose external live or replay and "
+         "trust_external for provider assumptions. Only the launcher grants live access."},
+        {"constraints",
+         "Resource maxima accept verified upper bounds. Measurements remain observations. "
+         "Numeric filters include numeric, precision_bits, width_bits and rounding. Latency "
+         "ranking uses static graph size as a proxy."},
+        {"composition",
+         "stdlib.compose plans up to eight sequential steps. Use via for intermediate types "
+         "and test for a wrapper test. Inspect obligations and review changes with "
+         "graph.preview before graph.batch or graph.stage_review."},
+        {"resolution", "stdlib.specialize accepts a request or a resolution with a pinned id "
+                       "and revision. Compile the returned entry with the selected triple. A "
+                       "changed pin requires explicit reselection."},
+        {"promotion", "stdlib.propose requires subject and description {key,description}. "
+                      "Supply a contract UUID if ambiguous and replace to require "
+                      "compatibility. Staging requires specification access."}};
+  }
   if (topic == "packages")
     return Object{
         {"manifest", Object{{"format", packages::Manifest::Format},

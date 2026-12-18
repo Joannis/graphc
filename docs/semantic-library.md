@@ -1,0 +1,296 @@
+# Discover and compose standard library capabilities
+
+Use these commands from the repository root with a [development build](../README.md)
+and `jq`. The same `stdlib.*` methods are available from `graph-mcp` and
+`graphc session`. All examples use local packages. No provider is needed for
+discovery or the numerical example.
+
+## Install into an empty graph
+
+```sh
+cli=build/dev/graphc
+work=$(mktemp -d)
+db="$work/app.sqlite"
+"$cli" stdlib build "$work/catalog" --config "$work/sources.json" --jobs 3 > "$work/catalog.json"
+"$cli" package install "$db" --allow-spec-changes --policy tested --jobs 3 \
+  --packages "$work/sources.json" --manifest examples/stdlib/all.json \
+  | jq -e '.verification | {ok,obligations}'
+"$cli" call "$db" graph.describe --args '{"topic":"stdlib"}' | jq .example
+```
+
+The [example manifest](../examples/stdlib/all.json) imports every package
+directly. A production manifest can restrict this set. Only public functions
+in direct dependencies and locally registered functions can be selected.
+A release lock determines what is installed. A resolution determines which
+specific implementations and evidence a program uses.
+
+The eight selected 2.x releases expose 102 implementations. Their 229 checks
+comprise 200 worker tests and 29 formal contracts. Every package exports a
+proved law. For example, `std.time.after` depends on the public
+`std.math.checked_add` theorem. Its time-domain contract and proof inputs
+remain inspectable through `stdlib.get_evidence` with `verbose: true`.
+
+## Find an ordered permutation
+
+```sh
+"$cli" call "$db" stdlib.search --args '{
+  "text":"transform an unordered collection into an ordered permutation","limit":1
+}' | jq .items
+"$cli" call "$db" stdlib.find --args '{
+  "input":{"array":"i32","length":3},"output":{"array":"i32","length":3},
+  "ensures":["sorted","permutation"],"effects":"pure",
+  "constraints":{"stable":true,"allocations":0},"verbose":true
+}' > "$work/sort.json"
+jq -e '.items[] | {id,key,strategy,contract:.checks.contract.status,allocations:.resources.allocations}' \
+  "$work/sort.json"
+impl=$(jq -er '.items[0].id' "$work/sort.json")
+"$cli" call "$db" stdlib.get_evidence --args "{\"id\":\"$impl\"}" \
+  | jq '.items[0].records[] | {obligation,method,status,key}'
+```
+
+The search returns short lexical hints with no proof authority. The typed
+request asks for order, permutation, stability and no graph arena allocations.
+The formal solver checks three-element `i32` or `i64` arrays, and arrays of
+three `{"record":{"key":"i32","tag":"i32"}}` rows ordered by key.
+Try replacing both array types with the row array to make equal-key order
+observable. Remove `stable` to admit the exchange strategy as well. The
+dynamic vector sort has tests and no such general proof.
+
+Use `stdlib.check_compatibility` to see reasons. A result can be
+`compatible`, `incompatible`, `conditional` (requires another assumption)
+or `unknown`. Only the first is selectable. A compatibility judgment covers
+the requirements actually supplied. Provide `ensures` or `properties` to
+require functional correctness. A typed connection alone says nothing
+about the intended value. A test pass covers its fixture only.
+
+`compatibility_scope: "structural"` covers the interface and requested
+constraints. `checks.domain` can establish an input restriction even when
+the requested operation has no formal result. `checks.contract` records a
+proved statement and the implication used for a functional match.
+
+## Specialize and pin a program
+
+Here the formal requirement is a four-element sum with modular signed
+32-bit arithmetic. GraphC checks the selected implementation, constructs a
+call wrapper, proves the wrapper contract using existing summaries and tests
+a concrete case. The new bindings stay on a private fork until application.
+Review the changes and outstanding obligations before authorizing them.
+
+```sh
+"$cli" call "$db" stdlib.specialize --policy tested --args '{
+  "request":{
+    "input":{"array":"i32","length":4},"output":"i32","effects":[],
+    "properties":["modular_sum"],"constraints":{"numeric":"i32_modular","allocations":0},
+    "evidence":["formal_proof","unit","target_validation"],
+    "test":{"args":[[1,2,3,4]],"expected":10}
+  }
+}' > "$work/plan.json"
+jq -e '{status,entry,obligations,steps:[.steps[].strategy]}' "$work/plan.json"
+jq -e 'select(.status=="compatible" and .obligations==[]) | {changes}' \
+  "$work/plan.json" > "$work/batch.json"
+"$cli" preview "$db" --policy tested --allow-spec-changes < "$work/batch.json" > "$work/review.json"
+review=$(jq -er '.review' "$work/review.json")
+jq --arg digest "$review" '. + {if_review:$digest}' "$work/batch.json" \
+  | "$cli" apply "$db" --policy tested --allow-spec-changes | jq -e .ok
+```
+
+Reuse the pinned decision in a new process. Pass the original policy and
+target. A stale selection fails closed. Reoptimization requires a new
+request and review.
+
+```sh
+entry=$(jq -er '.entry' "$work/plan.json")
+jq '{request:{resolution:(.resolution|{id,revision})}}' "$work/plan.json" > "$work/pin.json"
+"$cli" call "$db" stdlib.specialize --policy tested < "$work/pin.json" | jq -e .replayed
+"$cli" build "$db" --policy tested --root "$entry" | jq '{resolutions,stats}'
+"$cli" call "$db" graph.execute --policy tested --args "{\"id\":\"$entry\",\"args\":[[1,2,3,4]]}" \
+  | jq -e '.result==10'
+```
+
+With `build --out` or `build --library`, entries with selections also
+produce `resolutions.jsonl`. Each line contains the ID, revision and complete
+manifest of one resolution. Supply a line as `request.resolution` against
+the corresponding graph. The compact `manifest.jsonl` header lists the
+capability, specification revision, subject and implementation for every
+selected step.
+
+For cross-compilation, try `"target":"x86_64"` or `"target":"arm64"`,
+remove the wrapper test and request `formal_proof` and `target_validation`
+only. Object emission validates lowering for the selected triple. A foreign
+object has no runtime test evidence from this machine. Use `graph.compile`
+with the selected `triple` on a draft to inspect the result without
+publishing or running it.
+
+## Compose a file reader
+
+Continue in the same shell. Create a file and grant the [example
+provider](stdlib.md#files-and-time) read access to that file. Describe
+the desired result without naming any intermediate functions.
+
+```sh
+printf '%s\n' '{"name":"Ada","id":7}' > "$work/user.json"
+python3 examples/stdlib/provider.py --read "$work/user.json" > "$work/grants.json"
+cat > "$work/reader.json" <<'JSON'
+{
+  "request": {
+    "params": ["i64", "i64"],
+    "requires": ["and", ["eq", ["arg", 0], 0], ["eq", ["arg", 1], 256]],
+    "output": {"record": {"id": "i64", "name": "string"}},
+    "effects": ["filesystem.read", "process.spawn", "memory.read", "memory.write", "heap.allocate"],
+    "required_effects": ["filesystem.read"],
+    "external": "live",
+    "trust_external": true
+  }
+}
+JSON
+"$cli" call "$db" stdlib.compose --policy tested --capabilities "$work/grants.json" \
+  < "$work/reader.json" | jq '{status,steps:[.steps[].key],obligations}'
+```
+
+The input words are a byte offset and count. The planner finds four
+existing functions. They read bytes, check UTF-8, parse a document and
+validate the closed user schema. Each field must occur exactly once, in
+either order. The plan reports immutable borrows and ownership transfers.
+It also records the outstanding provider assumptions, shared memory budget
+and lack of an end-to-end theorem. No new algorithm body is generated.
+Under `--policy tested` a proposed wrapper also needs a unit test. The
+demonstration attaches one using a captured recording before committing.
+
+The following MCP client applies the reviewed call graph to a draft and
+executes it once in the worker. Use an independently specified expected
+result for the test. Then close the live session and execute the committed
+program with only the recording.
+
+```sh
+PYTHONPATH=examples python3 - "$db" "$work" <<'PY'
+import json
+import sys
+from pathlib import Path
+from agent import Client
+
+db, work = Path(sys.argv[1]), Path(sys.argv[2])
+args = ("build/dev/graph-mcp", db, "--structured-only", "--policy", "tested")
+with Client(*args, "--allow-spec-changes", "--capabilities", work / "grants.json") as client:
+    call = client.call
+    tx = call("begin")["tx"]
+    plan = call("stdlib.compose", tx=tx, **json.loads((work / "reader.json").read_text()))
+    assert plan["status"] == "compatible"
+    preview = call("preview", tx=tx, changes=plan["changes"])
+    call("batch", tx=tx, changes=plan["changes"], if_review=preview["review"])
+    entry, inputs = plan["entry"], [0, 256]
+    live = call("execute", tx=tx, id=entry, args=inputs, live=True)
+    expected = {"id": 7, "name": "Ada"}
+    assert live["result"] == expected
+    call("add_test", tx=tx, subject=entry, args=inputs, expected=expected, replay=live["replay"])
+    committed = call("commit", tx=tx)
+    assert committed["ok"]
+
+with Client(*args) as offline:
+    reply = offline.call("execute", id=entry, args=inputs, replay=live["replay"])
+    assert reply["result"] == expected and reply["external"]["mode"] == "replay"
+    print(reply["result"])
+PY
+```
+
+This example checks the input domain for offset zero and a requested
+count of 256. Without `requires`, GraphC can suggest a `conditional`
+plan with an explicit range obligation. That plan pins the additional
+precondition in its manifest. Supplying `requires: true` explicitly
+asks for every offset and count, so this bounded reader cannot satisfy
+the request. A restriction on the arguments does not prove that the file
+exists or contains any particular bytes.
+
+The site requirement limits the search to programs containing a file read.
+No site implies that a particular execution will reach it. Live execution
+requires a compatible grant and explicit opt-in. To run on a recording only,
+choose `"external":"replay"` and supply the recording to `graph.execute`.
+The provider can have effects that GraphC cannot verify. Issuing a request
+does not authorize any host service.
+
+Run [the demonstration](../tests/Integration/semantic_library.py) to exercise
+this program with live input, malformed data and offline replay. It also
+runs a separate two-stage program with a proved implication at its
+connection and a proved overall result.
+
+```sh
+python3 tests/Integration/semantic_library.py --bin build/dev
+```
+
+## Query reference
+
+Use `graphc tools stdlib.find` for the top-level schema. Place
+method-specific arguments under `request`. Use `requests` for up to eight
+independent requests against one view. Choose a `branch`, `tx` or `snapshot`.
+Use `limit` and `offset` for pages and pass the returned `next` as the next
+offset. Keep the same snapshot between pages. Set `verbose` to inspect
+environment details, costs, exclusions and per-query reuse.
+
+| Methods | Purpose |
+| --- | --- |
+| `stdlib.search`, `stdlib.describe` | Retrieve short descriptions or use `verbose` to inspect the five records and their revisions. |
+| `stdlib.find`, `stdlib.get_implementations` | Filter for eligible implementations or inspect individual alternatives with reasons. |
+| `stdlib.get_contract`, `stdlib.get_assumptions` | Inspect typed formulas, domain restrictions, effects, grants and external assumptions. |
+| `stdlib.get_evidence` | Read cached tests and proofs, optionally for one `obligation`. Set `verify` to check missing evidence. |
+| `stdlib.get_counterexamples` | Recheck stored challenges or test proposed `requires` and `ensures` on a private fork. Set `retain` to propose recording a refuted law. |
+| `stdlib.check_compatibility`, `stdlib.compare_implementations` | Check requested laws or compare `ids:[before,after]` in both directions. Use `from` for a prior commit number. |
+| `stdlib.select_implementation`, `stdlib.explain_selection` | Select under mandatory requirements or inspect the ranking and reasons. A null `selected` means the request is unresolved. |
+| `stdlib.estimate_resources` | Separate bounds, static counts, author estimates, worker observations and unknowns. |
+| `stdlib.specialize`, `stdlib.compose` | Request a direct instance, replay `resolution:{id,revision}`, or search for a bounded sequential composition. |
+| `stdlib.find_missing_capabilities`, `stdlib.propose` | Identify gaps and repeated typed templates. Verify an existing local function before proposing registration. |
+
+An `id` can be any of the five graph UUIDs, a subject or an ordinary
+obligation. A `capability` may also be a key. The implementation `id`
+selects a specific algorithm. Its `subject` is the callable function UUID.
+A revision pins immutable content. A verification `key` identifies the
+obligation in its checked environment. The `artifact` digest addresses its
+result. An implementation revision alone cannot substitute for these pins.
+
+For example, query `stdlib.get_counterexamples` with a unique `id` and
+`"ensures":["eq",["result"],["arg",0]],"retain":true` to challenge
+whether a binary minimum always returns its first argument. A refutation
+includes a concrete input. Review and apply the item's `changes` with
+specification access to remember the question locally. The next agent
+can query by subject or record UUID alone. `stdlib.describe` reports the
+number of challenges. GraphC checks for current evidence before showing
+the outcome, so a later implementation can invalidate the counterexample.
+
+### Request fields
+
+- Use `input` for one type or `params` for an ordered argument list. Bind
+  type and size variables consistently, e.g.
+  `{"array":{"var":"T","requires":"TotallyOrdered"},"length":"$N"}` and
+  `{"array":"$T","length":"$N"}`. Bound values with `min` and `max`.
+  Current instances are concrete graph functions.
+- Supply typed [predicates](agents.md) in `requires` and `ensures`, or ask for
+  named laws such as `sorted`, `permutation`, `length_preserved`, `stable`,
+  `identity`, `positive`, `nonnegative`, `modular_sum` and `big_endian_u16`.
+  The vocabulary is type-specific. Names compile to predicates. Unknown laws
+  stay unresolved. Proof policies such as
+  `{"ordering_correctness":"proven"}` also require the corresponding law.
+- `effects` is an allowlist. `[]` and `"pure"` exclude observable effects.
+  Use `required_effects` to require operation sites in the typed closure.
+  `external` and `trust_external` do not grant permissions.
+- Request `evidence` by method. Supported checks include `formal_proof`,
+  `unit`, `property`, `type_check`, `effect_analysis`, `memory_analysis` and
+  `target_validation`. Unsupported evidence cannot satisfy a requirement.
+- Hard `constraints` include `allocations`, `maximum_auxiliary_memory`
+  (bytes), `numeric`, `width_bits`, `precision_bits` and `rounding`.
+  A `memory_bytes` assumption applies to a fresh entry only. Floating-point
+  width does not imply an error bound. Unknown limits cannot be satisfied by
+  measured samples. `objectives` such as `minimize_auxiliary_memory` and
+  `minimize_latency` rank only eligible results. The latency proxy counts
+  static graph operations.
+- A plan accepts optional intermediate types in `via`, `depth` from 1 to 8,
+  an explicit `entry` UUID and a wrapper `test`. The planner uses ordered,
+  unary continuations and rejects unproved nontrivial links. Submit its
+  `changes` to `graph.preview`, `graph.batch` and `graph.commit` under
+  specification authority. Inspect `obligations` even when the requested
+  structural connections are compatible.
+- A proposal takes `subject` and `description` with `key` and `description`.
+  Use `contract` and `tests` to select obligations, and `replace` for a
+  preservation check against an existing implementation. The registration
+  path checks unit evidence, the formal contract and the launch policy.
+  It cannot publish packages or weaken a shared specification.
+
+See [RFC 0051](rfcs/0051-semantic-library.md) for proof boundaries,
+query dependencies, invalidation and resolution formats.

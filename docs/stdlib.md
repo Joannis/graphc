@@ -5,6 +5,12 @@ Applications can lock a subset, verify it locally and run it offline. A
 standard library call has the same typed arguments, effects and stable
 UUID as a call to any other installed function.
 
+See [semantic discovery](semantic-library.md) to request an operation by
+type and guarantee, inspect evidence and compose calls. Each public
+function in the 2.x packages has separate capability, specification,
+implementation, evidence and applicability records. Only proved predicates
+establish formal laws.
+
 ## Build and inspect
 
 ```sh
@@ -35,16 +41,24 @@ uses only `std.collections` and `std.json` directly. Use
 `graphc stdlib list` without a package name to see all available release
 descriptors. Select only direct dependencies' public UUIDs in calls.
 
+The catalog contains both release lines. Existing 1.x locks retain their
+original artifact digests. Use `^2.0.0` to request the semantic releases.
+The new public contract pins for `std.math` and `std.time` change their
+export descriptors. To migrate an application using these packages, install
+the new dependencies in a fresh store and verify the consumer against them.
+Ordinary updates still require the original public descriptors. Within 2.x
+the `std.encoding` 2.0.0 to 2.1.0 upgrade preserves every descriptor.
+
 ## Operation families
 
 | Package | Behavior |
 | --- | --- |
 | `std.collections` | Search, lower bounds, stable range filtering, scaling, reversal, deduplication, integer sorting, grouping string keys and sorting nested groups. |
-| `std.string` | Unicode scalar equality, linear substring search, prefix and suffix tests, slicing, split and join, whitespace trimming, ASCII case changes, signed decimal parsing, formatting and streaming. |
+| `std.string` | Unicode scalar counts and equality, linear substring search, prefix and suffix tests, slicing, split and join, whitespace trimming, ASCII case changes, signed decimal parsing, formatting and streaming. |
 | `std.encoding` | Strict UTF-8, paired hexadecimal digits, and standard padded Base64 with canonical pad bits. |
 | `std.json` | Parse and inspect JSON documents, compact lexemes, decode scalar tokens, serialize arrays and objects, and group JSON Lines. |
 | `std.math` | Signed arithmetic with overflow guards, absolute value, clamping, greatest common divisor, extrema, checked sum, mean and population variance. |
-| `std.io` | Input snapshots, staged output, streaming copy, and bounded file reads and writes through explicit capabilities. |
+| `std.io` | Page size, input snapshots, staged output, streaming copy, and bounded file reads and writes through explicit capabilities. |
 | `std.time` | Checked nanosecond durations, Unix seconds plus nonnegative fractional nanoseconds, timestamp arithmetic and an external clock. |
 | `std.testing` | Assertions for scalar, text, byte and sorted values, repeatable integer samples and first failing case lookup. |
 
@@ -58,6 +72,13 @@ scalar number and retains empty fields. `parse_i64` accepts an optional
 minus and 1 to 19 digits. Arithmetic guards reject overflow, including
 an overflowing partial sum. The integer mean uses that checked sum.
 Variance uses a one-pass binary64 update and can incur rounding error.
+
+The fixed-size array specializations include three-element sorting
+networks, a four-word modular sum for generic CPUs, ARM64 and x86-64, and
+two big-endian u16 output strategies. The buffered writer needs a fresh
+arena with at least 50 bytes. The direct writer uses no arena storage.
+See [their typed definitions](../stdlib/specializations.py) and the
+[writer contracts](../stdlib/encoding.py).
 
 ## Documents and streams
 
@@ -79,6 +100,12 @@ return the original value text and reject a missing selection.
 `array_from_json` and `object_from_json` accept already encoded values,
 validate each independently and preserve the nesting limit. The parser
 rejects invalid numbers, control characters, escapes and unpaired surrogates.
+
+`parse_document` consumes an owned string and keeps the original text
+and tokens together. `validate_user` checks the token spans against the
+source and accepts exactly an `id` (signed 64-bit integer) and a `name`
+(string). Both member orders are supported. These functions have worker
+tests. The file-to-record example has no universal schema theorem.
 
 The JSON Lines API accepts a specific two-member record schema. With
 `--stream --lines`, pass each page to `ingest_groups` with an exclusive

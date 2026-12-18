@@ -23,6 +23,7 @@ from .graph import (
     length,
     let,
     mul,
+    mut,
     result,
     seq,
     sub,
@@ -186,17 +187,55 @@ def decode64():
 def encoding_package(version):
     p = Package("encoding", version)
     data, text = view(BYTES), view(TEXT)
+    word = ["cast", I64, a]
+    high, low = ["lshr", word, 8], ["bit_and", word, 255]
+    wire = both(
+        eq(result, 2),
+        eq(["output_length"], 2),
+        eq(["output_byte", 0], high),
+        eq(["output_byte", 1], low),
+    )
+    direct = seq(["emit", high], ["emit", low], 2)
+    buffered = let(
+        ["alloc", BYTES, 2],
+        lambda owner: mut(
+            owner, lambda out: seq(["push", out, high], ["push", out, low], ["emit_bytes", out])
+        ),
+    )
+    for strategy, body, arena in (("direct", direct, False), ("buffered", buffered, True)):
+        # A fresh descriptor and two reserved bytes cost 50 bytes.
+        p.add(
+            "u16_be_" + strategy,
+            ["u16"],
+            I64,
+            body,
+            "Write an unsigned 16-bit integer as two big-endian output bytes.",
+            case([4660], 2, output=b"\x12\x34"),
+            case([65535], 2, output=b"\xff\xff"),
+            effects=["memory", "output"] if arena else ["output"],
+            requires=["ge", ["memory_limit"], 50] if arena else True,
+            ensures=both(wire, eq(["memory_peak"], 50)) if arena else wire,
+            semantic={
+                "key": "encoding.u16_be",
+                "variant": strategy,
+                "strategy": strategy,
+                "terms": ["network order", "binary", "serialization"],
+                "properties": ["big_endian_u16"],
+                "limitations": ["The memory bound assumes a fresh arena."] if arena else [],
+            },
+        )
     p.add(
         "hex_value",
         [I64],
         I64,
-        hex_value(version == "1.1.0"),
+        hex_value(version == "2.1.0"),
         "Decode one ASCII hexadecimal scalar, rejecting other characters.",
         case([65], 10),
         case([102], 15),
         case([48], 0),
         requires=either(between(a, 48, 57), between(a, 65, 70), between(a, 97, 102)),
         ensures=between(result, 0, 15),
+        semantic={"version": 2 if version == "2.1.0" else 1},
     )
     p.memory(
         "hex_encode",

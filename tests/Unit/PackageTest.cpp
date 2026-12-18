@@ -1,6 +1,7 @@
 #include "graphc/Packages/Package.h"
 #include "graphc/API/Session.h"
 #include "graphc/Verification/Component.h"
+#include "graphc/Verification/Library.h"
 #include <algorithm>
 #include <gtest/gtest.h>
 
@@ -195,6 +196,75 @@ TEST(Packages, ArtifactRoundTripAndUntrustedFields) {
   Store store(":memory:");
   EXPECT_THROW(propose(store, store.begin(), app, {original}), Error);
   EXPECT_EQ(store.head().size(), 0u);
+}
+
+TEST(Packages, SemanticContractsCanOnlyImportPublicDirectGuarantees) {
+  auto dependency = manifest("math", "1.0.0");
+  auto consumer = manifest("composed", "1.0.0", {{"math", "^1.0.0"}});
+  auto root = manifest("demo", "1.0.0", {{"composed", "^1.0.0"}});
+  Value identity = Array{"eq", Array{"result"}, x};
+  auto claim = makeContract(NodeID::named("dependency.published"), fn, true, identity);
+  auto hidden = makeContract(NodeID::named("dependency.private"), fn, true, identity);
+  Store source(":memory:");
+  auto tx = source.begin();
+  tx.put(makeFunction(fn, unary, x));
+  tx.put(claim);
+  tx.put(hidden);
+  Export exported{fn, unary, {{claim.id, claim.revision}}};
+  tx.put(Module{{{"identity", exported}}}.node(*dependency.module));
+  auto original = pack(tx.preview(), dependency);
+
+  Store builder(":memory:");
+  auto installation = propose(builder, builder.begin(), consumer, {original});
+  ASSERT_TRUE(installation.transaction);
+  auto &work = *installation.transaction;
+  work.put(makeFunction(higher, unary, Array{"call", fn.str(), x}));
+  auto subjectLaw = NodeID::named("higher.contract");
+  auto theorem = makeContract(subjectLaw, higher, true, identity, {claim.id});
+  work.put(theorem);
+  auto example = makeTest(NodeID::named("higher.test"), higher, {12}, 12);
+  work.put(example);
+  work.put(Module{{{"wrap", Export{higher, unary}}}}.node(*consumer.module));
+  // The legacy bundle format accepts calls only.
+  EXPECT_THROW(pack(work.preview(), consumer), Error);
+  auto records = library::bindings(
+      higher, unary, Object{{"key", "example.wrap"}, {"description", "Keep the value."}},
+      std::array{example.id}, &theorem);
+  for (auto &record : records)
+    work.put(record);
+  auto second = pack(work.preview(), consumer);
+  EXPECT_EQ(decode(second.bytes).at("format"), Value("graphc.bundle/2"));
+  auto altered = decode(second.bytes).object();
+  altered["format"] = "graphc.bundle/1";
+  EXPECT_THROW(Artifact::inspect(encode(altered)), Error);
+  altered["format"] = "graphc.bundle/2";
+  auto entries = altered.at("members").object();
+  // A reserved payload cannot masquerade as an ordinary nonsemantic node.
+  auto &cap = records.front();
+  Node disguise(cap.id, NodeKind::Constant, cap.payload, cap.dependencies);
+  entries[cap.id.str()] = Array{decode(disguise.canonical()), disguise.bindingData()};
+  altered["members"] = std::move(entries);
+  EXPECT_THROW(Artifact::inspect(encode(altered)), Error);
+  auto header = decode(second.bytes).at("header");
+  EXPECT_EQ(header.at("imports").at(claim.id.str()), header.at("imports").at(fn.str()));
+  work.put(makeContract(subjectLaw, higher, true, identity, {hidden.id}));
+  EXPECT_THROW(pack(work.preview(), consumer), Error);
+
+  Store destination(":memory:");
+  for (auto mode : {CacheMode::Persistent, CacheMode::Persistent, CacheMode::Disabled}) {
+    auto plan = propose(destination, destination.begin(), root, {original, second}, mode);
+    ASSERT_TRUE(plan.transaction);
+    auto &stats = plan.result.at("verification").at("stats");
+    if (mode == CacheMode::Disabled) {
+      EXPECT_EQ(stats.at("query_reused").integer(), 0);
+      EXPECT_GT(stats.at("solver_checks").integer(), 0);
+    }
+    // The exported theorem of a transitive package is still invisible.
+    plan.transaction->put(makeFunction(caller, unary, Array{"call", higher.str(), x}));
+    plan.transaction->put(
+        makeContract(NodeID::named("local.law"), caller, true, identity, {claim.id}));
+    EXPECT_THROW(installed(plan.transaction->preview()), Error);
+  }
 }
 
 TEST(Packages, InstallationProtectsPrivateBindingsAndCommitsOnlyOnSuccess) {

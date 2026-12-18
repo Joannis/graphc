@@ -4,6 +4,7 @@
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Verification/Library.h"
 #include "graphc/Verification/Verification.h"
 #include <set>
 
@@ -75,6 +76,15 @@ std::set<NodeID> detail::componentMembers(const Snapshot &source, const Module &
       if (incoming.kind != DependencyKind::Implementation || !local(incoming.target))
         continue;
       auto kind = source.at(incoming.target).kind;
+      const auto &binding = source.at(incoming.target);
+      if (library::is(binding, library::Resolution))
+        selected.insert(binding.id);
+      if (library::is(binding, library::Implementation)) {
+        selected.insert(binding.id);
+        for (auto link : binding.dependencies)
+          if (local(link.target) && library::reserved(source.at(link.target).payload))
+            selected.insert(link.target);
+      }
       if (kind == NodeKind::Test && selected.insert(incoming.target).second) {
         const auto &test = source.at(incoming.target);
         if (test.dependencies != testNode(test.id, test.payload).dependencies)

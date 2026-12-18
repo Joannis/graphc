@@ -1,5 +1,73 @@
 # GraphC validation record
 
+## Standard packages and semantic discovery
+
+Run the public CLI and MCP checks with a local catalog and no remote
+registry. The larger JSON Lines run is separate from the CTest suite.
+
+```sh
+ctest --preset dev -R 'SemanticLibrary|Packages.Semantic|acceptance.(standard_library|semantic_library|group_jsonl)'
+python3 tests/Integration/semantic_library.py --bin build/release
+python3 tests/Integration/group_jsonl_test.py --bin build/release --extended
+```
+
+The [package test](../tests/Integration/standard_library.py) checks all
+nine original release digests against the packages from `7898823`. It
+then checks that rebuilding the full 18-release index without caching
+produces the same bytes. With the [eight direct dependencies](../examples/stdlib/all.json)
+the 2.x packages expose 102 implementations with 200 test obligations
+and 29 formal contracts. Package tests use recorded provider calls.
+
+The full suites used LLVM and MLIR 22.1.8 on ARM64. The sanitizer builds
+enabled both ASan and UBSan.
+
+| Host | C++ compiler | Preset | Tests passed |
+| --- | --- | --- | ---: |
+| macOS | Apple Clang 21 | dev | 425 |
+| macOS | Apple Clang 21 | release | 425 |
+| macOS | Apple Clang 21 | sanitize | 424 |
+| Ubuntu 24.04 | GCC 13.3 | release | 427 |
+| Ubuntu 24.04 | Clang 22.1.8 | sanitize | 426 |
+
+Independent ARM64 builds on macOS and Ubuntu produced identical bytes
+for all 18 artifacts and index
+`a420ff2c78c4f1e519b40a5812aab03c90160ea1c8a4608ae1667a4d5dc4b81b`.
+In a migration check the current CLI accepted a 1.x lock made using the
+previous CLI and the original `std.encoding` 1.0.0 digest. Updating to
+1.1.0 proved 11 affected exports. Attempting to switch the same store to
+2.x failed at the changed public descriptor for `std.math.checked_add`.
+The original consumer still returned the same sorted values.
+With the macOS release executables and application manifest copied outside
+the checkout and `PATH` pointing to a nonexistent directory, the CLI built
+the same index, installed the packages and selected the stable sorting
+implementation using its checked contract.
+
+The [semantic demonstration](../tests/Integration/semantic_library.py)
+reports results for a fixed set of requests. The percentages describe
+this fixture only.
+
+| Check | Observed outcome |
+| --- | --- |
+| Discovery and rejection | Four suitable requests resolved out of twelve. All eight intentional rejections were correct. |
+| Stability | An independent stable sort checked 750 tagged triples per strategy. Insertion preserved equal-key order in every case. Exchange reordered equal keys in 120 cases. |
+| Contract implication | Four determinate results in five cases, including a conditional domain. An empty requested domain stayed unknown. |
+| Program construction | Two multi-stage plans and two direct plans. Each generates call wiring and zero new implementation nodes. No LLM is invoked. |
+| Composition | The file reader consumes a live grant and replays its recording offline. A separate two-call pure program proves its connection and result. |
+| Reuse | After a process restart the pinned reduction reused every required compilation and verification query. Cache-disabled execution reproduced the evidence and objects. |
+| Replacement | Updating `std.encoding` from 2.0.0 to 2.1.0 recompiled one function and executed six tests in the direct consumer. Its proof key and object bytes stayed identical. |
+| Target selection | The same modular i32 theorem selected different strategies for ARM64 and x86-64. The foreign-target check emitted code only. |
+| Negative evidence | The division and minimum challenges both recovered concrete counterexamples after restart without solver checks. An abstract countermodel for `time.after` stayed unknown. |
+| Resource selection | The direct big-endian writer saved 50 bytes of graph arena storage. Five interleaved batches per implementation report median elapsed times for 256 inputs, including MCP and worker overhead. |
+
+The script reports end-to-end program exercise time and observed timing
+differences for each run. These values depend on host load. Only checked
+resource bounds can satisfy mandatory limits. For example, the direct
+writer's median batch took 0.13 ms longer on macOS and 0.05 ms less on
+Ubuntu in one pair of release runs. The resource selection was based on
+arena use. Neither observation establishes a latency advantage.
+See the [discovery guide](semantic-library.md)
+and [invalidation tests](../tests/Invalidation/SemanticLibrary.cpp).
+
 ## Milestones 6.5 and 7
 
 The following full suites passed using the standalone LLVM and MLIR
@@ -53,11 +121,20 @@ the registry, an offline install and run of the consumer returned `42`.
 ## Streaming JSON Lines
 
 Run `python3 tests/Integration/group_jsonl_test.py --bin build/release --extended`.
-The [graph](../examples/group_jsonl.py) decodes JSON lines, groups
+The [application](../examples/stdlib/group_jsonl.json) calls the packaged
+`std.json` and `std.collections` operations. It decodes JSON lines, groups
 signed integers by Unicode key, sorts the keys and each group's values, and
 emits one line per group. The driver checks every output byte against an
 independent implementation and compares cold, warm and fresh runs. It
 also checks that a 6 MiB budget fails without publishing a partial result.
+The [standalone graph](../examples/group_jsonl.py) is the original baseline.
+
+Both macOS and Ubuntu release runs verified the upgrade of the transitive
+`std.encoding` dependency from 2.0.0 to 2.1.0. The equivalence checker
+proved all 13 affected exports, including `std.json.ingest_groups`.
+Cache-disabled review reproduced the comparisons. Applying the reviewed
+update needed no additional equivalence solver checks. The output digest
+on both machines was `f9339197f1f9b14ff89c742dda5c44ed8fa083617f43b87e1de8d6cef67edec2`.
 
 On ARM64, macOS dev and release and Ubuntu 24.04 release processed
 104,857,600 input bytes (819,200 rows in 50 chunks). All three produced

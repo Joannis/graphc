@@ -43,6 +43,16 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
   lib/Verification/Solver.h lib/Verification/Solver.cpp lib/Verification/Contracts.cpp)
 graphc_query_version(graphc_verification CONTRACT 9 ${symbolic})
+graphc_query_version(graphc_verification LIBRARY_PROFILE 1 ${types}
+  include/graphc/Verification/Library.h lib/Library/Queries.cpp)
+graphc_query_version(graphc_verification LIBRARY_BINDING 1 ${types}
+  include/graphc/Verification/Library.h lib/Library/Queries.cpp)
+graphc_query_version(graphc_verification LIBRARY_RESOURCE 1 ${types}
+  include/graphc/Verification/Library.h lib/Library/Queries.cpp)
+graphc_query_version(graphc_verification LIBRARY_RESOLUTION 1 ${graph} ${types}
+  include/graphc/Verification/Library.h lib/Library/Queries.cpp lib/Library/Resolution.cpp)
+graphc_query_version(graphc_verification IMPLICATION 1 ${symbolic}
+  include/graphc/Verification/Library.h lib/Library/Queries.cpp)
 graphc_query_version(graphc_verification EQUIVALENCE 4 ${symbolic}
   include/graphc/Verification/Equivalence.h lib/Verification/Equivalence.cpp
   lib/Verification/Relation.h lib/Verification/Relation.cpp lib/Verification/StorageRelation.cpp)

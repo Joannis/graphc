@@ -2,6 +2,7 @@
 #include "Assertions.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Verification/Library.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
 
@@ -157,6 +158,14 @@ Value Report::value(const Engine &engine, bool verbose) const {
   return result;
 }
 
+Evidence checkObligation(Engine &engine, NodeID obligation) {
+  const auto &node = engine.view().at(obligation);
+  if (node.kind != NodeKind::Test && node.kind != NodeKind::Contract &&
+      node.kind != NodeKind::Proof)
+    throw Error("verification", "expected a test, contract or proof", obligation.str());
+  return evaluate(engine.run(obligationQuery(node.kind), obligation), node);
+}
+
 std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation) {
   if (!engine.readOnly())
     throw Error("cache_mode", "evidence inspection requires a read-only engine");
@@ -165,7 +174,7 @@ std::optional<Evidence> cachedEvidence(Engine &engine, NodeID obligation) {
                 node->kind != NodeKind::Proof))
     return std::nullopt;
   try {
-    return evaluate(engine.run(obligationQuery(node->kind), node->id), *node);
+    return checkObligation(engine, obligation);
   } catch (const Error &error) {
     if (error.code == "cache_miss")
       return std::nullopt;
@@ -228,7 +237,7 @@ void checkPins(Report &report, const Snapshot &snapshot, const ExportTable &expo
 }
 
 Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
-               std::optional<NodeID> target) {
+               std::optional<NodeID> target, const EvidencePolicy &launchPolicy) {
   Report report{required, 0, {}, {}, {}, target};
   bool hasIntegration = false;
   const auto &global = required.global();
@@ -238,6 +247,7 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
   const auto &snapshot = engine.view();
   try {
     (void)packages::installed(snapshot);
+    library::validate(snapshot);
   } catch (const Error &e) {
     report.diagnostics.push_back(diagnostic(e));
     return report;
@@ -292,6 +302,14 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
     }
     for (auto id : snapshot.select({NodeKind::Test, NodeKind::Contract, NodeKind::Proof}))
       obligations.push_back({obligationQuery(snapshot.at(id).kind), id});
+  }
+  // First enforce the launcher's public pins. Any evidence referred to by
+  // the manifest may need to run an ordinary test in its worker.
+  try {
+    library::checkResolutions(engine, launchPolicy, target);
+  } catch (const Error &error) {
+    report.diagnostics.push_back(diagnostic(error));
+    return report;
   }
   {
     auto checks = engine.runMany(functions, jobs);
@@ -370,11 +388,12 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
 } // namespace
 
 Report verify(Engine &engine, const EvidencePolicy &required, unsigned jobs) {
-  return resolve(engine, required, jobs, {});
+  return resolve(engine, required, jobs, {}, required);
 }
 
-Report verifyTarget(Engine &engine, NodeID target, unsigned jobs) {
-  return resolve(engine, Policy::Default, jobs, target);
+Report verifyTarget(Engine &engine, NodeID target, unsigned jobs,
+                    const EvidencePolicy &launchPolicy) {
+  return resolve(engine, Policy::Default, jobs, target, launchPolicy);
 }
 
 void authorize(const Snapshot &base, const Snapshot &candidate, Access access) {
@@ -392,8 +411,8 @@ void detail::authorizeEdit(const Snapshot &base, const Snapshot &candidate, Acce
     auto *old = base.find(id);
     auto *node = candidate.find(id);
     if (!old) {
-      if (node && Module::accepts(*node))
-        rejectChange(id, "export creation");
+      if (node && (Module::accepts(*node) || library::reserved(node->payload)))
+        rejectChange(id, "export or semantic specification creation");
       continue;
     }
     if (node && node->revision == old->revision)

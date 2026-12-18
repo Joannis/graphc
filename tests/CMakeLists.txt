@@ -6,6 +6,7 @@ target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedVal
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
 target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
 target_sources(graphc_tests PRIVATE Unit/PackageTest.cpp)
+target_sources(graphc_tests PRIVATE Invalidation/SemanticLibrary.cpp)
 target_sources(graphc_tests PRIVATE Unit/MemoryTest.cpp Verification/Memory.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_memory)
 target_sources(graphc_tests PRIVATE Verification/Composition.cpp Verification/Equivalence.cpp)
@@ -120,6 +121,9 @@ set_tests_properties(acceptance.packages PROPERTIES TIMEOUT 240)
 add_test(NAME acceptance.standard_library COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/standard_library.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.standard_library PROPERTIES TIMEOUT 300)
+add_test(NAME acceptance.semantic_library COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/semantic_library.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.semantic_library PROPERTIES TIMEOUT 420)
 add_test(NAME acceptance.group_records COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/group_records_test.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})

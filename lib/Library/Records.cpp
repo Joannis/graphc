@@ -1,0 +1,369 @@
+#include "graphc/Verification/Library.h"
+#include <algorithm>
+#include <set>
+
+namespace graphc::library {
+namespace {
+using D = DependencyKind;
+using K = NodeKind;
+
+constexpr std::pair<std::string_view, K> formats[] = {
+    {Capability, K::Interface}, {Specification, K::Interface}, {Implementation, K::Operation},
+    {Applicability, K::Effect}, {Evidence, K::Environment},    {Resolution, K::Environment}};
+
+std::string_view format(const Value &payload) {
+  if (auto *obj = std::get_if<Object>(&payload.data)) {
+    auto entry = obj->find("format");
+    if (entry != obj->end())
+      if (auto *label = std::get_if<std::string>(&entry->second.data))
+        return *label;
+  }
+  return {};
+}
+NodeID ref(const Value &data, std::string_view key) {
+  return NodeID::parse(data.at(key).string());
+}
+void require(bool ok, std::string message) {
+  if (!ok)
+    throw Error("library", std::move(message));
+}
+void fields(const Value &data, std::initializer_list<std::string_view> names) {
+  require(data.object().size() == names.size(), "unexpected semantic record fields");
+  for (auto key : names)
+    data.at(key);
+}
+void strings(const Value &data, size_t limit = 32) {
+  require(data.array().size() <= limit, "too many descriptors");
+  std::set<std::string_view> distinct;
+  for (auto &item : data.array())
+    require(!item.string().empty() && item.string().size() <= 256 &&
+                distinct.insert(item.string()).second,
+            "invalid or duplicate descriptor");
+}
+const Node &link(const Snapshot &snapshot, const Node &source, std::string_view key,
+                 std::string_view expected) {
+  const auto &node = snapshot.at(ref(source.payload, key));
+  require(is(node, expected), "invalid " + std::string(key) + " reference");
+  return node;
+}
+void checkEvidence(const Snapshot &snapshot, const Node &evidence) {
+  auto subject = ref(evidence.payload, "subject");
+  auto sig = readSignature(snapshot, subject);
+  for (auto &refID : evidence.payload.at("obligations").array()) {
+    const auto &obligation = snapshot.at(NodeID::parse(refID.string()));
+    require((obligation.kind == K::Test || obligation.kind == K::Contract) &&
+                ref(obligation.payload, "subject") == subject,
+            "unrelated verification obligation");
+  }
+  for (auto &law : evidence.payload.at("challenges").array()) {
+    fields(law, {"requires", "ensures"});
+    checkPredicate(law.at("requires"), sig, false);
+    checkPostcondition(law.at("ensures"), sig);
+  }
+}
+void checkImplementation(const Snapshot &snapshot, const Node &impl) {
+  const auto &cap = link(snapshot, impl, "capability", Capability);
+  const auto &spec = link(snapshot, impl, "specification", Specification);
+  const auto &app = link(snapshot, impl, "applicability", Applicability);
+  const auto &evidence = link(snapshot, impl, "evidence", Evidence);
+  auto subject = ref(impl.payload, "subject");
+  auto sig = readSignature(snapshot, subject);
+  require(ref(spec.payload, "capability") == cap.id &&
+              ref(evidence.payload, "subject") == subject &&
+              spec.payload.at("signature") == sig.description(),
+          "inconsistent implementation binding");
+  require(sig.capabilities.empty() == app.payload.at("external").isNull(),
+          "external implementations must describe their trust boundary");
+  if (!sig.capabilities.empty())
+    require(app.payload.at("external").at("permissions") == capabilityTable(sig.capabilities),
+            "external permissions do not match function requirements");
+
+  bool hasTest = false, hasClaim = false;
+  for (auto &value : evidence.payload.at("obligations").array()) {
+    const auto &node = snapshot.at(NodeID::parse(value.string()));
+    if (node.kind == K::Test) {
+      hasTest = true;
+      continue;
+    }
+    if (node.kind != K::Contract)
+      continue; // checkEvidence diagnoses invalid links.
+    const auto &claim = node.payload.at("contract");
+    if (claim.at("requires") == spec.payload.at("requires") &&
+        claim.at("ensures") == spec.payload.at("ensures"))
+      hasClaim = true;
+  }
+  require(hasTest, "an implementation needs test evidence");
+  require(hasClaim || spec.payload.at("ensures").isNull(),
+          "the declared guarantee has no matching contract");
+}
+} // namespace
+
+bool reserved(const Value &payload) {
+  auto tag = format(payload);
+  for (auto [known, kind] : formats)
+    if (tag.starts_with(known.substr(0, known.size() - 1)))
+      return true;
+  return false;
+}
+bool is(const Node &node, std::string_view tag) {
+  if (format(node.payload) != tag)
+    return false;
+  return std::ranges::find(formats, std::pair{tag, node.kind}) != std::end(formats);
+}
+
+Node record(NodeID id, const Value &data, Value metadata) try {
+  auto tag = format(data);
+  std::vector<Dependency> edges;
+  auto descriptor =
+      std::ranges::find_if(formats, [&](auto field) { return field.first == tag; });
+  if (descriptor == std::end(formats))
+    throw Error("library", "unknown semantic library record");
+  if (tag == Capability) {
+    fields(data, {"format", "key", "version", "description", "terms"});
+    require(validCapability(data.at("key").string()), "invalid capability key");
+    auto &doc = data.at("description").string();
+    require(!doc.empty() && doc.size() <= 1024, "expected a short capability description");
+    strings(data.at("terms"));
+  } else if (tag == Specification) {
+    fields(data, {"format", "capability", "version", "signature", "requires", "ensures",
+                  "properties"});
+    edges.push_back({ref(data, "capability"), D::Interface});
+    auto sig = Signature::fromPayload(data.at("signature"));
+    require(sig.description() == data.at("signature"), "expected a canonical signature");
+    checkPredicate(data.at("requires"), sig, false);
+    if (!data.at("ensures").isNull())
+      checkPostcondition(data.at("ensures"), sig);
+    strings(data.at("properties"));
+  } else if (tag == Implementation) {
+    fields(data, {"format", "version", "subject", "capability", "specification",
+                  "applicability", "evidence", "strategy"});
+    require(Type::validLabel(data.at("strategy").string()),
+            "invalid implementation strategy");
+    edges = {{ref(data, "subject"), D::Implementation},
+             {ref(data, "capability"), D::Interface},
+             {ref(data, "specification"), D::Contract},
+             {ref(data, "applicability"), D::Effect},
+             {ref(data, "evidence"), D::Environment}};
+  } else if (tag == Applicability) {
+    fields(data, {"format", "targets", "features", "constraints", "estimates", "numeric",
+                  "limitations", "external"});
+    strings(data.at("targets"));
+    require(!data.at("targets").array().empty(), "missing supported targets");
+    strings(data.at("features"));
+    strings(data.at("limitations"));
+    data.at("numeric").string();
+    data.at("constraints").object();
+    for (auto &[key, value] : data.at("estimates").object())
+      require(Type::validLabel(key) && value.string().size() <= 128,
+              "invalid resource estimate");
+    const auto &external = data.at("external");
+    if (!external.isNull()) {
+      fields(external,
+             {"abi", "version", "ownership", "permissions", "assumptions", "effects"});
+      require(external.at("abi").string() == "graphc.provider/1" &&
+                  !external.at("version").string().empty() &&
+                  external.at("ownership") == "value",
+              "invalid external ABI binding");
+      external.at("permissions").object();
+      strings(external.at("assumptions"));
+      strings(external.at("effects"));
+    }
+  } else if (tag == Evidence) {
+    fields(data, {"format", "subject", "obligations", "challenges"});
+    edges.push_back({ref(data, "subject"), D::Implementation});
+    strings(data.at("obligations"), 256);
+    for (auto &claim : data.at("obligations").array())
+      edges.push_back({NodeID::parse(claim.string()), D::Contract});
+    require(data.at("challenges").array().size() <= 8, "too many challenges");
+  } else if (tag == Resolution) {
+    fields(data,
+           {"format", "entry", "target", "request", "steps", "policy", "body", "contract"});
+    edges.push_back({ref(data, "entry"), D::Implementation});
+    data.at("target").object();
+    data.at("request").object();
+    Digest::parse(data.at("policy").string());
+    Digest::parse(data.at("body").string());
+    auto evidencePin = [&](const Value &pin) {
+      fields(pin, {"obligation", "revision", "key", "artifact"});
+      ref(pin, "obligation");
+      for (auto key : {"revision", "key", "artifact"})
+        Digest::parse(pin.at(key).string());
+    };
+    if (const auto &claim = data.at("contract"); !claim.isNull()) {
+      evidencePin(claim);
+      edges.push_back({ref(claim, "obligation"), D::Contract});
+    }
+    const auto &steps = data.at("steps").array();
+    require(!steps.empty() && steps.size() <= 8, "expected 1..8 resolution steps");
+    for (const auto &step : steps) {
+      fields(step, {"subject", "implementation", "fingerprint", "evidence", "objects"});
+      require(step.at("objects").array().size() <= 4096, "too many target objects");
+      for (auto &object : step.at("objects").array()) {
+        fields(object, {"id", "digest"});
+        ref(object, "id");
+        Digest::parse(object.at("digest").string());
+      }
+      edges.push_back({ref(step, "subject"), D::Interface});
+      edges.push_back({ref(step, "implementation"), D::Environment});
+      Digest::parse(step.at("fingerprint").string());
+      require(step.at("evidence").array().size() <= 256, "too many evidence pins");
+      for (auto &pin : step.at("evidence").array())
+        evidencePin(pin);
+    }
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+  }
+  if (auto *version = data.find("version"))
+    require(version->integer() >= 1, "expected a positive semantic version");
+  return Node(id, descriptor->second, data, std::move(edges), std::move(metadata));
+} catch (const Error &e) {
+  throw e.atNode(id.str());
+}
+
+Node retainedChallenge(NodeID subject, const Value &law) {
+  auto digest = hash("library/retained/1", encode(Array{subject.str(), law}));
+  return record(NodeID::named("library/retained/" + digest.hex()),
+                Object{{"format", Evidence},
+                       {"subject", subject.str()},
+                       {"obligations", Array{}},
+                       {"challenges", Array{law}}});
+}
+
+void validate(const Snapshot &snapshot) {
+  std::map<NodeID, size_t> retained;
+  for (auto id : snapshot.select(
+           {K::Operation, K::Interface, K::Effect, K::Environment, K::External})) {
+    const auto &node = snapshot.at(id);
+    if (!reserved(node.payload))
+      continue;
+    try {
+      auto canonical = record(id, node.payload);
+      require(node.kind == canonical.kind && node.dependencies == canonical.dependencies,
+              "inconsistent semantic record edges");
+      if (is(node, Implementation))
+        checkImplementation(snapshot, node);
+      else if (is(node, Evidence)) {
+        checkEvidence(snapshot, node);
+        if (!node.payload.at("obligations").array().empty())
+          continue;
+        auto subject = ref(node.payload, "subject");
+        auto &laws = node.payload.at("challenges").array();
+        require(laws.size() == 1 && node.id == retainedChallenge(subject, laws[0]).id,
+                "expected one canonical local challenge");
+        require(++retained[subject] <= MaxRetainedChallenges,
+                "too many retained challenges for one subject");
+      } else if (is(node, Specification))
+        link(snapshot, node, "capability", Capability);
+      else if (is(node, Resolution)) {
+        const auto &data = node.payload;
+        auto entry = ref(data, "entry");
+        require(node.id == NodeID::named("library/resolution/" + entry.str()),
+                "expected one canonical resolution identity per entry");
+        std::vector<NodeID> subjects;
+        for (const auto &step : data.at("steps").array()) {
+          const auto &impl = snapshot.at(ref(step, "implementation"));
+          auto subject = ref(step, "subject");
+          require(is(impl, Implementation) && ref(impl.payload, "subject") == subject,
+                  "resolution step does not implement its subject");
+          subjects.push_back(subject);
+          const auto &records =
+              link(snapshot, impl, "evidence", Evidence).payload.at("obligations").array();
+          for (auto &pin : step.at("evidence").array())
+            require(std::ranges::find(records, pin.at("obligation")) != records.end() &&
+                        snapshot.at(ref(pin, "obligation")).revision.hex() ==
+                            pin.at("revision").string(),
+                    "unrelated or changed resolution evidence");
+        }
+        require(pipeline(snapshot, entry, subjects).revision == snapshot.at(entry).revision &&
+                    data.at("body").string() == snapshot.at(entry).revision.hex(),
+                "entry does not match resolution steps");
+      }
+    } catch (const Error &e) {
+      throw e.atNode(id.str());
+    }
+  }
+}
+
+std::vector<Node> bindings(NodeID subject, const Signature &sig, const Value &description,
+                           std::span<const NodeID> tests, const Node *contract) {
+  static const std::set<std::string_view> supported{"key",
+                                                    "description",
+                                                    "terms",
+                                                    "variant",
+                                                    "strategy",
+                                                    "version",
+                                                    "capability_version",
+                                                    "specification_version",
+                                                    "properties",
+                                                    "requires",
+                                                    "targets",
+                                                    "features",
+                                                    "constraints",
+                                                    "numeric",
+                                                    "estimates",
+                                                    "limitations",
+                                                    "external",
+                                                    "challenges"};
+  for (const auto &[field, value] : description.object())
+    require(supported.contains(field), "unknown implementation descriptor: " + field);
+  auto get = [&](std::string_view field, Value fallback) {
+    auto *item = description.find(field);
+    return item ? *item : std::move(fallback);
+  };
+  auto key = description.at("key").string();
+  auto cap = NodeID::named("library/capability/" + key);
+  // A concrete signature and variant identify the specialization across
+  // edits. Its guarantees can evolve independently of every algorithm.
+  auto variant = get("variant", "default").string();
+  require(Type::validLabel(variant), "invalid variant label");
+  auto spec = NodeID::named("library/specification/" + key + "/" + variant + "/" +
+                            hash("specialization/1", encode(sig.description())).hex());
+  auto app = NodeID::named("library/applicability/" + subject.str());
+  auto evidence = NodeID::named("library/evidence/" + subject.str());
+  auto impl = NodeID::named("library/implementation/" + subject.str());
+  Array claims;
+  for (auto id : tests)
+    claims.emplace_back(id.str());
+  Value pre = get("requires", true), post;
+  if (contract) {
+    require(!description.find("requires"), "a proven domain comes from its contract");
+    claims.emplace_back(contract->id.str());
+    pre = contract->payload.at("contract").at("requires");
+    post = contract->payload.at("contract").at("ensures");
+  }
+  std::vector<Node> nodes;
+  nodes.push_back(record(cap, Object{{"format", Capability},
+                                     {"key", key},
+                                     {"version", get("capability_version", 1)},
+                                     {"description", description.at("description")},
+                                     {"terms", get("terms", Array{})}}));
+  nodes.push_back(record(spec, Object{{"format", Specification},
+                                      {"capability", cap.str()},
+                                      {"version", get("specification_version", 1)},
+                                      {"signature", sig.description()},
+                                      {"requires", pre},
+                                      {"ensures", post},
+                                      {"properties", get("properties", Array{})}}));
+  nodes.push_back(record(app, Object{{"format", Applicability},
+                                     {"targets", get("targets", Array{"generic_cpu"})},
+                                     {"features", get("features", Array{})},
+                                     {"constraints", get("constraints", Object{})},
+                                     {"numeric", get("numeric", "graphc_exact")},
+                                     {"estimates", get("estimates", Object{})},
+                                     {"limitations", get("limitations", Array{})},
+                                     {"external", get("external", {})}}));
+  nodes.push_back(record(evidence, Object{{"format", Evidence},
+                                          {"subject", subject.str()},
+                                          {"obligations", std::move(claims)},
+                                          {"challenges", get("challenges", Array{})}}));
+  nodes.push_back(record(impl, Object{{"format", Implementation},
+                                      {"version", get("version", 1)},
+                                      {"subject", subject.str()},
+                                      {"capability", cap.str()},
+                                      {"specification", spec.str()},
+                                      {"applicability", app.str()},
+                                      {"evidence", evidence.str()},
+                                      {"strategy", get("strategy", "graph")}}));
+  return nodes;
+}
+} // namespace graphc::library

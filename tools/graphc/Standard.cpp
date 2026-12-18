@@ -1,5 +1,6 @@
 #include "../Options.h"
 #include "Build.h"
+#include "graphc/Verification/Library.h"
 
 namespace graphc {
 namespace {
@@ -23,6 +24,7 @@ struct LibrarySource {
 
   explicit LibrarySource(const Value &source)
       : manifest(Manifest::parse(source.at("manifest"))) {
+    std::map<NodeID, Digest> declarations;
     for (const auto &fn : source.at("functions").array()) {
       auto id = NodeID::parse(fn.at("id").string());
       const auto &label = fn.at("name").string();
@@ -32,15 +34,22 @@ struct LibrarySource {
           id, payload, Object{{"name", manifest.name + "." + label}, {"description", doc}}));
       Export item{id, Signature::fromPayload(payload)};
       size_t index = 0;
+      std::vector<NodeID> tests;
       for (const auto &test : fn.at("tests").array()) {
         auto check = test.object();
         check["subject"] = id.str();
         auto testID = NodeID::named(id.str() + "/test/" + std::to_string(++index));
+        tests.push_back(testID);
         nodes.push_back(testNode(testID, std::move(check)));
       }
       if (auto *law = fn.find("contract")) {
-        auto claim = makeContract(NodeID::named(id.str() + "/contract"), id,
-                                  law->at("requires"), law->at("ensures"));
+        std::vector<NodeID> premises;
+        if (auto *dependencies = law->find("assumptions"))
+          for (auto &ref : dependencies->array())
+            premises.push_back(NodeID::named(ref.string() + "/contract"));
+        auto claim =
+            makeContract(NodeID::named(id.str() + "/contract"), id, law->at("requires"),
+                         law->at("ensures"), std::move(premises));
         item.contracts.emplace(claim.id, claim.revision);
         nodes.push_back(std::move(claim));
       }
@@ -48,6 +57,24 @@ struct LibrarySource {
         api.exports.emplace(label, item);
         auto description = item.description();
         description["description"] = doc;
+        if (const auto *semantic = fn.find("semantic")) {
+          auto bindings = library::bindings(id, item.signature, *semantic, tests,
+                                            item.contracts.empty() ? nullptr : &nodes.back());
+          for (auto &binding : bindings) {
+            if (library::is(binding, library::Implementation)) {
+              auto identity = binding.payload.object();
+              identity["id"] = binding.id.str();
+              identity["revision"] = binding.revision.hex();
+              description["semantic"] = std::move(identity);
+            }
+            auto [it, added] = declarations.emplace(binding.id, binding.revision);
+            if (it->second != binding.revision)
+              throw Error("library", "conflicting definitions for shared semantic identity",
+                          binding.id.str());
+            if (added)
+              nodes.push_back(std::move(binding));
+          }
+        }
         docs.emplace(label, std::move(description));
       }
     }

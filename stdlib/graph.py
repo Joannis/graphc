@@ -159,14 +159,14 @@ def prop(predicate, seed=9137, cases=48):
 
 
 class Package:
-    def __init__(self, name, version="1.0.0", dependencies=()):
+    def __init__(self, name, version="2.0.0", dependencies=()):
         self.name = f"std.{name}"
         self.manifest = {
             "format": "graphc.package/1",
             "name": self.name,
             "module": uid(self.name),
             "version": version,
-            "dependencies": {f"std.{dep}": "^1.0.0" for dep in dependencies},
+            "dependencies": {f"std.{dep}": "^2.0.0" for dep in dependencies},
         }
         self.functions = {}
 
@@ -183,6 +183,8 @@ class Package:
         public=True,
         ensures=None,
         requires=True,
+        assumptions=(),
+        semantic=None,
     ):
         if not tests or name in self.functions:
             raise ValueError(f"duplicate or untested function {self.name}.{name}")
@@ -203,6 +205,35 @@ class Package:
         }
         if ensures is not None:
             fn["contract"] = {"requires": _lower(requires), "ensures": _lower(ensures)}
+            if assumptions:
+                fn["contract"]["assumptions"] = [uid(symbol) for symbol in assumptions]
+        elif assumptions:
+            raise ValueError(f"{self.name}.{name} has assumptions without a law")
+        if public:
+            category = self.name.removeprefix("std.")
+            if category == "collections":
+                category = "collection"
+            info = {"key": f"{category}.{name}", "description": doc}
+            if ensures is None and requires is not True:
+                # This restriction discharges no proof of totality or behavior.
+                info["requires"] = _lower(requires)
+            if capabilities:
+                kinds = {
+                    "io.read_at": "filesystem.read",
+                    "io.write_at": "filesystem.write",
+                    "time.unix_ns": "clock.read",
+                }
+                info["external"] = {
+                    "abi": "graphc.provider/1",
+                    "version": "1",
+                    "ownership": "value",
+                    "permissions": capabilities,
+                    "effects": [kinds[n] for n in capabilities],
+                    "assumptions": [
+                        "The launcher-selected provider honors its interface and semantics."
+                    ],
+                }
+            fn["semantic"] = info | (semantic or {})
         self.functions[name] = fn
 
     def memory(self, *args, effects=(), **kwargs):

@@ -53,9 +53,11 @@ def replay(capabilities, *calls):
     }
 
 
-def blocks(count, step):
-    valid = both(between(count, 0, 256 * BLOCK), between(a, 0, sub(MAX, count)))
+def valid_range(count):
+    return both(between(count, 0, 256 * BLOCK), between(a, 0, sub(MAX, count)))
 
+
+def blocks(count, step):
     def iteration(n, i):
         pos = mul(i, BLOCK)
         remaining = sub(count, pos)
@@ -63,7 +65,7 @@ def blocks(count, step):
         # A short read ends the file. Do not make any more calls after EOF.
         return choose(eq(n, pos), step(pos, size), n)
 
-    return guard(valid, fold(["div", add(count, BLOCK - 1), BLOCK], 0, iteration, 256))
+    return guard(valid_range(count), fold(["div", add(count, BLOCK - 1), BLOCK], 0, iteration, 256))
 
 
 def read_at():
@@ -107,6 +109,17 @@ def write_at():
 
 def io_package():
     p = Package("io", dependencies=["encoding"])
+    p.add(
+        "page_size",
+        [],
+        I64,
+        ["input_length"],
+        "Return the exact byte count of the current immutable input page.",
+        case([], 4, input="🍊"),
+        case([], 0, input=""),
+        effects=["input"],
+        ensures=eq(result, ["input_length"]),
+    )
     p.memory(
         "read_all",
         [],
@@ -164,6 +177,12 @@ def io_package():
             [4, 70], binary(data), replay=replay(READ, ([4, 32], list(data[:32])), ([36, 32], [32]))
         ),
         capabilities=READ,
+        requires=valid_range(b),
+        semantic={
+            "limitations": [
+                "A short provider read ends the operation. File contents may change between blocks."
+            ]
+        },
     )
     p.memory(
         "write_at",
@@ -175,6 +194,10 @@ def io_package():
             [7, binary(data)], 33, replay=replay(WRITE, ([7, list(data[:32])], 32), ([39, [32]], 1))
         ),
         capabilities=WRITE,
+        requires=valid_range(length(b)),
+        semantic={
+            "limitations": ["A short provider write fails. Earlier writes may already be visible."]
+        },
     )
     return p
 
@@ -256,6 +279,7 @@ def testing_package():
         "Generate up to 4096 repeatable signed test inputs from a seed.",
         case([0, 2], [1442695040888963407, 1876011003808476466]),
         case([42, 0], []),
+        requires=between(b, 0, 4096),
     )
     p.memory(
         "first_failure",

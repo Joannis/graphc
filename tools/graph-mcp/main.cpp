@@ -162,7 +162,7 @@ int main(int argc, char **argv) {
       flags.emplace_back("--capabilities FILE");
       flags.emplace_back("--packages FILE");
       flags.emplace_back("--structured-only");
-      flags.emplace_back("--tools graph.NAME[,graph.NAME...]");
+      flags.emplace_back("--tools NAME[,NAME...] (graph.* or stdlib.* methods)");
       std::cout << json(Object{{"usage", "graph-mcp --db DB [options]"},
                                {"options", std::move(flags)},
                                {"transport", "stdio"},
