@@ -111,6 +111,12 @@ the resolved paths without opening the database, run `graph-mcp --show-project`.
 For an empty graph, skip initialization. The first graph tool call creates
 `.graphc/graph.sqlite` on demand.
 
+In Codex, start a new session in the project and check `/mcp` for `graphc`.
+Try “Use the graphc MCP server to call graph.describe with topic stdlib.
+Show me how to find capabilities without using the shell.” See
+[Codex project instructions](docs/agents.md#codex) to make MCP the default
+for GraphC work.
+
 In Claude Code, check `/mcp` for `graphc`, then try “List up to five functions
 in this GraphC project.” Look for a `graph_search` tool call. The server
 asks Claude to prefer MCP for graph work and [load two discovery tools

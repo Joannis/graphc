@@ -73,9 +73,13 @@ with tempfile.TemporaryDirectory() as tmp:
     discovery = rpc("server/discover")["result"]
     assert "2026-07-28" in discovery["supportedVersions"]
     assert discovery["resultType"] == "complete"
+    # Codex checks both cache fields before it requests the tool catalog.
+    assert discovery["cacheScope"] == "private" and discovery["ttlMs"] == 60000
     guidance = discovery["instructions"]
     assert "MCP tools over the graphc CLI" in guidance
-    assert "graph.search" in guidance and "graph.describe" in guidance
+    # Codex can use just the first 512 characters when choosing tools.
+    for entry in ("graph.describe", "graph.search", "stdlib.find", "graph.app_obligations"):
+        assert entry in guidance[:512]
     assert "select:mcp__graphc__graph_query" in guidance
     assert rpc("ping")["result"]["resultType"] == "complete"
     assert rpc("unknown")["error"]["code"] == -32601
@@ -109,6 +113,7 @@ with tempfile.TemporaryDirectory() as tmp:
     hello = frame(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
                               "params": {"protocolVersion": "2024-11-05"}}))["result"]
     assert hello["instructions"] == guidance
+    assert "cacheScope" not in hello and "ttlMs" not in hello
     assert frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))["result"] == {"tools": tools}
     legacy = frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                "params": query}))["result"]
@@ -120,7 +125,9 @@ with tempfile.TemporaryDirectory() as tmp:
     selected = ["graph.query", "graph.search", "graph.preview", "graph.mutate"]
     process = subprocess.Popen([mcp, "--db", db, "--tools", ",".join(selected), "--structured-only"],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    restricted = rpc("server/discover")["result"]["instructions"]
+    selected_discovery = rpc("server/discover")["result"]
+    assert selected_discovery["cacheScope"] == "private" and selected_discovery["ttlMs"] == 0
+    restricted = selected_discovery["instructions"]
     assert "MCP tools over the graphc CLI" in restricted
     assert "graph.describe" not in restricted and "graph.begin" not in restricted
     assert "select:mcp__" not in restricted

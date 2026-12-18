@@ -16,15 +16,26 @@ Ordering follows the shared method registry, independent of input order.
 
 MCP advertises selected tools and treats any unselected name as an unknown
 tool. Native dispatch rejects a disabled operation with `operation`.
-On the 2026-07-28 protocol, a selected catalog gets a private scope and
-zero time to live. This marks it immediately stale as defined by the
+On the 2026-07-28 protocol, both
+[`server/discover`](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
+and `tools/list` carry the same `cacheScope` and `ttlMs` fields. The launcher
+selection affects both the instructions and the schemas. Clients such as
+Codex validate discovery before requesting the tool list. A selected
+catalog gets a private scope and zero time to live. This marks it
+immediately stale as defined by the
 [MCP caching rules](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching).
 The full catalog retains its 60-second private hint. This choice never
-caches the results of a tool invocation.
+caches the results of a tool invocation. Legacy `initialize` and `tools/list`
+omit both fields. The hints implement the existing protocol
+and leave GraphC query keys, graph formats and permissions unchanged.
 
 ## Client discovery hints
 
 For both MCP handshakes the server recommends MCP for GraphC operations.
+Keep discovery and application guidance in the first 512 characters of
+the full server instructions so [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+can use it when selecting tools. A restricted session must omit examples
+that might refer to unavailable methods.
 After filtering by the launcher's selection, `tools/list` adds
 `"_meta": {"anthropic/alwaysLoad": true}` to `graph.describe` and `graph.search`
 when present. This [Claude Code hint](https://code.claude.com/docs/en/mcp#mark-a-tool-to-load-upfront-or-stay-deferred)

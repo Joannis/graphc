@@ -65,25 +65,29 @@ public:
     std::string guidance =
         "Prefer this server's MCP tools over the graphc CLI to inspect, edit, verify "
         "and run GraphC programs. Never use the CLI to bypass a permission or policy "
-        "check. In Claude Code, use ToolSearch with `select:` followed by the full "
-        "deferred tool name. ";
-    if (!options.tools.all())
-      return guidance + "Use only the tools listed for this session. "
-                        "Keep any transaction handle private.";
-    return guidance +
-           "For example, load graph.query with `select:mcp__graphc__graph_query` "
-           "when registered as graphc. Use graph.describe for syntax and examples, "
-           "graph.search to find nodes, graph.query to inspect them and graph.find "
-           "for typed patterns. "
-           "Use stdlib.find for installed capabilities. See graph.describe topic packages "
-           "for graph.package_test, graph.package_preview and local builds. Compare "
-           "functions with "
-           "graph.equivalence or require equivalence=true in graph.refactor. "
-           "Keep the tx from graph.begin on this connection for graph.batch, graph.verify, "
-           "graph.execute and graph.commit. Use dotted operation names inside batches. "
-           "A failed commit leaves the draft open. Use graph.app_init, graph.app_add, "
-           "graph.app_test, graph.app_build and graph.app_run for source projects. "
-           "Only the operator can grant live sockets or compile native adapters.";
+        "check. ";
+    if (options.tools.all())
+      guidance +=
+          "Use graph.describe for syntax and examples, graph.search to find nodes, "
+          "graph.query to inspect them and graph.find for typed patterns. "
+          "Use stdlib.find for installed capabilities. Use graph.app_init, graph.app_add, "
+          "graph.app_obligations, graph.app_test, graph.app_build and graph.app_run for "
+          "source projects. Only the operator can grant live sockets or compile native "
+          "adapters. See graph.describe topic packages for graph.package_test, "
+          "graph.package_preview and local builds. Compare functions with graph.equivalence "
+          "or require equivalence=true in graph.refactor. Keep the tx from graph.begin on "
+          "this connection for graph.batch, graph.verify, graph.execute and graph.commit. "
+          "Use dotted operation names inside batches. A failed commit leaves the draft "
+          "open. ";
+    else
+      guidance += "Use only the tools listed for this session. "
+                  "Keep any transaction handle private. ";
+    guidance += "In Claude Code, use ToolSearch with `select:` followed by the full "
+                "deferred tool name.";
+    if (options.tools.all())
+      guidance += " For example, load graph.query with `select:mcp__graphc__graph_query` "
+                  "when registered as graphc.";
+    return guidance;
   }
   std::optional<Value> handle(const Value &request) {
     if (!std::holds_alternative<Object>(request.data) || !request.find("jsonrpc") ||
@@ -128,25 +132,27 @@ public:
         meta->at("io.modelcontextprotocol/clientCapabilities").object();
       else if (!legacy || method == "server/discover")
         return error(id, -32602, "Missing protocol metadata or initialize handshake");
+      auto catalogResult = [&](Object result) {
+        if (modern) {
+          // Both discovery instructions and tool schemas depend on --tools.
+          // Mark launcher-selected catalogs immediately stale.
+          result["cacheScope"] = "private";
+          result["ttlMs"] = options.tools.all() ? 60000 : 0;
+        }
+        return success(std::move(result), modern);
+      };
       if (method == "server/discover")
-        return success({{"supportedVersions", supported()},
-                        {"capabilities", Capabilities},
-                        {"_meta", Object{{"io.modelcontextprotocol/serverInfo", Server}}},
-                        {"instructions", instructions()}},
-                       true);
+        return catalogResult(
+            {{"supportedVersions", supported()},
+             {"capabilities", Capabilities},
+             {"_meta", Object{{"io.modelcontextprotocol/serverInfo", Server}}},
+             {"instructions", instructions()}});
       if (method == "ping")
         return success({}, modern);
       if (method == "tools/list") {
         if (params.find("cursor"))
           return error(id, -32602, "Unknown cursor");
-        Object catalog{{"tools", mcpTools(options.tools)}};
-        if (modern) {
-          // A launcher-selected catalog can vary by session. Include the
-          // required hints but mark those catalogs immediately stale.
-          catalog["cacheScope"] = "private";
-          catalog["ttlMs"] = options.tools.all() ? 60000 : 0;
-        }
-        return success(std::move(catalog), modern);
+        return catalogResult({{"tools", mcpTools(options.tools)}});
       }
       if (method != "tools/call")
         return error(id, -32601, "Method not found");

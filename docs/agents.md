@@ -62,6 +62,32 @@ perform real I/O even if the request eventually fails.
 
 ## MCP stdio
 
+### Codex
+
+With `graph-mcp` on your shell path, run
+`codex mcp add graphc -- "$(command -v graph-mcp)"` once. This records the
+absolute path, so rebuilding the same binary needs no new registration.
+Use `codex mcp get graphc` to check the command. From the project directory,
+run `graph-mcp --show-project`, start a fresh `codex` session and check
+[`/mcp`](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) for `graphc`.
+Leave the working directory, database and package arguments unset for
+[automatic discovery](#project-discovery).
+
+To guide tool choice across sessions, put a short instruction in the
+application's [`AGENTS.md`](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
+
+> Use the graphc MCP server for GraphC discovery, graph edits, verification
+> and execution. Start with graph.describe and use stdlib.find to look for
+> existing capabilities. Keep a draft on the same connection. If the server
+> is unavailable, report the problem. Leave native linking and live grants
+> to the operator.
+
+To test the connection, ask Codex to call `graph.describe` with
+`{"topic":"stdlib"}` using only the graphc MCP server. This works even
+in an empty graph. A startup error about a missing `ttlMs` on
+`server/discover` means the server needs updated discovery metadata.
+Rebuild `graph-mcp`, check the registered path and restart the session.
+
 ### Claude Code
 
 Use the [one-time registration](../README.md#use-graphc-in-codex-or-claude-code)
@@ -133,8 +159,9 @@ cancellation. Use separate processes for concurrent agents. Each draft handle is
 random UUID valid only within one running process. A process may hold 16 drafts.
 EOF drops all uncommitted changes. See [the executable client](../examples/agent.py).
 
-The full 2026-07-28 tool catalog includes the [cache hints](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
-`cacheScope: "private"` and `ttlMs: 60000`. These apply only to `tools/list`.
+With MCP version 2026-07-28, both `server/discover` and `tools/list` include private
+[cache hints](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching).
+The full catalog has `ttlMs: 60000`. A `--tools` selection has `ttlMs: 0`.
 Fetch graph data through tool calls each time the selected branch or draft may
 have changed. Use the same stdio connection throughout a transaction.
 
