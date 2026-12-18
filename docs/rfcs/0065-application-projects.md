@@ -18,6 +18,9 @@ fixtures covering startup, an incomplete request, GET and HEAD. It uses
 the bundled `std.net`, `std.http` and [`std.resource`](0071-service-action-lifetimes.md) releases. Plain `graphc init`
 retains its bundled-library bootstrap behavior. Scaffolding refuses
 collisions with source files, a managed application or a populated store.
+Use [`--checked`](0073-checked-projects-and-results.md) to start with a
+`graphc.app/2` descriptor. The following example shows the original
+descriptor accepted by either template without the flag.
 
 ```json
 {
@@ -88,6 +91,9 @@ executable digest, object set identity, actual link count, target and,
 where relevant, native receipt and link document. No graph field names
 a host file to execute. The operator can supply prebuilt `--native FILE`
 links or explicitly authorize local compilation with `--adapters FILE`.
+For a checked application that supplements package operation rules, use
+[`graphc.adapters/2`](0074-checked-package-links.md) and review the
+effective policy in addition to the binding fields shown below.
 
 ```json
 {
@@ -131,11 +137,13 @@ Native applications are trusted executables outside the worker sandbox.
 
 ## Agent interface
 
-The seven `graph.app_*` methods use one launcher's selected root.
+The `graph.app_*` methods use one launcher's selected root.
 `app_init`, `app_install`, `app_build` and applying `app_add` require
 specification access. `app_add` previews by default and applies only
 with `if_review` over the same package map. `app_preview`, `app_test`
-and `app_run` can check a detached candidate. Use `graph.output` for
+and `app_run` can check a detached candidate. Use
+[`app_obligations`](0072-application-obligations.md) for a draft's
+outstanding work and `graph.output` for
 further output pages on the same connection. No MCP argument selects a
 path, compiles adapter source, grants live calls or opens a listener.
 The launcher may supply approved prebuilt objects via `--app-native`.

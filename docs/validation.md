@@ -1,5 +1,190 @@
 # GraphC validation record
 
+## Milestones 22, 27 and 28 — Applications and checked packages
+
+Run the compiler tests from the GraphC checkout. The package checks
+use a sibling GraphPkg workspace with the 17 local releases, an
+OpenSSL 3 installation, SQLite 3.37 or newer, jq, Node.js and loopback
+networking. The live tests use private temporary directories and separate
+executables. No publication or public network service is required.
+
+```sh
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev
+cmake --preset sanitize
+cmake --build --preset sanitize
+UBSAN_OPTIONS=halt_on_error=1 ctest --preset sanitize
+cd ../graphpkg/packages
+./test.sh
+SANITIZE=1 ./test.sh
+```
+
+### Applications, checked outcomes and lifetimes
+
+The [application workflow](rfcs/0065-application-projects.md) starts in
+an empty directory. `tests/project.sh` creates a checked service, adds
+`web`, `db.sqlite` and `http.client` from the local catalog and checks the
+locked graph. A read-only MCP session discovers the directory and returns
+the same policy, snapshot and service action. The isolated run produces
+a bind action with no live I/O. Only an explicit standalone launch
+listens on loopback. GET and HEAD both returned 200 with a representation
+length of 19. Warm, cache-disabled and restored executables were byte
+identical on the same host. The restore copied the sources and lock
+without the database or generated catalog.
+
+The [lifetime tests](../tests/Integration/resource_lifetimes.py) reject
+stale aliases, leaked owners, invalid transitions and inappropriate
+release or reuse. The [application tests](../tests/Integration/obligations.py)
+cover pending Results, conditional outcomes, tasks, transactional ordering,
+controlled retries, units, information flow, capacity and deadlines. A
+failed join reports obligations for both arms. A failing example retains
+its evidence alongside the semantic failure on warm and uncached inspection.
+When `each` iterates over Results, the checker rejects an unchecked
+element even with an empty fixture. A guarded sum checks the element and
+Result accumulator separately. The tests cover success, failure and the
+zero-iteration case.
+Detached links recheck [approved operation rules](rfcs/0074-checked-package-links.md)
+on the selected entry. A test recording grants no host authority.
+
+The [SQLite composition](semantic-library.md#compose-a-native-package)
+returns a selected read value after cleanup. Changing a pinned return
+source, suffix fixture or resource bound invalidated the affected
+selection in both cache modes. The package example adds prepare, bind,
+step and finalize. Its plan identifies discarded statuses. Rally checks
+the actual query outcomes and cleanup on normal exits.
+
+### Verification and reuse
+
+The local catalog exposes 167 operations, 857 package-local tests and
+17 proved scalar contracts. With 11 bundled dependencies the combined
+graph contains 406 functions and 1,294 obligations. The first workspace
+build can reuse checks performed earlier in the same process. Installing
+the combined lock in another empty store has a separate cache.
+
+| macOS development run | Queries reused | Compilations executed | Tests executed | Solver checks | Calls replayed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Clean workspace build | 14,039 | 407 | 1,231 | 89 | 322 |
+| Audit after the contract verifier update | 16,939 | 0 | 0 | 89 | 0 |
+| Warm workspace audit | 17,015 | 0 | 0 | 0 | 0 |
+| Fresh installation of the combined lock | 0 | 406 | 1,226 | 87 | 322 |
+| Warm service starter | 2,064 | 0 | 0 | 0 | 0 |
+| Starter with `--no-cache` | 0 | 3,475 | 784 | 72 | 275 |
+| Rally stylesheet edit | 2,322 | 1 | 13 | 0 | 16 |
+| Warm edited Rally | 2,338 | 0 | 0 | 0 | 0 |
+| Edited Rally with `--no-cache` | 0 | 6,149 | 971 | 75 | 327 |
+
+There were zero live external calls in these verification runs. The
+uncached counts include repeated compilation queries. The warm and
+fresh edited builds agreed on the artifact, native receipt and served
+CSS bytes. The locked Rally service checks 327 functions and 1,023
+obligations with one live database owner at a time. Its static call
+summary budgets up to 18 column reads for the nine-iteration history
+scan. The ninth iteration checks for overflow before reading columns.
+The launcher retains the tighter 16-read ceiling. The live migration
+tests exercise the full eight-entry limit.
+
+For an independent SDK check, start in the GraphC checkout and install
+the release preset into a fresh prefix. Use a clean package source
+tree without generated files. Both paths may contain spaces.
+
+```sh
+cmake --preset release
+cmake --build --preset release
+prefix="$(mktemp -d)/GraphC SDK"
+cmake --install build/release --prefix "$prefix"
+export PATH="$prefix/bin:$PATH"
+export GRAPHC="$prefix/bin/graphc" GRAPH_MCP="$prefix/bin/graph-mcp"
+cd ../graphpkg/packages
+graphc package build --locked --jobs 1
+graphc package audit --jobs 1
+graphc package test --no-cache --jobs 1
+./tests/project.sh
+./tests/reader.sh
+```
+
+The installed macOS release, the development build and the release
+and sanitizer builds on both hosts produced the same snapshot, lock
+and 17 member identities. The installed SDK's cache-disabled
+package test ran 20,044 compilation queries, 6,255 tests and 837 solver
+checks. It replayed 736 calls with zero live calls and zero query reuse.
+These counts include repeated checks of common dependencies.
+
+During parallel validation the previous verifier sometimes timed out
+on `std.math.sum4_x86_64` during a workspace edit or an uncached
+installation. Those answers were inconclusive and ineligible for reuse.
+On macOS with Z3 4.16.0 the exported violation query used 1,284,827 Z3
+resource units with the default rewriter and 220 with `bv_sort_ac`.
+Both returned unsatisfiable. These measurements are specific to that
+formula and solver version.
+
+After [the contract verifier update](rfcs/0077-integer-reduction-proof-cost.md),
+rechecking the installed operation performed one solver check and reused
+six queries, with zero tests or compilations executed. A second check
+reused all seven queries. Fresh verification ran the two tests and one
+solver check, producing the same evidence. The exported SMT bytes were
+identical across the change. The new regression also substitutes a
+duplicate operand and replays the resulting counterexample.
+For the full installed workspace, the first audit after the update
+reran 76 verification queries with 89 solver checks. The lock, graph
+and compiled units were unchanged.
+
+### Live checks and portability
+
+The five system packages exercised bounded file transfers, exclusive
+creation, environment flags, clocks, random bytes and process status
+including timeout. The ID reader combines a single granted file read
+with three pure standard library stages discovered by signature. Its
+seven live cases include malformed bytes, range errors and missing or
+oversized files. Replays ran with no filesystem grant. Local tests
+exercised DNS, IPv4 and IPv6, TCP deadlines, split reads, HTTP framing,
+WebSocket upgrades, masked frames, UTF-8 validation and close exchanges.
+The outbound HTTP client uses cleartext and a bounded response. WebSocket
+frames are unfragmented. These tests establish observations about the
+reviewed adapters and fixtures. They do not prove external behavior.
+
+The HTTPS checks cover persistent scores, concurrent requests, rejected
+writes, failed migrations and restarts. A separate upgrade check used the
+previous Rally executable with `db.sqlite@2.0.0` for the first 44 HTTPS
+connections. After twelve concurrent updates, the checked service with
+`db.sqlite@3.0.0` opened the same private database. The score was still 12.
+It rejected the old session, then applied a fresh visitor's decrement to
+11. Both executables matched their build receipts.
+
+Chromium exercised both ordinary and maximum scores at widths 1280, 390
+and 320. In separate load tests on macOS and Ubuntu ARM64 the service
+held 1,000 established TLS peers and delivered 1,000 verified replies,
+with zero timeouts, overloads or transport errors.
+
+Independent hosts produced identical 2,404-node Rally archives. Each
+imported the other's archive, ran 971 tests, replayed 327 calls and
+rejected the foreign link target. Local relinking reused 2,338 queries
+and passed the live HTTPS checks. To repeat the exchange, export the
+locked service snapshot and run `tests/portable.sh OTHER_ARCHIVE OTHER_LINKS`
+in the other workspace with its local build available.
+
+### Application and package test suites
+
+Both ARM64 hosts used LLVM and MLIR 22.1.8. The final compiler suites
+passed with the default solver limits. The separate GraphPkg suite
+also passed with the release and sanitizer tools on both hosts,
+including the live TLS load and incremental comparison. The compiler
+and package logs contained no ASan or UBSan findings.
+
+| Host | C++ compiler | Preset | Tests passed |
+| --- | --- | --- | ---: |
+| macOS | Apple Clang 21 | dev | 467 |
+| macOS | Apple Clang 21 | release | 467 |
+| macOS | Apple Clang 21 | sanitize | 466 |
+| Ubuntu 24.04 | GCC 13.3 | release | 469 |
+| Ubuntu 24.04 | Clang 22.1.8 | sanitize | 468 |
+
+All nine adapters passed C11 syntax checks on both hosts with
+`-Wall -Wextra -pedantic -Werror`. Reformatting the seven new adapters
+preserved their optimized assembly on macOS. Each old source approval
+was rejected before an object was written. The reviewed source hashes
+changed independently of the grants and obligation policies.
+
 ## Phase A, milestones 20, 21 and 26
 
 Run the [structured graph](rfcs/0062-structured-flow.md),

@@ -257,7 +257,8 @@ semantic diagnostic. On success check `semantic_obligations.enabled`,
 `graph.app_build` for the full verification and native-link gates.
 
 - Branch on fallible statuses. Handle Result with `try` or `match`, or
-  return it. For deliberate exceptions use
+  return it. In `each` over a collection of Results, handle the element
+  and the accumulator independently. For deliberate exceptions use
   `["ignore_result",expr,"specific reason"]`.
 - Pair every start with a finish. Join or cancel and join each task before
   using its parent. Bound live work and give every external call a timeout
@@ -383,15 +384,18 @@ Select external sources with `--packages FILE` or `GRAPHC_PACKAGES`.
 Grant `--allow-spec-changes` only to authorized authors. See
 `graph.describe` with `topic=packages` for launch settings.
 
-1. In an empty project call `graph.app_init` with `{"template":"service"}`
-   or `{"template":"command"}`. Edit the resulting source batches on disk.
+1. In an empty project call `graph.app_init` with
+   `{"template":"service","checked":true}` or
+   `{"template":"command","checked":true}`. Edit the resulting source batches on disk.
    The manifest pins the module identity. `graphc.app.json` selects the
    local entry and maps aliases to direct public imports.
 2. Call `graph.app_add` with e.g. `{"packages":{"web":"*"}}`. Review
    `changes`, `trust`, `operations` and `review`. Repeat with the same
    package map and `if_review` to install. Use `include_lock` for exact
    release records. No new dependency is required to run either starter.
-3. Use `graph.app_test` or `graph.app_preview` after edits. Apply the
+3. Check `graph.app_obligations` for
+   [outstanding work](#check-application-obligations). Use
+   `graph.app_test` or `graph.app_preview` after edits. Apply the
    returned `review` as `if_review` to `graph.app_install` or
    `graph.app_build`. Set `locked=true` to require an existing lock.
    Build returns a private executable path and artifact identities.
