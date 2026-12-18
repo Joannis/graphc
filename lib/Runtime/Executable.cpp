@@ -98,9 +98,12 @@ void link(const Workspace &work, [[maybe_unused]] bool service,
                                          O_WRONLY | O_CREAT | O_EXCL, 0600));
   std::vector<std::string> arguments{"/usr/bin/cc", "-std=c11",   "-O2", "-g0",
                                      "driver.c",    "@units.rsp", "-o",  "program"};
-  if (plan)
+  if (plan) {
+    for (const auto &directory : plan->libraryDirectories)
+      arguments.push_back("-L" + directory);
     for (const auto &name : plan->libraries)
       arguments.push_back("-l" + name);
+  }
 #ifdef GRAPHC_SANITIZED
   // The supervisor and native bridge are compiled at link time.
   if (service || plan) {

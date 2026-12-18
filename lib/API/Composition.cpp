@@ -47,11 +47,14 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
             Object{{"code", native ? "native_assumptions" : "provider_assumptions"},
                    {"step", i},
                    {"assumptions", external.at("assumptions")}});
-        if (native && request.at("external") == "native")
-          obligations.emplace_back(
-              Object{{"code", "operator_link_required"},
-                     {"step", i},
-                     {"capabilities", capabilityTable(e.sig.capabilities)}});
+        if (native && request.at("external") == "native") {
+          Object link{{"code", "operator_link_required"},
+                      {"step", i},
+                      {"capabilities", capabilityTable(e.sig.capabilities)}};
+          if (auto *options = external.find("options"))
+            link["options"] = *options;
+          obligations.emplace_back(std::move(link));
+        }
       }
       if (e.instance && !target.isNative())
         foreign.insert(e.subject);

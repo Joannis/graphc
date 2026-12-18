@@ -306,6 +306,11 @@ decoded body to 64 KiB. It uses a [subset of HTTP/1.1](docs/rfcs/0058-http.md)
 without TLS. See [authoring a service](docs/agents.md#author-a-service)
 for the handler interface, state, deadlines and shutdown.
 
+To terminate TLS at a listener, link a [package transport](docs/rfcs/0061-service-transports.md)
+with `--service --native FILE`. It negotiates each connection before the
+graph sees `accepted`. The handler continues to process plaintext.
+Transport code, certificates and database paths stay outside the graph.
+
 Use `--concurrency 256` to serve overlapping connections with a shared
 counter. One graph step at a time updates the counter while other sockets
 can make progress. For independent sessions, `--state-scope peer --workers 4`
@@ -762,6 +767,9 @@ build/dev/graphc build "$work/sql/app.sqlite" --policy tested \
 ```
 
 Add `--service` for a TCP handler that calls a native package.
+Use `graphc.native-links/2` for a package transport or a library that
+requires named launch paths. Supply one `--option NAME /absolute/path`
+for every declared label. See `graph.describe` topic `native` for templates.
 
 **Review every adapter before linking.** The [package](examples/native_sqlite/package.json)
 declares types, effects, ownership, targets and assumptions. The operator

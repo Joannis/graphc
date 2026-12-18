@@ -106,6 +106,14 @@ decision. An ordinary package update rejects a changed native contract.
 To relink a new compatible release, update the operator file's package
 digest. It is separate from the graph lock and stays out of snapshots.
 
+[Package transports](rfcs/0061-service-transports.md) use `graphc.package/3`.
+Both transports and `graphc.package/2` manifests with named launch options
+use `graphc.bundle/5`. Upgrade all readers before installing these releases.
+Use `graphc.native-links/2` with `library_dirs` on every binding and either
+a pinned `transport` object or `null`. Existing v1 links remain valid for
+adapters without options. Relink to enable `--state -` or a transport.
+No graph store or worker protocol migration is needed for this extension.
+
 ## Add TCP and HTTP to an existing project
 
 `graphc init` preserves an existing eight-package lock, including
@@ -205,6 +213,9 @@ Run `graphc version` to see the build's compatibility settings.
 | `native_package_format` | `graphc.package/2` | Library manifest declaring a native contract |
 | `native_abi` | `graphc.native/1` | Standalone adapter ABI |
 | `native_link_format` | `graphc.native-links/1` | Operator-supplied native links |
+| `transport_package_format` | `graphc.package/3` | Library manifest declaring a service transport |
+| `transport_abi` | `graphc.transport/1` | Connection-scoped stream adapter |
+| `service_link_format` | `graphc.native-links/2` | Native links with transport or launch options |
 | `lock_format` | `graphc.lock/1` | Pinned dependency graph |
 | `protocol` | 2 | GraphC JSON protocol |
 

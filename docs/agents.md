@@ -407,9 +407,12 @@ its selected packages until an [explicit update](upgrade.md#add-tcp-and-http-to-
    the `listening` event. No MCP call grants network access.
 
 The service preserves state for the lifetime of the process. Supply
-`--state JSON` for nonzero initial state or any collection. Use
+`--state JSON` for nonzero initial state or any collection. To avoid a
+private seed in argv, use `--state -` and pipe one JSON value through
+EOF before startup, at most 1 MiB. Use
 `--step-ms` and `--connection-ms` to bound computation and each peer's
-whole lifetime. A failed step rolls back changes and staged output.
+whole lifetime. A failed step discards state changes and staged output.
+External effects may already have occurred.
 A successful step commits before the requested I/O. Stop with `SIGINT`,
 `SIGTERM`, `net.stop()` or a connection limit. See the [service
 protocol](rfcs/0057-tcp-services.md) for the action layout.
@@ -423,6 +426,15 @@ between a send and its completion. For independent sessions, choose
 task. Bound each peer's input and reply with `--peer-bytes`, total retained
 payloads with `--buffer-bytes` and graceful draining with `--shutdown-ms`.
 Read peak resource counts and overloads from the `stopped` event.
+
+For a [package transport](rfcs/0061-service-transports.md), inspect
+`graph.packages` with `verbose:true` and read `manifest.transport`.
+Use `graph.describe` topic `native` for `transport.links_template`.
+Pin the package and reviewed adapter in a local operator document, then
+link using `--service --native FILE`. Grant the additional capability
+and required paths on launch. Use `--handshake-ms` to bound negotiation.
+Each negotiating connection occupies a slot. Handlers receive ordinary
+events and plaintext. Failed handshakes never produce `accepted`.
 
 ### Use an external capability
 
@@ -464,7 +476,7 @@ for limits, failures and the CLI example in the [README](../README.md#call-a-hos
 Ask `graph.describe` for `{"topic":"native"}` to get a typed
 `contract_example` and an operator `links_template`. Find a compatible operation
 with `stdlib.find` using `external:"native"` and `trust_external:true`.
-Inspect `checks.external` for the library, version, assumptions and
+Inspect `checks.external` for the library, version, options, assumptions and
 ownership modes. With `graph.packages`, set `name` to the returned
 package and `verbose:true` to retrieve its complete `manifest.native`.
 Call the exported GraphC functions. Keep the matching capabilities on
@@ -477,6 +489,12 @@ server cannot load adapters. A native plan still needs a reviewed
 `--grant NAME` per operation at launch. A worker provider grant cannot
 replace a native binding. See the [SQLite example](../README.md#link-a-native-package)
 and [ABI and trust model](rfcs/0060-native-package-bindings.md).
+
+If `manifest.native.options` is present, use `graphc.native-links/2`.
+Include `library_dirs` on every binding and set `transport` to `null`
+for commands and plain TCP. The launcher must pass one `--option NAME
+/absolute/path` for each option. Keep credentials out of operator documents,
+snapshots, arguments, diagnostics and verification recordings.
 
 ### Select a view
 

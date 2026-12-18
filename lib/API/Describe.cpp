@@ -45,6 +45,12 @@ Value describe(const SessionOptions &options, const Value &args) {
                    {"sha256", "<adapter SHA-256>"},
                    {"libraries", Array{}},
                    {"grants", Object{{"sensors.temperature", 1}}}};
+    Object transport{{"package", "example.stream"},
+                     {"digest", "<installed release digest>"},
+                     {"object", "<absolute path to adapter.o>"},
+                     {"sha256", "<adapter SHA-256>"},
+                     {"libraries", Array{}},
+                     {"library_dirs", Array{}}};
     return Object{
         {"abi", packages::NativeABI},
         {"package_format", packages::Manifest::NativeFormat},
@@ -66,6 +72,35 @@ Value describe(const SessionOptions &options, const Value &args) {
                                   {"target", Target::native().triple},
                                   {"max_resources", 0},
                                   {"bindings", Object{{"probe", std::move(binding)}}}}},
+        {"transport",
+         Object{{"abi", packages::TransportABI},
+                {"package_format", packages::Manifest::TransportFormat},
+                {"resolution_format", packages::ServiceResolution},
+                {"header", "graphc/Runtime/Transport.h"},
+                {"contract_example",
+                 Object{{"abi", packages::TransportABI},
+                        {"library", "stream"},
+                        {"version", "1"},
+                        {"capability", "stream.accept"},
+                        {"options", Array{"config"}},
+                        {"effects",
+                         Array{"filesystem.read", "network.receive", "network.transmit"}},
+                        {"targets", Target::triples()},
+                        {"assumptions", Array{"Trust the operator's stream adapter."}}}},
+                {"links_template", Object{{"format", packages::ServiceLinks},
+                                          {"target", Target::native().triple},
+                                          {"max_resources", 0},
+                                          {"bindings", Object{}},
+                                          {"transport", std::move(transport)}}},
+                {"execution",
+                 "Use --service with a pinned transport. Pass its --grant NAME and "
+                 "all --option NAME /absolute/path entries at launch. The supervisor "
+                 "negotiates before accepted and owns one stream per peer."}}},
+        {"options", "Native contracts may declare options, an array of path labels. Use "
+                    "graphc.native-links/2 with library_dirs on every binding and transport "
+                    "set to null for an ordinary command or plain TCP. The launcher must "
+                    "supply each --option NAME /absolute/path exactly once. See "
+                    "graphc/Runtime/NativeOptions.h."},
         {"discovery",
          "Use stdlib.find with external=native and trust_external=true to plan "
          "a linked call. Inspect graph.packages with verbose=true. Read manifest.native "
@@ -106,6 +141,7 @@ Value describe(const SessionOptions &options, const Value &args) {
          Object{{"max_input_bytes", MaxInputBytes},
                 {"max_output_bytes", MaxOutputBytes},
                 {"max_state_bytes", MaxCollectionBytes},
+                {"max_seed_json_bytes", MaxServiceSeedJSON},
                 {"max_inline_state_slots", MaxSlots - signature.parameters[0].width()},
                 {"max_connection_steps", MaxConnectionSteps},
                 {"max_backlog", MaxServiceBacklog},
@@ -117,7 +153,13 @@ Value describe(const SessionOptions &options, const Value &args) {
                 {"default_buffer_bytes", DefaultServiceBufferBytes},
                 {"default_shutdown_ms", DefaultShutdownMs},
                 {"default_step_ms", DefaultStepMs},
+                {"default_handshake_ms", DefaultHandshakeMs},
                 {"default_connection_ms", DefaultConnectionMs}}},
+        {"seed", "Use --state - to read a single bounded JSON seed from stdin through EOF "
+                 "before the listener opens. Keep private state out of command arguments."},
+        {"transport", "TCP by default. Use --native with graphc.native-links/2 to pin a "
+                      "package transport. Set --handshake-ms at launch. Negotiating peers "
+                      "occupy admission slots. See topic native for grants and ABI."},
         {"http", "Use http.read_request(max_body_bytes). Status 0 needs more input, "
                  "200 can be routed with http.route, otherwise emit the error status. "
                  "http.respond writes a binary body and handles HEAD."},
@@ -239,7 +281,8 @@ Value describe(const SessionOptions &options, const Value &args) {
                             {"dependencies", Object{{"demo.math", "^1.0.0"}}}}},
         {"lock_format", packages::Lockfile::Format},
         {"native",
-         "Optional graphc.package/2 declares typed native imports. See topic native."},
+         "graphc.package/2 declares typed native imports. graphc.package/3 declares a "
+         "supervisor transport. See topic native."},
         {"trusted_releases", options.sources ? options.sources->catalog().size() : 0},
         {"standard_library",
          "Use graphc stdlib list for public symbols and graphc stdlib "

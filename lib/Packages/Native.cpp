@@ -40,11 +40,10 @@ template <class Check> void labels(const Value &list, bool optional, Check valid
             "invalid or repeated descriptor");
 }
 
-Imports imports(const Value &contract) try {
-  require(contract.object().size() == 6 && contract.at("abi") == NativeABI &&
-              Type::validLabel(contract.at("library").string()) &&
+void boundary(const Value &contract) {
+  require(Type::validLabel(contract.at("library").string()) &&
               version(contract.at("version").string()),
-          "expected graphc.native/1, library, version, targets, assumptions and operations");
+          "invalid adapter library or version");
   auto targets = Target::triples();
   labels(contract.at("targets"), false, [&](const std::string &name) {
     return std::ranges::find(targets, Value(name)) != targets.end();
@@ -52,6 +51,15 @@ Imports imports(const Value &contract) try {
   labels(contract.at("assumptions"), false, [](const std::string &text) {
     return !text.empty() && text.size() <= 256 && text.find('\0') == std::string::npos;
   });
+  if (auto *options = contract.find("options"))
+    labels(*options, false, Type::validLabel);
+}
+
+Imports imports(const Value &contract) try {
+  require(contract.object().size() == (contract.find("options") ? 7 : 6) &&
+              contract.at("abi") == NativeABI,
+          "expected graphc.native/1, library, version, targets, assumptions and operations");
+  boundary(contract);
   auto &operations = contract.at("operations").object();
   require(!operations.empty() && operations.size() <= MaxCapabilities,
           "expected 1..32 native operations");
@@ -135,40 +143,100 @@ struct Selection {
   std::map<std::string, std::string, std::less<>> owners;
 };
 
+// Paths in the operator document have no source in the semantic graph.
+// The linked adapters share a namespace for option names and system libraries.
+void stageAdapter(host::NativePlan &plan, const Value &binding, const Value &contract,
+                  const Target &target, bool extended, size_t &remaining) {
+  auto &targets = contract.at("targets").array();
+  if (std::ranges::find(targets, Value(target.triple)) == targets.end())
+    throw Error("target", "native contract excludes the host target");
+  if (auto *options = contract.find("options")) {
+    if (!extended)
+      throw Error("native_links", "native launch options require graphc.native-links/2");
+    for (const auto &option : options->array()) {
+      if (plan.options.size() == MaxNativeOptions ||
+          std::ranges::find(plan.options, option.string()) != plan.options.end())
+        throw Error("native_links", "too many options or ambiguous launch option");
+      plan.options.push_back(option.string());
+    }
+  }
+  if (extended) {
+    auto &directories = binding.at("library_dirs").array();
+    if (directories.size() > 8)
+      throw Error("native_links", "too many library directories");
+    for (const auto &dir : directories) {
+      auto &path = dir.string();
+      std::error_code ec;
+      if (!path.starts_with('/') || path.size() > 4096 ||
+          path.find('\0') != std::string::npos || !std::filesystem::is_directory(path, ec))
+        throw Error("native_links", "expected an absolute system library directory");
+      plan.libraryDirectories.push_back(path);
+    }
+  }
+  auto &libraries = binding.at("libraries").array();
+  if (libraries.size() > 16)
+    throw Error("native_links", "too many native link libraries");
+  for (const auto &lib : libraries) {
+    auto &name = lib.string();
+    if (!Type::validLabel(name) && name != "c++" && name != "stdc++")
+      throw Error("native_links", "expected a system library name");
+    plan.libraries.push_back(name);
+  }
+  auto bytes = host::readAdapter(binding.at("object").string(),
+                                 Digest::parse(binding.at("sha256").string()));
+  if (bytes.size() > remaining)
+    throw Error("limit", "native adapters exceed 64 MiB");
+  remaining -= bytes.size();
+  plan.objects.push_back(std::move(bytes));
+}
+
+const Release &pinnedRelease(const Installation *installed, const Value &binding) {
+  auto &name = binding.at("package").string();
+  authorize(installed && installed->lock.packages.contains(name),
+            "native binding needs an installed package");
+  auto &release = installed->lock.packages.at(name);
+  authorize(binding.at("digest") == release.digest.hex(),
+            "native package pin differs from installed release: " + name);
+  return release;
+}
+
 // Only the explicit operator document can supply adapter bytes or library
 // names. A pinned package contributes data describing its trust boundary.
 Selection select(const Value &document, const Target &target, const Installation *installed,
-                 const Capabilities &required) try {
-  if (document.object().size() != 4 || document.at("format") != NativeLinks)
-    throw Error("native_links", "expected graphc.native-links/1");
+                 const Capabilities &required, bool service) try {
+  bool extended = document.at("format") == ServiceLinks;
+  if (document.object().size() != (extended ? 5 : 4) ||
+      (!extended && document.at("format") != NativeLinks))
+    throw Error("native_links", "expected graphc.native-links/1 or /2");
   if (!target.isNative() || document.at("target") != target.triple)
     throw Error("target", "native links must select the exact host target");
   auto &adapters = document.at("bindings").object();
   auto resources = document.at("max_resources").unsignedInteger();
-  if (adapters.empty() || adapters.size() > MaxCapabilities || resources > MaxNativeResources)
-    throw Error("native_links", "expected 1..32 bindings and 0..64 resources");
+  bool transport = extended && !document.at("transport").isNull();
+  if (transport && !service)
+    throw Error("native_links", "a transport requires --service");
+  if (required.empty() && !transport)
+    throw Error("capability", "entry has no native requirements");
+  if ((adapters.empty() && !transport) || adapters.size() > MaxCapabilities ||
+      resources > MaxNativeResources)
+    throw Error("native_links", "expected at most 32 bindings and 0..64 resources");
   Selection selection;
   auto &plan = selection.plan;
   plan.maxResources = static_cast<unsigned>(resources);
   Object pinned;
-  // Operations sharing a resource domain must use the same provider table,
-  // even when an operator supplies multiple objects for one library.
   std::map<std::pair<Digest, std::string>, std::string> providers;
   size_t remaining = MaxInstallationBytes;
   for (const auto &[id, binding] : adapters) {
     auto *contract = binding.find("contract");
-    if (!Type::validLabel(id) || binding.object().size() != (contract ? 5 : 6))
+    if (!Type::validLabel(id) ||
+        binding.object().size() != size_t((contract ? 5 : 6) + extended))
       throw Error("native_links", "invalid adapter identifier or fields");
     std::string package;
     auto verified = binding.object();
     verified.erase("object");
     if (!contract) {
-      package = binding.at("package").string();
-      authorize(installed && installed->lock.packages.contains(package),
-                "native binding needs an installed package");
-      auto &release = installed->lock.packages.at(package);
-      authorize(binding.at("digest") == release.digest.hex(),
-                "native package pin differs from installed release: " + package);
+      auto &release = pinnedRelease(installed, binding);
+      package = release.manifest.name;
       contract = &release.manifest.native;
       authorize(!contract->isNull(), "package declares no native trust boundary: " + package);
       verified["contract"] = *contract;
@@ -176,9 +244,6 @@ Selection select(const Value &document, const Target &target, const Installation
     }
     auto declarations = imports(*contract);
     auto domain = hash("native-contract/1", encode(*contract));
-    auto &targets = contract->at("targets").array();
-    if (std::ranges::find(targets, Value(target.triple)) == targets.end())
-      throw Error("target", "native contract excludes the host target");
     const auto &grants = binding.at("grants").object();
     if (grants.empty() || grants.size() > MaxCapabilities)
       throw Error("native_links", "expected 1..32 grants per adapter");
@@ -204,30 +269,37 @@ Selection select(const Value &document, const Target &target, const Installation
                                           contract->at("version").string(),
                                           static_cast<unsigned>(maximum)});
     }
-    auto &libraries = binding.at("libraries").array();
-    if (libraries.size() > 16)
-      throw Error("native_links", "too many native link libraries");
-    for (const auto &lib : libraries) {
-      auto &name = lib.string();
-      if (!Type::validLabel(name) && name != "c++" && name != "stdc++")
-        throw Error("native_links", "expected a system library name");
-      plan.libraries.push_back(name);
-    }
-    auto bytes = host::readAdapter(binding.at("object").string(),
-                                   Digest::parse(binding.at("sha256").string()));
-    if (bytes.size() > remaining)
-      throw Error("limit", "native adapters exceed 64 MiB");
-    remaining -= bytes.size();
-    plan.objects.push_back(std::move(bytes));
+    stageAdapter(plan, binding, *contract, target, extended, remaining);
     pinned.emplace(id, std::move(verified));
   }
   for (const auto &[name, _] : required)
     authorize(plan.bindings.contains(name), "missing native grant: " + name);
-  selection.receipt = Object{{"format", NativeResolution},
+  selection.receipt = Object{{"format", extended ? ServiceResolution : NativeResolution},
                              {"target", target.identity()},
                              {"max_calls", protocol::MaxCalls},
                              {"max_resources", resources},
                              {"bindings", std::move(pinned)}};
+  if (extended)
+    selection.receipt["transport"] = Value{};
+  if (transport) {
+    const auto &binding = document.at("transport");
+    if (binding.object().size() != 6)
+      throw Error("native_links", "invalid transport binding fields");
+    const auto &release = pinnedRelease(installed, binding);
+    auto &contract = release.manifest.transport;
+    authorize(!contract.isNull(), "package has no transport contract");
+    validateTransportContract(contract);
+    auto &cap = contract.at("capability").string();
+    authorize(!required.contains(cap), "ambiguous transport grant: " + cap);
+    stageAdapter(plan, binding, contract, target, true, remaining);
+    plan.transport = host::Transport{cap, contract.at("library").string(),
+                                     contract.at("version").string()};
+    auto record = binding.object();
+    record.erase("object");
+    record["contract"] = contract;
+    record["package_version"] = release.manifest.version.str();
+    selection.receipt["transport"] = std::move(record);
+  }
   return selection;
 } catch (const Error &error) {
   if (error.code == "type" || error.code == "missing_field" || error.code == "range" ||
@@ -278,6 +350,19 @@ void checkProviderExecution(const Snapshot &snapshot, NodeID entry) {
 
 void validateNativeContract(const Value &contract) { (void)imports(contract); }
 
+void validateTransportContract(const Value &contract) try {
+  require(contract.object().size() == 8 && contract.at("abi") == TransportABI &&
+              validCapability(contract.at("capability").string()),
+          "expected graphc.transport/1 with an explicit transport capability");
+  boundary(contract);
+  (void)contract.at("options").array();
+  labels(contract.at("effects"), false, validCapability);
+} catch (const Error &error) {
+  if (error.code == "native_contract")
+    throw;
+  throw Error("native_contract", "invalid transport contract fields");
+}
+
 void internal::checkNativeMembers(const Snapshot &snapshot, const Manifest &manifest,
                                   const Library &library) {
   auto declared = imports(manifest.native);
@@ -304,8 +389,6 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
                        const Value &links, const std::filesystem::path &destination,
                        bool service, size_t memoryBytes) {
   auto required = readSignature(program, entry).capabilities;
-  if (required.empty())
-    throw Error("capability", "entry has no native requirements", entry.str());
   auto installation = installed(source);
   std::set<NodeID> reachable;
   for (auto &unit : units)
@@ -321,7 +404,8 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
       authorize(mode && *mode == "native", "resolution does not admit native execution");
     }
   }
-  auto selection = select(links, target, installation ? &*installation : nullptr, required);
+  auto selection =
+      select(links, target, installation ? &*installation : nullptr, required, service);
   auto &plan = selection.plan;
   for (const auto &unit : units) {
     const auto &node = program.at(unit.id);
@@ -355,7 +439,9 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
   auto &receipt = selection.receipt;
   receipt["entry"] = entry.str();
   receipt["service"] = service;
-  receipt["digest"] = hash("native-resolution/1", encode(receipt)).hex();
+  auto domain = receipt.at("format") == ServiceResolution ? "native-resolution/2"
+                                                          : "native-resolution/1";
+  receipt["digest"] = hash(domain, encode(receipt)).hex();
   return {host::linkBound(program, entry, units, plan, destination, service, memoryBytes),
           std::move(receipt)};
 }

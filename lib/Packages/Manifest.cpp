@@ -178,7 +178,7 @@ bool Range::matches(const Version &candidate) const {
 
 Manifest Manifest::parse(const Value &input) {
   auto &format = input.at("format").string();
-  if (format != Format && format != NativeFormat)
+  if (format != Format && format != NativeFormat && format != TransportFormat)
     throw Error("manifest", "unsupported package manifest");
   Manifest manifest;
   manifest.name = input.at("name").string();
@@ -191,6 +191,11 @@ Manifest Manifest::parse(const Value &input) {
       throw Error("manifest", "a native package needs an export module");
     manifest.native = input.at("native");
     validateNativeContract(manifest.native);
+  } else if (format == TransportFormat) {
+    if (!manifest.module)
+      throw Error("manifest", "a transport package needs an export module");
+    manifest.transport = input.at("transport");
+    validateTransportContract(manifest.transport);
   }
   const auto &deps = input.at("dependencies").object();
   if (deps.size() > 64)
@@ -219,6 +224,9 @@ Value Manifest::value() const {
   if (!native.isNull()) {
     result["format"] = NativeFormat;
     result["native"] = native;
+  } else if (!transport.isNull()) {
+    result["format"] = TransportFormat;
+    result["transport"] = transport;
   }
   return result;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphc/Runtime/Executable.h"
+#include <optional>
 
 namespace graphc::host {
 enum class Ownership { Value, Create, Borrow, Release };
@@ -23,14 +24,19 @@ struct Site {
   std::string operation;
 };
 
-// A checked, invocation-specific linker input. Paths and operator-provided
-// options are never copied to the driver or consulted during execution.
+struct Transport {
+  std::string capability, library, version;
+};
+
+// A checked, invocation-specific linker input. Launch paths and credentials
+// never enter the graph, generated source or link receipt.
 struct NativePlan {
   unsigned maxResources;
   std::map<std::string, Binding, std::less<>> bindings;
   std::vector<Site> sites;
   std::vector<std::string> objects;
-  std::vector<std::string> libraries;
+  std::vector<std::string> libraries, libraryDirectories, options;
+  std::optional<Transport> transport;
 };
 
 std::string readAdapter(const std::string &path, Digest expected);

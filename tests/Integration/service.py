@@ -39,14 +39,16 @@ def run(cwd, *argv, error=None):
 
 
 @contextlib.contextmanager
-def service(binary, *args, host="127.0.0.1", port=0, failed=(), metrics=None):
+def service(
+    binary, *args, host="127.0.0.1", port=0, failed=(), metrics=None, stdin=subprocess.DEVNULL
+):
     endpoint = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     with subprocess.Popen(
         [binary, "--listen", endpoint, *args],
         cwd=binary.parent,
         # The macOS sanitizer runtime looks up /usr/bin/atos on PATH.
         env={"PATH": "/usr/bin:/bin"},
-        stdin=subprocess.DEVNULL,
+        stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         start_new_session=True,

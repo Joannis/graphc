@@ -130,7 +130,9 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["required"] = Array{"format", "name", "version", "dependencies"};
     result["additionalProperties"] = false;
     result["properties"] = Object{
-        {"format", Object{{"enum", Array{"graphc.package/1", "graphc.package/2"}}}},
+        {"format",
+         Object{{"enum", Array{"graphc.package/1", "graphc.package/2", "graphc.package/3"}}}},
+        {"transport", Object{{"type", "object"}}},
         {"native", Object{{"type", "object"}}},
         {"name", Object{{"type", "string"}, {"maxLength", 96}}},
         {"version", Object{{"type", "string"}, {"maxLength", 128}}},

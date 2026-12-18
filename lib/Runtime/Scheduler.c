@@ -24,6 +24,16 @@ static void account(struct service *s, size_t bytes) {
 
 static void close_peer(struct service *s, struct task *t) {
   if (t->peer.fd >= 0) {
+#ifdef GRAPHC_TRANSPORT
+    if (t->transport) {
+      graphc_transport.close(t->transport);
+      t->transport = NULL;
+    }
+    if (t->established) {
+      t->established = 0;
+      --s->established;
+    }
+#endif
     --s->connected;
     retire(&t->peer);
   }
@@ -100,9 +110,59 @@ static int commit(struct service *s, struct task *t, const struct reply *r) {
   return 1;
 }
 
+#ifdef GRAPHC_TRANSPORT
+// A callback may need readiness in either direction. Keep the operation and
+// absolute deadline intact across retries, including a write waiting to read.
+static int pending_io(struct task *t, int status) {
+  if (status != GCTR_READ && status != GCTR_WRITE)
+    return 0;
+  t->wait = status == GCTR_READ ? POLLIN : POLLOUT;
+  return 1;
+}
+
+static void transport_failure(struct service *s, int status) {
+  if (status == GCTR_ABORTED)
+    ++s->peer_aborts;
+  else
+    ++s->transport_errors;
+}
+
+// Do not expose a failed or incomplete handshake to the application. Such
+// peers still occupy an admission slot and count towards connection limits.
+static void negotiate(struct service *s, struct task *t) {
+  int rc = t->transport ? graphc_transport.handshake(t->transport) : GCTR_ERROR;
+  if (pending_io(t, rc))
+    return;
+  if (rc != GCTR_OK) {
+    transport_failure(s, rc);
+    release_task(s, t);
+    return;
+  }
+  ++s->handshakes;
+  if (++s->established > s->peak_established)
+    s->peak_established = s->established;
+  t->established = 1;
+  ready(t, ACCEPTED, 0);
+}
+
+static void shutdown_peer(struct service *s, struct task *t) {
+  int rc = graphc_transport.shutdown(t->transport);
+  if (pending_io(t, rc))
+    return;
+  if (rc != GCTR_OK && rc != GCTR_EOF)
+    transport_failure(s, rc);
+  terminal(s, t, CLOSED, 0);
+}
+#endif
+
 // Signal EOF before draining a bounded tail of an early-rejected upload.
 // Draining is itself an asynchronous operation, including the final close.
 static void finish_peer(struct service *s, struct task *t) {
+#ifdef GRAPHC_TRANSPORT
+  t->until = earlier(t->deadline, now_ms() + 250);
+  t->phase = DRAINING;
+  shutdown_peer(s, t);
+#else
   if (t->event == SENT && !t->eof && !shutdown(t->peer.fd, SHUT_WR)) {
     t->until = earlier(t->deadline, now_ms() + 250);
     t->limit = GRAPHC_MAX_INPUT;
@@ -110,6 +170,7 @@ static void finish_peer(struct service *s, struct task *t) {
     return;
   }
   terminal(s, t, CLOSED, 0);
+#endif
 }
 
 static int dispatch(struct service *s, struct task *t, const int64_t *a) {
@@ -157,6 +218,9 @@ static int dispatch(struct service *s, struct task *t, const int64_t *a) {
     t->count = 0;
     t->limit = (size_t)a[3];
     t->phase = a[2] == SEND ? WRITING : READING;
+#ifdef GRAPHC_TRANSPORT
+    t->wait = t->phase == READING ? POLLIN : POLLOUT;
+#endif
     if (t->phase == READING && t->io.size >= s->peer_bytes)
       overflow(s, t);
     return 0;
@@ -227,7 +291,14 @@ static int admit(struct service *s) {
     int64_t now = now_ms();
     controller->until = now + (int64_t)controller->limit;
     t->deadline = now + s->connection_ms;
+#ifdef GRAPHC_TRANSPORT
+    t->until = earlier(t->deadline, now + s->handshake_ms);
+    t->phase = NEGOTIATING;
+    t->transport = graphc_transport.open(s->configuration, fd);
+    negotiate(s, t);
+#else
     ready(t, ACCEPTED, 0);
+#endif
   }
   return 0;
 }
@@ -235,9 +306,33 @@ static int admit(struct service *s) {
 static void transfer(struct service *s, struct task *t) {
   // At most one bounded transfer per ready socket in a poll round.
   uint8_t chunk[65536];
+#ifdef GRAPHC_TRANSPORT
+  if (t->phase == NEGOTIATING) {
+    negotiate(s, t);
+    return;
+  }
+  if (t->phase == DRAINING) {
+    shutdown_peer(s, t);
+    return;
+  }
+#endif
   if (t->phase == WRITING) {
     size_t size = (size_t)earlier(sizeof chunk, t->io.size - (size_t)t->count);
+#ifdef GRAPHC_TRANSPORT
+    size_t sent = 0;
+    int status = graphc_transport.write(t->transport, t->io.data + t->count, size, &sent);
+    if (pending_io(t, status))
+      return;
+    if (status != GCTR_OK || !sent || sent > size) {
+      transport_failure(s, status);
+      terminal(s, t, DISCONNECTED, t->count);
+      return;
+    }
+    t->wait = POLLOUT;
+    ssize_t n = (ssize_t)sent;
+#else
     ssize_t n = send(t->peer.fd, t->io.data + t->count, size, 0);
+#endif
     if (n > 0) {
       t->count += n;
       if ((size_t)t->count == t->io.size) {
@@ -252,6 +347,18 @@ static void transfer(struct service *s, struct task *t) {
   size_t size = (size_t)earlier(sizeof chunk, t->limit);
   if (t->phase == READING)
     size = (size_t)earlier(size, s->peer_bytes - t->io.size);
+#ifdef GRAPHC_TRANSPORT
+  size_t received = 0;
+  int status = graphc_transport.read(t->transport, chunk, size, &received);
+  if (pending_io(t, status))
+    return;
+  if (status != GCTR_EOF && (status != GCTR_OK || !received || received > size)) {
+    transport_failure(s, status);
+    terminal(s, t, DISCONNECTED, 0);
+    return;
+  }
+  ssize_t n = status == GCTR_EOF ? 0 : (ssize_t)received;
+#else
   ssize_t n = recv(t->peer.fd, chunk, size, 0);
   if (n < 0 && retry_io())
     return;
@@ -264,6 +371,7 @@ static void transfer(struct service *s, struct task *t) {
     terminal(s, t, DISCONNECTED, 0);
     return;
   }
+#endif
   if (!n) {
     t->eof = 1;
     ready(t, PEER_EOF, 0);
@@ -333,8 +441,19 @@ static int poll_once(struct service *s) {
   for (unsigned i = 1; i <= s->concurrency; ++i) {
     struct task *t = &s->tasks[i];
     int io = t->phase == READING || t->phase == DRAINING || t->phase == WRITING;
+#ifdef GRAPHC_TRANSPORT
+    io |= t->phase == NEGOTIATING;
+    s->polls[i] = (struct pollfd){io ? t->peer.fd : -1, t->wait, 0};
+    // A previous record can contain more plaintext than the graph requested.
+    // Do not wait for another network packet to read already buffered bytes.
+    if (t->phase == READING && t->wait == POLLIN && graphc_transport.pending(t->transport)) {
+      s->polls[i].events = 0;
+      next = now;
+    }
+#else
     s->polls[i] =
         (struct pollfd){io ? t->peer.fd : -1, t->phase == WRITING ? POLLOUT : POLLIN, 0};
+#endif
     if (io)
       next = earlier(next, t->until);
     else if (t->phase == READY && t->peer.fd >= 0)
@@ -354,9 +473,13 @@ static int poll_once(struct service *s) {
     if (now_ms() >= t->until) {
       if (t->phase == DRAINING)
         terminal(s, t, CLOSED, 0);
-      else
+      else if (t->phase == NEGOTIATING) {
+        ++s->timeouts;
+        release_task(s, t);
+      } else
         terminal(s, t, TIMEOUT, t->count);
-    } else if (s->polls[i].revents && (!stopping || t->phase == WRITING))
+    } else if ((s->polls[i].revents || !s->polls[i].events) &&
+               (!stopping || t->phase == WRITING))
       transfer(s, t);
   }
   if (accepting && !stopping) {
@@ -450,10 +573,19 @@ static int start_service(struct service *s) {
     if (w->reply == MAP_FAILED)
       return fail("memory");
   }
+#ifdef GRAPHC_TRANSPORT
+  s->configuration = graphc_transport.configure();
+  if (!s->configuration)
+    return fail("transport_setup");
+#endif
   return serve(s);
 }
 
 int main(int argc, char **argv) {
+#ifdef GRAPHC_OPTION_COUNT
+  if (!authorize_options(&argc, argv))
+    return 1;
+#endif
 #ifdef GRAPHC_NATIVE_COUNT
   if (!authorize_native(&argc, argv))
     return 1;
@@ -461,7 +593,10 @@ int main(int argc, char **argv) {
   struct service s = {.listener.fd = -1};
   if (!options(&s, argc, argv)) {
     fputs("{\"error\":\"usage\",\"required\":\"--listen IPv4:PORT or [IPv6]:PORT\","
-          "\"optional\":\"--state JSON --step-ms N --connection-ms N --max-connections N "
+          "\"optional\":\"--state JSON|- --step-ms N --connection-ms N --max-connections N "
+#ifdef GRAPHC_TRANSPORT
+          "--handshake-ms N "
+#endif
           "--concurrency N --state-scope shared|peer --workers N --peer-bytes N "
           "--buffer-bytes N --shutdown-ms N\"}\n",
           stderr);
@@ -478,6 +613,10 @@ int main(int argc, char **argv) {
 #endif
   }
   retire(&s.listener);
+#ifdef GRAPHC_TRANSPORT
+  if (s.configuration)
+    graphc_transport.destroy(s.configuration);
+#endif
   for (unsigned i = 0; i < s.workers; ++i) {
     struct reply *r = s.pool[i].reply;
     if (r && r != MAP_FAILED)
@@ -488,8 +627,14 @@ int main(int argc, char **argv) {
   if (!status) {
     printf("{\"event\":\"stopped\",\"connections\":%" PRIu64
            ",\"peak_peers\":%u,\"peak_workers\":%u,\"peak_buffer_bytes\":%zu,"
-           "\"timeouts\":%" PRIu64 ",\"overloads\":%" PRIu64 "}\n",
+           "\"timeouts\":%" PRIu64 ",\"overloads\":%" PRIu64,
            s.accepted, s.peak_peers, s.peak_workers, s.peak_bytes, s.timeouts, s.overloads);
+#ifdef GRAPHC_TRANSPORT
+    printf(",\"handshakes\":%" PRIu64 ",\"peak_established\":%u,\"transport_errors\":%" PRIu64
+           ",\"peer_aborts\":%" PRIu64,
+           s.handshakes, s.peak_established, s.transport_errors, s.peer_aborts);
+#endif
+    fputs("}\n", stdout);
     if (fflush(stdout) == EOF || ferror(stdout))
       return fail("output");
   }

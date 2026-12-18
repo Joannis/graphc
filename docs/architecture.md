@@ -34,6 +34,8 @@ The following boundaries describe the design. The README tracks implemented feat
    the result before committing state or dispatching a network action.
    The scheduler multiplexes peer tasks over nonblocking sockets. It
    serializes shared state or runs isolated state updates in parallel.
+   The supervisor can hold a pinned transport across all steps for a
+   peer. Operators supply path grants only to the standalone executable.
    The application and HTTP protocol are graph functions.
 7. **API** provides structured operations shared by a native library, CLI and stdio MCP.
    A transaction can be inspected and checked before it moves a branch head.
@@ -102,3 +104,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0058 — Bounded HTTP/1.1 messages in GraphC](rfcs/0058-http.md)
 - [0059 — Bounded asynchronous service tasks](rfcs/0059-service-scheduling.md)
 - [0060 — Native bindings for versioned graph packages](rfcs/0060-native-package-bindings.md)
+- [0061 — Package transports and launcher-supplied paths](rfcs/0061-service-transports.md)

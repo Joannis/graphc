@@ -30,11 +30,21 @@ Value listInstalled(const Snapshot &snapshot, const Value &args) {
                     {"direct", state->lock.root.dependencies.contains(name)},
                     {"members", library.members.size()},
                     {"exports", std::move(exports)}};
-        if (auto &contract = release.manifest.native; !contract.isNull())
-          item["native"] = Object{{"abi", contract.at("abi")},
-                                  {"library", contract.at("library")},
-                                  {"version", contract.at("version")},
-                                  {"operations", contract.at("operations").object().size()}};
+        const auto &manifest = release.manifest;
+        const auto &contract =
+            manifest.transport.isNull() ? manifest.native : manifest.transport;
+        if (!contract.isNull()) {
+          Object summary{{"abi", contract.at("abi")},
+                         {"library", contract.at("library")},
+                         {"version", contract.at("version")}};
+          if (auto *options = contract.find("options"))
+            summary["options"] = *options;
+          if (auto *ops = contract.find("operations"))
+            summary["operations"] = ops->object().size();
+          else
+            summary["capability"] = contract.at("capability");
+          item[manifest.transport.isNull() ? "native" : "transport"] = std::move(summary);
+        }
         if (api::flag(args, "verbose")) {
           item["manifest"] = release.manifest.value();
           item["interface"] = library.api.payload().at("interface");

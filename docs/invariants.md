@@ -177,5 +177,11 @@
   Retire each worker before recycling its reply. Serialize shared updates,
   isolate private state and charge pending payloads before publication.
   Cancellation must reap workers and discard incomplete replies.
+- Bind a [transport](rfcs/0061-service-transports.md) to a pinned package
+  and a distinct launch grant. Count negotiation toward admission and the
+  peer deadline. Emit `accepted` only after successful negotiation. Preserve
+  the operation and unsent bytes across readiness changes. A truncated
+  stream is a disconnect. Release the transport once before its socket.
+  Keep launch paths out of graph state, receipts and replay data.
 - Treat graph payloads and serialized inputs as untrusted. Keep native execution out of
   privileged authoring processes. Document the limits of any execution isolation.

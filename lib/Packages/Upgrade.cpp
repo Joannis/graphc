@@ -9,6 +9,8 @@ void preserve(const std::string &name, const Release &oldRelease, const Module &
   if (order < 0 || (order == 0 && release.digest != oldRelease.digest))
     throw Error("package_version",
                 "downgrade or substitution of an existing release: " + name);
+  if (oldRelease.manifest.transport != release.manifest.transport)
+    throw Error("package_interface", "changed service transport trust boundary: " + name);
   if (oldRelease.manifest.native != release.manifest.native)
     throw Error("package_interface", "changed native trust boundary: " + name);
   if (oldRelease.manifest.module != release.manifest.module ||

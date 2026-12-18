@@ -142,6 +142,8 @@ void permissions(Match &m, const Matcher &matcher, const Value &request) {
                {"version", external.at("version")}};
   if (native) {
     check["library"] = external.at("library");
+    if (auto *options = external.find("options"))
+      check["options"] = *options;
     check["operator_link_required"] = mode == "native";
     Object ownership;
     for (const auto &[name, _] : m.entry->sig.capabilities)

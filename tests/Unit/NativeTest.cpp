@@ -2,6 +2,7 @@
 #include "graphc/API/Session.h"
 #include "graphc/Packages/Manifest.h"
 #include "graphc/Runtime/NativeBinding.h"
+#include "graphc/Runtime/Transport.h"
 #include "graphc/Verification/Library.h"
 #include <gtest/gtest.h>
 
@@ -35,6 +36,66 @@ TEST(NativePackage, DiscoveryIncludesValidPortableExample) {
   EXPECT_EQ(links.at("format"), NativeLinks);
   EXPECT_EQ(links.at("bindings").at("probe").at("grants").at("sensors.temperature"), 1);
   EXPECT_NO_THROW(validateNativeContract(description.at("contract_example")));
+  const auto &transport = description.at("transport");
+  EXPECT_NO_THROW(validateTransportContract(transport.at("contract_example")));
+  const auto &stream = transport.at("links_template");
+  EXPECT_EQ(stream.at("format"), ServiceLinks);
+  EXPECT_EQ(stream.at("target"), Target::native().triple);
+  EXPECT_TRUE(stream.at("bindings").object().empty());
+  EXPECT_EQ(stream.at("transport").at("package"), "example.stream");
+}
+
+TEST(NativePackage, TransportTrustIsVersionedAndContainsNoLaunchValues) {
+  EXPECT_EQ(GRAPHC_TRANSPORT_ABI, 1);
+  Object boundary{{"abi", TransportABI},
+                  {"library", "stream"},
+                  {"version", "1.0"},
+                  {"capability", "stream.accept"},
+                  {"options", Array{"identity", "config"}},
+                  {"effects", Array{"filesystem.read", "network.receive"}},
+                  {"assumptions", Array{"Trust the stream implementation."}},
+                  {"targets", Target::triples()}};
+  Object doc{{"format", Manifest::TransportFormat},
+             {"module", NodeID::named("stream").str()},
+             {"name", "example.stream"},
+             {"version", "1.0.0"},
+             {"transport", boundary},
+             {"dependencies", Object{}}};
+  auto manifest = Manifest::parse(doc);
+  EXPECT_EQ(manifest.value(), doc);
+  EXPECT_EQ(manifest.transport, boundary);
+  EXPECT_TRUE(manifest.native.isNull());
+  for (auto &[key, value] : Object{{"object", "/adapter.o"},
+                                   {"abi", NativeABI},
+                                   {"capability", "stream.\"bogus"},
+                                   {"effects", Array{}},
+                                   {"assumptions", Array{}},
+                                   {"targets", Array{"mystery-cpu"}},
+                                   {"version", "bad\""}}) {
+    auto invalid = boundary;
+    invalid[key] = value;
+    EXPECT_THROW(validateTransportContract(invalid), Error) << key;
+  }
+  auto native = contract({{"io.get", operation({}, Type::I64, "value")}});
+  native["options"] = Array{"database"};
+  EXPECT_NO_THROW(validateNativeContract(native));
+  for (const auto &bad :
+       Array{Array{}, Array{"file", "file"}, Array{"../path"}, Array{"name-with-dashes"},
+             Array{"/path"}, true, Object{{"config", "/private"}}}) {
+    auto invalid = boundary;
+    invalid["options"] = bad;
+    EXPECT_THROW(validateTransportContract(invalid), Error);
+    native["options"] = bad;
+    EXPECT_THROW(validateNativeContract(native), Error);
+  }
+  doc["native"] = native;
+  EXPECT_THROW(Manifest::parse(doc), Error);
+  doc.erase("native");
+  doc["format"] = Manifest::Format;
+  EXPECT_THROW(Manifest::parse(doc), Error);
+  doc["format"] = Manifest::TransportFormat;
+  doc.erase("module");
+  EXPECT_THROW(Manifest::parse(doc), Error);
 }
 
 TEST(NativePackage, HandleAndVersionedManifest) {

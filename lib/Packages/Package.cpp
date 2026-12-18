@@ -30,6 +30,11 @@ int requiredSemantics(const Node &node) {
   return text ? 15 : BaseSemantics;
 }
 
+bool serviceBundle(const Manifest &manifest) {
+  return !manifest.transport.isNull() ||
+         (!manifest.native.isNull() && manifest.native.find("options"));
+}
+
 Digest identity(std::string_view bytes) { return hash("package-artifact/1", bytes); }
 
 Value header(const Library &library) {
@@ -101,10 +106,11 @@ std::string artifact(const Manifest &manifest, const Library &library,
     remaining -= node.encodedBytes();
     records.emplace(id.str(), Array{decode(node.canonical()), node.bindingData()});
   }
-  return encode(Object{{"format", !manifest.native.isNull() ? NativeArtifactFormat
-                                  : generic                 ? GenericArtifactFormat
-                                  : semantic                ? SemanticArtifactFormat
-                                                            : ArtifactFormat},
+  return encode(Object{{"format", serviceBundle(manifest)     ? ServiceArtifactFormat
+                                  : !manifest.native.isNull() ? NativeArtifactFormat
+                                  : generic                   ? GenericArtifactFormat
+                                  : semantic                  ? SemanticArtifactFormat
+                                                              : ArtifactFormat},
                        {"semantics", version},
                        {"manifest", manifest.value()},
                        {"header", header(library)},
@@ -258,12 +264,13 @@ NodeID lockID() {
 
 internal::Bundle internal::Bundle::read(std::string_view bytes) {
   auto data = decode(bytes);
+  bool service = data.at("format").string() == ServiceArtifactFormat;
   bool native = data.at("format").string() == NativeArtifactFormat;
   bool generic = data.at("format").string() == GenericArtifactFormat;
   bool semantic = generic || data.at("format").string() == SemanticArtifactFormat;
   auto version = data.at("semantics").integer();
   if (data.object().size() != 5 ||
-      (!native && !semantic && data.at("format").string() != ArtifactFormat) ||
+      (!service && !native && !semantic && data.at("format").string() != ArtifactFormat) ||
       version < BaseSemantics || version > SemanticsVersion)
     throw Error("package_format", "unsupported package format or language semantics");
   auto manifest = Manifest::parse(data.at("manifest"));
@@ -292,9 +299,10 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   }
   Exports exports;
   addExports(exports, library);
-  if (native != !manifest.native.isNull() ||
-      (!native && (generic != families || semantic != records)) || required != version ||
-      encode(data) != bytes)
+  if (service != serviceBundle(manifest) ||
+      (!service && native != !manifest.native.isNull()) ||
+      (!service && !native && (generic != families || semantic != records)) ||
+      required != version || encode(data) != bytes)
     throw Error("package_format", "noncanonical package encoding");
   return {
       {std::move(manifest), identity(bytes)}, std::move(library), std::move(nodes), required};

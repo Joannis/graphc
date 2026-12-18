@@ -53,6 +53,10 @@ extern void GRAPHC_ENTRY(const int64_t *, int64_t *);
 #endif
 
 int main(int argc, char **argv) {
+#ifdef GRAPHC_OPTION_COUNT
+  if (!authorize_options(&argc, argv))
+    return 1;
+#endif
 #ifdef GRAPHC_NATIVE_COUNT
   if (!authorize_native(&argc, argv) || !native_begin())
     return 1;

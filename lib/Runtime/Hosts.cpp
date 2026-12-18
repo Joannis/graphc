@@ -100,7 +100,23 @@ std::string nativeBridge(const host::NativePlan *plan, Descriptors &types) {
   auto define = [&](std::string name, size_t value) {
     source += "#define " + name + " " + std::to_string(value) + "\n";
   };
-  define("GRAPHC_NATIVE_COUNT", plan->bindings.size());
+  if (!plan->bindings.empty())
+    define("GRAPHC_NATIVE_COUNT", plan->bindings.size());
+  if (plan->transport || !plan->options.empty()) {
+    if (auto &t = plan->transport) {
+      source += "#define GRAPHC_TRANSPORT 1\n#define GRAPHC_TRANSPORT_NAME \"" +
+                t->capability + "\"\n#define GRAPHC_TRANSPORT_LIBRARY \"" + t->library +
+                "\"\n#define GRAPHC_TRANSPORT_VERSION \"" + t->version + "\"\n";
+    }
+    define("GRAPHC_OPTION_COUNT", plan->options.size());
+    source += "static const char *const option_names[] = {";
+    for (auto &option : plan->options)
+      source += "\"" + option + "\",";
+    source += "NULL};\n";
+    source.append(host::Options);
+  }
+  if (plan->bindings.empty())
+    return source;
   define("GRAPHC_NATIVE_SITES", plan->sites.size());
   define("GRAPHC_NATIVE_RESOURCES", plan->maxResources);
   define("GRAPHC_NATIVE_CALLS", protocol::MaxCalls);
@@ -658,6 +674,9 @@ std::string host::serviceAdapter(NodeID id, const Signature &signature, size_t m
   };
   define("DEFAULT_STEP_MS", DefaultStepMs);
   define("DEFAULT_CONNECTION_MS", DefaultConnectionMs);
+  define("MAX_SERVICE_SEED_JSON", MaxServiceSeedJSON);
+  if (bindings && bindings->transport)
+    define("DEFAULT_HANDSHAKE_MS", DefaultHandshakeMs);
   define("MAX_SERVICE_TIMEOUT_MS", MaxServiceTimeoutMs);
   define("MAX_PEER_STEPS", MaxConnectionSteps);
   define("MAX_CONNECTIONS", MaxServiceConnections);

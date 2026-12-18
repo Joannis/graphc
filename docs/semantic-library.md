@@ -266,6 +266,13 @@ of those three calls. Grant exactly the three operations on the new
 entry at link and launch. The [integration test](../tests/Integration/native_bindings.py)
 walks through this process and checks a fresh build against a warm build.
 
+For a native contract that requires host paths, read the labels in
+`checks.external.options` and the `operator_link_required` obligations.
+Only the launcher supplies path values. Discover [transport packages](rfcs/0061-service-transports.md)
+through `graph.packages`. The listener owns their live resources.
+Exported graph helpers for inspecting protocol metadata remain discoverable
+through `stdlib.find` independently of the transport grant.
+
 `trust_external` acknowledges assumptions during planning. Only the
 operator can pin an adapter object, and the launcher must separately
 grant the calls. `external:"replay"` lets agents check a recording

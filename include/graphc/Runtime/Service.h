@@ -7,6 +7,8 @@ namespace graphc {
 inline constexpr std::string_view ServiceFormat = "graphc.service/1";
 inline constexpr int DefaultStepMs = 1000;
 inline constexpr int DefaultConnectionMs = 10000;
+inline constexpr int DefaultHandshakeMs = 5000;
+inline constexpr int MaxServiceSeedJSON = 1024 * 1024;
 inline constexpr int MaxServiceTimeoutMs = 60000;
 inline constexpr int MaxConnectionSteps = 4096;
 inline constexpr int MaxServiceConnections = 1000000000;

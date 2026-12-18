@@ -41,7 +41,7 @@ struct reply {
 
 // The controller owns the listener. Every other slot exclusively owns one
 // connection from accept through the terminal event, including while queued.
-enum phase { UNUSED, READY, RUNNING, ACCEPTING, READING, WRITING, DRAINING };
+enum phase { UNUSED, READY, RUNNING, ACCEPTING, NEGOTIATING, READING, WRITING, DRAINING };
 struct buffer {
   uint8_t *data;
   size_t size;
@@ -56,6 +56,11 @@ struct state {
 struct task {
   enum phase phase;
   struct channel peer;
+#ifdef GRAPHC_TRANSPORT
+  void *transport;
+  short wait;
+  int established;
+#endif
   enum event_kind event;
   unsigned steps;
   int eof;
@@ -75,6 +80,11 @@ struct service {
   struct endpoint grant;
   unsigned step_ms, connection_ms, maximum, shutdown_ms;
   unsigned concurrency, workers, peer_bytes, buffer_bytes;
+#ifdef GRAPHC_TRANSPORT
+  void *configuration;
+  unsigned handshake_ms, established, peak_established;
+  uint64_t handshakes, transport_errors, peer_aborts;
+#endif
   int private_state;
   struct state initial;
   struct channel listener;
@@ -106,6 +116,28 @@ static int save_state(uint64_t owner, uint8_t *packed, uint64_t *size) {
 }
 #endif
 
+// A launcher may pipe a private initial state instead of exposing it in argv.
+// Consume one bounded JSON value through EOF, before opening any sockets.
+static int initial_state(const char *value, int64_t *initial) {
+  char *data = NULL;
+  if (!strcmp(value, "-")) {
+    const size_t limit = MAX_SERVICE_SEED_JSON;
+    data = malloc(limit + 1);
+    if (!data)
+      return 0;
+    size_t size = fread(data, 1, limit + 1, stdin);
+    if (!feof(stdin) || ferror(stdin) || size > limit || memchr(data, 0, size)) {
+      free(data);
+      return 0;
+    }
+    data[size] = 0;
+    value = data;
+  }
+  int valid = read_item(state_type, &value, initial) && !*skip(value);
+  free(data);
+  return valid;
+}
+
 static int options(struct service *s, int argc, char **argv) {
   if (argc % 2 == 0)
     return 0;
@@ -118,6 +150,9 @@ static int options(struct service *s, int argc, char **argv) {
   } limits[] = {
       {"--step-ms", &s->step_ms, MAX_SERVICE_TIMEOUT_MS, DEFAULT_STEP_MS},
       {"--connection-ms", &s->connection_ms, MAX_SERVICE_TIMEOUT_MS, DEFAULT_CONNECTION_MS},
+#ifdef GRAPHC_TRANSPORT
+      {"--handshake-ms", &s->handshake_ms, MAX_SERVICE_TIMEOUT_MS, DEFAULT_HANDSHAKE_MS},
+#endif
       {"--max-connections", &s->maximum, MAX_CONNECTIONS, 0},
       {"--shutdown-ms", &s->shutdown_ms, MAX_SERVICE_TIMEOUT_MS, DEFAULT_SHUTDOWN_MS},
       {"--concurrency", &s->concurrency, MAX_CONCURRENT_PEERS, 1},
@@ -136,7 +171,7 @@ static int options(struct service *s, int argc, char **argv) {
       if (graphc_init(&arena, arena_bytes, GRAPHC_MEMORY_BYTES, NULL, 0, NULL, 0, NULL))
         return 0;
 #endif
-      if (!read_item(state_type, &value, initial) || *skip(value))
+      if (!initial_state(value, initial))
         return 0;
       initialized = 1;
     } else if (!strcmp(flag, "--state-scope") && !scope) {

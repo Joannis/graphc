@@ -553,6 +553,26 @@ def standalone(root, cli, cc, app, exports):
     assert program(exe, *flags, "42") == 68.0
     program(exe, *flags, "0", error="capability_failed")
     program(exe, *flags, "1", error="capability_response")
+
+    # A required host path is never inferred from an operation grant.
+    config = json.loads(links(op, grants).read_text())
+    binding = config["bindings"]["probe"]
+    binding["contract"]["options"] = ["calibration"]
+    path = root / "configured.json"
+    configured = root / "configured"
+    run(root, *command, save(path, config), "--exe", configured, error="native_links")
+    config.update(format="graphc.native-links/2", transport=None)
+    binding["library_dirs"] = []
+    report = run(root, *command, save(path, config), "--exe", configured)
+    assert report["native"]["transport"] is None
+    assert report["native"]["bindings"]["probe"]["contract"]["options"] == ["calibration"]
+    option = ["--option", "calibration", root / "calibration"]
+    program(configured, *flags, "42", error="capability_denied")
+    program(configured, *option, "42", error="capability_denied")
+    program(configured, *flags, *option, *option, "42", error="capability_denied")
+    assert program(configured, *flags, *option, "42") == 68.0
+    assert program(configured, *option, "42", *flags) == 68.0
+
     mismatch = root / "mismatch"
     run(root, *command, links(op, grants, "2"), "--exe", mismatch)
     program(mismatch, *flags, "42", error="native_abi")

@@ -1,5 +1,101 @@
 # GraphC validation record
 
+## Milestones 17–19, HTTPS, web handlers and SQLite
+
+The [transport tests](../tests/Integration/transport.py) use a small
+nonblocking test adapter. Check the [host ABI](rfcs/0061-service-transports.md)
+without requiring a TLS installation by running
+
+```sh
+ctest --preset dev -R '^(NativePackage|Service)[.]|^acceptance[.](service|native_bindings|transport)$'
+```
+
+The packages are in the separate `../graphpkg/packages` workspace.
+With that workspace, OpenSSL 3, SQLite 3.37+ and the two GraphC builds
+available, run
+
+```sh
+cd ../graphpkg/packages
+./test.sh
+SANITIZE=1 ./test.sh
+```
+
+The eight local releases expose 121 operations. There are 603
+package-local tests and nine proved scalar contracts. The Rally application
+adds 35 tests and one proved contract. Verification replays native calls.
+The linked applications below ran separately with operator grants.
+The adapters, OpenSSL and SQLite remain trusted dependencies.
+
+The package workspace returned all 121 public capabilities through
+paginated `stdlib.search`. Rally returned 101 from its five direct local
+dependencies. The MCP checks also found a TLS predicate by implication,
+excluded an output writer for a pure request, denied an untrusted native
+call and retained the launch and verification obligations of a five-step
+SQLite plan.
+
+### Observed behavior
+
+- The TLS fixture negotiated HTTP/1.1 over TLS 1.2 and 1.3. It also
+  served TLS 1.3 without ALPN, rejected an HTTP/2-only offer, timed
+  out a silent peer and delivered the expected 65,623-byte responses.
+  The client checked the certificate and hostname.
+- On macOS and Linux ARM64 the load client held 1,000 established TLS
+  connections before sending the requests. Both supervisors recorded
+  1,000 handshakes, 1,000 established peers at peak, four active workers
+  at peak and zero timeouts, overloads, aborts or transport errors. All
+  1,000 responses matched on each host. These observations apply to the
+  loopback workload.
+- A separate live run persisted twelve concurrent score changes, rejected
+  a different visitor's token and checked state after restarting the
+  service. Chromium exercised both forms, refresh and JSON with JavaScript
+  disabled at widths of 1280, 390 and 320 pixels. The standalone SQLite
+  tests covered bound values, typed columns, transaction rollback,
+  migration drift and a failed deferred commit.
+- With the `sqlite3` CLI available, the fixture held a second writer open.
+  Readers saw committed data and the competing update returned 503. The
+  service rejected a 1,000th point with 409 and a missing row with 503.
+  A changed migration checksum prevented the listener from opening.
+
+### Portability and incremental evidence
+
+Independent exports on macOS and Ubuntu ARM64 produced identical
+2,321-node archives. Each host imported the other archive, rejected its
+link configuration with `target` before writing an executable, linked
+the local adapters and passed the live application checks. Use
+`tests/portable.sh OTHER_ARCHIVE OTHER_LINKS` in the package workspace
+to repeat the exchange.
+
+The following counters are from the macOS development build. The edit
+changed one color literal in a disposable copy of the application's graph.
+The two subsequent builds agreed on the graph artifact, native receipt and
+live response bytes. Both linked once. No live calls ran in verification.
+
+| Stage | Reused queries | Compilation executions | Test executions | Solver checks | Replayed calls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Import original archive into empty store | 0 | 322 | 927 | 61 | 342 |
+| Verify stylesheet edit | 2,253 | 1 | 13 | 0 | 16 |
+| Warm build of edited graph | 2,269 | 0 | 0 | 0 | 0 |
+| Edited graph with `--no-cache` | 0 | 6,167 | 927 | 70 | 342 |
+
+These are execution counts for the application and its full dependency
+closure. The uncached build can repeat a query within one invocation.
+
+### Full suites for the transport extension
+
+Both ARM64 hosts used LLVM and MLIR 22.1.8. The sanitizer runs also
+instrumented the package adapter objects. No ASan or UBSan findings
+appeared in the GraphC or live package test logs. Recompiling the two
+adapters against a temporary macOS release installation produced the
+same object bytes as compiling against the checkout.
+
+| Host | C++ compiler | Preset | Tests passed |
+| --- | --- | --- | ---: |
+| macOS | Apple Clang 21 | dev | 457 |
+| macOS | Apple Clang 21 | release | 457 |
+| macOS | Apple Clang 21 | sanitize | 456 |
+| Ubuntu 24.04 | GCC 13.3 | release | 459 |
+| Ubuntu 24.04 | Clang 22.1.8 | sanitize | 458 |
+
 ## Milestones 15–16, concurrent services and native packages
 
 Run the focused checks after building either the `dev` or `sanitize` preset.

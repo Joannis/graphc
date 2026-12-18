@@ -6,11 +6,16 @@ namespace graphc::packages {
 inline constexpr std::string_view NativeABI = "graphc.native/1";
 inline constexpr std::string_view NativeLinks = "graphc.native-links/1";
 inline constexpr std::string_view NativeResolution = "graphc.native-resolution/1";
+inline constexpr std::string_view TransportABI = "graphc.transport/1";
+inline constexpr std::string_view ServiceLinks = "graphc.native-links/2";
+inline constexpr std::string_view ServiceResolution = "graphc.native-resolution/2";
 inline constexpr unsigned MaxNativeResources = 64;
+inline constexpr unsigned MaxNativeOptions = 64;
 
 // The portable token is meaningful only in the invocation that issued it.
 Type nativeHandle();
 void validateNativeContract(const Value &);
+void validateTransportContract(const Value &);
 
 // A process-provider grant cannot satisfy an installed native ABI.
 void checkProviderExecution(const Snapshot &, NodeID entry);
