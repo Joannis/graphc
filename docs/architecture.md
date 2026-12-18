@@ -129,3 +129,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0080 — Incremental application obligation checks](rfcs/0080-obligation-summaries.md)
 - [0081 — Structured task groups](rfcs/0081-structured-task-groups.md)
 - [0082 — Algebraic variants and bounded recursive values](rfcs/0082-variants.md)
+- [0084 — Higher-order functions with finite environments](rfcs/0084-callbacks.md)

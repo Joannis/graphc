@@ -56,6 +56,11 @@ struct Scope {
   }
 };
 
+bool higherOrderForm(const Value &op) {
+  return op == "apply" || op == "map" || op == "filter" || op == "reduce" ||
+         op == "map_into" || op == "reduce_each";
+}
+
 struct Expander {
   const Value &root;
   const Value &result;
@@ -153,6 +158,140 @@ struct Expander {
     return Array{"let", std::move(value), std::move(branches)};
   }
 
+  // A finite closure is a variant of environments. Resolve its dispatch table
+  // to ordinary calls here so every possible target participates in checking,
+  // dependency tracking and effect inference, including unreachable arms.
+  Value higherOrder(const Array &a, Scope scope, size_t depth, bool transfer) {
+    auto &op = a.front().string();
+    bool apply = op == "apply", reduce = op == "reduce", each = op == "reduce_each";
+    bool into = op == "map_into";
+    require(apply ? a.size() >= 2 && a.size() <= MaxParameters + 2
+                  : a.size() == (reduce || each || into ? 4 : 3),
+            "wrong number of operands for " + op);
+    Array bindings;
+    // Keep absolute positions while extending the lexical environment.
+    auto bind = [&](Value v) {
+      auto position = scope.slots.size();
+      scope.add(Slot::Hidden);
+      bindings.push_back(std::move(v));
+      return position;
+    };
+    auto local = [&](size_t position) -> Value {
+      return Array{"local", scope.slots.size() - 1 - position};
+    };
+    auto operand = [&](const Value &v) { return expression(v, scope, depth + 1); };
+    auto *form = std::get_if<Array>(&a[1].data);
+    auto kind = form && !form->empty() ? form->front().string() : std::string();
+    size_t closure = 0, tag = 0;
+    std::vector<size_t> captured, args;
+    Array labels;
+    if (kind == "callback") {
+      require(form->size() == 3, "expected callback, value and dispatch table");
+      auto &choices = form->at(2).object();
+      require(!choices.empty() && choices.size() <= MaxSlots, "expected 1..64 callbacks");
+      for (auto &[key, _] : choices)
+        labels.emplace_back(key);
+      closure = bind(operand(form->at(1)));
+      tag = bind(Array{"case_index", local(closure), labels});
+    } else if (kind == "partial") {
+      require(form->size() >= 2 && form->size() <= MaxParameters + 2,
+              "expected partial, function and optional captures");
+      for (size_t i = 2; i < form->size(); ++i)
+        captured.push_back(bind(operand(form->at(i))));
+    } else if (kind == "lambda") {
+      require(form->size() == 3, "expected lambda, parameters and expression");
+    } else
+      require(std::holds_alternative<std::string>(a[1].data),
+              "expected a function or closure");
+
+    auto invoke = [&]() -> Value {
+      if (kind == "lambda") {
+        auto &names = form->at(1).array();
+        require(names.size() == args.size(), "wrong lambda arity");
+        auto inner = scope;
+        for (size_t i = 0; i < names.size(); ++i) {
+          auto &label = binding(names[i]);
+          for (auto &s : inner.slots)
+            require(s.label != label, "duplicate binding " + label);
+          inner.slots[args[i]] = {Slot::Named, label};
+        }
+        return expression(form->at(2), inner, depth + 1, apply && transfer);
+      }
+      auto call = [&](Array invocation) -> Value {
+        require(invocation.size() + args.size() <= MaxParameters + 2,
+                "callback has too many arguments");
+        for (auto arg : args)
+          invocation.push_back(local(arg));
+        return invocation;
+      };
+      if (kind != "callback") {
+        Array target{"call", kind == "partial" ? form->at(1) : a[1]};
+        for (auto prefix : captured)
+          target.push_back(local(prefix));
+        return call(std::move(target));
+      }
+      auto tree = [&](auto &self, size_t begin, size_t end) -> Value {
+        charge(depth + 1);
+        if (begin + 1 == end) {
+          auto &name = labels[begin].string();
+          auto &entry = form->at(2).at(name).array();
+          require(!entry.empty() && entry.size() <= MaxParameters + 1,
+                  "expected callback target and optional captured fields");
+          Array branch{"call", entry.front()};
+          for (size_t i = 1; i < entry.size(); ++i)
+            branch.emplace_back(Array{"case_field", local(closure), name, binding(entry[i])});
+          return call(std::move(branch));
+        }
+        auto mid = (begin + end) / 2;
+        return Array{"if", Array{"lt", local(tag), mid}, self(self, begin, mid),
+                     self(self, mid, end)};
+      };
+      return tree(tree, 0, labels.size());
+    };
+
+    Value body;
+    if (apply) {
+      for (size_t i = 2; i < a.size(); ++i)
+        args.push_back(bind(operand(a[i])));
+      body = invoke();
+    } else {
+      auto source = bind(operand(a[2]));
+      auto sequence = local(source);
+      auto initial = reduce || each || into ? operand(a[3])
+                     : op == "filter"       ? Value(Array{"slice", sequence, 0, 0})
+                                            : sequence;
+      auto index = scope.slots.size();
+      scope.add(Slot::Hidden);
+      if (each) {
+        scope.add(Slot::Hidden);
+        scope.add(Slot::Hidden);
+        args = {index + 2, index + 1};
+        body = Array{"each", std::move(sequence), std::move(initial), invoke()};
+      } else {
+        scope.add(Slot::Hidden);
+        auto item = Array{"at", local(source), local(index)};
+        scope.add(Slot::Hidden);
+        auto acc = index + 1;
+        if (reduce)
+          args.push_back(acc);
+        args.push_back(index + 2);
+        auto step = invoke();
+        if (op == "filter")
+          step = Array{"if", std::move(step), Array{"append", local(acc), local(index + 2)},
+                       local(acc)};
+        else if (into)
+          step = Array{"append", local(acc), std::move(step)};
+        else if (!reduce)
+          step = Array{"put", local(acc), local(index), std::move(step)};
+        body = Array{"fold", MaxSlots, Array{"length", std::move(sequence)},
+                     std::move(initial), Array{"let", std::move(item), std::move(step)}};
+      }
+    }
+    for (auto i = bindings.rbegin(); i != bindings.rend(); ++i)
+      body = Array{"let", std::move(*i), std::move(body)};
+    return body;
+  }
+
   Value expression(const Value &raw, const Scope &scope, size_t depth,
                    bool transfer = false) try {
     charge(depth);
@@ -169,6 +308,8 @@ struct Expander {
     }
     if (op == "arg" && transfer)
       return Array{"move", raw};
+    if (higherOrderForm(a[0]))
+      return higherOrder(a, scope, depth, transfer);
     if (op == "match")
       return match(a, scope, depth, transfer);
     if (op == "block")
@@ -361,7 +502,9 @@ struct Expander {
 
 bool structuredBody(const Value &body) {
   auto *args = std::get_if<Array>(&body.data);
-  return args && !args->empty() && (args->front() == "block" || args->front() == "match");
+  return args && !args->empty() &&
+         (args->front() == "block" || args->front() == "match" ||
+          higherOrderForm(args->front()));
 }
 
 void expandStructured(Value &body, const Value &result) {

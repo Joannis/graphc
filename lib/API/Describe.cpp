@@ -49,7 +49,7 @@ Array topics() {
   return {"overview", "function",     "types",    "expressions", "contract", "test",
           "policy",   "module",       "example",  "input",       "constant", "batch",
           "layout",   "capabilities", "refactor", "equivalence", "memory",   "packages",
-          "stdlib",   "service",      "native",   "flow",        "tasks"};
+          "stdlib",   "service",      "native",   "flow",        "tasks",    "callbacks"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -66,6 +66,32 @@ Value describe(const SessionOptions &options, const Value &args) {
                        "are runtime observations. Query fields:[tasks] for the declaration.";
     return help;
   }
+  if (topic == "callbacks") {
+    Object sequence{{"array", "i64"}, {"length", 3}};
+    return Object{
+        {"format", FlowFormat},
+        {"payload",
+         Object{
+             {"interface", Object{{"params", Array{sequence, "i64"}}, {"result", sequence}}},
+             {"body", Array{"map",
+                            Array{"lambda", Array{"x"},
+                                  Array{"add", Array{"ref", "x"}, Array{"arg", 1}}},
+                            Array{"arg", 0}}}}},
+        {"forms",
+         Array{"[apply, fn, ...args]", "[map, fn, sequence]", "[filter, fn, vectorOrString]",
+               "[map_into, fn, sequence, initialVectorOrString]",
+               "[reduce, fn, sequence, initial]", "[reduce_each, fn, collection, initial]"}},
+        {"fn",
+         "Function UUID, [partial, uuid, ...leadingArgs], [lambda, [names...], body] or "
+         "[callback, variant, {tag: [uuid, ...fieldNames]}]. Include every tag. Captured "
+         "fields precede arguments. Use ref for lexical variables, arg for enclosing "
+         "inputs."},
+        {"rules",
+         "Start a body with any form or nest it in structured code. Evaluation is strict, "
+         "left to right. map preserves element type, map_into appends transformed values. "
+         "Reductions pass accumulator then element. reduce_each borrows runtime collections. "
+         "All possible targets must type check and contribute effects."}};
+  }
   if (topic == "flow") {
     Object result{{"ok", "i64"}, {"error", "bool"}};
     return Object{
@@ -81,7 +107,7 @@ Value describe(const SessionOptions &options, const Value &args) {
                    "the active payload. Enum match uses an enum descriptor instead of name "
                    "and requires exactly one branch per label. For a variant use "
                    "[match, value, {variant: name}, cases] and [payload, name, field]. "
-                   "See topic types."},
+                   "See topics types and callbacks."},
         {"statements",
          Array{"[bind, name, value]", "[do, value]", "[ignore_result, result, justification]",
                "[require, test, failure]", "[return_if, test, value]",

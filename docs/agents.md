@@ -279,6 +279,25 @@ Name the function `$sum` in the same graph batch. Each arm sees only
 its case's named fields. A new case invalidates a match that omits it.
 Choose a node capacity that fits [the inline layout](rfcs/0082-variants.md).
 
+### Pass a function
+
+Request `graph.describe` with `{"topic":"callbacks"}` for a runnable
+`map` payload. To transform a vector in parameter 1 using a closure
+in parameter 0, give the closure type
+`{"variant":{"shift":{"offset":"i64"},"negate":{}}}` and this body.
+
+```json
+["map",["callback",["arg",0],{
+  "shift":["$add","offset"],"negate":["$neg"]
+}],["arg",1]]
+```
+
+Supply the binary and unary functions in the batch. A caller can pass
+`{"shift":{"offset":5}}` or construct the closure with `variant`.
+For a fixed function use its UUID, `["partial","$add",5]` or
+`["lambda",["x"],["add",["ref","x"],5]]`. The [higher-order forms](rfcs/0084-callbacks.md)
+also include `apply`, `reduce`, `reduce_each`, `filter` and `map_into`.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

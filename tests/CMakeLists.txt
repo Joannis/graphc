@@ -184,6 +184,9 @@ add_test(NAME api.variants COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/variants.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})
 set_tests_properties(api.variants PROPERTIES TIMEOUT 180)
+add_test(NAME api.callbacks COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/callbacks.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.callbacks PROPERTIES TIMEOUT 180)
 add_test(NAME api.flow COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/flow.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.flow PROPERTIES TIMEOUT 180)
