@@ -346,20 +346,79 @@ private:
   // A barrel shift over complete elements costs O(width * log(capacity))
   // selects. Only constant lane indices are used, even for an invalid shift.
   void shift(Values &values, const Type &type, V amount, bool right) {
+    bool tree = type.recursive();
+    size_t count = tree ? type.nodeCapacity() : type.length();
+    size_t width = tree ? type.nodeWidth() : type.part(0).width();
+    size_t first = tree ? 0 : 1;
     auto zero = integer(0);
     auto bit = integer(0, 1);
-    for (size_t step = 1; step <= type.length(); step *= 2) {
+    for (size_t step = 1; step <= count; step *= 2) {
       auto masked = arith::AndIOp::create(b, loc, amount, integer(step));
       auto enabled = compare(Predicate::ne, masked, zero);
-      auto stride = step * type.part(0).width();
+      auto stride = step * width;
       auto previous = values;
-      for (size_t i = 1; i < values.size(); ++i) {
+      for (size_t i = first; i < values.size(); ++i) {
         V displaced = previous[i].getType().isInteger(1) ? bit : zero;
-        if (right ? i > stride : i + stride < values.size())
+        if (right ? i >= first + stride : i + stride < values.size())
           displaced = previous[right ? i - stride : i + stride];
         values[i] = arith::SelectOp::create(b, loc, enabled, displaced, previous[i]);
       }
     }
+  }
+
+  Values variant(const Expr &expr) {
+    const auto &type = expr.type;
+    const auto &fields = type.caseFields(expr.number);
+    Values words;
+    for (auto slot : type.slots())
+      words.push_back(integer(0, slot == Type::Bool ? 1 : 64));
+    words[0] = integer(expr.number);
+    V size = integer(1);
+    for (size_t i = 0; i < fields.size(); ++i) {
+      auto value = expression(expr.inputs[i]);
+      if (!fields[i].self()) {
+        std::copy(value.begin(), value.end(), words.begin() + type.offset(fields[i].index));
+        continue;
+      }
+      auto count = value[1];
+      shift(value, type, size, true);
+      // Subtrees have disjoint active rows and zero padding.
+      for (size_t j = type.nodeWidth(); j < value.size(); ++j)
+        words[j] = arith::OrIOp::create(b, loc, words[j], value[j]);
+      size = arith::AddIOp::create(b, loc, size, count);
+    }
+    if (type.recursive()) {
+      guard(compare(Predicate::ule, size, integer(type.nodeCapacity())), "capacity", &expr);
+      words[1] = size;
+    }
+    return words;
+  }
+
+  Values caseField(const Expr &expr) {
+    const auto &type = expr.inputs.front().type;
+    auto words = expression(expr.inputs.front());
+    size_t tag = expr.number / MaxSlots, index = expr.number % MaxSlots;
+    auto &fields = type.caseFields(tag);
+    guard(compare(Predicate::eq, words[0], integer(tag)), "variant", &expr);
+    auto &field = fields.at(index);
+    if (!field.self()) {
+      auto begin = words.begin() + type.offset(field.index);
+      return Values(begin, begin + expr.type.width());
+    }
+    // Skip the parent row, then the whole span of each earlier sibling.
+    shift(words, type, integer(1), false);
+    for (size_t i = 0; i < index; ++i)
+      if (fields[i].self())
+        shift(words, type, words[1], false);
+    for (size_t row = 1; row < type.nodeCapacity(); ++row) {
+      auto active = compare(Predicate::ult, integer(row), words[1]);
+      for (size_t j = 0; j < type.nodeWidth(); ++j) {
+        auto &slot = words[row * type.nodeWidth() + j];
+        slot = arith::SelectOp::create(b, loc, active, slot,
+                                       integer(0, slot.getType().isInteger(1) ? 1 : 64));
+      }
+    }
+    return words;
   }
 
   Values concatOrSlice(const Expr &expr) {
@@ -840,6 +899,14 @@ private:
     case Op::Capacity:
       (void)operand(0);
       return {integer(expr.inputs[0].type.length())};
+    case Op::Variant:
+      return variant(expr);
+    case Op::CaseIndex:
+      return {scalar(0)};
+    case Op::IsCase:
+      return {compare(Predicate::eq, scalar(0), integer(expr.number))};
+    case Op::CaseField:
+      return caseField(expr);
     case Op::IsOk:
       return {scalar(0)};
     case Op::Ok:

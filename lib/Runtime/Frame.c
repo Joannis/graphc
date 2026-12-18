@@ -16,6 +16,7 @@ enum kind {
   ARRAY,
   RECORD,
   ENUMERATION,
+  VARIANT,
   RESULT,
   VECTOR,
   STRING
@@ -251,8 +252,60 @@ static int read_number(const struct spec *type, const char **cursor, int64_t *ou
 static unsigned offset(const struct spec *type, unsigned i) {
   unsigned n = type->kind == RESULT;
   for (unsigned j = 0; j < i; ++j)
-    n += type->parts[j]->width;
+    if (type->parts[j])
+      n += type->parts[j]->width;
   return n;
+}
+
+static int read_item(const struct spec *, const char **, int64_t *);
+
+// Read one tree into at most 'remaining' rows. Object keys can arrive
+// out of order. Move whole subtrees into field order after parsing them.
+static unsigned read_tree(const struct spec *type, const char **cursor, int64_t *out,
+                          unsigned remaining) {
+  if (!remaining || !take(cursor, '{'))
+    return 0;
+  int tag = label(type, cursor);
+  if (tag < 0 || !take(cursor, ':') || !take(cursor, '{'))
+    return 0;
+  const struct spec *arm = type->parts[tag];
+  unsigned stride = type->width / type->bits, count = 1;
+  unsigned starts[64];
+  uint64_t seen = 0;
+  out[0] = tag;
+  for (unsigned i = 0; i < arm->count; ++i) {
+    if (i && !take(cursor, ','))
+      return 0;
+    int key = label(arm, cursor);
+    if (key < 0 || (seen & (UINT64_C(1) << key)) || !take(cursor, ':'))
+      return 0;
+    seen |= UINT64_C(1) << key;
+    if (arm->parts[key]) {
+      if (!read_item(arm->parts[key], cursor, out + arm->bits + offset(arm, (unsigned)key)))
+        return 0;
+    } else {
+      starts[key] = count * stride;
+      unsigned n = read_tree(type, cursor, out + starts[key], remaining - count);
+      if (!n)
+        return 0;
+      count += n;
+    }
+  }
+  if (!take(cursor, '}') || !take(cursor, '}'))
+    return 0;
+  if (type->bits > 1) {
+    out[1] = count;
+    int64_t ordered[64];
+    unsigned next = 0;
+    for (unsigned i = 0; i < arm->count; ++i)
+      if (!arm->parts[i]) {
+        unsigned n = (unsigned)out[starts[i] + 1] * stride;
+        memcpy(ordered + next, out + starts[i], n * sizeof(*out));
+        next += n;
+      }
+    memcpy(out + stride, ordered, next * sizeof(*out));
+  }
+  return count;
 }
 
 static int read_item(const struct spec *type, const char **cursor, int64_t *out) {
@@ -278,6 +331,8 @@ static int read_item(const struct spec *type, const char **cursor, int64_t *out)
       return 1;
     }
     return 0;
+  case VARIANT:
+    return read_tree(type, cursor, out, type->bits) != 0;
   case ENUMERATION:
     *out = label(type, cursor);
     return *out >= 0;
@@ -356,6 +411,32 @@ static int zero_words(const int64_t *words, unsigned count) {
 
 // Check the whole returned frame before printing any part of it. In
 // particular, no result-supplied length may extend a read past its slots.
+static int valid_item(const struct spec *, const int64_t *);
+
+static unsigned valid_tree(const struct spec *type, const int64_t *words,
+                           unsigned remaining) {
+  if (!remaining || (uint64_t)words[0] >= type->count)
+    return 0;
+  const struct spec *arm = type->parts[words[0]];
+  unsigned stride = type->width / type->bits, count = 1;
+  unsigned header = 1 + (type->bits > 1), end = arm->bits + arm->width;
+  if (!zero_words(words + header, arm->bits - header) ||
+      !zero_words(words + end, stride - end))
+    return 0;
+  for (unsigned i = 0; i < arm->count; ++i) {
+    if (arm->parts[i]) {
+      if (!valid_item(arm->parts[i], words + arm->bits + offset(arm, i)))
+        return 0;
+    } else {
+      unsigned n = valid_tree(type, words + count * stride, remaining - count);
+      if (!n)
+        return 0;
+      count += n;
+    }
+  }
+  return type->bits == 1 || words[1] == count ? count : 0;
+}
+
 static int valid_item(const struct spec *type, const int64_t *words) {
 #ifdef GRAPHC_MEMORY_BYTES
   if (type->format)
@@ -373,6 +454,10 @@ static int valid_item(const struct spec *type, const int64_t *words) {
   }
   case BOOLEAN:
     return (uint64_t)*words < 2;
+  case VARIANT: {
+    unsigned used = valid_tree(type, words, type->bits) * (type->width / type->bits);
+    return used && zero_words(words + used, type->width - used);
+  }
   case ENUMERATION:
     return (uint64_t)*words < type->count;
   case STRING:
@@ -477,6 +562,22 @@ static void write_item(FILE *out, const struct spec *type, const int64_t *words)
       write_item(out, type->parts[0], words + i * type->parts[0]->width);
     }
     fputc(']', out);
+    return;
+  }
+  case VARIANT: {
+    const struct spec *arm = type->parts[*words];
+    unsigned stride = type->width / type->bits, next = stride;
+    fprintf(out, "{\"%s\":{", type->names[*words]);
+    for (unsigned i = 0; i < arm->count; ++i) {
+      fprintf(out, "%s\"%s\":", i ? "," : "", arm->names[i]);
+      if (arm->parts[i])
+        write_item(out, arm->parts[i], words + arm->bits + offset(arm, i));
+      else {
+        write_item(out, type, words + next);
+        next += (unsigned)words[next + 1] * stride;
+      }
+    }
+    fputs("}}", out);
     return;
   }
   case RECORD:

@@ -261,6 +261,24 @@ defines evaluation order and the limits of cleanup. Inspect `inferred` in
 the preview before staging. Declare direct external interfaces and grant
 them separately at launch. Query and patch the canonical expanded body.
 
+### Match an algebraic value
+
+Request `graph.describe` with `{"topic":"types"}`. The `variant` example
+gives a recursive tree type, a value, a constructor and a match.
+Use its type for parameter zero and `i64` for the result of this body.
+
+```json
+["match",["arg",0],{"variant":"node"},{
+  "leaf":["payload","node","n"],
+  "pair":["add",["call","$sum",["payload","node","left"]],
+                ["call","$sum",["payload","node","right"]]]
+}]
+```
+
+Name the function `$sum` in the same graph batch. Each arm sees only
+its case's named fields. A new case invalidates a match that omits it.
+Choose a node capacity that fits [the inline layout](rfcs/0082-variants.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

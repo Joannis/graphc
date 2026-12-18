@@ -201,6 +201,25 @@ TEST(Packages, ArtifactRoundTripAndUntrustedFields) {
   EXPECT_EQ(store.head().size(), 0u);
 }
 
+TEST(Packages, VariantSemanticsOnlyApplyToTypedPositions) {
+  auto library = manifest("math", "1.0.0");
+  auto checkVersion = [&](const Type &type, int expected) {
+    Store source(":memory:");
+    auto tx = source.begin();
+    Signature sig{{type}, type};
+    tx.put(makeFunction(fn, sig, x));
+    tx.put(Module{{{"identity", Export{fn, sig}}}, "identity"}.node(*library.module));
+    auto original = pack(tx.preview(), library);
+    EXPECT_EQ(Artifact::inspect(original.bytes).value(), original.release.value());
+    auto fields = decode(original.bytes).object();
+    EXPECT_EQ(fields.at("semantics"), expected);
+    fields["semantics"] = expected == 18 ? 14 : 18;
+    EXPECT_THROW(Artifact::inspect(encode(fields)), Error);
+  };
+  checkVersion(Type::record({{"variant", Type::enumeration({"variant", "is_case"})}}), 14);
+  checkVersion(Type::variant({{"empty", {}}, {"some", {{"n", Type(Type::I64)}}}}, 0), 18);
+}
+
 TEST(Packages, StaticWritersRetainVersionFifteen) {
   Store source(":memory:");
   auto tx = source.begin();

@@ -21,14 +21,21 @@ template <class V, class Visitor> void eachOperand(V &source, Visitor visit) {
   if (op == "literal" || op == "const" || op == "arg" || op == "local" || op == "emit_text" ||
       op == "text_literal" || op == "bytes_literal")
     return;
-  if (op == "record") {
-    auto *fields = std::get_if<Object>(&(*args)[1].data);
+  if (op == "case_index" || op == "is_case" || op == "case_field") {
+    visit((*args)[1], 1, std::string_view{});
+    return;
+  }
+  if (op == "record" || op == "variant") {
+    size_t index = op == "record" ? 1 : 3;
+    if (args->size() <= index)
+      throw Error("type", "missing constructor fields");
+    auto *fields = std::get_if<Object>(&(*args)[index].data);
     if (!fields)
       throw Error("type", "expected record fields");
     for (auto &[key, child] : *fields) {
       if (!validLabel(key))
         throw Error("type", "invalid record field label");
-      visit(child, 1, std::string_view(key));
+      visit(child, index, std::string_view(key));
     }
     return;
   }

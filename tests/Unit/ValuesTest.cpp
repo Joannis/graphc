@@ -22,6 +22,28 @@ TEST(ValueShapes, SharedOwnedFieldsCannotExpandIntoAnUnboundedDescriptor) {
   EXPECT_THROW(wide(row), Error);
 }
 
+TEST(ValueShapes, RecursiveVariantsRejectMalformedSpansAndPadding) {
+  auto list = Type::variant(
+      {{"end", {}}, {"item", {{"head", Type(Bool)}, {"tail", std::nullopt}}}}, 3);
+  EXPECT_EQ(Type::parse(list.value()), list);
+  EXPECT_EQ(list.width(), 9u);
+  Value end = Object{{"end", Object{}}};
+  Value item = Object{{"item", Object{{"head", true}, {"tail", end}}}};
+  Words words{1, 2, 1, 0, 1, 0, 0, 0, 0};
+  EXPECT_EQ(list.flatten(item), words);
+  EXPECT_EQ(list.expand(words), item);
+  for (size_t i = 0; i < words.size(); ++i) {
+    auto corrupt = words;
+    corrupt[i] = -1;
+    EXPECT_THROW(list.expand(corrupt), Error);
+  }
+  words[3] = 1;
+  EXPECT_THROW(list.expand(words), Error);
+  auto transport = Type::vector(list);
+  auto items = Array{item, end, item};
+  EXPECT_EQ(transport.decodeCollection(transport.encodeCollection(items)), Value(items));
+}
+
 TEST(ValueShapes, OnlyTheOriginalScalarPairsUseTheDirectABI) {
   for (Type t : {I8, I16, I32, I64, U8, U16, U32, U64, F32, F64, Bool}) {
     EXPECT_TRUE(t.scalar());

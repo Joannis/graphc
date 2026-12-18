@@ -104,6 +104,10 @@ inline Term result(const Type &type, bool ok, const Term &value) {
   return z3::concat(z.bv_val(ok ? 1 : 0, 64), payload);
 }
 
+Term validVariant(const Term &, const Type &);
+Term makeVariant(const Type &, size_t tag, const std::vector<Term> &inputs, Term &fits);
+Term caseField(const Term &, const Type &, size_t tag, size_t index);
+
 // Apply to *raw* words, before projecting Boolean fields. A free SMT variable
 // may otherwise carry impossible enum discriminants or nonzero padding.
 inline Term valid(const Term &words, const Type &type) {
@@ -122,6 +126,8 @@ inline Term valid(const Term &words, const Type &type) {
   }
   if (type.kind() == Kind::Boolean)
     return z3::ule(words, z.bv_val(1, 64));
+  if (type.kind() == Kind::Variant)
+    return validVariant(words, type);
   if (type.kind() == Kind::Enum)
     return z3::ult(words, z.bv_val(static_cast<unsigned>(type.length()), 64));
   auto constraint = z.bool_val(true);

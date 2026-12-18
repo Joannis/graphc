@@ -86,6 +86,13 @@ Value describeSite(const Site<const Value> &site, NodeID identity) {
   case Op::External:
     row["capability"] = expr.capability;
     break;
+  case Op::Variant:
+  case Op::IsCase:
+  case Op::CaseField:
+    row["case"] = site.raw.array().at(2);
+    if (expr.op == Op::CaseField)
+      row["field"] = site.raw.array().at(3);
+    break;
   case Op::Field:
   case Op::PutField:
   case Op::SortBy:

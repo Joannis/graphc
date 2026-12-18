@@ -11,32 +11,74 @@ using namespace internal;
 
 // Retain the canonical bytes of bundles and receipts whose functions use
 // an earlier language. Buffer bounds are part of the v16 call interface.
+bool variantDescriptor(const Value &type) {
+  if (auto *fields = std::get_if<Object>(&type.data)) {
+    if (fields->contains("variant"))
+      return true;
+    if (auto *members = type.find("record"))
+      fields = std::get_if<Object>(&members->data);
+    if (fields)
+      for (auto &[key, child] : *fields)
+        if (variantDescriptor(child))
+          return true;
+  } else if (auto *items = std::get_if<Array>(&type.data))
+    return std::ranges::any_of(*items, variantDescriptor);
+  return false;
+}
+
 int requiredSemantics(const Node &node) {
-  if (node.kind != NodeKind::Function)
-    return BaseSemantics;
-  if (node.payload.find("tasks"))
-    return 17;
-  if (auto *caps = node.payload.find("capabilities"))
-    for (const auto &[_, endpoint] : caps->object())
-      if (endpoint.find("buffers"))
-        return 16;
+  // Inspect declared types and operation positions only. A payload value,
+  // record field or enum label named "variant" must not change an old pin.
+  auto &payload = node.payload;
+  if (TypeDefinition::accepts(node))
+    return variantDescriptor(payload.at("layout")) ? 18 : BaseSemantics;
+  if (Constant::accepts(node))
+    return variantDescriptor(payload.at("resources").at("type")) ? 18 : BaseSemantics;
   int version = BaseSemantics;
   auto visit = [&](auto &self, const Value &expr) -> void {
     auto *args = std::get_if<Array>(&expr.data);
-    if (version == 16 || !args || args->empty())
+    if (version == 18 || !args || args->empty())
       return;
-    if (args->front() == "text_literal" || args->front() == "bytes_literal") {
-      version = 16;
+    auto &op = args->front();
+    if (op == "variant" || op == "case_index" || op == "case_field" || op == "is_case" ||
+        (args->size() >= 2 &&
+         (op == "ok" || op == "error" || op == "literal" || op == "vector" ||
+          op == "alloc") &&
+         variantDescriptor((*args)[1]))) {
+      version = 18;
       return;
     }
-    if (args->front() == "emit_text") {
-      version = 15;
-      return;
-    }
+    if (op == "text_literal" || op == "bytes_literal")
+      version = std::max(version, 16);
+    if (op == "emit_text")
+      version = std::max(version, 15);
     detail::eachOperand(
         expr, [&](const Value &child, size_t, std::string_view) { self(self, child); });
   };
-  visit(visit, node.payload.at("body"));
+  if (node.kind == NodeKind::Function) {
+    if (variantDescriptor(payload.at("interface")))
+      return 18;
+    if (auto *caps = payload.find("capabilities"))
+      for (const auto &[_, endpoint] : caps->object()) {
+        if (variantDescriptor(endpoint))
+          return 18;
+        if (endpoint.find("buffers"))
+          version = 16;
+      }
+    if (payload.find("tasks"))
+      version = 17;
+    visit(visit, payload.at("body"));
+  } else if (node.kind == NodeKind::Contract && !library::reserved(payload)) {
+    if (auto *claim = payload.find("contract")) {
+      visit(visit, claim->at("requires"));
+      visit(visit, claim->at("ensures"));
+    }
+    if (auto *invariant = payload.find("invariant"))
+      visit(visit, *invariant);
+  } else if (node.kind == NodeKind::Test) {
+    if (auto *predicate = payload.find("predicate"))
+      visit(visit, *predicate);
+  }
   return version;
 }
 

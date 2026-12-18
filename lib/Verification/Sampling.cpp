@@ -150,6 +150,27 @@ Value sample(const Type &type, int64_t seed, size_t i, size_t j) {
       result.emplace(type.labels()[n], nested(n));
     return result;
   }
+  case Kind::Variant: {
+    size_t offset = j;
+    auto build = [&](auto &self, size_t budget) -> Value {
+      auto base = offset;
+      offset += type.nodeWidth();
+      size_t tag = (boundary ? i + base : sampleBits(seed, i, base)) % type.labels().size();
+      size_t children = 0;
+      for (;; tag = (tag + 1) % type.labels().size()) {
+        children = std::ranges::count_if(type.caseFields(tag), &Type::CaseField::self);
+        if (children < budget)
+          break;
+      }
+      Object data;
+      for (auto &field : type.caseFields(tag))
+        data[field.label] = field.self() ? self(self, (budget - 1) / children)
+                                         : sample(type.part(field.index), seed, i,
+                                                  base + type.offset(field.index));
+      return Object{{type.labels()[tag], std::move(data)}};
+    };
+    return build(build, type.nodeCapacity());
+  }
   case Kind::Result: {
     size_t n = flag() ? 0 : 1;
     return Object{{type.labels()[n], nested(n)}};
@@ -555,6 +576,34 @@ struct Evaluation {
         return target;
       target = child(1);
       return fields;
+    }
+    case Op::Variant: {
+      Object data;
+      size_t i = 0;
+      for (auto &f : expr.type.caseFields(expr.number))
+        data[f.label] = child(i++);
+      Object result{{expr.type.labels().at(expr.number), std::move(data)}};
+      try {
+        expr.type.validate(result);
+      } catch (const Error &) {
+        throw Error("predicate_capacity", "variant exceeds capacity in property predicate");
+      }
+      return result;
+    }
+    case Op::CaseIndex:
+    case Op::IsCase:
+    case Op::CaseField: {
+      auto &type = expr.inputs[0].type;
+      auto value = child(0);
+      auto tag = type.index(value.object().begin()->first);
+      if (expr.op == Op::CaseIndex)
+        return static_cast<int64_t>(tag);
+      if (expr.op == Op::IsCase)
+        return tag == static_cast<size_t>(expr.number);
+      if (tag != static_cast<size_t>(expr.number) / MaxSlots)
+        throw Error("predicate_variant", "incorrect variant in property predicate");
+      auto &field = type.caseFields(tag).at(expr.number % MaxSlots);
+      return value.at(type.labels()[tag]).at(field.label);
     }
     case Op::Ok:
     case Op::Error:

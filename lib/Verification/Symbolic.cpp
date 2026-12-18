@@ -271,6 +271,26 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     auto replacement = child(1);
     return slots::change(original, expr.type, expr.number, replacement);
   }
+  case Op::Variant: {
+    std::vector<Term> values;
+    for (size_t i = 0; i < expr.inputs.size(); ++i)
+      values.push_back(slots::pack(child(i)));
+    auto fits = z.bool_val(true);
+    auto value = slots::makeVariant(expr.type, expr.number, values, fits);
+    if (expr.type.recursive())
+      require(live, fits, "capacity", record, expr);
+    return value;
+  }
+  case Op::CaseIndex:
+    return slots::slice(child(0), 0, 1);
+  case Op::IsCase:
+    return slots::slice(child(0), 0, 1) == z.bv_val(expr.number, 64);
+  case Op::CaseField: {
+    auto value = child(0);
+    uint64_t tag = expr.number / MaxSlots;
+    require(live, slots::slice(value, 0, 1) == z.bv_val(tag, 64), "variant", record, expr);
+    return slots::caseField(value, expr.inputs.front().type, tag, expr.number % MaxSlots);
+  }
   case Op::Ok:
   case Op::Error:
     return slots::result(expr.type, expr.op == Op::Ok, child(0));

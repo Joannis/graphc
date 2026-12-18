@@ -99,6 +99,10 @@
 - Count string elements by Unicode scalar. A sequence's runtime length must
   fit its capacity. Never index the unused tail or expose stale elements.
   Check the same bounds, padding and active values in execution and proof.
+- Require exhaustive [variant matches](rfcs/0082-variants.md) against the
+  resolved type. Every child follows its parent in preorder. Validate
+  positive spans, case fields and padding. Preserve only the selected
+  subtree when projecting a recursive child.
 - Each allocation has one owner. Transfer it once or release it when its
   scope ends. A view keeps its source live and excludes writes. An
   exclusive loan suspends the owner's access until the loan ends. Check

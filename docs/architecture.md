@@ -128,3 +128,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0079 — Guarantee projections](rfcs/0079-guarantee-projections.md)
 - [0080 — Incremental application obligation checks](rfcs/0080-obligation-summaries.md)
 - [0081 — Structured task groups](rfcs/0081-structured-task-groups.md)
+- [0082 — Algebraic variants and bounded recursive values](rfcs/0082-variants.md)

@@ -36,6 +36,8 @@ size_t expansion(const Type &type) {
   size_t total = 1;
   for (size_t i = 0; i < type.length(); ++i)
     total += expansion(type.part(i));
+  if (type.kind() == Kind::Variant)
+    total = (total + 1) * type.nodeCapacity();
   return total;
 }
 

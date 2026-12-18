@@ -62,6 +62,14 @@ struct Checker {
     // power-of-two step. Charge the network even if a later pass folds it.
     if (expr.op == Op::Concat || (expr.op == Op::Slice && !expr.type.indirect()))
       cost += (cost - 1) * std::bit_width(expr.type.length());
+    if (expr.op == Op::Variant && expr.type.recursive()) {
+      for (auto &field : expr.type.caseFields(expr.number))
+        if (field.self())
+          cost += expr.type.width() * (1 + std::bit_width(expr.type.nodeCapacity()));
+    }
+    if (expr.op == Op::CaseField && expr.type.recursive() && expr.inputs[0].type == expr.type)
+      cost += expr.type.width() * (1 + expr.number % MaxSlots) *
+              (1 + std::bit_width(expr.type.nodeCapacity()));
     if (cost > slots)
       throw Error("limit", "expression exceeds 32768 scalar slots");
     slots -= cost;
@@ -280,6 +288,46 @@ struct Checker {
       auto value = check(a[3], depth + 1);
       expect(value.type == record.type.part(index), "record replacement type mismatch");
       return {Op::With, record.type, index, {}, {std::move(record), std::move(value)}};
+    }
+    if (op == "variant") {
+      arity(3);
+      auto type = Type::parse(a[1], resolve);
+      expect(type.kind() == Kind::Variant, "expected variant descriptor");
+      auto tag = type.index(a[2].string());
+      auto &fields = type.caseFields(tag);
+      expect(a[3].object().size() == fields.size(), "wrong variant field count");
+      Expr expr{Op::Variant, type, static_cast<int64_t>(tag)};
+      for (auto &field : fields) {
+        auto input = check(a[3].at(field.label), depth + 1);
+        expect(input.type == (field.self() ? type : type.part(field.index)),
+               "wrong type for variant field " + field.label);
+        expr.inputs.push_back(std::move(input));
+      }
+      return expr;
+    }
+    if (op == "case_index" || op == "is_case" || op == "case_field") {
+      arity(op == "case_field" ? 3 : 2);
+      auto value = check(a[1], depth + 1);
+      auto type = value.type;
+      expect(type.kind() == Kind::Variant, "expected a variant");
+      if (op == "case_index") {
+        auto &labels = type.labels();
+        expect(a[2] == Value(Array(labels.begin(), labels.end())),
+               "expected exactly one match arm for each variant case in label order");
+        return {Op::CaseIndex, I64, 0, {}, {std::move(value)}};
+      }
+      auto tag = type.index(a[2].string());
+      if (op == "is_case")
+        return {Op::IsCase, Bool, static_cast<int64_t>(tag), {}, {std::move(value)}};
+      auto &fields = type.caseFields(tag);
+      for (size_t i = 0; i < fields.size(); ++i)
+        if (fields[i].label == a[3].string())
+          return {Op::CaseField,
+                  fields[i].self() ? type : type.part(fields[i].index),
+                  static_cast<int64_t>(tag * MaxSlots + i),
+                  {},
+                  {std::move(value)}};
+      throw Error("type", "unknown variant field " + a[3].string());
     }
     if (op == "ok" || op == "error") {
       arity(2);

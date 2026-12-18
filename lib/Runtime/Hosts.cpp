@@ -34,6 +34,8 @@ const char *kind(const Type &t) {
     return "RECORD";
   case Kind::Enum:
     return "ENUMERATION";
+  case Kind::Variant:
+    return "VARIANT";
   case Kind::Result:
     return "RESULT";
   default:
@@ -75,6 +77,33 @@ struct Descriptors {
       for (auto &label : t.labels())
         labels += "\"" + label + "\",";
       labels += "}";
+    }
+    if (t.kind() == Kind::Variant) {
+      // Each arm lists its concrete fields. A null part denotes the next
+      // subtree. The arm's bits field stores its payload offset in a row.
+      parts = "(const struct spec *const[]){";
+      size_t first = 1 + t.recursive();
+      for (size_t i = 0; i < t.labels().size(); ++i) {
+        auto &fields = t.caseFields(i);
+        auto arm = spec + "_arm" + std::to_string(i);
+        size_t width = 0;
+        std::string keys = "(const char *const[]){", types = "(const struct spec *const[]){";
+        for (auto &field : fields) {
+          keys += "\"" + field.label + "\",";
+          types += field.self() ? "NULL," : add(t.part(field.index)) + ",";
+          if (!field.self())
+            width += t.part(field.index).width();
+        }
+        source += "static const struct spec " + arm + " = {RECORD,\"case\"," +
+                  std::to_string(width) + "," + std::to_string(fields.size()) + "," +
+                  std::to_string(first) + "," + keys + "NULL}," + types + "NULL},0,0};\n";
+        first += width;
+        parts += "&" + arm + ",";
+      }
+      source += "static const struct spec " + spec + " = {VARIANT,\"variant\"," +
+                std::to_string(t.width()) + "," + std::to_string(t.labels().size()) + "," +
+                std::to_string(t.nodeCapacity()) + "," + labels + "," + parts + "},0,0};\n";
+      return "&" + spec;
     }
     if (children(t)) {
       parts = "(const struct spec *const[]){";
@@ -208,7 +237,22 @@ struct Header {
       return collection(t, name);
     for (size_t i = 0; i < children(t); ++i)
       declare(t.part(i));
-    if (t.kind() == Kind::Enum) {
+    if (t.kind() == Kind::Variant) {
+      out += "\ntypedef struct {\n  uint64_t tag;\n";
+      if (t.recursive())
+        out += "  uint64_t span;\n";
+      for (size_t i = 0; i < t.labels().size(); ++i) {
+        std::string fields;
+        for (auto &field : t.caseFields(i))
+          if (!field.self())
+            fields += "    " + cType(t.part(field.index)) + " f_" + field.label + ";\n";
+        if (!fields.empty())
+          out += "  struct {\n" + fields + "  } as_" + t.labels()[i] + ";\n";
+      }
+      if (t.recursive())
+        out += "} " + name + "_row;\ntypedef struct {\n  " + name + "_row nodes[" +
+               std::to_string(t.nodeCapacity()) + "];\n";
+    } else if (t.kind() == Kind::Enum) {
       out += "\ntypedef enum {\n";
       for (size_t i = 0; i < t.length(); ++i)
         out += "  " + name + "_" + t.labels()[i] + " = " + std::to_string(i) + ",\n";
@@ -446,10 +490,64 @@ struct Header {
              std::to_string(start + 2) + "] = (int64_t)" + arg + ".count;\n";
   }
 
+  void variant(const Type &t, const std::string &path, size_t start, bool input,
+               const std::string &indent) {
+    auto root = path + ".nodes[0].span";
+    if (input && t.recursive())
+      reject(indent, "!" + root + " || " + root + " > " + std::to_string(t.nodeCapacity()),
+             "capacity");
+    for (size_t i = 0; i < t.nodeCapacity(); ++i) {
+      auto pos = std::to_string(i);
+      auto row = t.recursive() ? path + ".nodes[" + pos + "]" : path;
+      auto base = start + i * t.nodeWidth();
+      auto inner = indent;
+      if (input && t.recursive()) {
+        out += indent + "if (" + pos + " < " + root + ") {\n";
+        inner += "  ";
+        reject(inner, "!" + row + ".span || " + row + ".span > " + root + " - " + pos,
+               "variant");
+        out += inner + "uint64_t next_row = " + pos + " + 1;\n";
+      }
+      if (input)
+        reject(inner, row + ".tag >= " + std::to_string(t.labels().size()), "variant");
+      transfer(Type::U64, row + ".tag", base, input, inner);
+      if (t.recursive())
+        transfer(Type::U64, row + ".span", base + 1, input, inner);
+      for (size_t k = 0; k < t.labels().size(); ++k) {
+        auto body = inner;
+        if (input) {
+          out += inner + "if (" + row + ".tag == " + std::to_string(k) + ") {\n";
+          body += "  ";
+        }
+        for (auto &field : t.caseFields(k)) {
+          if (!field.self())
+            transfer(t.part(field.index), row + ".as_" + t.labels()[k] + ".f_" + field.label,
+                     base + t.offset(field.index), input, body);
+          else if (input) {
+            auto child = path + ".nodes[next_row].span";
+            reject(body,
+                   "next_row >= " + root + " || !" + child + " || " + child + " > " + root +
+                       " - next_row",
+                   "variant");
+            out += body + "next_row += " + child + ";\n";
+          }
+        }
+        if (input)
+          out += inner + "}\n";
+      }
+      if (input && t.recursive()) {
+        reject(inner, "next_row != " + pos + " + " + row + ".span", "variant");
+        out += indent + "}\n";
+      }
+    }
+  }
+
   // Only active inputs are read. Zero initialization canonicalizes the
   // inactive arm of results and all unused sequence elements.
   void transfer(const Type &t, const std::string &path, size_t start, bool input,
                 const std::string &indent = "  ") {
+    if (t.kind() == Kind::Variant)
+      return variant(t, path, start, input, indent);
     auto slot = std::string(input ? "inputs[" : "outputs[") + std::to_string(start) + "]";
     if (t.kind() == Kind::Float || t == Type::U64) {
       // Copy the representation, avoiding aliasing and out-of-range signed

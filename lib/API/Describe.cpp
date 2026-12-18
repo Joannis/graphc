@@ -79,7 +79,9 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"syntax", "Start a function body with [block, ...statements, [return, value]] or "
                    "[match, result, name, {ok: expr, error: expr}]. Use [ref, name] for "
                    "the active payload. Enum match uses an enum descriptor instead of name "
-                   "and requires exactly one branch per label."},
+                   "and requires exactly one branch per label. For a variant use "
+                   "[match, value, {variant: name}, cases] and [payload, name, field]. "
+                   "See topic types."},
         {"statements",
          Array{"[bind, name, value]", "[do, value]", "[ignore_result, result, justification]",
                "[require, test, failure]", "[return_if, test, value]",
@@ -751,10 +753,10 @@ Value describe(const SessionOptions &options, const Value &args) {
     return Object{
         {"payload", makeFunction(fn, sig, body).payload},
         {"tasks", "For a pure parallel entry use tasks in place of body. See topic tasks."},
-        {"types",
-         Array{"i8",     "i16", "i32",   "i64",   "u8",     "u16",    "u32",    "u64",
-               "f32",    "f64", "bool",  "array", "vector", "string", "record", "enum",
-               "result", "ref", "bytes", "map",   "set",    "view",   "mut",    "range"}},
+        {"types", Array{"i8",     "i16",  "i32",    "i64",     "u8",    "u16",    "u32",
+                        "u64",    "f32",  "f64",    "bool",    "array", "vector", "string",
+                        "record", "enum", "result", "variant", "ref",   "bytes",  "map",
+                        "set",    "view", "mut",    "range"}},
         {"max_parameters", MaxParameters},
         {"max_call_depth", MaxCallDepth},
         {"max_expression_depth", MaxExpressionDepth},
@@ -820,7 +822,23 @@ Value describe(const SessionOptions &options, const Value &args) {
          "matching types. See topics types and memory for collection operations."}};
   }
   if (topic == "types") {
+    Value tree =
+        Object{{"variant", Object{{"leaf", Object{{"n", "i64"}}},
+                                  {"pair", Object{{"left", "self"}, {"right", "self"}}}}},
+               {"capacity", 7}};
     return Object{
+        {"variant",
+         Object{
+             {"type", tree},
+             {"value", Object{{"leaf", Object{{"n", 42}}}}},
+             {"constructor", Array{"variant", tree, "leaf", Object{{"n", 42}}}},
+             {"match", Array{"match", Array{"arg", 0}, Object{{"variant", "node"}},
+                             Object{{"leaf", Array{"payload", "node", "n"}}, {"pair", 0}}}},
+             {"rules", "Case labels map to fields. Use {} for an empty case. All cases "
+                       "must be covered. Use self for recursive children and set capacity "
+                       "in nodes only for recursive variants. A row is tag, subtree length "
+                       "if recursive, and all nonrecursive fields. 64 slots total."}}},
+
         {"descriptors",
          Array{"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool",
                Object{{"array", "i64"}, {"length", 3}},
@@ -847,20 +865,29 @@ Value describe(const SessionOptions &options, const Value &args) {
          "fail if the result exceeds the left capacity. Slice preserves the source "
          "capacity and requires a valid start and count. Length, at and put also work "
          "on fixed arrays."},
-        {"forms",
-         Array{Array{"literal", "type", "value"}, Array{"array", "element..."},
-               Array{"vector", "element type", "capacity", "elements..."},
-               Array{"string", "capacity", "code points..."},
-               Array{"record", Object{{"field", "expression"}}},
-               Array{"length", "collection"}, Array{"at", "collection", "index"},
-               Array{"put", "collection", "index", "replacement"},
-               Array{"capacity", "sequence"}, Array{"append", "sequence", "element"},
-               Array{"concat", "left", "right"}, Array{"slice", "sequence", "start", "count"},
-               Array{"field", "record", "name"},
-               Array{"with", "record", "name", "replacement"},
-               Array{"ok", "error type", "value"}, Array{"error", "success type", "value"},
-               Array{"is_ok", "result"}, Array{"unwrap", "result"},
-               Array{"unwrap_error", "result"}}},
+        {"forms", Array{Array{"literal", "type", "value"},
+                        Array{"array", "element..."},
+                        Array{"vector", "element type", "capacity", "elements..."},
+                        Array{"string", "capacity", "code points..."},
+                        Array{"record", Object{{"field", "expression"}}},
+                        Array{"length", "collection"},
+                        Array{"at", "collection", "index"},
+                        Array{"put", "collection", "index", "replacement"},
+                        Array{"capacity", "sequence"},
+                        Array{"append", "sequence", "element"},
+                        Array{"concat", "left", "right"},
+                        Array{"slice", "sequence", "start", "count"},
+                        Array{"field", "record", "name"},
+                        Array{"with", "record", "name", "replacement"},
+                        Array{"ok", "error type", "value"},
+                        Array{"error", "success type", "value"},
+                        Array{"variant", "type", "case", Object{{"field", "expression"}}},
+                        Array{"is_case", "variant", "case"},
+                        Array{"case_field", "variant", "case", "field"},
+                        Array{"case_index", "variant", "sorted case labels"},
+                        Array{"is_ok", "result"},
+                        Array{"unwrap", "result"},
+                        Array{"unwrap_error", "result"}}},
         {"semantics",
          "Updates produce new values. Record operands evaluate in field name order. "
          "Out-of-bounds indices and incorrect unwraps fail. Equality is structural."}};

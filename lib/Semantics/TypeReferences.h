@@ -17,6 +17,12 @@ void eachTypeReference(V &type, const Visitor &visit, size_t depth = 0) {
     return;
   if (fields->size() == 1 && fields->contains("ref")) {
     visit(fields->at("ref"));
+  } else if (fields->contains("variant")) {
+    if (auto *cases = std::get_if<Object>(&fields->at("variant").data))
+      for (auto &[tag, item] : *cases)
+        if (auto *members = std::get_if<Object>(&item.data))
+          for (auto &[label, member] : *members)
+            eachTypeReference(member, visit, depth + 1);
   } else if (fields->size() == 1 && fields->contains("record")) {
     auto *members = std::get_if<Object>(&fields->at("record").data);
     if (members)
@@ -71,7 +77,7 @@ void eachConstructorReference(V &expr, const Visitor &visit) {
     return;
   auto &name = args->front().string();
   if (name == "literal" || name == "ok" || name == "error" || name == "vector" ||
-      name == "cast" || name == "alloc")
+      name == "cast" || name == "alloc" || name == "variant")
     eachTypeReference((*args)[1], visit);
 }
 } // namespace graphc::detail

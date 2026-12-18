@@ -13,8 +13,8 @@ void require(bool condition, std::string message) {
 // The first slots of a scope may have been introduced by elaboration. Raw
 // local indices refer only to source binders (let, mut, each, fold, try_alloc).
 struct Slot {
-  enum Kind { Raw, Hidden, Named, Success, Failure, Outcome } kind;
-  std::string_view label{};
+  enum Kind { Raw, Hidden, Named, Success, Failure, Outcome, Case } kind;
+  std::string_view label{}, tag{};
 };
 struct Scope {
   std::vector<Slot> slots;
@@ -27,10 +27,11 @@ struct Scope {
   Value resolve(const Array &a) const {
     bool output = a[0] == "outcome";
     bool raw = a[0] == "local";
-    require(a.size() == (output ? 1 : 2), "invalid reference");
+    bool payload = a[0] == "payload";
+    require(a.size() == (output ? 1 : payload ? 3 : 2), "invalid reference");
     uint64_t index = raw ? a[1].unsignedInteger() : 0;
     for (size_t i = 0; i < slots.size(); ++i) {
-      auto [kind, label] = slots[slots.size() - i - 1];
+      auto [kind, label, tag] = slots[slots.size() - i - 1];
       if (raw) {
         if (kind != Slot::Raw)
           continue;
@@ -41,6 +42,10 @@ struct Scope {
       } else if (output ? kind != Slot::Outcome : label.empty() || label != a[1].string())
         continue;
       Value value = Array{"local", i};
+      if (payload) {
+        require(kind == Slot::Case, "payload requires a variant branch");
+        return Array{"case_field", std::move(value), tag, a[2]};
+      }
       if (kind == Slot::Success || kind == Slot::Failure)
         return Array{kind == Slot::Success ? "unwrap" : "unwrap_error", std::move(value)};
       return value;
@@ -79,7 +84,31 @@ struct Expander {
     auto value = expression(a[1], scope, depth + 1);
     auto &cases = a[3].object();
     Value branches;
-    if (std::holds_alternative<Object>(a[2].data)) {
+    if (auto *binder =
+            std::holds_alternative<Object>(a[2].data) ? a[2].find("variant") : nullptr) {
+      require(a[2].object().size() == 1 && !cases.empty() && cases.size() <= MaxSlots,
+              "expected a variant binding and 1..64 cases");
+      scope.add(Slot::Case, binding(*binder));
+      scope.add(Slot::Hidden);
+      Array labels;
+      for (auto &[tag, _] : cases)
+        labels.emplace_back(tag);
+      // The checker validates this witness against the resolved scrutinee,
+      // including a shared layout that changes after source elaboration.
+      auto tree = [&](auto &self, size_t first, size_t end) -> Value {
+        if (first + 1 == end) {
+          auto &tag = labels[first].string();
+          scope.slots[scope.slots.size() - 2].tag = tag;
+          return expression(cases.at(tag), scope, depth + 2, transfer);
+        }
+        auto pivot = (first + end) / 2;
+        return Array{"if", Array{"lt", Array{"local", 0}, pivot}, self(self, first, pivot),
+                     self(self, pivot, end)};
+      };
+      auto arms = tree(tree, 0, labels.size());
+      branches = Array{"let", Array{"case_index", Array{"local", 0}, std::move(labels)},
+                       std::move(arms)};
+    } else if (std::holds_alternative<Object>(a[2].data)) {
       auto type = Type::parse(a[2]);
       require(type.kind() == Type::Kind::Enum, "expected enum descriptor or result binding");
       auto &choices = a[2].at("enum").array();
@@ -132,7 +161,7 @@ struct Expander {
       return raw;
     auto &a = *items;
     auto &op = a[0].string();
-    if (op == "ref" || op == "outcome" || op == "local") {
+    if (op == "ref" || op == "payload" || op == "outcome" || op == "local") {
       auto resolved = scope.resolve(a);
       if (transfer && resolved.array().front() == "local")
         return Array{"move", std::move(resolved)};

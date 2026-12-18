@@ -161,6 +161,21 @@ Type parseType(const Value &v, size_t depth, const Type::Resolver &resolve,
     // width in the enclosing shape until the declaration is available.
     return pending && *pending != before ? Type{Type::I64} : record;
   }
+  if (fields.contains("variant") &&
+      (fields.size() == 1 || (fields.size() == 2 && fields.contains("capacity")))) {
+    Type::Cases cases;
+    for (auto &[label, raw] : v.at("variant").object()) {
+      auto &fields = cases[label];
+      for (auto &[name, value] : raw.object())
+        fields[name] = value == "self" ? std::nullopt : std::optional(child(value));
+    }
+    if (fields.contains("capacity"))
+      require(v.at("capacity").unsignedInteger() >= 2,
+              "expected a node capacity of 2 or more");
+    return Type::variant(std::move(cases), fields.contains("capacity")
+                                               ? v.at("capacity").unsignedInteger()
+                                               : 0);
+  }
   if (fields.size() == 1 && fields.contains("enum")) {
     auto &items = v.at("enum").array();
     require(!items.empty() && items.size() <= MaxSlots, "expected 1..64 enum cases");
@@ -189,6 +204,8 @@ struct Type::Shape {
   std::vector<std::string> labels;
   size_t cost = 48;
   bool boxed = false;
+  std::vector<std::vector<CaseField>> cases{};
+  size_t capacity = 1;
   bool operator==(const Shape &) const = default;
 };
 
@@ -285,6 +302,53 @@ Type Type::result(Type success, Type failure) {
            {"ok", "error"}}};
 }
 
+Type Type::variant(Cases cases, size_t capacity) {
+  require(!cases.empty() && cases.size() <= MaxSlots, "expected 1..64 variant cases");
+  require(capacity <= MaxSlots, "variant capacity exceeds slot limit");
+  Shape layout{1, 1, 0, {}, {}};
+  bool leaf = false;
+  size_t maximumChildren = 0;
+  for (auto &[tag, members] : cases) {
+    require(members.size() <= MaxSlots, "too many fields in variant case");
+    layout.labels.push_back(tag);
+    auto &fields = layout.cases.emplace_back();
+    size_t children = 0;
+    for (auto &[key, type] : members) {
+      require(validLabel(key), "invalid variant field label");
+      layout.cost += 16 + key.size();
+      if (!type) {
+        fields.push_back({key, MaxSlots});
+        ++children;
+        continue;
+      }
+      require(!type->indirect(), "variant fields must be inline values or self");
+      fields.push_back({key, layout.count++});
+      layout.width += type->width();
+      layout.depth = std::max(layout.depth, type->depth() + 1);
+      layout.parts.push_back(*type);
+    }
+    leaf |= children == 0;
+    maximumChildren = std::max(maximumChildren, children);
+  }
+  require(leaf, "recursive variant needs at least one base case");
+  if (maximumChildren) {
+    require(capacity > maximumChildren,
+            "variant capacity must fit each case and its children");
+    layout.capacity = capacity;
+    layout.width = (layout.width + 1) * capacity;
+  } else
+    require(!capacity, "capacity is only valid for a recursive variant");
+  return {Kind::Variant, std::move(layout)};
+}
+const std::vector<Type::CaseField> &Type::caseFields(size_t n) const {
+  require(tag == Kind::Variant && n < shape->cases.size(), "invalid variant case");
+  return shape->cases[n];
+}
+size_t Type::nodeCapacity() const {
+  require(tag == Kind::Variant, "expected a variant");
+  return shape->capacity;
+}
+
 bool Type::isSigned() const {
   return tag == Kind::Integer &&
          (primitive == I8 || primitive == I16 || primitive == I32 || primitive == I64);
@@ -337,7 +401,7 @@ size_t Type::offset(size_t n) const {
   (void)part(n);
   if (tag == Kind::Array || sequence())
     return part(0).width() * n + sequence();
-  size_t position = tag == Kind::Result ? 1 : 0;
+  size_t position = tag == Kind::Variant ? 1 + recursive() : tag == Kind::Result ? 1 : 0;
   for (size_t i = 0; i < n; ++i)
     position += part(i).width();
   return position;
@@ -349,6 +413,8 @@ std::vector<Type::Scalar> Type::slots() const {
     return {tag == Kind::Boolean ? Bool : I64};
   std::vector<Scalar> slots;
   slots.reserve(width());
+  if (tag == Kind::Variant)
+    slots.insert(slots.end(), 1 + recursive(), I64);
   if (tag == Kind::Result)
     slots.push_back(Bool);
   if (sequence())
@@ -356,6 +422,11 @@ std::vector<Type::Scalar> Type::slots() const {
   for (size_t i = 0; i < length(); ++i) {
     auto inner = part(i).slots();
     slots.insert(slots.end(), inner.begin(), inner.end());
+  }
+  if (recursive()) {
+    auto row = slots;
+    for (size_t i = 1; i < nodeCapacity(); ++i)
+      slots.insert(slots.end(), row.begin(), row.end());
   }
   return slots;
 }
@@ -375,6 +446,19 @@ Value Type::value() const {
     return Object{{"string", length()}};
   if (tag == Kind::Enum)
     return Object{{"enum", Array(labels().begin(), labels().end())}};
+  if (tag == Kind::Variant) {
+    Object cases;
+    for (size_t i = 0; i < labels().size(); ++i) {
+      Object members;
+      for (auto &field : caseFields(i))
+        members[field.label] = field.self() ? Value("self") : part(field.index).value();
+      cases[labels()[i]] = std::move(members);
+    }
+    Object descriptor{{"variant", std::move(cases)}};
+    if (recursive())
+      descriptor["capacity"] = nodeCapacity();
+    return descriptor;
+  }
   Object fields;
   for (size_t i = 0; i < length(); ++i)
     fields.emplace(labels()[i], part(i).value());
@@ -422,6 +506,34 @@ void Type::append(const Value &v, std::vector<int64_t> &out) const {
     for (size_t i = 0; i < length(); ++i)
       part(i).append(v.at(labels()[i]), out);
     return;
+  case Kind::Variant: {
+    size_t start = out.size(), stride = nodeWidth();
+    // Row order is preorder. A child always occupies one contiguous subtree.
+    auto write = [&](auto &self, const Value &node) -> void {
+      require(out.size() - start < width(), "variant exceeds node capacity");
+      require(node.object().size() == 1, "expected one variant case");
+      auto &[tag, payload] = *node.object().begin();
+      size_t which = index(tag), base = out.size();
+      auto &fields = caseFields(which);
+      require(payload.object().size() == fields.size(), "wrong variant field count");
+      out.resize(base + stride, 0);
+      out[base] = which;
+      for (auto &field : fields) {
+        auto &value = payload.at(field.label);
+        if (field.self())
+          self(self, value);
+        else {
+          auto words = part(field.index).flatten(value);
+          std::copy(words.begin(), words.end(), out.begin() + base + offset(field.index));
+        }
+      }
+      if (recursive())
+        out[base + 1] = (out.size() - base) / stride;
+    };
+    write(write, v);
+    out.resize(start + width(), 0);
+    return;
+  }
   case Kind::Result: {
     require(v.object().size() == 1, "expected exactly one of ok or error");
     auto which = index(v.object().begin()->first);
@@ -475,6 +587,30 @@ Value Type::expand(std::span<const int64_t> slots) const {
   if (tag == Kind::Enum) {
     require(static_cast<uint64_t>(slots[0]) < length(), "unknown enumeration value");
     return labels().at(slots[0]);
+  }
+  if (tag == Kind::Variant) {
+    size_t cursor = 0;
+    auto read = [&](auto &self) -> Value {
+      require(cursor < width(), "variant child outside tree");
+      size_t base = cursor;
+      auto which = static_cast<uint64_t>(slots[base]);
+      auto &fields = caseFields(which);
+      cursor += nodeWidth();
+      Object data;
+      for (auto &field : fields) {
+        if (field.self())
+          data[field.label] = self(self);
+        else
+          data[field.label] = part(field.index)
+                                  .expand(slots.subspan(base + offset(field.index),
+                                                        part(field.index).width()));
+      }
+      return Object{{labels()[which], std::move(data)}};
+    };
+    auto result = read(read);
+    // Check subtree lengths, inactive payloads and trailing padding together.
+    require(std::ranges::equal(flatten(result), slots), "noncanonical variant frame");
+    return result;
   }
   auto item = [&](size_t i) {
     return part(i).expand(slots.subspan(offset(i), part(i).width()));
@@ -540,6 +676,8 @@ std::string_view name(const Type &type) {
     return "enum";
   case Kind::Result:
     return "result";
+  case Kind::Variant:
+    return "variant";
   }
   throw Error("type", "invalid type");
 }

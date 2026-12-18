@@ -3,6 +3,7 @@
 #include "graphc/Graph/Value.h"
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace graphc {
@@ -40,7 +41,8 @@ public:
     Set,
     View,
     Mut,
-    Range
+    Range,
+    Variant
   };
   enum class Scalar { I64, Bool, I8, I16, I32, U8, U16, U32, U64, F32, F64 };
   using enum Scalar;
@@ -67,6 +69,21 @@ public:
   static Type record(std::map<std::string, Type> fields);
   static Type enumeration(std::vector<std::string> labels);
   static Type result(Type success, Type failure);
+
+  // Fields follow the same lexicographic evaluation order as records.
+  // A self field denotes a complete subtree, never an address or ticket.
+  struct CaseField {
+    std::string label;
+    size_t index;
+    bool self() const { return index == MaxSlots; }
+    bool operator==(const CaseField &) const = default;
+  };
+  using Cases = std::map<std::string, std::map<std::string, std::optional<Type>>>;
+  static Type variant(Cases, size_t capacity);
+  const std::vector<CaseField> &caseFields(size_t tag) const;
+  size_t nodeCapacity() const;
+  size_t nodeWidth() const { return width() / nodeCapacity(); }
+  bool recursive() const { return tag == Kind::Variant && nodeCapacity() > 1; }
 
   Kind kind() const { return tag; }
   bool scalar() const { return !shape; }
