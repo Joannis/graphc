@@ -11,13 +11,13 @@ cli, mcp, opt = map(Path, sys.argv[1:])
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
 
-    def run(binary, *args, error=False, payload=""):
+    def run(binary, *args, error=False, payload="", code="usage"):
         response = subprocess.run([binary, *args], input=payload, text=True, check=False, cwd=root,
                                   capture_output=True, timeout=30)
         if error:
             assert response.returncode == 1 and not response.stdout, (args, response)
             if binary == cli:
-                assert json.loads(response.stderr)["error"] == "usage", response
+                assert json.loads(response.stderr)["error"] == code, response
             return
         assert response.returncode == 0 and not response.stderr, (args, response)
         return response.stdout if binary == opt else json.loads(response.stdout)
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as work:
     catalog = run(cli, "--help")
     assert catalog == run(cli, "-h") == run(cli, "help")
     assert set(catalog["commands"]) == {
-        "version", "tools", "demo", "build", "run", "verify", "session", "preview", "apply",
+        "version", "init", "tools", "demo", "build", "run", "verify", "session", "preview", "apply",
         "call", "snapshot", "cache", "smt", "package", "stdlib"}
     for cmd in catalog["commands"]:
         assert run(cli, cmd, "--help")["usage"] == catalog["commands"][cmd]
@@ -44,9 +44,16 @@ with tempfile.TemporaryDirectory() as work:
                   ["graph.fake"], ["graph.query", "--tools", "graph.create"], ["graph.batch"]]:
         run(mcp, "--db", "unopened", "--tools", *extra, error=True)
     assert not (root / "unopened").exists()
-    for args in [["--no-cache"], ["--db", "--policy"], ["--db", ""], ["--unknown"]]:
+    project = run(mcp, "--no-cache", "--show-project")
+    assert project["discovered"] and not project["existing"] and project["packages"] is None
+    assert Path(project["database"]) == root.resolve() / ".graphc" / "graph.sqlite"
+    assert not (root / ".graphc").exists()
+    for args in [["--db"], ["--db", "--policy"], ["--db", ""], ["--unknown"]]:
         run(mcp, *args, error=True)
+    for jobs in ("0", "17"):
+        run(cli, "init", "new", "--jobs", jobs, error=True, code="options")
     for args in [
+        ["init", "new", "extra"], ["init", "new", "--packages", "sources.json"],
         ["demo", "--no-cache"], ["demo", "new", "--object", "--no-cache"],
         ["demo", "new", "--object", "a", "--object", "b"],
         ["apply", "--verbose"], ["preview", "--no-cache"], ["preview", "new", "--args", "{}"], ["call", "new", "--no-cache"],
