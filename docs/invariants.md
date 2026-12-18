@@ -151,6 +151,9 @@
 - A writer appends only within its declared output capability. Commit no partial
   output to the worker channel on failure. Charge caller capacity for every callee
   slice. A fresh verification context must never assume arbitrary space remains.
+  Treat static text as one immutable UTF-8 payload. Reserve the entire span
+  before copying. Preserve every byte, including zeros, through lowering,
+  equivalence checks and proof. Include the literal in the subject revision.
 - External calls require matching declarations through the call chain. Only
   the launcher supplies live grants. Validate the call site, signature and
   arguments before dispatch. Keep provider commands and credentials out of

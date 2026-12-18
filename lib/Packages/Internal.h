@@ -2,6 +2,7 @@
 #include "graphc/Packages/Package.h"
 
 namespace graphc::packages::internal {
+inline constexpr int BaseSemantics = 14;
 inline constexpr std::string_view ArtifactFormat = "graphc.bundle/1";
 inline constexpr std::string_view SemanticArtifactFormat = "graphc.bundle/2";
 inline constexpr std::string_view GenericArtifactFormat = "graphc.bundle/3";
@@ -11,9 +12,10 @@ struct Bundle {
   Release release;
   Library library;
   Bindings nodes;
+  int semantics;
   static Bundle read(std::string_view bytes);
 };
 
-Node receipt(const Installation &);
+Node receipt(const Installation &, int semantics);
 void claim(Installation &, std::string_view name, NodeID id);
 } // namespace graphc::packages::internal

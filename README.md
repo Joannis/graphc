@@ -247,6 +247,23 @@ python3 examples/refactor.py --bin build/dev --db "$work/telemetry.sqlite"
 build/dev/graphc run "$work/telemetry.sqlite" -O2 --branch alerts --stdin -- 10 < examples/readings.csv
 ```
 
+## Render an HTML template
+
+Use `["emit_text","<h1>Hello 🌍</h1>"]` to append static UTF-8 to a
+writer's output. A template needs only the `output` effect. It can exceed
+the 64 inline slots. The expression returns the byte count as `i64`.
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/html.sqlite" --allow-spec-changes --policy tested < examples/html.json
+build/dev/graphc run "$work/html.sqlite" --policy tested --stdout -- true
+```
+
+The [status page](examples/html.json) chooses a message based on its
+Boolean argument. Its two unit tests check the complete pages. The
+contract checks the output length, return value and distinguishing byte
+of the status mark. See [static text and output](docs/agents.md#input-and-output-bytes).
+
 ## Build a binary filter
 
 The [Base64 agent](examples/base64_filter.py) creates three functions, ten

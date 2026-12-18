@@ -54,6 +54,13 @@ TEST(Output, CapabilitiesAreExplicitAndPostconditionsReadOnly) {
     EXPECT_THROW(e.run("type_check", G), Error);
   };
   reject(reader, emit(0));
+  reject(reader, Array{"emit_text", "data"});
+  reject(writer, Array{"emit_text", 65});
+  reject(writer, Array{"emit_text"});
+  reject(writer, Array{"emit_text", "abc", 0});
+  reject(writer, Array{"let", Array{"emit_text", std::string(MaxStaticTextBytes, 'x')},
+                       Array{"emit_text", "!"}});
+  EXPECT_THROW(checkPostcondition(eq(Array{"emit_text", "text"}, 4), writer), Error);
   reject(reader, Array{"call", F.str(), arg});
   for (auto &bad : Array{Array{"emit"}, emit(true), length, at(0), Array{"input_length"}})
     reject(writer, bad);
@@ -80,6 +87,117 @@ TEST(Output, CapabilitiesAreExplicitAndPostconditionsReadOnly) {
   EXPECT_THROW(expected.page(4), Error);
   EXPECT_THROW(expected.page(0, 0), Error);
   EXPECT_THROW(expected.page(0, 32769), Error);
+}
+
+TEST(Output, StaticTextIsOneOperationAndProvesExactUTF8BytesAtSymbolicOffsets) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  std::string literal = std::string(127, 'a') + "🌍" + std::string("\0!", 2);
+  Value span = Array{"emit_text", literal};
+  Value body = Array{"let", Array{"emit_text", ""},
+                     Array{"let", Array{"if", Array{"lt", arg, 0}, emit(65), 0}, span}};
+  Value shift = Array{"if", Array{"lt", arg, 0}, 1, 0};
+  Value i = Array{"proof_index"};
+  Value index = Array{"add", shift, i};
+  auto tail = [&](int pos) { return at(Array{"add", shift, pos}); };
+  Value prefix =
+      Array{"if", both(Array{"ge", i, 0}, Array{"lt", i, 127}), eq(at(index), 97), true};
+  Value law = both(eq(length, Array{"add", shift, 133}),
+                   both(eq(result, 133),
+                        both(prefix, both(eq(tail(127), 240),
+                                          both(eq(tail(130), 141),
+                                               both(eq(tail(131), 0), eq(tail(132), 33)))))));
+  tx.put(makeFunction(F, writer, body));
+  tx.put(makeContract(C, F, true, law));
+  Output data("A" + literal);
+  tx.put(makeTest(T, F, {-1}, 133, Object{}, TestSuite::Unit, nullptr, &data));
+  auto snapshot = tx.commit();
+  auto target = Target::native(2);
+  Engine first(store, snapshot);
+  registerVerification(first, target, runner);
+  auto pass = verify(first, Policy::Tested);
+  ASSERT_TRUE(pass.ok()) << json(pass.value(first));
+  EXPECT_EQ(evidence(pass, C).status, Status::Proven);
+  auto smt = smtObligation(first, C);
+  z3::context fresh;
+  z3::solver solver(fresh);
+  solver.from_string(smt.violation.c_str());
+  EXPECT_EQ(solver.check(), z3::unsat);
+  auto ir = first.run("llvm_ir", F).bytes;
+  EXPECT_NE(ir.find("private constant [133 x i8]"), std::string::npos);
+  EXPECT_EQ(ir.find("memcpy"), std::string::npos);
+  Engine warm(store, snapshot);
+  registerVerification(warm, target, runner);
+  ASSERT_TRUE(verify(warm, Policy::Tested).ok());
+  EXPECT_EQ(warm.events("solver_check"), 0u);
+  EXPECT_EQ(warm.events("test_case"), 0u);
+  EXPECT_EQ(warm.stats("compile").executions, 0u);
+  // Keep the length, layout and control flow identical. A one-byte edit
+  // must invalidate the concrete example and the universal claim.
+  auto edit = store.begin();
+  literal[37] = 'b';
+  edit.put(makeFunction(F, writer,
+                        Array{"let", Array{"emit_text", ""},
+                              Array{"let", Array{"if", Array{"lt", arg, 0}, emit(65), 0},
+                                    Array{"emit_text", literal}}}));
+  auto updated = edit.commit();
+  std::optional<Digest> proof;
+  for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+    Engine changed(store, updated, mode);
+    registerVerification(changed, target, runner);
+    auto report = verify(changed, Policy::Tested);
+    auto rejected = evidence(report, C);
+    ASSERT_EQ(rejected.status, Status::Disproven) << json(report.value(changed));
+    const auto &witness = rejected.details.at("counterexample");
+    auto prefix = witness.at("args").array()[0].integer() < 0 ? "A" : "";
+    EXPECT_EQ(witness.at("output"), prefix + literal);
+    EXPECT_EQ(evidence(report, T).details.at("output_mismatch").at("offset"), 38);
+    EXPECT_EQ(changed.stats("compile").executedNodes, std::vector<NodeID>{F});
+    EXPECT_EQ(changed.events("test_case"), 1u);
+    if (proof)
+      EXPECT_EQ(rejected.output, *proof);
+    proof = rejected.output;
+  }
+}
+
+TEST(Output, LargeTextChargesCapacityBeforeAnyWriteAndKeepsSimpleProofsSmall) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  const std::string block(MaxStaticTextBytes, 'z');
+  tx.put(makeFunction(F, writer, Array{"emit_text", block}));
+  tx.put(makeContract(
+      C, F, true,
+      both(eq(length, block.size()), both(eq(at(0), 122), eq(at(block.size() - 1), 122)))));
+  tx.put(makeFunction(
+      G, writer,
+      Array{"let", emit(60), Array{"fold", 16, arg, 0, Array{"call", F.str(), arg}}}));
+  auto snapshot = tx.commit();
+  for (auto opt : {0, 2}) {
+    Engine engine(store, snapshot);
+    registerVerification(engine, Target::native(opt), runner);
+    EXPECT_EQ(checkObligation(engine, C).status, Status::Proven);
+    EXPECT_LT(smtObligation(engine, C).violation.size(), 8192u);
+    std::string output;
+    EXPECT_EQ(runner.execute(engine, G, {1}, nullptr, nullptr, &output), block.size());
+    EXPECT_EQ(output, "<" + block);
+    output = "untouched";
+    try {
+      runner.execute(engine, G, {16}, nullptr, nullptr, &output);
+      FAIL();
+    } catch (const GuardFailure &e) {
+      EXPECT_EQ(e.code, "output_limit");
+      ASSERT_TRUE(e.location);
+      EXPECT_EQ(e.location->path, "");
+    }
+    EXPECT_EQ(output, "untouched");
+  }
+  auto edit = store.begin();
+  edit.put(makeContract(C, F, true,
+                        Array{"if", both(Array{"ge", arg, 0}, Array{"lt", arg, block.size()}),
+                              eq(at(arg), 122), true}));
+  Engine checked(store, edit.preview());
+  registerVerification(checked, Target::native(), runner);
+  EXPECT_EQ(checkObligation(checked, C).status, Status::Unsupported);
 }
 
 TEST(Output, StrictOrderAcrossBranchesLoopsCallsAndNestedArguments) {

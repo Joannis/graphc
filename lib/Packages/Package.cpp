@@ -1,3 +1,4 @@
+#include "../Graph/Operands.h"
 #include "../Verification/Component.h"
 #include "Internal.h"
 #include "graphc/Verification/Library.h"
@@ -6,6 +7,27 @@
 namespace graphc::packages {
 namespace {
 using namespace internal;
+
+// Semantics 15 adds only an output operation. Retain the canonical bytes
+// of bundles and receipts whose functions use the original language.
+int requiredSemantics(const Node &node) {
+  if (node.kind != NodeKind::Function)
+    return BaseSemantics;
+  bool text = false;
+  auto visit = [&](auto &self, const Value &expr) -> void {
+    auto *args = std::get_if<Array>(&expr.data);
+    if (text || !args || args->empty())
+      return;
+    if (args->front() == "emit_text") {
+      text = true;
+      return;
+    }
+    detail::eachOperand(
+        expr, [&](const Value &child, size_t, std::string_view) { self(self, child); });
+  };
+  visit(visit, node.payload.at("body"));
+  return text ? 15 : BaseSemantics;
+}
 
 Digest identity(std::string_view bytes) { return hash("package-artifact/1", bytes); }
 
@@ -55,10 +77,12 @@ std::string artifact(const Manifest &manifest, const Library &library,
     throw Error("limit", "expected 1..65536 library members");
   size_t remaining = MaxArtifactBytes;
   Object records;
+  int version = BaseSemantics;
   bool semantic = false, generic = false;
   for (auto id : library.members) {
     auto &node = snapshot.at(id);
     checkMember(id, node, manifest);
+    version = std::max(version, requiredSemantics(node));
     semantic |= library::reserved(node.payload);
     generic |= library::is(node, library::Generic);
     if (node.encodedBytes() > remaining)
@@ -69,7 +93,7 @@ std::string artifact(const Manifest &manifest, const Library &library,
   return encode(Object{{"format", generic    ? GenericArtifactFormat
                                   : semantic ? SemanticArtifactFormat
                                              : ArtifactFormat},
-                       {"semantics", SemanticsVersion},
+                       {"semantics", version},
                        {"manifest", manifest.value()},
                        {"header", header(library)},
                        {"members", std::move(records)}});
@@ -224,9 +248,10 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   auto data = decode(bytes);
   bool generic = data.at("format").string() == GenericArtifactFormat;
   bool semantic = generic || data.at("format").string() == SemanticArtifactFormat;
+  auto version = data.at("semantics").integer();
   if (data.object().size() != 5 ||
       (!semantic && data.at("format").string() != ArtifactFormat) ||
-      data.at("semantics").integer() != SemanticsVersion)
+      version < BaseSemantics || version > SemanticsVersion)
     throw Error("package_format", "unsupported package format or language semantics");
   auto manifest = Manifest::parse(data.at("manifest"));
   if (!manifest.module || *manifest.module == lockID())
@@ -236,6 +261,7 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   if (members.empty() || members.size() > MaxMembers)
     throw Error("limit", "expected 1..65536 library members");
   Bindings nodes;
+  int required = BaseSemantics;
   bool records = false, families = false;
   for (const auto &[key, record] : members) {
     auto id = NodeID::parse(key);
@@ -245,6 +271,7 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
     auto node =
         std::make_shared<Node>(Node::fromBytes(id, encode(item.front()), item.back()));
     checkMember(id, *node, manifest);
+    required = std::max(required, requiredSemantics(*node));
     records |= library::reserved(node->payload);
     families |= library::is(*node, library::Generic);
     nodes.emplace(id, std::move(node));
@@ -252,9 +279,11 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   }
   Exports exports;
   addExports(exports, library);
-  if (generic != families || semantic != records || encode(data) != bytes)
+  if (generic != families || semantic != records || required != version ||
+      encode(data) != bytes)
     throw Error("package_format", "noncanonical package encoding");
-  return {{std::move(manifest), identity(bytes)}, std::move(library), std::move(nodes)};
+  return {
+      {std::move(manifest), identity(bytes)}, std::move(library), std::move(nodes), required};
 }
 
 Release Artifact::inspect(std::string_view bytes) {
@@ -296,7 +325,7 @@ void internal::claim(Installation &result, std::string_view name, NodeID id) {
     throw Error("package_collision", "package UUID already claimed", id.str());
 }
 
-Node internal::receipt(const Installation &state) {
+Node internal::receipt(const Installation &state, int version) {
   Object libraries;
   for (const auto &[name, library] : state.libraries) {
     Array members;
@@ -310,7 +339,7 @@ Node internal::receipt(const Installation &state) {
     edges.push_back({id, DependencyKind::Environment});
   return Node(lockID(), NodeKind::Environment,
               Object{{"format", InstalledFormat},
-                     {"semantics", SemanticsVersion},
+                     {"semantics", version},
                      {"lock", state.lock.value()},
                      {"libraries", std::move(libraries)}},
               std::move(edges));
@@ -323,9 +352,11 @@ std::optional<Installation> installed(const Snapshot &snapshot) {
   const auto &data = node->payload;
   if (node->kind != NodeKind::Environment ||
       data.at("format").string() != internal::InstalledFormat ||
-      data.at("semantics").integer() != SemanticsVersion || !node->metadata.object().empty())
+      data.at("semantics").integer() < BaseSemantics ||
+      data.at("semantics").integer() > SemanticsVersion || !node->metadata.object().empty())
     throw Error("package_format", "invalid package installation", node->id.str());
   Installation result{Lockfile::parse(data.at("lock")), {}, {}};
+  int version = BaseSemantics;
   const auto &libraries = data.at("libraries").object();
   if (libraries.size() != result.lock.packages.size() || result.lock.root.module == lockID())
     throw Error("lockfile", "inconsistent installed libraries");
@@ -336,11 +367,12 @@ std::optional<Installation> installed(const Snapshot &snapshot) {
     for (const auto &member : entry.at("members").array()) {
       auto id = NodeID::parse(member.string());
       internal::claim(result, name, id);
+      version = std::max(version, requiredSemantics(snapshot.at(id)));
       library.members.insert(id);
     }
     result.libraries.emplace(name, std::move(library));
   }
-  if (internal::receipt(result).revision != node->revision)
+  if (internal::receipt(result, version).revision != node->revision)
     throw Error("lockfile", "noncanonical installation record or dependency edges");
   validate(snapshot, result);
   return result;

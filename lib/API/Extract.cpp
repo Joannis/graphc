@@ -69,7 +69,7 @@ Extraction outline(const Snapshot &snapshot, const Function &fn,
       sig.capabilities.insert(required.begin(), required.end());
     } else if (expr.op == Op::External) {
       sig.capabilities.emplace(expr.capability, fn.sig.capabilities.at(expr.capability));
-    } else if (expr.op == Op::Emit || expr.op == Op::EmitBytes) {
+    } else if (expr.writesOutput()) {
       sig.effects.output = true;
     } else if (expr.op == Op::Byte || expr.op == Op::InputLength ||
                expr.op == Op::InputView) {

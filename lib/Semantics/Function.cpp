@@ -7,94 +7,30 @@
 
 namespace graphc {
 namespace {
-constexpr auto Ops = std::to_array<std::string_view>({"integer",
-                                                      "boolean",
-                                                      "arg",
-                                                      "result",
-                                                      "add",
-                                                      "sub",
-                                                      "mul",
-                                                      "div",
-                                                      "rem",
-                                                      "eq",
-                                                      "ne",
-                                                      "lt",
-                                                      "le",
-                                                      "gt",
-                                                      "ge",
-                                                      "and",
-                                                      "or",
-                                                      "not",
-                                                      "if",
-                                                      "call",
-                                                      "assert",
-                                                      "let",
-                                                      "local",
-                                                      "fold",
-                                                      "bit_and",
-                                                      "bit_or",
-                                                      "bit_xor",
-                                                      "shl",
-                                                      "lshr",
-                                                      "ashr",
-                                                      "literal",
-                                                      "array",
-                                                      "record",
-                                                      "at",
-                                                      "put",
-                                                      "length",
-                                                      "field",
-                                                      "with",
-                                                      "ok",
-                                                      "error",
-                                                      "is_ok",
-                                                      "unwrap",
-                                                      "unwrap_error",
-                                                      "input_length",
-                                                      "byte",
-                                                      "emit",
-                                                      "output_length",
-                                                      "output_byte",
-                                                      "const",
-                                                      "proof_index",
-                                                      "vector",
-                                                      "string",
-                                                      "capacity",
-                                                      "append",
-                                                      "concat",
-                                                      "slice",
-                                                      "cast",
-                                                      "external",
-                                                      "alloc",
-                                                      "try_alloc",
-                                                      "move",
-                                                      "drop",
-                                                      "borrow",
-                                                      "mut",
-                                                      "input_view",
-                                                      "range",
-                                                      "each",
-                                                      "push",
-                                                      "try_push",
-                                                      "extend",
-                                                      "try_extend",
-                                                      "reserve",
-                                                      "try_reserve",
-                                                      "insert",
-                                                      "try_insert",
-                                                      "remove",
-                                                      "contains",
-                                                      "get",
-                                                      "get_or",
-                                                      "sort",
-                                                      "sort_by",
-                                                      "clear",
-                                                      "emit_bytes",
-                                                      "put_field",
-                                                      "utf8",
-                                                      "memory_limit",
-                                                      "memory_used",
-                                                      "memory_peak"});
+constexpr auto Ops = std::to_array<std::string_view>(
+    {"integer",     "boolean",     "arg",          "result",
+     "add",         "sub",         "mul",          "div",
+     "rem",         "eq",          "ne",           "lt",
+     "le",          "gt",          "ge",           "and",
+     "or",          "not",         "if",           "call",
+     "assert",      "let",         "local",        "fold",
+     "bit_and",     "bit_or",      "bit_xor",      "shl",
+     "lshr",        "ashr",        "literal",      "array",
+     "record",      "at",          "put",          "length",
+     "field",       "with",        "ok",           "error",
+     "is_ok",       "unwrap",      "unwrap_error", "input_length",
+     "byte",        "emit",        "emit_text",    "output_length",
+     "output_byte", "const",       "proof_index",  "vector",
+     "string",      "capacity",    "append",       "concat",
+     "slice",       "cast",        "external",     "alloc",
+     "try_alloc",   "move",        "drop",         "borrow",
+     "mut",         "input_view",  "range",        "each",
+     "push",        "try_push",    "extend",       "try_extend",
+     "reserve",     "try_reserve", "insert",       "try_insert",
+     "remove",      "contains",    "get",          "get_or",
+     "sort",        "sort_by",     "clear",        "emit_bytes",
+     "put_field",   "utf8",        "memory_limit", "memory_used",
+     "memory_peak"});
 static_assert(Ops.size() == static_cast<size_t>(Op::MemoryPeak) + 1);
 
 Op parseOp(std::string_view op) {
@@ -482,6 +418,8 @@ Value Expr::pack() const {
     out.emplace_back(target.str());
   else if (op == Op::External)
     out.emplace_back(capability);
+  else if (op == Op::EmitText)
+    out.emplace_back(*text);
   else
     out.emplace_back(number);
   for (const auto &arg : inputs)
@@ -497,7 +435,11 @@ Expr Expr::unpack(const Value &value) {
     expr.target = NodeID::parse(v[2].string());
   else if (expr.op == Op::External)
     expr.capability = v[2].string();
-  else
+  else if (expr.op == Op::EmitText) {
+    if (v.size() != 3 || expr.type != Type::I64 || v[2].string().size() > MaxStaticTextBytes)
+      throw Error("encoding", "invalid static text expression");
+    expr.text = std::make_shared<const std::string>(v[2].string());
+  } else
     expr.number = v[2].integer();
   for (size_t i = 3; i < v.size(); ++i)
     expr.inputs.push_back(unpack(v[i]));

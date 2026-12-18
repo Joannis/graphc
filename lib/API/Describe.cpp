@@ -353,6 +353,9 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"change", create(table, "primes")},
         {"read", Array{"const", id.str()}},
         {"lookup", Array{"at", Array{"const", id.str()}, Array{"arg", 0}}},
+        {"static_text",
+         "Write long templates with [\"emit_text\",\"<h1>Title</h1>\"] "
+         "in a function with the output effect. Text occupies no inline slots."},
         {"types", "Use a descriptor from topic types. Value must match the descriptor."},
         {"access",
          "For types containing ref use graphc.constant/2. Layout edges are derived "
@@ -435,8 +438,11 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Optional map from operation name to interface. See topic capabilities."},
         {"max_input_bytes", MaxInputBytes},
         {"max_output_bytes", MaxOutputBytes},
+        {"max_static_text_bytes", MaxStaticTextBytes},
         {"output",
          "[\"emit\",byte] appends one unsigned byte 0..255 and returns that i64. "
+         "[\"emit_text\",\"<h1>Title</h1>\"] writes static UTF-8 verbatim, returning its "
+         "byte count as i64. No memory effect or inline string capacity is needed. "
          "Execution returns output or outputs with digest, bytes, data and optional next. "
          "Read the rest with graph.output before executing again."},
         {"input", "With the input effect pass input as UTF-8 text or {\"hex\":\"00ff\"} to "
@@ -447,9 +453,10 @@ Value describe(const SessionOptions &options, const Value &args) {
          "forms. Use literal for other types. Booleans are bare. Index arguments from zero."},
         {"forms",
          Array{Array{"arg", 0}, Array{"input_length"}, Array{"byte", "index"},
-               Array{"emit", "byte"}, Array{"if", "condition", "yes", "no"},
-               Array{"assert", "condition", "value"}, Array{"let", "initializer", "body"},
-               Array{"local", 0}, Array{"fold", "static maximum", "count", "initial", "step"},
+               Array{"emit", "byte"}, Array{"emit_text", "static UTF-8 string"},
+               Array{"if", "condition", "yes", "no"}, Array{"assert", "condition", "value"},
+               Array{"let", "initializer", "body"}, Array{"local", 0},
+               Array{"fold", "static maximum", "count", "initial", "step"},
                Array{"call", "function UUID", "arguments..."},
                Array{"external", "capability name", "arguments..."},
                Array{"const", "constant UUID"}, Array{"literal", "type", "value"},
@@ -487,6 +494,8 @@ Value describe(const SessionOptions &options, const Value &args) {
                Object{{"enum", Array{"missing", "disabled"}}},
                Object{{"ok", "i64"}, {"error", "bool"}}}},
         {"max_slots", MaxSlots},
+        {"static_text", "Use emit_text for large output literals. Nested arrays share "
+                        "the same flat slot limit. See topic function."},
         {"max_type_depth", MaxTypeDepth},
         {"limits",
          "Up to 64 inline slots per input list or result, 1..64 members. A result "
@@ -578,7 +587,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"smt",
          "Use graph.smt with the obligation id. Check every assumption first. Domain "
          "requires sat and violation requires unsat. Rendering never records a proof."},
-        {"predicate", "Boolean expressions without calls, const, emit or assertions. Only "
+        {"predicate", "Boolean expressions without calls, const, writes or assertions. Only "
                       "ensures can use [\"result\"]."},
         {"proof_index", "Use [\"proof_index\"] in ensures or invariant to prove a property "
                         "for every i64. All occurrences denote the same arbitrary value. "

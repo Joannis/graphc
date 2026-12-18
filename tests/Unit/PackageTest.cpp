@@ -185,9 +185,12 @@ TEST(Packages, ArtifactRoundTripAndUntrustedFields) {
   EXPECT_EQ(Artifact::inspect(original.bytes).value(), original.release.value());
   EXPECT_EQ(original.bytes, math("1.0.0", x).bytes);
   auto fields = decode(original.bytes).object();
-  fields["semantics"] = SemanticsVersion - 1;
-  EXPECT_THROW(Artifact::inspect(encode(fields)), Error);
-  fields["semantics"] = SemanticsVersion;
+  EXPECT_EQ(fields.at("semantics"), 14);
+  for (int version : {13, 15, 16}) {
+    fields["semantics"] = version;
+    EXPECT_THROW(Artifact::inspect(encode(fields)), Error);
+  }
+  fields["semantics"] = 14;
   fields["paths"] = Array{"/tmp/io"};
   EXPECT_THROW(Artifact::inspect(encode(fields)), Error);
   EXPECT_THROW(Artifact::inspect(original.bytes.substr(1)), Error);
@@ -196,6 +199,35 @@ TEST(Packages, ArtifactRoundTripAndUntrustedFields) {
   Store store(":memory:");
   EXPECT_THROW(propose(store, store.begin(), app, {original}), Error);
   EXPECT_EQ(store.head().size(), 0u);
+}
+
+TEST(Packages, OnlyStaticWritersNeedTheNewLanguageVersion) {
+  Store source(":memory:");
+  auto tx = source.begin();
+  auto library = manifest("math", "1.0.0");
+  Signature writer{{Type::I64}, Type::I64, {.output = true}};
+  tx.put(makeFunction(helper, writer,
+                      Array{"if", Array{"lt", x, 0}, Array{"emit_text", "<p>🌍</p>"}, 0}));
+  tx.put(makeFunction(fn, writer, Array{"call", helper.str(), x}));
+  tx.put(Module{{{"write", Export{fn, writer}}}, "write"}.node(*library.module));
+  auto original = pack(tx.preview(), library);
+  EXPECT_EQ(Artifact::inspect(original.bytes).value(), original.release.value());
+  auto fields = decode(original.bytes).object();
+  EXPECT_EQ(fields.at("semantics"), 15);
+  fields["semantics"] = 14;
+  EXPECT_THROW(Artifact::inspect(encode(fields)), Error);
+  Store store(":memory:");
+  auto install = propose(store, store.begin(), app, {original});
+  ASSERT_TRUE(install.transaction);
+  auto snapshot = install.transaction->commit();
+  EXPECT_EQ(snapshot.at(lockID()).payload.at("semantics"), 15);
+  EXPECT_TRUE(installed(snapshot));
+  auto edit = store.begin();
+  auto &receipt = snapshot.at(lockID());
+  auto payload = receipt.payload.object();
+  payload["semantics"] = 14;
+  edit.put(Node(lockID(), receipt.kind, payload, receipt.dependencies));
+  EXPECT_THROW(installed(edit.preview()), Error);
 }
 
 TEST(Packages, SemanticContractsCanOnlyImportPublicDirectGuarantees) {
@@ -281,6 +313,7 @@ TEST(Packages, InstallationProtectsPrivateBindingsAndCommitsOnlyOnSuccess) {
   EXPECT_THROW(authorize(current.base(), snapshot, Access::Implementation), Error);
   auto state = installed(snapshot);
   ASSERT_TRUE(state);
+  EXPECT_EQ(snapshot.at(lockID()).payload.at("semantics"), 14);
   EXPECT_EQ(state->owners.size(), 2u);
   EXPECT_TRUE(publicExports(snapshot).names.empty());
   EXPECT_EQ(state->libraries.at("math").api.entry, "increment");

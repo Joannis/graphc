@@ -487,6 +487,10 @@ class Evaluator {
     case Op::Emit:
       cost.output = sum(cost.output, One);
       break;
+    case Op::EmitText:
+      value.number = fixed(expr.text->size());
+      cost.output = sum(cost.output, value.number);
+      break;
     case Op::EmitBytes: {
       auto count = operands[0].length;
       if (expr.inputs[0].type.storage().kind() == Kind::Text)

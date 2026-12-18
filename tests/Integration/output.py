@@ -215,8 +215,74 @@ int main(int argc, char **argv) {{
         }
 
 
+def templates(root):
+    db = root / "templates.sqlite"
+    batch = (Path(examples) / "html.json").read_bytes()
+    built = graph("apply", db, "--allow-spec-changes", "--policy", "tested", data=batch)
+    assert built["ok"] and built["stats"]["test_executions"] == 2
+    entry = built["refs"]["render"]
+    expected = [
+        item["args"]["expected_output"].encode()
+        for item in json.loads(batch)["changes"]
+        if item["op"] == "graph.add_test"
+    ]
+    for arg, page in zip(("true", "false"), expected, strict=True):
+        assert graph("run", db, "--stdout", "--", arg, raw=True) == page
+    with Client(server, db, "--structured-only", "--allow-spec-changes") as client:
+        call = client.call
+        info = call("describe", topic="function")
+        assert info["max_static_text_bytes"] == 1024 * 1024 and "emit_text" in info["output"]
+        assert "emit_text" in call("describe", topic="types")["static_text"]
+        expressions = call("expressions", id=entry, operation="emit_text")
+        assert expressions["total"] == 4
+        site = expressions["items"][0]
+        selected = call("expressions", id=entry, expression_id=site["expression_id"], verbose=True)
+        assert selected["total"] == 1 and len(selected["body"][1]) > 64
+        outcome = call("execute", id=entry, inputs=[[True], [False]])
+        assert [read(call, text) for text in outcome["outputs"]] == expected
+        assert outcome["results"] == [len(text) for text in expected]
+        assert "memory" not in outcome
+        estimate = call("stdlib.estimate_resources", id=entry)["items"][0]
+        assert estimate["resources"]["output_bytes"]["upper"] == max(map(len, expected))
+        assert estimate["resources"]["allocations"]["upper"] == 0
+        assert estimate["resources"]["execution_steps"]["upper"] == 7
+        evidence = call("stdlib.get_evidence", id=entry)["items"][0]
+        assert {item["status"] for item in evidence["records"]} == {"passed", "proven"}
+        for triple in (
+            "x86_64-pc-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+            "arm64-apple-macosx14.0.0",
+        ):
+            assert call("compile", id=entry, triple=triple)["items"][0]["size"] > 0
+
+        # A literal is one source position. Keep $references, quoted text
+        # and embedded zeros opaque even in a named batch.
+        tx = call("begin")["tx"]
+        long_text = ("$name" + "\x00" + '<li title="λ">🌳</li>\n') * 450
+        fragment = ["emit_text", long_text]
+        source = ["add", ["emit_text", "$name"], ["add", fragment, fragment]]
+        changes = [
+            {
+                "op": "graph.create",
+                "args": {"kind": "function", "id": "$name", "payload": writer(source)},
+            }
+        ]
+        fn = call("batch", tx=tx, changes=changes)["refs"]["name"]
+        ir = call("compile", id=fn, tx=tx, emit="llvm_ir")["ir"]
+        assert ir.count("private constant") == 2 and "memcpy" not in ir
+        outcome = call("execute", tx=tx, id=fn, args=[0])
+        assert read(call, outcome["output"]) == ("$name" + 2 * long_text).encode()
+        revision = call("query", tx=tx, id=fn)["revision"]
+        part = call("extract", tx=tx, id=fn, path="/1", if_revision=revision, name="title")
+        assert part["effects"] == ["output"]
+        again = call("execute", tx=tx, id=fn, args=[0])
+        assert again["output"] == outcome["output"]
+        call("abort", tx=tx)
+
+
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
+    templates(root)
     db = root / "program.sqlite"
     main, fn = seed(db)
     payload = random.Random(277).randbytes(180011) + b"\x00\n"

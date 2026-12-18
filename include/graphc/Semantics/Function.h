@@ -6,7 +6,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 14;
+inline constexpr int SemanticsVersion = 15;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr size_t MaxCapabilities = 32;
 inline constexpr int64_t MaxCallDepth = 256;
@@ -16,6 +16,7 @@ inline constexpr int64_t MaxProofIterations = 64;
 
 inline constexpr size_t MaxInputBytes = 16 * 1024 * 1024;
 inline constexpr size_t MaxOutputBytes = 16 * 1024 * 1024;
+inline constexpr size_t MaxStaticTextBytes = 1024 * 1024;
 inline constexpr size_t MaxMemoryBytes = 128 * 1024 * 1024;
 inline constexpr size_t DefaultMemoryBytes = 32 * 1024 * 1024;
 
@@ -141,6 +142,7 @@ enum class Op {
   InputLength,
   Byte,
   Emit,
+  EmitText,
   OutputLength,
   OutputByte,
   Constant,
@@ -193,6 +195,11 @@ struct Expr {
   NodeID target{};
   std::vector<Expr> inputs{};
   std::string capability{};
+  // Shared by symbolic output segments and any copies of this typed tree.
+  std::shared_ptr<const std::string> text{};
+  bool writesOutput() const {
+    return op == Op::Emit || op == Op::EmitText || op == Op::EmitBytes;
+  }
   bool literal() const { return op == Op::Literal || op == Op::Constant; }
   bool hasTarget() const { return op == Op::Call || op == Op::Constant; }
   bool memoryOperation() const {

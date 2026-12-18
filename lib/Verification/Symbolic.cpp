@@ -107,6 +107,14 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     append(live, z.bv_val(1, 64), value.extract(7, 0), expr);
     return value;
   }
+  case Op::EmitText: {
+    auto count = z.bv_val(uint64_t(expr.text->size()), 64);
+    if (!expr.text->empty()) {
+      append(live, count, z.bv_val(0, 8), expr);
+      emitted.segments.back().text = expr.text;
+    }
+    return count;
+  }
   case Op::OutputLength:
     return observed->length;
   case Op::OutputByte: {

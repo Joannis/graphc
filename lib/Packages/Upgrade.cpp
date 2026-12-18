@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include <algorithm>
 
 namespace graphc::packages {
 namespace {
@@ -59,6 +60,7 @@ Installation link(Transaction &candidate, const Snapshot &before, const Installa
       candidate.erase(id);
   }
   Installation next{lock, {}, {}};
+  int version = internal::BaseSemantics;
   size_t remaining = MaxInstallationBytes;
   for (const auto &[name, selected] : lock.packages) {
     auto bytes = read(selected.digest);
@@ -68,6 +70,7 @@ Installation link(Transaction &candidate, const Snapshot &before, const Installa
     if (hash("package-artifact/1", bytes) != selected.digest)
       throw Error("package_digest", "wrong artifact for " + name);
     auto bundle = internal::Bundle::read(bytes);
+    version = std::max(version, bundle.semantics);
     if (bundle.release.manifest.value() != selected.manifest.value())
       throw Error("package_digest", "artifact manifest differs from lock for " + name);
     if (old && old->libraries.contains(name))
@@ -82,7 +85,7 @@ Installation link(Transaction &candidate, const Snapshot &before, const Installa
     }
     next.libraries.emplace(name, std::move(bundle.library));
   }
-  candidate.putExact(internal::receipt(next));
+  candidate.putExact(internal::receipt(next, version));
   return next;
 }
 

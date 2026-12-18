@@ -1,0 +1,37 @@
+{
+  "changes": [
+    {"op": "graph.create", "args": {
+      "id": "$render", "name": "render_status", "kind": "function",
+      "payload": {
+        "interface": {"params": ["bool"], "result": "i64"},
+        "effects": ["output"],
+        "body": ["add",
+          ["emit_text", "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>Build status</title>\n<body><h1>Build status</h1><p>"],
+          ["add",
+            ["if", ["arg", 0], ["emit_text", "✓ Passed"], ["emit_text", "✗ Failed"]],
+            ["emit_text", "</p></body></html>\n"]]]
+      }
+    }},
+    {"op": "graph.add_test", "args": {
+      "subject": "$render", "args": [true], "expected": 141,
+      "expected_output": "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>Build status</title>\n<body><h1>Build status</h1><p>✓ Passed</p></body></html>\n"
+    }},
+    {"op": "graph.add_test", "args": {
+      "subject": "$render", "args": [false], "expected": 141,
+      "expected_output": "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>Build status</title>\n<body><h1>Build status</h1><p>✗ Failed</p></body></html>\n"
+    }},
+    {"op": "graph.create", "args": {
+      "kind": "contract",
+      "payload": {
+        "subject": "$render",
+        "contract": {
+          "requires": true,
+          "ensures": ["and", ["eq", ["result"], ["output_length"]],
+            ["and", ["eq", ["output_length"], 141],
+              ["eq", ["output_byte", 114], ["if", ["arg", 0], 147, 151]]]],
+          "assumptions": []
+        }
+      }
+    }}
+  ]
+}

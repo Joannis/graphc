@@ -83,6 +83,7 @@ private:
   mlir::Location loc;
   mlir::OwningOpRef<mlir::ModuleOp> module;
   func::FuncOp impl, bridge, runtime;
+  llvm::DenseMap<mlir::StringAttr, mlir::LLVM::GlobalOp> strings;
   V depth, data, length, sink, capacity, written, scratch, memory;
   detail::Cleanup cleanup;
   size_t firstParameter = 1;
@@ -418,6 +419,60 @@ private:
     return value;
   }
 
+  V emitText(const Expr &expr) {
+    namespace L = mlir::LLVM;
+    auto size = expr.text->size();
+    auto count = integer(size);
+    if (!size)
+      return count;
+    // Keep literal data out of the flat ABI and the arena. LLVM string
+    // attributes are length-delimited, including interior zero bytes.
+    auto contents = b.getStringAttr(*expr.text);
+    auto &global = strings[contents];
+    if (!global) {
+      mlir::OpBuilder::InsertionGuard restore(b);
+      b.setInsertionPointToStart(module->getBody());
+      auto type = L::LLVMArrayType::get(b.getI8Type(), size);
+      global =
+          L::GlobalOp::create(b, loc, type, true, L::Linkage::Private,
+                              "graphc_text_" + std::to_string(strings.size()), contents, 1);
+    }
+
+    auto position = L::LoadOp::create(b, loc, b.getI64Type(), written);
+    auto remaining = arith::SubIOp::create(b, loc, capacity, position);
+    auto fits = arith::AndIOp::create(b, loc, compare(Predicate::ule, position, capacity),
+                                      compare(Predicate::ule, count, remaining));
+    auto branch = scf::IfOp::create(b, loc, fits, true);
+    mlir::OpBuilder::InsertionGuard restore(b);
+    b.setInsertionPointToStart(branch.thenBlock());
+    auto start = L::AddressOfOp::create(b, loc, global);
+    auto offset = [&](V base, V index) {
+      return L::GEPOp::create(b, loc, base.getType(), b.getI8Type(), base,
+                              mlir::ValueRange{index});
+    };
+    auto output = offset(sink, position);
+    // A counted copy avoids emitting a store per byte or linking an
+    // external memcpy into the isolated worker. Both sides can be unaligned.
+    auto copy = [&](V index, mlir::Type word) {
+      auto value = L::LoadOp::create(b, loc, word, offset(start, index), 1);
+      L::StoreOp::create(b, loc, value, offset(output, index), 1);
+    };
+    size_t end = size - size % 8;
+    if (end) {
+      auto loop = scf::ForOp::create(b, loc, integer(0), integer(end), integer(8));
+      mlir::OpBuilder::InsertionGuard inner(b);
+      b.setInsertionPointToStart(loop.getBody());
+      copy(loop.getInductionVar(), b.getI64Type());
+    }
+    for (size_t i = end; i < size; ++i)
+      copy(integer(i), b.getI8Type());
+    auto next = arith::AddIOp::create(b, loc, position, count);
+    L::StoreOp::create(b, loc, next, written);
+    b.setInsertionPointToStart(branch.elseBlock());
+    guard(fits, "output_limit", &expr);
+    return count;
+  }
+
   Values dispatch(unsigned command, const Values &args, const Type &type,
                   const Expr *origin) {
     namespace L = mlir::LLVM;
@@ -691,6 +746,8 @@ private:
       return {byte(scalar(0), expr)};
     case Op::Emit:
       return {emit(scalar(0), expr)};
+    case Op::EmitText:
+      return {emitText(expr)};
     case Op::Cast:
       return {castNumber(expr, scalar(0))};
     case Op::Argument: {

@@ -29,11 +29,11 @@ set(evidence ${guards} include/graphc/Verification/Verification.h include/graphc
   lib/Verification/Observation.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
-graphc_query_version(graphc_semantics TYPE 8 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics TYPE 9 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
-graphc_query_version(graphc_semantics MODULE 5 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics MODULE 6 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
-graphc_query_version(graphc_compiler MLIR 6 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
+graphc_query_version(graphc_compiler MLIR 7 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler OBJECT 5 ${abi} lib/Lowering/Codegen.cpp)
 set(symbolic ${sites} ${graph} ${types} ${evidence}
@@ -44,15 +44,15 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/Solver.h lib/Verification/Solver.cpp lib/Verification/Contracts.cpp
   include/graphc/Verification/Library.h lib/Library/Generics.h lib/Library/Generics.cpp
   lib/Verification/Parametric.cpp)
-graphc_query_version(graphc_verification CONTRACT 11 ${symbolic})
+graphc_query_version(graphc_verification CONTRACT 12 ${symbolic})
 graphc_query_version(graphc_verification GENERIC 1 ${symbolic})
-graphc_query_version(graphc_verification LIBRARY_PROFILE 1 ${types}
+graphc_query_version(graphc_verification LIBRARY_PROFILE 2 ${types}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
 graphc_query_version(graphc_verification LIBRARY_BINDING 1 ${types}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
 graphc_query_version(graphc_verification LIBRARY_RESOURCE 1 ${types}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
-graphc_query_version(graphc_verification BOUNDS 1 ${graph} ${types}
+graphc_query_version(graphc_verification BOUNDS 2 ${graph} ${types}
   lib/Semantics/Check.cpp lib/Library/Bounds.h lib/Library/Bounds.cpp
   lib/Runtime/Memory.h lib/Runtime/Memory.c tools/graph-runner/Transfers.h
   lib/Lowering/Materialize.cpp)
@@ -61,10 +61,10 @@ graphc_query_version(graphc_verification LIBRARY_RESOLUTION 3 ${graph} ${types}
   lib/Library/Dataflow.h lib/Library/Dataflow.cpp)
 graphc_query_version(graphc_verification IMPLICATION 1 ${symbolic}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
-graphc_query_version(graphc_verification EQUIVALENCE 4 ${symbolic}
+graphc_query_version(graphc_verification EQUIVALENCE 5 ${symbolic}
   include/graphc/Verification/Equivalence.h lib/Verification/Equivalence.cpp
   lib/Verification/Relation.h lib/Verification/Relation.cpp lib/Verification/StorageRelation.cpp)
-graphc_query_version(graphc_verification SMT 10 ${symbolic}
+graphc_query_version(graphc_verification SMT 11 ${symbolic}
   lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
   tools/graph-runner/Filter.h tools/graph-runner/Filter.cpp tools/graph-runner/Transfers.h
@@ -75,7 +75,7 @@ endforeach()
 set(fixtures include/graphc/Runtime/Fixture.h lib/Runtime/Fixture.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp)
 graphc_query_version(graphc_runtime FIXTURE 1 ${graph} ${fixtures} include/graphc/Semantics/Function.h)
-graphc_query_version(graphc_verification TEST 9 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
+graphc_query_version(graphc_verification TEST 10 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
   include/graphc/Runtime/Capabilities.h lib/Runtime/Capabilities.cpp

@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as work:
     assert run(cli, "--version") == version
     assert run(mcp, "--version")["version"] == version["graphc"] == "0.2.0"
     assert version["llvm"] == version["mlir"] == "22.1.8"
-    assert version["semantics"] == 14 and version["object_abi"] == 9
+    assert version["semantics"] == 15 and version["object_abi"] == 9
     assert version["store_schema"] == 7 and version["worker_protocol"] == 11
     assert version["z3"] and version["libsodium"] and version["sqlite"]
     assert "--structured-only" in run(mcp, "--help")["options"]

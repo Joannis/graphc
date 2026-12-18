@@ -41,6 +41,7 @@ struct Profile {
       sites.insert("input.read");
       break;
     case Op::Emit:
+    case Op::EmitText:
     case Op::EmitBytes:
       sites.insert("output.write");
       break;

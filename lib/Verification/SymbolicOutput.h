@@ -2,6 +2,7 @@
 
 #include "Slots.h"
 #include "graphc/Runtime/Output.h"
+#include <memory>
 #include <optional>
 #include <span>
 #include <z3++.h>
@@ -36,7 +37,32 @@ struct SymbolicOutput {
     Term begin, end, bytes;
     std::optional<Term> offset = {};
     std::vector<SymbolicSpan> writes{};
-    Term at(const Term &index) const {
+    std::shared_ptr<const std::string> text{};
+    Term at(const Term &index, size_t &budget) const {
+      if (text) {
+        // Literal spans are immutable. Length-only proofs and concrete
+        // positions never need an SMT array proportional to the template.
+        auto relative = (index - begin).simplify();
+        auto &z = index.ctx();
+        auto byte = [&](size_t i) {
+          return z.bv_val(i < text->size() ? static_cast<unsigned char>((*text)[i]) : 0, 8);
+        };
+        if (relative.is_numeral())
+          return byte(relative.get_numeral_uint64());
+        if (text->size() > budget / 2)
+          throw Error("unsupported", "symbolic text lookup exceeds the formula budget");
+        budget -= text->size() * 2;
+        // The enclosing segment test excludes indices outside this span.
+        auto lookup = [&](auto &self, size_t first, size_t last) -> Term {
+          if (last - first <= 1)
+            return byte(first);
+          auto mid = first + (last - first) / 2;
+          auto left = self(self, first, mid);
+          auto right = self(self, mid, last);
+          return z3::ite(z3::ult(relative, z.bv_val(uint64_t(mid), 64)), left, right);
+        };
+        return lookup(lookup, 0, text->size());
+      }
       if (!bytes.is_array())
         return bytes;
       auto relative = index - begin;
@@ -79,7 +105,7 @@ struct SymbolicOutput {
         throw Error("unsupported", "expanded bulk output exceeds the formula budget");
       budget -= part.writes.size();
       auto includes = z3::ule(part.begin, index) && z3::ult(index, part.end);
-      byte = z3::ite(includes, part.at(index), byte);
+      byte = z3::ite(includes, part.at(index, budget), byte);
     }
     return z3::zext(byte, 56);
   }
@@ -98,6 +124,14 @@ struct SymbolicOutput {
       auto end = model.eval(part.end, true).get_numeral_uint64();
       if (end > size || end < data.size())
         throw Error("solver", "inconsistent output model");
+      if (part.text) {
+        if (end > data.size()) {
+          if (end - data.size() != part.text->size())
+            throw Error("solver", "inconsistent static text interval");
+          data += *part.text;
+        }
+        continue;
+      }
       size_t cost = (end - data.size()) * part.writes.size();
       if (cost > remaining) {
         witness["output_omitted"] = true;
@@ -106,8 +140,8 @@ struct SymbolicOutput {
       remaining -= cost;
       while (data.size() < end) {
         auto index = length.ctx().bv_val(static_cast<unsigned>(data.size()), 64);
-        data.push_back(
-            static_cast<char>(model.eval(part.at(index), true).get_numeral_uint64()));
+        data.push_back(static_cast<char>(
+            model.eval(part.at(index, remaining), true).get_numeral_uint64()));
       }
     }
     if (data.size() != size)

@@ -26,6 +26,7 @@ struct Checker {
   size_t remaining = MaxExpressionOperations;
   std::vector<Type> locals{};
   size_t descriptors = MaxDescriptorCost, slots = MaxExpressionSlots;
+  size_t textBytes = MaxStaticTextBytes;
 
   void charge(const Type &type) {
     if (type.descriptorCost() > descriptors)
@@ -114,6 +115,19 @@ struct Checker {
       auto index = check(a[1], depth + 1);
       expect(index.type == I64, "byte index must be i64");
       return {Op::Byte, I64, 0, {}, {std::move(index)}};
+    }
+    if (op == "emit_text") {
+      arity(1);
+      if (!sig.effects.output)
+        throw Error("effects", "emit_text requires the output effect");
+      expect(ctx != nullptr, "emit_text is only valid in a function body");
+      auto &bytes = a[1].string();
+      if (bytes.size() > textBytes)
+        throw Error("limit", "static text in one function exceeds 1 MiB");
+      textBytes -= bytes.size();
+      Expr expr{Op::EmitText, I64};
+      expr.text = std::make_shared<const std::string>(bytes);
+      return expr;
     }
     if (op == "emit" || op == "output_length" || op == "output_byte") {
       arity(op == "output_length" ? 0 : 1);

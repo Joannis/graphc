@@ -321,6 +321,23 @@ so the result always fits the input capacity.
 
 ### Input and output bytes
 
+For an HTML template or other fixed text, give the function the `output`
+effect and use `emit_text`. This body needs no parameters or arena. It
+returns the UTF-8 byte count as `i64`.
+
+```json
+["emit_text", "<!doctype html><html lang=\"en\"><title>Hello</title><h1>Hello 🌍</h1></html>"]
+```
+
+The 64-slot limit applies to inline values, including the combined
+elements of nested arrays. Static text can total 1 MiB per function.
+The MCP request limit includes JSON syntax and escaping. Combine
+fragments using `let`, `if`, calls or `add` of their byte counts, as in
+the [status page](../examples/html.json). Output is verbatim. Escape
+any dynamic text for its HTML context before including it. For dynamic
+bytes pass `{"view":"bytes"}`, add `memory` to the effects and use
+`["emit_bytes",["arg",0]]`. See [RFC 0056](rfcs/0056-static-text.md).
+
 For a function declaring the `input` effect, supply a read-only snapshot with
 `"input":"text"` or `"input":{"hex":"ff00"}` in `graph.execute` and
 `graph.add_test`. Use `["input_length"]` and `["byte",i]` to access it.
