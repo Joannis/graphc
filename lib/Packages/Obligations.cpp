@@ -214,6 +214,7 @@ struct Analysis {
   std::map<NodeID, Function> functions;
   std::set<NodeID> active;
   State state;
+  std::optional<State> thenFailure;
   Labels pc, input;
   unsigned visits = 0, next = 0, limit = 0, peak = 0, created = 0;
   explicit Analysis(Engine &e) : engine(e) {}
@@ -411,9 +412,13 @@ struct Analysis {
       reject("semantic_unit", "branch units disagree");
     if (state.live != accepted.live || state.pending != accepted.pending ||
         yes.ticket != no.ticket || yes.status != no.status || yes.test != no.test ||
-        yes.inverted != no.inverted)
+        yes.inverted != no.inverted) {
+      // The current state describes the else arm. Keep the then arm as
+      // well, or a leak on the first path would yield an empty report.
+      thenFailure = std::move(accepted);
       reject("obligation_join",
              "branches disagree on outstanding obligations, protocol state or result");
+    }
     mergeCosts(accepted);
     include(yes.tags, no.tags);
     include(yes.tags, cond.tags);
@@ -591,26 +596,49 @@ struct Analysis {
     throw error;
   }
 
-  Array outstanding() const {
-    Array list;
-    for (auto &[id, item] : state.live) {
+  void appendOutstanding(Array &list, const State &path, std::string_view arm) const {
+    auto add = [&](Object item) {
+      if (!arm.empty())
+        item["branch"] = arm;
+      list.emplace_back(std::move(item));
+    };
+    for (auto &[id, item] : path.live) {
+      Id waiting = item.pending;
+      for (auto &[child, task] : path.live)
+        if (task.parent == id)
+          waiting = child;
       Array choices;
       for (auto &[name, r] : rules)
-        if (!r.start && r.kind == item.kind && r.from == item.state && !r.finish.empty() &&
-            accepts(item.role, r.finish))
+        if (!waiting && !r.start && r.kind == item.kind && r.from == item.state &&
+            !r.finish.empty() && accepts(item.role, r.finish))
           choices.emplace_back(name);
-      list.emplace_back(Object{{"ticket", id},
-                               {"kind", item.kind},
-                               {"state", item.state},
-                               {"required", finishes(item.role)},
-                               {"acquired_by", item.origin},
-                               {"discharge", std::move(choices)}});
+      Object report{{"ticket", id},
+                    {"kind", item.kind},
+                    {"state", item.state},
+                    {"required", finishes(item.role)},
+                    {"acquired_by", item.origin},
+                    {"discharge", std::move(choices)}};
+      if (waiting)
+        report["waiting_for"] = waiting;
+      add(std::move(report));
     }
-    for (auto &[id, item] : state.pending)
-      list.emplace_back(Object{{"ticket", id},
-                               {"kind", "result"},
-                               {"acquired_by", item.origin},
-                               {"discharge", Array{"branch", "propagate"}}});
+    for (auto &[id, item] : path.pending) {
+      Object report{
+          {"ticket", id},
+          {"kind", "result"},
+          {"acquired_by", item.origin},
+          {"discharge", item.ticket ? Array{"branch"} : Array{"branch", "propagate"}}};
+      if (item.ticket)
+        report["transition"] = Object{
+            {"ticket", item.ticket}, {"success", item.success}, {"failure", item.failure}};
+      add(std::move(report));
+    }
+  }
+  Array outstanding() const {
+    Array list;
+    if (thenFailure)
+      appendOutstanding(list, *thenFailure, "then");
+    appendOutstanding(list, state, thenFailure ? "else" : "");
     return list;
   }
   Object run(NodeID entry, const Value &v) {

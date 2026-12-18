@@ -70,6 +70,38 @@ def main(root, tools, cc):
         return run(app, cli, "test", error=error)
 
     a, b = ["arg", 0], ["arg", 1]
+
+    def inspect_failure():
+        with Client(tools / "graph-mcp", None, "--project", app, "--structured-only") as agent:
+            return agent.call("app_obligations", error=True)
+
+    # Diagnostics must not depend on which arm was evaluated last. A
+    # failing unit fixture retains its failure alongside the dropped Result.
+    dropped = ["let", ["ok", "i64", 7], 1]
+    for arm, yes, no in [("then", dropped, 1), ("else", 1, dropped)]:
+        check(["if", ["eq", a, 1], yes, no], 1, args=(1,), error="obligation_join")
+        issue = inspect_failure()
+        assert issue["diagnostic"]["error"] == "obligation_join"
+        assert len(issue["outstanding"]) == 1
+        outcome = issue["outstanding"][0]
+        assert outcome["branch"] == arm and outcome["kind"] == "result"
+        assert outcome["discharge"] == ["branch", "propagate"]
+        sample["changes"][0]["args"]["expected"] = 2
+        save(app / "tests.json", sample)
+        failed = inspect_failure()
+        assert not failed["ok"] and not failed["written"]
+        assert failed["diagnostic"] == issue["diagnostic"]
+        assert failed["outstanding"] == issue["outstanding"]
+        assert any(row["status"] == "failed" for row in failed["results"])
+        uncached = subprocess.run(
+            [cli, "obligations", "--no-cache"], cwd=app, capture_output=True, timeout=30
+        )
+        assert uncached.returncode == 2, uncached
+        fresh = json.loads(uncached.stdout)
+        assert fresh["stats"]["query_reused"] == 0
+        assert fresh["outstanding"] == failed["outstanding"]
+        assert fresh["diagnostic"] == failed["diagnostic"]
+        assert fresh["results"] == failed["results"]
     units = [{"unit": "Bytes"}, {"unit": "Millis"}]
     check(["add", a, b], 5, args=(2, 3), params=units, error="semantic_unit")
     check(["add", a, b], 5, args=(2, 3), params=[units[0]] * 2, result=units[0])
@@ -160,6 +192,21 @@ def main(root, tools, cc):
         "step": (["i64"], "bool", use(to="done", failure="failed")),
         "finish": (["i64"], "bool", use(**{"from": "done", "finish": "join"})),
         "abort": (["i64"], "bool", use(**{"from": "failed", "finish": "cancel_join"})),
+    }
+    check(
+        ["block", acquire, ["do", call("step", h)], ["return", 1]],
+        1,
+        {"start": ops["start"], "step": rules["step"]},
+        [begin, ("step", [9], False)],
+        error="outstanding_obligation",
+    )
+    ticket, decision = inspect_failure()["outstanding"]
+    assert ticket["waiting_for"] == decision["ticket"] and not ticket["discharge"]
+    assert decision["discharge"] == ["branch"]
+    assert decision["transition"] == {
+        "ticket": ticket["ticket"],
+        "success": "done",
+        "failure": "failed",
     }
     for success in [True, False]:
         check(
@@ -266,6 +313,9 @@ def main(root, tools, cc):
         [*opened, closed, end],
         error="exclusive_access",
     )
+    blocked, child = inspect_failure()["outstanding"]
+    assert blocked["waiting_for"] == child["ticket"] and not blocked["discharge"]
+    assert child["discharge"] == ["test.finish"]
     check(["block", *setup, finish, close, ["return", 1]], 1, parents, [*opened, end, closed])
     check(
         ["fold", 3, 2, 0, call("send")],
@@ -279,16 +329,27 @@ def main(root, tools, cc):
         "start": ([], HANDLE, start("resource")),
         "finish": ([HANDLE], "bool", use(finish="close")),
         "write": (
-            [HANDLE], "i64",
-            {"format": "graphc.operation/2", "effect": "protocol_write", "max_calls": 2,
-             "use": {"kind": "item", "from": "ready"}},
+            [HANDLE],
+            "i64",
+            {
+                "format": "graphc.operation/2",
+                "effect": "protocol_write",
+                "max_calls": 2,
+                "use": {"kind": "item", "from": "ready"},
+            },
         ),
     }
     for count, error in [(2, None), (3, "obligation_limit")]:
         check(
-            ["block", acquire, ["bind", "n", ["fold", count, count, 0, call("write", h)]],
-             finish, ["return", ["ref", "n"]]],
-            1, writes,
+            [
+                "block",
+                acquire,
+                ["bind", "n", ["fold", count, count, 0, call("write", h)]],
+                finish,
+                ["return", ["ref", "n"]],
+            ],
+            1,
+            writes,
             [("start", [], stream), *[("write", [stream], 1)] * count, ("finish", [stream], True)],
             error=error,
         )
@@ -366,8 +427,12 @@ def live(app, root, cli, cc, check):
     # A separate approval can supplement a pinned package. It cannot
     # manufacture an ABI rule for an unbound external site.
     approval = dict(
-        doc, format="graphc.obligation-links/1", protocols={}, entry=built["entry"],
-        policy=built["semantic_obligations"]["policy"], obligations=built["native"]["obligations"],
+        doc,
+        format="graphc.obligation-links/1",
+        protocols={},
+        entry=built["entry"],
+        policy=built["semantic_obligations"]["policy"],
+        obligations=built["native"]["obligations"],
     )
     saved = declarations["test.work"].pop("obligations")
     save(path, approval)

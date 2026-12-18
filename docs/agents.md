@@ -248,7 +248,11 @@ the following `obligations` value to `graphc.app.json`.
 
 Run `graphc obligations` or `graph.app_obligations` in the project. This detached check reports
 the first violation and outstanding tickets, including the required
-finish actions. On success check `semantic_obligations.enabled`,
+finish actions. At an inconsistent join, inspect the `then` and `else`
+alternatives separately. Follow `waiting_for` before attempting a
+discharge. A pending `transition` requires a branch on its outcome.
+[Failed examples](rfcs/0076-obligation-diagnostics.md) can accompany a
+semantic diagnostic. On success check `semantic_obligations.enabled`,
 `peak_live`, `reserved_ms` and `max_calls`. Use `graph.app_test` and
 `graph.app_build` for the full verification and native-link gates.
 

@@ -253,19 +253,20 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   if (report.ok() && options.policy.value() != EvidencePolicy(Policy::Default).value() &&
       (inspect || options.policy.value() != EvidencePolicy(Policy::Tested).value()))
     report = verify(engine, options.policy, options.jobs);
-  if (!report.ok()) {
+  // Checked drafts often change before their fixtures. A failing example
+  // must still fail inspection, but need not hide a protocol diagnostic
+  // when the graph itself passed structural verification.
+  const bool verified = report.ok();
+  auto failure = [&]() {
     counts.accumulate(statistics(engine));
-    return failReport(report.value(engine).object(), counts);
-  }
-  Runner::ObjectPins checked;
-  for (const auto &item : report.artifacts)
-    checked.emplace(NodeID::parse(item.at("subject").string()),
-                    Digest::parse(item.at("object").string()));
-  auto *evidence =
-      options.policy.global().contains(Requirement::Reproduce) ? &checked : nullptr;
-  auto selected = library::checkResolutions(engine, options.policy, entry, false,
-                                            options.runner.memoryBytes);
-  auto sig = readSignature(graph, entry);
+    auto answer = failReport(report.value(engine).object(), counts);
+    answer["ok"] = false;
+    if (inspect)
+      answer["written"] = false;
+    return answer;
+  };
+  if (!verified && (!inspect || !report.diagnostics.empty()))
+    return failure();
   bool tracked = false;
   Object checkedPolicy;
   Array outstanding;
@@ -285,11 +286,22 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   } catch (const Error &error) {
     if (!inspect)
       throw;
-    return Object{{"ok", false},
-                  {"written", false},
-                  {"diagnostic", diagnostic(error)},
-                  {"outstanding", std::move(outstanding)}};
+    auto answer = failure();
+    answer["diagnostic"] = diagnostic(error);
+    answer["outstanding"] = std::move(outstanding);
+    return answer;
   }
+  if (!verified)
+    return failure();
+  Runner::ObjectPins checked;
+  for (const auto &item : report.artifacts)
+    checked.emplace(NodeID::parse(item.at("subject").string()),
+                    Digest::parse(item.at("object").string()));
+  auto *evidence =
+      options.policy.global().contains(Requirement::Reproduce) ? &checked : nullptr;
+  auto selected = library::checkResolutions(engine, options.policy, entry, false,
+                                            options.runner.memoryBytes);
+  auto sig = readSignature(graph, entry);
   Object result{{"ok", true},
                 {"entry", entry.str()},
                 {"kind", source.service ? "service" : "command"},
