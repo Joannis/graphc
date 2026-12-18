@@ -377,7 +377,8 @@ void registerQueries(Engine &engine, const Target &target, SolverOptions options
       Object{{"target", target.identity()}},
       [target](Context &ctx, NodeID id, const Value &) {
         auto node = ctx.read(id);
-        if (node.kind != NodeKind::Environment || node.payload.at("format") != Resolution)
+        if (node.kind != NodeKind::Environment || (node.payload.at("format") != Resolution &&
+                                                   node.payload.at("format") != Dataflow))
           throw Error("library", "expected a resolution", id.str());
         if (node.payload.at("target") != target.identity())
           throw Error("stale_resolution", "target differs from pinned selection", id.str());
@@ -397,6 +398,9 @@ void registerQueries(Engine &engine, const Target &target, SolverOptions options
                      {"specification", spec.str()},
                      {"specification_revision", ctx.read(spec).revision.hex()},
                      {"fingerprint", fingerprint.hex()}});
+          if (node.payload.at("format") == Dataflow)
+            std::get<Object>(selected.back().data)["wiring"] =
+                node.payload.at("request").at("steps").array().at(selected.size() - 1);
         }
         return encode(selected);
       });

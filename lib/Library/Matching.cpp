@@ -1,4 +1,4 @@
-#include "Matching.h"
+#include "Dataflow.h"
 #include <algorithm>
 #include <set>
 
@@ -247,6 +247,8 @@ Value normalize(const Value &request, std::string_view op) {
   for (auto &[key, value] : fields) {
     if (common.contains(key) || key == "memory_bytes")
       continue;
+    if (op == "compose" && key == "steps")
+      continue;
     if ((op == "compose" || op == "specialize") &&
         (key == "depth" || key == "resolution" || key == "test" || key == "via" ||
          key == "entry"))
@@ -344,6 +346,8 @@ Value normalize(const Value &request, std::string_view op) {
     fields.erase("properties");
   if (!methods.empty())
     fields["evidence"] = std::move(methods);
+  if (request.find("steps"))
+    fields["steps"] = normalizeSteps(fields);
   return fields;
 }
 

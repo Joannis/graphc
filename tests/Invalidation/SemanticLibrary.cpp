@@ -361,6 +361,78 @@ TEST_F(SemanticLibrary, SelectedEvidenceDependsOnExactTestsAndApplicability) {
   }
 }
 
+TEST_F(SemanticLibrary, DataflowRechecksSharedWiringBranchLawAndStepEvidence) {
+  const Value guard = Array{"arg", 1}, previous = Array{"step", 0};
+  auto row = Type::record({{"left", Type::I64}, {"right", Type::I64}});
+  const Value left = Array{"field", x, "left"}, right = Array{"field", x, "right"};
+  Object first{{"args", Array{left}}, {"output", "$T"}};
+  Object second{{"args", Array{right}},
+                {"when", guard},
+                {"otherwise", previous},
+                {"params", Array{"$T"}},
+                {"evidence", Array{"unit"}}};
+  Object request{{"params", Array{row.value(), "bool"}},
+                 {"output", "$T"},
+                 {"ensures", Array{"eq", out, Array{"if", guard, right, left}}},
+                 {"effects", Array{}},
+                 {"steps", Array{first, second}}};
+  auto planned = api.call("stdlib.compose", Object{{"request", request}});
+  ASSERT_EQ(planned.at("status"), Value("compatible"));
+  EXPECT_EQ(planned.at("bindings").at("T"), Value("i64"));
+  auto tx = api.call("graph.begin").at("tx");
+  api.call("graph.batch", Object{{"tx", tx}, {"changes", planned.at("changes")}});
+  ASSERT_EQ(api.call("graph.commit", Object{{"tx", tx}}).at("ok"), Value(true));
+  auto entry = NodeID::parse(planned.at("entry").string());
+  auto manifest = NodeID::parse(planned.at("resolution").at("id").string());
+  auto before = store.head();
+  const auto &data = before.at(manifest).payload;
+  const auto &steps = data.at("steps").array();
+  EXPECT_EQ(steps[0].at("evidence").array().size(), 1u);
+  EXPECT_EQ(steps[1].at("evidence").array().size(), 2u);
+  EXPECT_EQ(steps[0].at("implementation"), steps[1].at("implementation"));
+  Object instance{{"left", 9}, {"right", 17}};
+  Object run{{"id", entry.str()},
+             {"inputs", Array{Array{instance, false}, Array{instance, true}}}};
+  auto observed = api.call("graph.execute", run);
+  EXPECT_EQ(observed.at("results"), Value(Array{9, 17}));
+  Session fresh(store, {.runner = runner, .cache = CacheMode::Disabled});
+  auto warm = api.call("graph.execute", run), independent = fresh.call("graph.execute", run);
+  EXPECT_EQ(warm.at("resolutions"), independent.at("resolutions"));
+  EXPECT_EQ(warm.at("results"), independent.at("results"));
+  EXPECT_EQ(warm.at("stats").at("solver_checks").integer(), 0);
+  EXPECT_GT(independent.at("stats").at("solver_checks").integer(), 0);
+  EXPECT_EQ(independent.at("stats").at("query_reused").integer(), 0);
+
+  auto altered = [&](Object update) {
+    auto scratch = store.begin();
+    auto payload = data.object();
+    auto inputs = data.at("request").object();
+    inputs["steps"] = Array{first, update};
+    payload["request"] = inputs;
+    scratch.put(library::record(manifest, payload));
+    stale(scratch.preview(), entry);
+  };
+  for (auto &[key, value] : Object{{"args", Array{left}},
+                                   {"otherwise", right},
+                                   {"when", Array{"literal", "bool", true}},
+                                   {"properties", Array{"positive"}},
+                                   {"capability", "different.name"},
+                                   {"evidence", Array{"property"}}}) {
+    auto replacement = second;
+    replacement[key] = value;
+    altered(replacement);
+  }
+  auto forged = data.object();
+  forged["format"] = library::Resolution;
+  EXPECT_THROW(library::record(manifest, forged), Error);
+  // With the same implementation at two sites only the later use asked
+  // for this fixture. It must still be in the pinned evidence set.
+  auto edited = store.begin();
+  edited.put(makeTest(fixture, subject, {4}, 4));
+  stale(edited.preview(), entry);
+  EXPECT_EQ(before.digest(), store.head().digest());
+}
+
 TEST_F(SemanticLibrary, UnselectedTestsAndSearchTermsDoNotInvalidatePinnedResults) {
   auto selected = plan();
   auto entry = selected.at("entry");

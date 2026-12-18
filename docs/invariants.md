@@ -41,6 +41,10 @@
 - Replay the exact selected implementations, ordered calls, policy, target
   and evidence of a resolved program. A new alternative must not influence
   an existing selection. Reject stale pins before lowering or execution.
+- Resolve each dataflow source in the preceding lexical scope. Preserve
+  the order and guards of individual calls, including repeated uses of
+  the same implementation. Establish every reached precondition from the
+  entry domain and existing proofs. Never assume a stage's domain globally.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
 - Follow every by-value layout declaration to its leaves. Validate the exact

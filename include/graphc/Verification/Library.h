@@ -11,9 +11,11 @@ inline constexpr std::string_view Implementation = "graphc.implementation/1";
 inline constexpr std::string_view Applicability = "graphc.applicability/1";
 inline constexpr std::string_view Evidence = "graphc.evidence/1";
 inline constexpr std::string_view Resolution = "graphc.resolution/1";
+inline constexpr std::string_view Dataflow = "graphc.resolution/2";
 
 bool reserved(const Value &payload);
 bool is(const Node &, std::string_view format);
+bool isResolution(const Node &);
 Node record(NodeID, const Value &payload, Value metadata = Object{});
 // A local challenge remembers a question, never a trusted verdict.
 inline constexpr size_t MaxRetainedChallenges = 8;

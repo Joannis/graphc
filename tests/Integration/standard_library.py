@@ -28,6 +28,16 @@ ORIGINAL = {
     "std.io@1.0.0": "dad500684073c631b382d576349466441b8664339a0f8dbf517f60f569a23829",
     "std.testing@1.0.0": "3dba2c606f7614456af50fee990a09f6c67dd2bf51014070964ad1f264a2249e",
     "std.json@1.0.0": "f52de0a0d73416eb5ff36bc23dc91f3ed6e5531b9204fd0f772502e971b67076",
+    # Semantic packages from ef533d6. Even a new proof must use a new release.
+    "std.math@2.0.0": "b68e405caef516288c256c91fbdaaac16d3f4583fbf29246a861b1557b935d0b",
+    "std.time@2.0.0": "a8b883a7738c3241b910c391dfe7f8a35dc4d2bfe63af7b66e6038c5c1c54a7a",
+    "std.collections@2.0.0": "dbd4ec509571344d298fae929b857678756d2f3933f375a727a9d781c2a139a2",
+    "std.string@2.0.0": "46903905414f1c8186aaaeafeb74c13edfdec99bcca2f3156d96183a802a6304",
+    "std.encoding@2.0.0": "c27dec0f713ac649be77663f1ca862b32bddf9149b54b8108f91a7fcdaae739e",
+    "std.encoding@2.1.0": "b2d47a1e4e2381970e720ecc8ae805ed6d0be20ac0eb68158587c2df91d90d18",
+    "std.io@2.0.0": "64d4b1e10b45f1dd57dc554b62e1979b883536a16cff168da73b11623619c51f",
+    "std.testing@2.0.0": "e9191d3290ddea917ef9c3c26ff55c1f404b507ee5b83e3ea1d97857ea63f50f",
+    "std.json@2.0.0": "736573d130aabfb7344b9cb531c55fb8bec7843a0568f83ad1c8ea6eea93aef2",
 }
 MIN, MAX = -(2**63), 2**63 - 1
 FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
@@ -123,7 +133,7 @@ class Client:
         original = {
             f"{r['manifest']['name']}@{r['manifest']['version']}": r["digest"]
             for r in built["releases"]
-            if r["manifest"]["version"].startswith("1.")
+            if r["manifest"]["version"] in ("1.0.0", "1.1.0", "2.0.0", "2.1.0")
         }
         assert original == ORIGINAL
         for release in built["releases"]:

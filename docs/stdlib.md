@@ -73,6 +73,13 @@ minus and 1 to 19 digits. Arithmetic guards reject overflow, including
 an overflowing partial sum. The integer mean uses that checked sum.
 Variance uses a one-pass binary64 update and can incur rounding error.
 
+The 2.2 releases add six operations. `collection.first_below` finds the first
+element smaller than the threshold or returns the vector length.
+`string.ascii_prefix` counts leading ASCII scalars for strings of at most
+16,777,216 scalars. Both use induction over the input and quantify over the
+entire preceding prefix. The other four form the [verified ID file
+program](semantic-library.md#prove-a-multi-input-program).
+
 The fixed-size array specializations include three-element sorting
 networks, a four-word modular sum for generic CPUs, ARM64 and x86-64, and
 two big-endian u16 output strategies. The buffered writer needs a fresh

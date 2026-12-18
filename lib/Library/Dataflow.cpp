@@ -1,0 +1,242 @@
+#include "Dataflow.h"
+#include <algorithm>
+
+namespace graphc::library {
+namespace {
+void require(bool ok, std::string message) {
+  if (!ok)
+    throw Error("composition", std::move(message));
+}
+
+// The wiring language is deliberately smaller than the expression language.
+// In particular a source cannot call a body, copy an owner or hide an effect.
+void validateSource(const Value &source, size_t params, size_t prior, unsigned depth = 0) {
+  const auto &parts = source.array();
+  require(!parts.empty(), "empty value source");
+  if (parts.front() == "field" && parts.size() == 3 && depth < MaxTypeDepth) {
+    require(Type::validLabel(parts[2].string()), "invalid field label");
+    validateSource(parts[1], params, prior, depth + 1);
+    return;
+  }
+  if (parts.front() == "literal" && parts.size() == 3) {
+    auto t = Type::parse(parts[1]);
+    require(!t.indirect() && t.value() == parts[1], "expected an inline literal type");
+    t.validate(parts[2]);
+    return;
+  }
+  require(parts.size() == 2 && (parts.front() == "arg" || parts.front() == "step"),
+          "expected an argument, prior step, field or literal");
+  require(parts[1].unsignedInteger() < (parts.front() == "arg" ? params : prior),
+          "value source is outside the preceding scope");
+}
+
+bool canPass(const Type &source, const Type &target) {
+  return source == target || (source.owner() && source.readType() == target);
+}
+
+void mergeItems(Object &out, const std::string &key, const Value &list) {
+  auto &slot = out.try_emplace(key, Array{}).first->second;
+  auto &items = std::get<Array>(slot.data);
+  for (auto &item : list.array())
+    if (std::ranges::find(items, item) == items.end())
+      items.push_back(item);
+}
+} // namespace
+
+Array normalizeSteps(const Value &request) {
+  require(request.find("params") && request.find("output") && !request.find("id") &&
+              !request.find("capability") && !request.find("via"),
+          "steps require params and output, with selectors in each step");
+  auto count = request.at("params").array().size();
+  auto depth = request.find("depth") ? request.at("depth").unsignedInteger() : 8;
+  auto &steps = request.at("steps").array();
+  require(depth && depth <= 8 && !steps.empty() && steps.size() <= depth,
+          "expected one to eight calls within the depth bound");
+  (void)Flow(request);
+  Array normalized;
+  for (const auto &step : steps) {
+    auto criteria = step.object();
+    const auto &args = step.at("args");
+    require(args.array().size() <= MaxParameters, "too many inputs for a scheduled call");
+    for (auto &arg : args.array())
+      validateSource(arg, count, normalized.size());
+    criteria.erase("args");
+    auto *when = step.find("when"), *other = step.find("otherwise");
+    require(bool(when) == bool(other), "when and otherwise must be supplied together");
+    if (when) {
+      validateSource(*when, count, normalized.size());
+      validateSource(*other, count, normalized.size());
+      criteria.erase("when");
+      criteria.erase("otherwise");
+    }
+    for (const auto &[key, value] : criteria)
+      require(key == "id" || key == "capability" || key == "output" || key == "params" ||
+                  key == "ensures" || key == "properties" || key == "constraints" ||
+                  key == "evidence" || key == "evidence_policy" || key == "required_effects",
+              "unexpected stage requirement: " + key);
+    auto fields = normalize(criteria, "find").object();
+    fields["args"] = args;
+    if (when) {
+      fields["when"] = *when;
+      fields["otherwise"] = *other;
+    }
+    normalized.emplace_back(std::move(fields));
+  }
+  return normalized;
+}
+
+Value stepRequirements(const Value &request, size_t index, const Entry &entry) {
+  auto common = stageRequirements(request);
+  auto &step = request.at("steps").array().at(index);
+  // A candidate only offers its own domain here. The wrapper theorem must
+  // prove that every *reached* call falls within the offered domain.
+  common["requires"] = entry.specification->payload.at("requires");
+  for (auto &[key, value] : step.object()) {
+    if (key == "args" || key == "when" || key == "otherwise")
+      continue;
+    if (key == "evidence") {
+      mergeItems(common, key, value);
+    } else if (key == "constraints") {
+      auto &target = common.try_emplace(key, Object{}).first->second;
+      auto &fields = std::get<Object>(target.data);
+      for (auto &[k, v] : value.object()) {
+        auto [it, inserted] = fields.emplace(k, v);
+        if (!inserted && it->second != v) {
+          require(std::holds_alternative<int64_t>(v.data) &&
+                      std::holds_alternative<int64_t>(it->second.data) &&
+                      k != "precision_bits" && k != "width_bits",
+                  "conflicting global and stage constraint: " + k);
+          it->second = std::min(v.integer(), it->second.integer());
+        }
+      }
+    } else {
+      common[key] = value;
+    }
+  }
+  return common;
+}
+
+bool flowRequiresProof(const Value &request, std::span<const Match> calls) {
+  return proofRequested(request) || request.find("requires") ||
+         std::ranges::any_of(calls, [](const Match &m) {
+           return m.entry->specification->payload.at("requires") != true;
+         });
+}
+
+Flow::Flow(const Value &request) {
+  signature = Signature::parse(Object{{"params", request.at("params")}, {"result", "i64"}});
+  require(signature.value().at("params") == request.at("params"),
+          "use concrete input types for a dataflow plan");
+  signature.effects.memory = signature.hasCollections();
+}
+
+Flow::Source Flow::source(const Value &ref) const {
+  auto &a = ref.array();
+  if (a[0] == "arg")
+    return {signature.parameters.at(a[1].unsignedInteger()), ref};
+  if (a[0] == "step") {
+    auto index = a[1].unsignedInteger();
+    return {results.at(index), Array{"local", results.size() - index - 1}};
+  }
+  if (a[0] == "field") {
+    auto base = source(a[1]);
+    if (base.type.kind() != Type::Kind::Record || base.type.boxed() ||
+        std::ranges::find(base.type.labels(), a[2].string()) == base.type.labels().end())
+      throw Error("composition", "field source requires an inline record with that field");
+    return {base.type.part(base.type.index(a[2].string())),
+            Array{"field", std::move(base.expression), a[2]}};
+  }
+  return {Type::parse(a[1]), ref};
+}
+
+bool Flow::accepts(const Value &step, const Signature &callee) const {
+  auto &args = step.at("args").array();
+  if (args.size() != callee.parameters.size())
+    return false;
+  for (size_t j = 0; j < args.size(); ++j)
+    if (!canPass(source(args[j]).type, callee.parameters[j]))
+      return false;
+  if (auto *when = step.find("when"))
+    return source(*when).type == Type::Bool &&
+           source(step.at("otherwise")).type == callee.result;
+  return true;
+}
+
+void Flow::append(const Value &step, NodeID subject, const Signature &callee) {
+  require(accepts(step, callee), "incompatible scheduled call");
+  auto wire = [&](const Value &ref, const Type &parameter, Value port) {
+    auto [type, value] = source(ref);
+    const char *transfer = "copy";
+    if (type != parameter) {
+      transfer = "borrow";
+      value = Array{"borrow", std::move(value)};
+    } else if (type.owner()) {
+      transfer = "move";
+      value = Array{"move", std::move(value)};
+    } else if (type.borrowed()) {
+      transfer = type.kind() == Type::Kind::Mut ? "exclusive" : "borrow";
+    }
+    links.emplace_back(Object{{"source", ref},
+                              {"step", results.size()},
+                              {"port", std::move(port)},
+                              {"transfer", transfer},
+                              {"type", parameter.value()}});
+    return value;
+  };
+  Array call{"call", subject.str()};
+  for (size_t i = 0; i < callee.parameters.size(); ++i)
+    call.emplace_back(wire(step.at("args").array()[i], callee.parameters[i], i));
+  if (auto *when = step.find("when")) {
+    auto condition = wire(*when, Type::Bool, "when");
+    auto other = wire(step.at("otherwise"), callee.result, "otherwise");
+    call = Array{"if", std::move(condition), std::move(call), std::move(other)};
+  }
+  calls.emplace_back(std::move(call));
+  signature.result = callee.result;
+  results.push_back(callee.result);
+  signature.effects.memory |= callee.effects.memory;
+  signature.effects.input |= callee.effects.input;
+  signature.effects.output |= callee.effects.output;
+  for (const auto &[name, abi] : callee.capabilities) {
+    auto [it, inserted] = signature.capabilities.emplace(name, abi);
+    require(inserted || it->second == abi, "incompatible provider interfaces for " + name);
+  }
+  require(signature.capabilities.size() <= MaxCapabilities, "too many provider interfaces");
+}
+
+Node Flow::finish(NodeID entry) && {
+  auto body = std::move(calls.back());
+  for (size_t i = calls.size() - 1; i > 0; --i)
+    body = Array{"let", std::move(calls[i - 1]), std::move(body)};
+  return makeFunction(entry, signature, std::move(body));
+}
+
+Node dataflow(const Snapshot &snapshot, NodeID entry, std::span<const NodeID> subjects,
+              const Value &request) {
+  auto steps = normalizeSteps(request);
+  require(steps == request.at("steps").array() && steps.size() == subjects.size(),
+          "expected one canonical wiring description per step");
+  Flow flow(request);
+  Object bindings;
+  for (size_t i = 0; i < subjects.size(); ++i) {
+    require(entry != subjects[i], "recursive dataflow plan");
+    auto sig = readSignature(snapshot, subjects[i]);
+    for (auto field : {"params", "output"})
+      if (auto *pattern = steps[i].find(field))
+        require(
+            unify(*pattern,
+                  sig.value().at(field == std::string_view("params") ? "params" : "result"),
+                  bindings),
+            "inconsistent stage type binding");
+    flow.append(steps[i], subjects[i], sig);
+  }
+  require(unify(request.at("output"), flow.signature.result.value(), bindings),
+          "inconsistent dataflow result type");
+  if (flow.signature.effects.memory)
+    if (auto *allowed = request.find("effects"))
+      require(std::ranges::find(allowed->array(), Value("memory.read")) !=
+                  allowed->array().end(),
+              "dataflow inputs require memory.read");
+  return std::move(flow).finish(entry);
+}
+} // namespace graphc::library

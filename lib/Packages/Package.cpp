@@ -29,7 +29,7 @@ void checkMember(NodeID id, const Node &node, const Manifest &manifest) {
   if (id == lockID() || id == manifest.module)
     throw Error("package_collision", "reserved package UUID", id.str());
   if (library::reserved(node.payload)) {
-    if (!library::is(node, library::Resolution) &&
+    if (!library::isResolution(node) &&
         library::record(id, node.payload).revision == node.revision)
       return;
     throw Error("package", "invalid semantic library record", id.str());
@@ -166,7 +166,7 @@ void checkConsumers(const Snapshot &snapshot, const Installation &installation,
       if (installation.lock.root.dependencies.contains(owner) &&
           ((guarantees.contains(id) && consumer.kind == NodeKind::Contract &&
             edge.kind == DependencyKind::Contract) ||
-           (strategies.contains(id) && library::is(consumer, library::Resolution) &&
+           (strategies.contains(id) && library::isResolution(consumer) &&
             edge.kind == DependencyKind::Environment) ||
            (descriptions.contains(id) && (library::is(consumer, library::Implementation) ||
                                           library::is(consumer, library::Specification)))))

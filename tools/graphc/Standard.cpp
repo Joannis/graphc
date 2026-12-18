@@ -47,9 +47,12 @@ struct LibrarySource {
         if (auto *dependencies = law->find("assumptions"))
           for (auto &ref : dependencies->array())
             premises.push_back(NodeID::named(ref.string() + "/contract"));
-        auto claim =
-            makeContract(NodeID::named(id.str() + "/contract"), id, law->at("requires"),
-                         law->at("ensures"), std::move(premises));
+        std::optional<Value> invariant;
+        if (auto *predicate = law->find("invariant"))
+          invariant = *predicate;
+        auto claim = makeContract(NodeID::named(id.str() + "/contract"), id,
+                                  law->at("requires"), law->at("ensures"),
+                                  std::move(premises), Object{}, std::move(invariant));
         item.contracts.emplace(claim.id, claim.revision);
         nodes.push_back(std::move(claim));
       }

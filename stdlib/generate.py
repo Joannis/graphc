@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from .collections import collections_package
+from .composition import verified_operations
 from .encoding import encoding_package
 from .json import json_package
 from .numeric import math_package, time_package
@@ -56,6 +57,10 @@ def releases():
                 fn.pop("contract", None)
         yield package
     yield from packages()
+    for p in packages():
+        if verified_operations(p):
+            p.manifest["version"] = "2.2.0"
+            yield p
 
 
 def main(output):

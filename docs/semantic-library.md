@@ -24,8 +24,8 @@ in direct dependencies and locally registered functions can be selected.
 A release lock determines what is installed. A resolution determines which
 specific implementations and evidence a program uses.
 
-The eight selected 2.x releases expose 102 implementations. Their 229 checks
-comprise 200 worker tests and 29 formal contracts. Every package exports a
+The eight selected 2.x releases expose 108 implementations. Their 255 checks
+comprise 220 worker tests and 35 formal contracts. Every package exports a
 proved law. For example, `std.time.after` depends on the public
 `std.math.checked_add` theorem. Its time-domain contract and proof inputs
 remain inspectable through `stdlib.get_evidence` with `verbose: true`.
@@ -216,6 +216,45 @@ connection and a proved overall result.
 python3 tests/Integration/semantic_library.py --bin build/dev
 ```
 
+## Prove a multi-input program
+
+The [ID file example](../examples/stdlib/verified.py) specifies four calls
+by their types and connections. It reads a file from the immutable input
+snapshot, decodes a bounded ASCII window, parses an ID and checks it against
+two caller-supplied bounds. The schema accepts exactly `{"id":N}` with
+one to three decimal digits, no leading zero except 0, and no whitespace.
+Syntax errors return `{"error":1}`. An ID outside the inclusive bounds
+returns `{"error":2}`. The wrapper theorem covers every possible snapshot
+and pair of bounds. File access is the caller's responsibility.
+
+Use the installation above with the 2.2 releases of `std.collections`,
+`std.string`, `std.io` and `std.json`.
+
+```sh
+python3 examples/stdlib/verified.py | "$cli" call "$db" stdlib.compose \
+  --policy tested > "$work/id-plan.json"
+jq -e 'select(.status=="compatible" and .obligations==[]) | {changes}' \
+  "$work/id-plan.json" > "$work/id-batch.json"
+"$cli" preview "$db" --allow-spec-changes --policy tested \
+  < "$work/id-batch.json" > "$work/id-review.json"
+jq --arg review "$(jq -er .review "$work/id-review.json")" '. + {if_review:$review}' \
+  "$work/id-batch.json" | "$cli" apply "$db" --allow-spec-changes --policy tested | jq -e .ok
+printf '%s' '{"id":108}' > "$work/id.json"
+"$cli" run "$db" --root "$(jq -er .entry "$work/id-plan.json")" \
+  --policy tested --stdin -- 100 200 < "$work/id.json" | jq .result
+```
+
+For your own program use `request.steps` with one to eight calls.
+`args` can contain `["arg",i]`, `["step",i]`, `["field",source,name]`
+or `["literal",type,value]`. A shared result is evaluated once. Use
+`when` with a Boolean source and `otherwise` with a fallback of the
+result type to guard a call. The verifier checks each reached call in
+the context of the whole graph. You can also omit the wiring and use an
+equality with a binary expression in `ensures`. The planner tries to
+resolve its subexpressions to proved capabilities.
+
+See [RFC 0052](rfcs/0052-verified-dataflow.md) for proof scope and replay.
+
 ## Query reference
 
 Use `graphc tools stdlib.find` for the top-level schema. Place
@@ -281,8 +320,8 @@ the outcome, so a later implementation can invalidate the counterexample.
   `minimize_latency` rank only eligible results. The latency proxy counts
   static graph operations.
 - A plan accepts optional intermediate types in `via`, `depth` from 1 to 8,
-  an explicit `entry` UUID and a wrapper `test`. The planner uses ordered,
-  unary continuations and rejects unproved nontrivial links. Submit its
+  an explicit `entry` UUID and a wrapper `test`. Use `steps` for a
+  dataflow schedule or `via` for a pipeline of unary continuations. Submit its
   `changes` to `graph.preview`, `graph.batch` and `graph.commit` under
   specification authority. Inspect `obligations` even when the requested
   structural connections are compatible.

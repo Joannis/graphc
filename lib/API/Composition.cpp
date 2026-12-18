@@ -1,21 +1,9 @@
-#include "../Library/Plan.h"
-#include "Library.h"
+#include "Composition.h"
 #include <algorithm>
 #include <set>
 
 namespace graphc::api::stdlib {
-namespace {
-constexpr size_t MaxPaths = 512, MaxEdges = 8192, MaxPlans = 16;
-
-struct Path {
-  std::vector<Match> calls;
-  Object bindings;
-  Array links;
-  int64_t score = 0;
-  std::set<std::string> missing{};
-  std::optional<Value> additional{};
-};
-Object blocked(std::string code, Value detail = {}, std::string status = "unknown") {
+Object blocked(std::string code, Value detail, std::string status) {
   return {{"status", status},
           {"changes", Array{}},
           {"entry", {}},
@@ -23,13 +11,12 @@ Object blocked(std::string code, Value detail = {}, std::string status = "unknow
            Array{Object{{"code", std::move(code)}, {"detail", std::move(detail)}}}}};
 }
 
-Value replay(Catalog &catalog, const Value &request) {
+static Value replay(Catalog &catalog, const Value &request) {
   if (request.object().size() != 1)
     throw Error("field", "a pinned resolution is exclusive with reselection inputs");
   const auto &ref = request.at("resolution");
   const auto &manifest = catalog.engine.view().at(id(ref));
-  if (!library::is(manifest, library::Resolution) ||
-      ref.at("revision") != manifest.revision.hex())
+  if (!library::isResolution(manifest) || ref.at("revision") != manifest.revision.hex())
     throw Error("stale_resolution", "resolution identity or revision changed");
   auto entry = id(manifest.payload, "entry");
   if (auto *data = ref.find("manifest"); data && *data != manifest.payload)
@@ -50,7 +37,9 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   auto &engine = catalog.onTarget(target);
   auto &view = engine.view();
   auto scratch = catalog.draft->fork();
-  bool formal = proofRequested(request);
+  bool flow = request.find("steps");
+  bool formal =
+      flow ? library::flowRequiresProof(request, path.calls) : proofRequested(request);
   std::vector<NodeID> subjects;
   std::set<NodeID> premises;
   Array steps, changes, obligations, stages;
@@ -62,7 +51,7 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
       return blocked("entry_only_memory_contract", e.subject.str());
     subjects.push_back(e.subject);
     bool needed = formal || m.checks.contains("contract") ||
-                  (i + 1 < path.calls.size() &&
+                  (!flow && i + 1 < path.calls.size() &&
                    path.calls[i + 1].entry->specification->payload.at("requires") != true);
     if (needed) {
       auto claim = e.contract(view);
@@ -70,7 +59,8 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
         return blocked("missing_callee_contract", e.subject.str());
       premises.insert(*claim);
     }
-    steps.emplace_back(library::selectionStep(engine, m, request, needed));
+    steps.emplace_back(library::selectionStep(
+        engine, m, flow ? library::stepRequirements(request, i, e) : request, needed));
     stages.emplace_back(m.value());
     for (const auto &effect : m.effects)
       effects.insert(effect.string());
@@ -85,9 +75,9 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   normalized.erase("entry");
   normalized["target"] = target.triple;
   auto policy = library::policyKey(catalog.options.policy).hex();
-  auto digest =
-      hash("library/pipeline/1", encode(Array{normalized, steps, target.identity(), policy}))
-          .hex();
+  auto digest = hash(flow ? "library/dataflow/1" : "library/pipeline/1",
+                     encode(Array{normalized, steps, target.identity(), policy}))
+                    .hex();
   auto entry =
       request.find("entry") ? id(request, "entry") : NodeID::named("library/entry/" + digest);
   auto put = [&](const Node &node) {
@@ -100,7 +90,8 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     scratch.putExact(node);
     changes.emplace_back(creation(node));
   };
-  auto fn = library::pipeline(view, entry, subjects);
+  auto fn = flow ? library::dataflow(view, entry, subjects, request)
+                 : library::pipeline(view, entry, subjects);
   put(fn);
   std::optional<NodeID> theorem, fixture;
   auto sig = Signature::fromPayload(fn.payload);
@@ -110,7 +101,8 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     auto claim = library::programContract(entry, sig, request, premises);
     theorem = claim.id;
     put(claim);
-  } else {
+  }
+  if (!proofRequested(request)) {
     obligations.emplace_back(Object{{"code", "end_to_end_behavior_unproved"}});
   }
   if (sig.effects.memory)
@@ -149,14 +141,15 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     evidence.emplace_back(verified.value());
   }
   auto manifestID = NodeID::named("library/resolution/" + entry.str());
-  auto manifest = library::record(manifestID, Object{{"format", library::Resolution},
-                                                     {"entry", entry.str()},
-                                                     {"target", target.identity()},
-                                                     {"policy", policy},
-                                                     {"body", fn.revision.hex()},
-                                                     {"request", normalized},
-                                                     {"contract", proof},
-                                                     {"steps", steps}});
+  auto manifest = library::record(
+      manifestID, Object{{"format", flow ? library::Dataflow : library::Resolution},
+                         {"entry", entry.str()},
+                         {"target", target.identity()},
+                         {"policy", policy},
+                         {"body", fn.revision.hex()},
+                         {"request", normalized},
+                         {"contract", proof},
+                         {"steps", steps}});
   put(manifest);
   auto candidate = scratch.preview();
   (void)packages::installed(candidate);
@@ -168,7 +161,8 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
           {"resolution", Object{{"id", manifestID.str()},
                                 {"revision", manifest.revision.hex()},
                                 {"manifest", manifest.payload}}},
-          {"strategy", subjects.size() > 1     ? "compose"
+          {"strategy", flow                    ? "dataflow"
+                       : subjects.size() > 1   ? "compose"
                        : path.bindings.empty() ? "direct"
                                                : "instantiate"},
           {"bindings", path.bindings},
@@ -179,7 +173,6 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
           {"obligations", std::move(obligations)},
           {"plan_stats", statistics(checked)}};
 }
-} // namespace
 
 Value Catalog::compose(std::string_view op, const Value &request) {
   if (request.find("resolution"))
@@ -191,6 +184,8 @@ Value Catalog::compose(std::string_view op, const Value &request) {
   auto target = targetFor(options.target, request);
   if (!target)
     return blocked("unsupported_target", request.at("target"), "incompatible");
+  if (request.find("steps"))
+    return planDataflow(*this, request, *target);
   size_t depth = request.find("depth") ? request.at("depth").unsignedInteger() : 6;
   if (depth == 0 || depth > 8)
     throw Error("range", "composition depth must be 1..8");
@@ -253,6 +248,22 @@ Value Catalog::compose(std::string_view op, const Value &request) {
     if (rejected)
       return *rejected;
     return blocked("unsatisfied_selection", std::move(exclusions));
+  }
+  if (via.empty()) {
+    if (auto steps = inferDataflow(request)) {
+      auto inputs = request.object();
+      inputs["steps"] = std::move(*steps);
+      try {
+        auto proposal = planDataflow(*this, normalize(inputs, "compose"), *target);
+        if (proposal.at("status") == "compatible")
+          return proposal;
+        if (!rejected)
+          rejected = proposal.object();
+      } catch (const Error &error) {
+        if (error.code != "composition" && error.code != "type" && error.code != "signature")
+          throw;
+      }
+    }
   }
   // Breadth first, no recursion and no repeated implementation in a path.
   // Never deduplicate paths just by their output type: guarantees can differ.

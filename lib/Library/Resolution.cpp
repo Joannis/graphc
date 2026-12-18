@@ -86,7 +86,7 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
   const auto &snapshot = engine.view();
   std::vector<NodeID> manifests;
   for (auto id : snapshot.select({NodeKind::Environment}))
-    if (is(snapshot.at(id), Resolution))
+    if (isResolution(snapshot.at(id)))
       manifests.push_back(id);
   if (manifests.empty())
     return {};

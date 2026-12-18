@@ -184,6 +184,7 @@ class Package:
         ensures=None,
         requires=True,
         assumptions=(),
+        invariant=None,
         semantic=None,
     ):
         if not tests or name in self.functions:
@@ -207,7 +208,9 @@ class Package:
             fn["contract"] = {"requires": _lower(requires), "ensures": _lower(ensures)}
             if assumptions:
                 fn["contract"]["assumptions"] = [uid(symbol) for symbol in assumptions]
-        elif assumptions:
+            if invariant is not None:
+                fn["contract"]["invariant"] = _lower(invariant)
+        elif assumptions or invariant is not None:
             raise ValueError(f"{self.name}.{name} has assumptions without a law")
         if public:
             category = self.name.removeprefix("std.")

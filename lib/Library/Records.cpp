@@ -1,4 +1,4 @@
-#include "graphc/Verification/Library.h"
+#include "Dataflow.h"
 #include <algorithm>
 #include <set>
 
@@ -9,7 +9,8 @@ using K = NodeKind;
 
 constexpr std::pair<std::string_view, K> formats[] = {
     {Capability, K::Interface}, {Specification, K::Interface}, {Implementation, K::Operation},
-    {Applicability, K::Effect}, {Evidence, K::Environment},    {Resolution, K::Environment}};
+    {Applicability, K::Effect}, {Evidence, K::Environment},    {Resolution, K::Environment},
+    {Dataflow, K::Environment}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -111,6 +112,8 @@ bool is(const Node &node, std::string_view tag) {
   return std::ranges::find(formats, std::pair{tag, node.kind}) != std::end(formats);
 }
 
+bool isResolution(const Node &node) { return is(node, Resolution) || is(node, Dataflow); }
+
 Node record(NodeID id, const Value &data, Value metadata) try {
   auto tag = format(data);
   std::vector<Dependency> edges;
@@ -175,12 +178,13 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     for (auto &claim : data.at("obligations").array())
       edges.push_back({NodeID::parse(claim.string()), D::Contract});
     require(data.at("challenges").array().size() <= 8, "too many challenges");
-  } else if (tag == Resolution) {
+  } else if (tag == Resolution || tag == Dataflow) {
     fields(data,
            {"format", "entry", "target", "request", "steps", "policy", "body", "contract"});
     edges.push_back({ref(data, "entry"), D::Implementation});
     data.at("target").object();
-    data.at("request").object();
+    require(bool(data.at("request").find("steps")) == (tag == Dataflow),
+            "resolution format does not match the call wiring");
     Digest::parse(data.at("policy").string());
     Digest::parse(data.at("body").string());
     auto evidencePin = [&](const Value &pin) {
@@ -254,7 +258,7 @@ void validate(const Snapshot &snapshot) {
                 "too many retained challenges for one subject");
       } else if (is(node, Specification))
         link(snapshot, node, "capability", Capability);
-      else if (is(node, Resolution)) {
+      else if (isResolution(node)) {
         const auto &data = node.payload;
         auto entry = ref(data, "entry");
         require(node.id == NodeID::named("library/resolution/" + entry.str()),
@@ -274,7 +278,10 @@ void validate(const Snapshot &snapshot) {
                             pin.at("revision").string(),
                     "unrelated or changed resolution evidence");
         }
-        require(pipeline(snapshot, entry, subjects).revision == snapshot.at(entry).revision &&
+        auto expected = is(node, Dataflow)
+                            ? dataflow(snapshot, entry, subjects, data.at("request"))
+                            : pipeline(snapshot, entry, subjects);
+        require(expected.revision == snapshot.at(entry).revision &&
                     data.at("body").string() == snapshot.at(entry).revision.hex(),
                 "entry does not match resolution steps");
       }

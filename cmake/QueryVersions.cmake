@@ -49,8 +49,9 @@ graphc_query_version(graphc_verification LIBRARY_BINDING 1 ${types}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
 graphc_query_version(graphc_verification LIBRARY_RESOURCE 1 ${types}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
-graphc_query_version(graphc_verification LIBRARY_RESOLUTION 1 ${graph} ${types}
-  include/graphc/Verification/Library.h lib/Library/Queries.cpp lib/Library/Resolution.cpp)
+graphc_query_version(graphc_verification LIBRARY_RESOLUTION 2 ${graph} ${types}
+  include/graphc/Verification/Library.h lib/Library/Queries.cpp lib/Library/Resolution.cpp
+  lib/Library/Dataflow.h lib/Library/Dataflow.cpp)
 graphc_query_version(graphc_verification IMPLICATION 1 ${symbolic}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
 graphc_query_version(graphc_verification EQUIVALENCE 4 ${symbolic}

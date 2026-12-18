@@ -1,11 +1,11 @@
-#include "Plan.h"
+#include "Dataflow.h"
 #include <algorithm>
 
 namespace graphc::library {
 Object stageRequirements(const Value &request) {
   Object common = request.object();
   for (auto key : {"params", "output", "requires", "ensures", "properties", "text", "via",
-                   "test", "entry", "depth", "required_effects"})
+                   "test", "entry", "depth", "required_effects", "steps"})
     common.erase(key);
   // Filter out calls lacking a summary before expending a wrapper proof.
   if (proofRequested(request)) {
@@ -104,12 +104,13 @@ void validateSelection(Engine &engine, const Node &manifest) {
   require(request.at("target") == target.triple, "target does not match request");
   const auto &steps = data.at("steps").array();
   auto n = steps.size();
-  bool single = n == 1;
+  bool flow = is(manifest, Dataflow);
+  bool single = n == 1 && !flow;
   bool named = request.find("id") || request.find("capability");
   require(single ? (named || request.find("output"))
                  : (!named && request.find("params") && request.find("output")),
           "missing or mismatched pipeline endpoints");
-  auto depth = request.find("depth") ? request.at("depth").unsignedInteger() : 6;
+  auto depth = request.find("depth") ? request.at("depth").unsignedInteger() : flow ? 8 : 6;
   require(depth >= n && depth <= 8, "pipeline exceeds requested depth");
   auto *via = request.find("via");
   if (via && !via->array().empty())
@@ -122,23 +123,30 @@ void validateSelection(Engine &engine, const Node &manifest) {
       missing.insert(site.string());
   for (auto &step : steps) {
     auto impl = NodeID::parse(step.at("implementation").string());
-    require(seen.insert(impl).second, "repeated implementation");
+    require(flow || seen.insert(impl).second, "repeated implementation");
     entries.push_back(Entry::read(view, view.at(impl)));
   }
 
   Object bindings;
-  bool formal = proofRequested(request);
+  bool formal =
+      proofRequested(request) ||
+      (flow && (request.find("requires") || std::ranges::any_of(entries, [](const auto &e) {
+                  return e.specification->payload.at("requires") != true;
+                })));
   Matcher matcher{engine, target, nullptr, MaxMemoryBytes, true};
   for (size_t i = 0; i < n; ++i) {
     const auto &e = entries[i];
-    if (auto *id = request.find("id"))
+    const auto &selector = flow ? request.at("steps").array().at(i) : request;
+    if (auto *id = selector.find("id"))
       require(e.refersTo(NodeID::parse(id->string())),
               "implementation is outside the requested binding");
-    if (auto *key = request.find("capability"))
+    if (auto *key = selector.find("capability"))
       require(*key == e.key() || *key == e.capability->id.str(),
               "different capability requested");
     Object requirements = single ? request.object() : stageRequirements(request);
-    if (!single) {
+    if (flow) {
+      requirements = stepRequirements(request, i, e).object();
+    } else if (!single) {
       if (i == 0) {
         require(unify(request.at("params"), e.sig.value().at("params"), bindings),
                 "input binding changed");
@@ -163,13 +171,14 @@ void validateSelection(Engine &engine, const Node &manifest) {
     require(!match.requiresFreshArena(), "entry-only evidence used as a summary");
     bool needsContract =
         formal || match.checks.contains("contract") ||
-        (i + 1 < n && entries[i + 1].specification->payload.at("requires") != true);
+        (!flow && i + 1 < n && entries[i + 1].specification->payload.at("requires") != true);
     if (needsContract) {
       auto claim = e.contract(view);
       require(claim.has_value(), "selected call lacks required summary");
       premises.insert(*claim);
     }
-    require(selectionStep(engine, match, request, needsContract) == steps[i],
+    require(selectionStep(engine, match, flow ? Value(requirements) : request,
+                          needsContract) == steps[i],
             "pinned call or evidence differs from the checked selection");
   }
   require(missing.empty(), "missing required operation site");

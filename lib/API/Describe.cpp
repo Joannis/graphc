@@ -41,9 +41,9 @@ Value describe(const SessionOptions &options, const Value &args) {
     Object triple{{"array", "i32"}, {"length", 3}};
     return Object{
         {"operations", tools},
-        {"records",
-         Array{library::Capability, library::Specification, library::Implementation,
-               library::Evidence, library::Applicability, library::Resolution}},
+        {"records", Array{library::Capability, library::Specification,
+                          library::Implementation, library::Evidence, library::Applicability,
+                          library::Resolution, library::Dataflow}},
         {"catalog", "Install a launcher-selected package set. Only direct exports and local "
                     "bindings are selectable."},
         {"discovery", "Use stdlib.search for lexical hints. stdlib.find checks typed "
@@ -82,7 +82,10 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Numeric filters include numeric, precision_bits, width_bits and rounding. Latency "
          "ranking uses static graph size as a proxy."},
         {"composition",
-         "stdlib.compose plans up to eight sequential steps. Use via for intermediate types "
+         "stdlib.compose plans up to eight calls. For dataflow supply params, output and "
+         "steps with args from [arg,i], [step,i], [literal,type,value] or "
+         "[field,source,key]. "
+         "Use when and otherwise for a conditional call. Use via for pipeline intermediates "
          "and test for a wrapper test. Inspect obligations and review changes with "
          "graph.preview before graph.batch or graph.stage_review."},
         {"resolution", "stdlib.specialize accepts a request or a resolution with a pinned id "
