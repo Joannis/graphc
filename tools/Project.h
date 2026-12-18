@@ -11,6 +11,7 @@ struct Project {
   static bool localDirectory(const std::filesystem::path &);
   static Project discover(const ProjectOptions &);
   std::shared_ptr<const packages::Sources> sources() const;
+  void configure(SessionOptions &, const ProjectOptions &) const;
   void ignoreLocalFiles() const;
   Value description() const;
   std::unique_ptr<Store> open() const;

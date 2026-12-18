@@ -3,6 +3,7 @@
 #include "graphc/Runtime/Output.h"
 #include "graphc/Verification/Verification.h"
 #include <filesystem>
+#include <functional>
 #include <set>
 
 namespace graphc {
@@ -11,7 +12,8 @@ struct Index;
 }
 namespace packages {
 class Sources;
-}
+struct Lockfile;
+} // namespace packages
 
 // A named subset of graph operations. This controls dispatch and discovery
 // in one session. Each enabled operation retains its full semantics.
@@ -35,6 +37,17 @@ struct PackageWorkspace {
   std::filesystem::path root, output;
 };
 
+// All paths and native link inputs are selected at launch. Only the CLI
+// can opt into compiling explicitly reviewed local adapter sources.
+struct ApplicationHost {
+  static constexpr std::string_view Format = "graphc.app/1";
+  static constexpr std::string_view Adapters = "graphc.adapters/1";
+  std::filesystem::path database;
+  Value links;
+  std::function<Value(const packages::Lockfile &, const std::filesystem::path &)> compile;
+  bool directAdd = false;
+};
+
 struct SessionOptions {
   Runner runner;
   Target target = Target::native();
@@ -47,6 +60,7 @@ struct SessionOptions {
   std::optional<CapabilityGrants> grants{};
   std::shared_ptr<const packages::Sources> sources{};
   std::optional<PackageWorkspace> workspace{};
+  std::optional<ApplicationHost> application{};
 };
 
 // Handles are private to a Session. Closing it discards all open transactions.

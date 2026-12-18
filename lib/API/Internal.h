@@ -20,6 +20,8 @@ void validateStep(const Value &step);
 // accept stable identities and a detached graph. Callers must still verify.
 std::vector<NodeID> stageSources(Transaction &, const Value &batch);
 Value workspace(std::string_view operation, const SessionOptions &, const Value &args);
+Value application(std::string_view operation, const SessionOptions &, const Value &args,
+                  std::map<Digest, Output> &outputs);
 
 inline NodeID id(const Value &args, std::string_view field = "id") {
   return NodeID::parse(args.at(field).string());

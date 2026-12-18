@@ -1,3 +1,4 @@
+#include "Application.h"
 #include "Build.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
@@ -29,13 +30,19 @@ using namespace graphc;
 Value help(std::string_view command = {}) {
   Object commands{
       {"version", "graphc version"},
-      {"init", "graphc init [DIR] [--jobs 1..16] [--no-cache]"},
+      {"init", "graphc init [DIR] [--template command|service [--name NAME]] [--jobs 1..16] "
+               "[--no-cache]"},
+      {"add", "graphc add NAME[@RANGE]... [--packages FILE] [--preview | --if-review DIGEST] "
+              "[--project DIR]"},
+      {"install", "graphc install [--locked] [--packages FILE] [--preview | --if-review "
+                  "DIGEST] [--project DIR]"},
+      {"test", "graphc test [--locked] [--packages FILE] [--project DIR] [options]"},
       {"tools", "graphc tools [graph.METHOD|stdlib.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
-      {"build", "graphc build DB [--target TRIPLE] [--root UUID | --entry NAME] [--out "
+      {"build", "graphc build [DB] [--target TRIPLE] [--root UUID | --entry NAME] [--out "
                 "NEW_DIR | --library NEW_DIR | [--service] [--native FILE] --exe "
                 "NEW_FILE] [--expect-interface DIGEST] [--module UUID] [view] [options]"},
-      {"run", "graphc run DB [--root UUID | --entry NAME] [--expect-interface DIGEST] "
+      {"run", "graphc run [DB] [--root UUID | --entry NAME] [--expect-interface DIGEST] "
               "[--module UUID] [view] "
               "[options] [--capabilities FILE [--record NEW_FILE] | --replay FILE] [--stdin] "
               "[--stream [--lines] [--chunk-bytes N]] [--stdout] [-- ARG ...]"},
@@ -92,6 +99,14 @@ Value help(std::string_view command = {}) {
   if (selected == commands.end())
     throw Error("usage", "unknown command");
   Object result{{"usage", std::move(selected->second)}};
+  if (command == "build" || command == "run" || command == "init" || command == "test" ||
+      command == "add" || command == "install")
+    result["application"] =
+        "Start with graphc init --template command or service. Discover graphc.app.json or "
+        "select --project DIR. Use --packages FILE or GRAPHC_PACKAGES for external catalogs. "
+        "Build with optional --locked, --native FILE or --adapters FILE [--include DIR] "
+        "[--library-dir DIR]. Run a worker step by default. Launch a child with graphc run "
+        "--standalone -- ARGS, including an explicit --listen endpoint for services.";
   if (command == "init")
     result["setup"] =
         "Create a local GraphC project and verify the bundled standard library "
@@ -220,6 +235,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"package_format", packages::Manifest::Format},
                   {"flow_format", FlowFormat},
                   {"workspace_format", PackageWorkspace::Format},
+                  {"application_format", ApplicationHost::Format},
+                  {"application_adapters", ApplicationHost::Adapters},
                   {"adapter_format", PackageWorkspace::AdapterFormat},
                   {"native_package_format", packages::Manifest::NativeFormat},
                   {"native_abi", packages::NativeABI},
@@ -290,14 +307,20 @@ int main(int argc, char **argv) {
       llvm::outs() << graphc::json(help(op)) << '\n';
       return 0;
     }
-    if (argc >= 3 && op != "tools" && op != "init" && op != "cache" && op != "snapshot") {
+    bool app = graphc::applicationCommand(argc, argv);
+    if (!app && argc >= 3 && op != "tools" && op != "init" && op != "cache" &&
+        op != "snapshot") {
       if (op != "build")
         graphc::pathArgument(argv[2]);
       if (op == "session")
         return graphc::serveCLI(argc, argv);
     }
     std::optional<std::string> raw;
-    auto result = command(argc, argv, raw);
+    std::optional<int> childStatus;
+    auto result =
+        app ? graphc::runApplication(argc, argv, childStatus) : command(argc, argv, raw);
+    if (childStatus)
+      return *childStatus;
     bool denied = result.find("ok") && !result.at("ok").boolean();
     if (raw && !denied) {
       auto &stream = llvm::outs();

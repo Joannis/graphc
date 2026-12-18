@@ -142,6 +142,7 @@ target_link_libraries(graph-opt PRIVATE graphc_compiler)
 add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sources.cpp
   lib/API/Session.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/Packages.cpp lib/API/Workspace.cpp lib/API/WorkspaceGraph.cpp lib/API/WorkspaceFiles.cpp
+  lib/API/SourceBuild.cpp lib/API/Application.cpp lib/API/ApplicationSource.cpp lib/API/ApplicationBuild.cpp
   lib/API/Library.cpp lib/API/Discovery.cpp lib/API/LibraryComparison.cpp
   lib/API/Composition.cpp lib/API/Dataflow.cpp lib/API/Generics.cpp lib/API/Improvement.cpp
   lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp
@@ -165,7 +166,7 @@ add_custom_command(OUTPUT "${graphc_standard}"
 target_sources(graphc_api PRIVATE lib/API/Standard.cpp "${graphc_standard}")
 target_include_directories(graphc_api PRIVATE "${PROJECT_BINARY_DIR}/generated")
 add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
-  tools/graphc/Standard.cpp tools/Project.cpp
+  tools/graphc/Standard.cpp tools/graphc/Application.cpp tools/Project.cpp
   tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp tools/graphc/Packages.cpp)
 target_include_directories(graphc PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(graphc PRIVATE graphc_api graphc_exchange GraphC::LLVM SQLite::SQLite3

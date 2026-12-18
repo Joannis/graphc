@@ -123,6 +123,38 @@ on another machine. Application changes live in the local database. Use
 snapshot export to transfer those changes. See [discovery and explicit
 overrides](docs/agents.md#project-discovery).
 
+## Start a source application
+
+From an empty directory, with `graphc` on your path, create and check a
+service using the bundled HTTP and TCP packages.
+
+```sh
+graphc init --template service --name demo.hello
+graphc test
+graphc build
+graphc run --locked
+graphc run --locked -- --listen 127.0.0.1:8080
+```
+
+The first run returns a bind action in the isolated worker. The second
+starts a separate executable. Try `curl http://127.0.0.1:8080/` in
+another shell and stop the server with Ctrl-C. Use `--template command`
+for an application that initially returns 42.
+
+Edit `graph.json` and `tests.json`. Commit them with `package.json`,
+`graphc.app.json`, any `contracts.json` and `graphc.lock`. Keep
+`.graphc/` local. To add dependencies from a trusted local workspace,
+set `GRAPHC_PACKAGES` to the absolute `sources.json` path returned by
+`graphc package build` or pass `--packages FILE` to `graphc add`.
+For example, `graphc add web db.sqlite http.client` extends the lock
+without changing existing releases. Use `graphc install --locked` to
+restore the exact solution on another machine with those sources.
+Adding a dependency never grants live I/O.
+
+See the [agent workflow](docs/agents.md#build-an-application) and
+[application format](docs/rfcs/0065-application-projects.md) for
+imports, pinned native links and review before installation.
+
 ## Build your first native program
 
 The following graph defines two functions, two tests and two contracts. The

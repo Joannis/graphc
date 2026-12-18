@@ -84,10 +84,10 @@ Lockfile select(const Sources &sources, const Value &args, const Installation *e
 } // namespace
 
 bool Session::workspaceOperation(std::string_view op) {
-  return op == "graph.package_init" || op == "graph.package_build" ||
-         op == "graph.package_test" || op == "graph.package_preview" ||
-         op == "graph.package_add" || op == "graph.package_upgrade" ||
-         op == "graph.package_audit";
+  return op.starts_with("graph.app_") || op == "graph.package_init" ||
+         op == "graph.package_build" || op == "graph.package_test" ||
+         op == "graph.package_preview" || op == "graph.package_add" ||
+         op == "graph.package_upgrade" || op == "graph.package_audit";
 }
 
 Value Session::package(std::string_view op, const Value &args) {

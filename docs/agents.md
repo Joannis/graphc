@@ -91,7 +91,8 @@ prints the selected root, database path, existence flag and optional sources.
 Detection uses the server process's working directory when it starts.
 Use `--project DIR` to pin one directory if the client starts elsewhere.
 
-The nearest `.graphc` directory, recognized store, sources document or Git
+The nearest `graphc.app.json`, `graphc.workspace.json`, `.graphc`
+directory, recognized store, sources document or Git
 root determines the project. Without any marker, the working directory wins.
 `.graphc/graph.sqlite` takes priority over a single GraphC `.sqlite`,
 `.sqlite3` or `.db` at the root. The launcher checks the GraphC application
@@ -289,6 +290,39 @@ out of callee assumptions. Local table updates, iteration and sorting
 have [bounded models](rfcs/0048-nested-storage.md). Use tests for
 nested storage, larger sorts and owned returns. See the
 [proof example](rfcs/0047-owned-collections.md#local-allocation-proofs).
+
+### Build an application
+
+Start `graph-mcp` in the application directory, or use `--project DIR`.
+Select external sources with `--packages FILE` or `GRAPHC_PACKAGES`.
+Grant `--allow-spec-changes` only to authorized authors. See
+`graph.describe` with `topic=packages` for launch settings.
+
+1. In an empty project call `graph.app_init` with `{"template":"service"}`
+   or `{"template":"command"}`. Edit the resulting source batches on disk.
+   The manifest pins the module identity. `graphc.app.json` selects the
+   local entry and maps aliases to direct public imports.
+2. Call `graph.app_add` with e.g. `{"packages":{"web":"*"}}`. Review
+   `changes`, `trust`, `operations` and `review`. Repeat with the same
+   package map and `if_review` to install. Use `include_lock` for exact
+   release records. No new dependency is required to run either starter.
+3. Use `graph.app_test` or `graph.app_preview` after edits. Apply the
+   returned `review` as `if_review` to `graph.app_install` or
+   `graph.app_build`. Set `locked=true` to require an existing lock.
+   Build returns a private executable path and artifact identities.
+   Inspect the installed bindings with `graph.packages` and `stdlib.find`.
+   Keep source edits in the batches. Independent store edits will cause a
+   conflict at the next source build.
+4. `graph.app_run` accepts typed `args`, `input` and `replay`. Fetch
+   further output with `graph.output` on the same connection. For the
+   service starter the default input is the startup event and state zero.
+   Use the fixtures in `tests.json` for subsequent events. No generated
+   code executes in the MCP server. Native builds require operator-selected
+   `--app-native FILE` links. Only a separate operator launch can listen
+   or grant native access.
+
+See [application projects](rfcs/0065-application-projects.md) for CLI
+equivalents and the approval format.
 
 ### Develop workspace packages
 

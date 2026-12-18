@@ -27,13 +27,15 @@ public:
   const fs::path root, output;
   std::optional<Value> document(const fs::path &relative);
   void change(const fs::path &relative, Value data);
-  void finish(const std::optional<Value> &config = {});
+  void finish(const std::optional<Value> &config = {},
+              const std::function<void()> &commit = {});
   void validate() const;
   Value initialize(const std::string &name, const std::string &version);
   Member load(const std::string &name);
   std::string_view adapterSource(const Member &);
   Digest identity() const;
   std::unique_ptr<Store> cache(CacheMode mode);
+  std::unique_ptr<Store> applicationStore(const fs::path &database);
   void audit(const packages::Lockfile &) const;
 
 private:
@@ -48,6 +50,7 @@ private:
   };
   Lock sourceLock;
   std::optional<Lock> outputLock;
+  void prepareOutput();
   const std::optional<std::string> &read(const fs::path &relative);
 };
 } // namespace graphc::api::workspace_graph

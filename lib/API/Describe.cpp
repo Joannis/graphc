@@ -319,6 +319,21 @@ Value describe(const SessionOptions &options, const Value &args) {
                             {"version", "1.0.0"},
                             {"dependencies", Object{{"demo.math", "^1.0.0"}}}}},
         {"lock_format", packages::Lockfile::Format},
+        {"application",
+         Object{{"enabled", options.application.has_value()},
+                {"write",
+                 options.application.has_value() && options.access == Access::Specification},
+                {"format", ApplicationHost::Format},
+                {"manifest", "graphc.app.json"},
+                {"lock", "graphc.lock"},
+                {"templates", Array{"command", "service"}},
+                {"source",
+                 "Edit graph.json, tests.json and optional contracts.json. The application "
+                 "entry is a local UUID or $alias. Map imports to [package, export]."},
+                {"workflow",
+                 "Preview graph.app_add with packages mapping names to ranges. Repeat with "
+                 "if_review. Run graph.app_test, graph.app_preview and graph.app_build. Use "
+                 "graph.app_run for a command or a service step in the worker."}}},
         {"workspace",
          Object{{"enabled", options.workspace.has_value()},
                 {"write",

@@ -486,6 +486,57 @@ def adapters(directory):
     replayed = run(directory, "run", db, "--root", fn["id"], "--replay", tape)
     assert replayed["stats"]["external_replayed"] == 1 and replayed["stats"]["external_calls"] == 0
 
+    # A locked application can call the package, but neither a test nor
+    # package-provided metadata can authorize a live binding.
+    app = directory / "tool"
+    run(directory, "init", app, "--template", "command")
+    run(app, "add", "example.native", "--packages", built["sources"])
+    descriptor = read(app / "graphc.app.json")
+    descriptor["imports"] = {"zero": ["example.native", "identity"]}
+    save(app / "graphc.app.json", descriptor)
+    graph = read(app / "graph.json")
+    graph["changes"][0]["args"]["payload"] = {
+        "effects": "infer",
+        "interface": {"params": [], "result": "string"},
+        "body": ["block", ["return", ["call", "$zero"]]],
+    }
+    save(app / "graph.json", graph)
+    tests = read(app / "tests.json")
+    tests["changes"][0]["args"].update(expected="", replay=replay)
+    save(app / "tests.json", tests)
+    run(app, "build", "--locked", error="native_links")
+    assert run(app, "run", "--replay", tape)["result"] == ""
+    approval = app / "adapters.json"
+    binding = {"sha256": "0" * 64, "libraries": [], "grants": {name: 1}}
+    config = {
+        "format": "graphc.adapters/1",
+        "workspace": "..",
+        "bindings": {"example.native": binding},
+        "max_resources": 0,
+        "transport": None,
+    }
+    save(approval, config)
+    run(app, "build", "--adapters", approval, error="conflict")
+    binding["sha256"] = digest
+    save(approval, config)
+    linked = run(app, "build", "--locked", "--adapters", approval)
+    denied = subprocess.run([linked["binary"]], capture_output=True, check=False, timeout=10)
+    assert denied.returncode and json.loads(denied.stderr)["error"] == "capability_denied"
+    captured = app / "recording.json"
+    assert (
+        run(app, "run", "--adapters", approval, "--", "--grant", name, "--record", captured) == ""
+    )
+    assert read(captured) == replay
+    with Client(mcp, None, "--project", app, allow, "--structured-only") as agent:
+        assert agent.call("app_build", error=True)["error"] == "native_links"
+        assert agent.call("app_build", adapters=str(approval), error=True)["error"] == "field"
+    with Client(mcp, None, "--project", app, allow, "--app-native", links) as agent:
+        approved = agent.call("app_build", locked=True)
+        assert approved["native"] == linked["native"]
+        replayed = agent.call("app_run", replay=replay)
+        assert replayed["result"] == "" and replayed["stats"]["external_calls"] == 0
+        assert agent.call("app_run", grant=name, error=True)["error"] == "field"
+
 
 if __name__ == "__main__":
     for case in (local, paths_and_aliases, external, protocol, adapters):

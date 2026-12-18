@@ -147,6 +147,13 @@ Value Session::call(std::string_view op, const Value &args) {
   if (!options.tools.all() && !options.tools.includes(op))
     throw Error("operation", "graph operation unavailable in this session");
   api::validate(op, args);
+  if (op.starts_with("graph.app_")) {
+    if (op == "graph.app_run") {
+      outputs.clear();
+      streamOutput.reset();
+    }
+    return api::application(op, options, args, outputs);
+  }
   if (op.starts_with("stdlib.")) {
     if (args.find("snapshot"))
       return api::stdlib::Catalog(store, options, view(args), nullptr, &libraryIndex)

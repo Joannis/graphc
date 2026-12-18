@@ -81,9 +81,9 @@ public:
            "graph.equivalence or require equivalence=true in graph.refactor. "
            "Keep the tx from graph.begin on this connection for graph.batch, graph.verify, "
            "graph.execute and graph.commit. Use dotted operation names inside batches. "
-           "A failed commit leaves the draft open. Reserve the CLI for explicit CLI "
-           "requests or tasks without an MCP equivalent, such as project initialization "
-           "or linking an executable.";
+           "A failed commit leaves the draft open. Use graph.app_init, graph.app_add, "
+           "graph.app_test, graph.app_build and graph.app_run for source projects. "
+           "Only the operator can grant live sockets or compile native adapters.";
   }
   std::optional<Value> handle(const Value &request) {
     if (!std::holds_alternative<Object>(request.data) || !request.find("jsonrpc") ||
@@ -179,9 +179,10 @@ public:
 
 private:
   Value invoke(std::string_view name, const Value &args) {
-    if (Session::workspaceOperation(name)) {
-      // Scaffolding and local verification do not open, migrate or create
-      // the application database, even in a newly discovered project.
+    // Executions retain one capture for graph.output on the agent session.
+    if (Session::workspaceOperation(name) && name != "graph.app_run") {
+      // Source workflows own their transactions. No active graph session
+      // or open draft is required for application or package operations.
       Store memory(":memory:");
       return Session(memory, options).call(name, args);
     }
@@ -216,6 +217,7 @@ int main(int argc, char **argv) {
       flags.emplace_back("--show-project (print resolved paths without opening a store)");
       flags.emplace_back("--capabilities FILE");
       flags.emplace_back("--packages FILE");
+      flags.emplace_back("--app-native FILE (operator-approved application link objects)");
       flags.emplace_back("--structured-only");
       flags.emplace_back("--tools NAME[,NAME...] (graph.* or stdlib.* methods)");
       std::cout
@@ -240,11 +242,13 @@ int main(int argc, char **argv) {
       settings.database = pathArgument(argv[first++]);
     auto options = launchOptions(argc, argv, first, nullptr, &settings);
     auto project = Project::discover(settings);
-    if (project.inferred)
-      options.workspace =
-          PackageWorkspace{project.root, project.root / ".graphc" / "workspace"};
-    if (!options.sources && !project.packages.empty())
-      options.sources = project.sources();
+    project.configure(options, settings);
+    if (!settings.applicationLinks.empty()) {
+      if (!options.application)
+        throw Error("usage", "--app-native requires a discovered project");
+      options.application->links =
+          optionDocument(settings.applicationLinks.c_str(), "native_links");
+    }
     if (settings.showProject) {
       std::cout << json(project.description()) << '\n';
       return 0;

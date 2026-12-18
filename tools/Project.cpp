@@ -123,6 +123,12 @@ fs::path packagesAt(const fs::path &root) {
     if (Project::localFile(selection))
       match = selection;
   }
+  if (match.empty() && Project::localFile(root / "graphc.app.json") &&
+      directory(root / ".graphc" / "app")) {
+    auto selection = root / ".graphc" / "app" / "sources.json";
+    if (Project::localFile(selection))
+      match = selection;
+  }
   return match;
 }
 
@@ -202,7 +208,8 @@ Project Project::discover(const ProjectOptions &config) {
   for (auto dir = start;; dir = dir.parent_path()) {
     if (dir != start && boundary(dir))
       break;
-    bool marker = directory(dir / ".graphc") || localFile(dir / "graphc.workspace.json");
+    bool marker = directory(dir / ".graphc") || localFile(dir / "graphc.workspace.json") ||
+                  localFile(dir / "graphc.app.json");
     auto database = databaseAt(dir);
     auto sources = config.packages.empty() ? packagesAt(dir) : fs::path{};
     if (marker || !database.empty() || !sources.empty() || present(dir / ".git") || pinned) {
@@ -229,6 +236,24 @@ Value Project::description() const {
       {"packages", packages.empty() ? Value{} : Value(fs::absolute(packages).string())},
       {"discovered", inferred},
       {"existing", existing}};
+}
+
+void Project::configure(SessionOptions &options, const ProjectOptions &settings) const {
+  if (inferred) {
+    options.workspace = PackageWorkspace{root, root / ".graphc" / "workspace"};
+    options.application.emplace();
+    options.application->database = database;
+    // An operator may supply an application catalog once in the launcher
+    // environment. Never read a registry or another project from the manifest.
+    if (!options.sources && settings.packages.empty() &&
+        (packages.empty() || packages == root / ".graphc" / "app" / "sources.json")) {
+      if (auto *catalog = std::getenv("GRAPHC_PACKAGES"); catalog && *catalog)
+        options.sources = std::make_shared<packages::Sources>(packages::Sources::open(
+            optionDocument(catalog, "package_source"), fs::path(catalog).parent_path()));
+    }
+  }
+  if (!options.sources && !packages.empty())
+    options.sources = sources();
 }
 
 std::unique_ptr<Store> Project::open() const try {

@@ -1,4 +1,5 @@
 #include "Build.h"
+#include "../../lib/API/SourceBuild.h"
 #include "../Project.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
@@ -39,6 +40,7 @@ size_t readStream(std::span<char> buffer, std::chrono::steady_clock::time_point 
   }
 }
 
+} // namespace
 Input readInput() {
   std::string bytes;
   char chunk[16384];
@@ -52,17 +54,7 @@ Input readInput() {
   return Input(std::move(bytes));
 }
 
-Digest objectSet(const Target &target, const std::vector<CompiledUnit> &units) {
-  auto contents = encode(Array{1, target.identity()});
-  for (const auto &unit : units) {
-    contents.append(reinterpret_cast<const char *>(unit.id.bytes.data()),
-                    unit.id.bytes.size());
-    contents.append(reinterpret_cast<const char *>(unit.digest.bytes.data()),
-                    unit.digest.bytes.size());
-  }
-  return hash("object-set", contents);
-}
-
+namespace {
 Object emit(const std::filesystem::path &directory, bool library,
             const std::vector<CompiledUnit> &units, Engine &engine, const Target &target,
             Digest digest, const ExportTable &exports, const Array &resolutions) {
@@ -375,7 +367,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     for (auto &unit : units)
       if (!checked.contains(unit.id) || checked.at(unit.id) != unit.digest)
         throw Error("nonreproducible", "object differs from release evidence", unit.id.str());
-  auto digest = objectSet(options.target, units);
+  auto digest = api::workspace_graph::objectSet(options.target, units);
   Object result{{"ok", true},
                 {"units", units.size()},
                 {"artifact", digest.hex()},

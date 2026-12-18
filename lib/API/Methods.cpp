@@ -46,7 +46,7 @@ const std::vector<Method> &steps() {
 std::string_view fieldType(std::string_view key) {
   if (key == "payload" || key == "metadata" || key == "refs" || key == "replay" ||
       key == "stream" || key == "manifest" || key == "lock" || key == "request" ||
-      key == "constraints" || key == "bindings" || key == "sizes")
+      key == "constraints" || key == "bindings" || key == "sizes" || key == "packages")
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
       key == "fields" || key == "edits" || key == "ids" || key == "roots" ||
@@ -123,6 +123,13 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["pattern"] = "^[a-f0-9]{64}$";
   if (key == "if_source" || key == "if_base")
     result["minimum"] = 1;
+  if (key == "template")
+    result["enum"] = Array{"command", "service"};
+  if (key == "packages") {
+    result["minProperties"] = 1;
+    result["maxProperties"] = 64;
+    result["additionalProperties"] = Object{{"type", "string"}, {"maxLength", 256}};
+  }
   if (key == "if_review")
     result["description"] = "Review digest from a batch, refactoring or package preview. "
                             "Reuse the reviewed request.";
@@ -552,6 +559,41 @@ const std::vector<Method> &methods() {
        "Page through releases trusted by the launcher. Filter by package name.",
        {},
        {"name", "limit", "offset"}},
+      {"graph.app_init",
+       "Create a command or service project in the launcher directory. Requires "
+       "specification access. Existing project sources are preserved.",
+       {"template"},
+       {"name"}},
+      {"graph.app_add",
+       "Review adding package name to version range pairs to this application. Repeat with "
+       "if_review and specification access to install the verified solution.",
+       {"packages"},
+       {"preview", "if_review", "include_lock", "verbose"}},
+      {"graph.app_preview",
+       "Resolve source imports, test the application and preview installation or build. "
+       "Inspect operations, release pins and native assumptions before applying.",
+       {},
+       {"locked", "include_lock", "verbose"}},
+      {"graph.app_install",
+       "Verify and install the application sources and exact dependencies into the project "
+       "store. Requires specification access.",
+       {},
+       {"if_review", "locked", "include_lock", "verbose"}},
+      {"graph.app_test",
+       "Check an application in a detached graph. Never loads a native adapter or opens a "
+       "listener.",
+       {},
+       {"locked", "include_lock", "verbose"}},
+      {"graph.app_build",
+       "Verify, install and build a standalone executable in a private directory. Requires "
+       "specification access. Only the launcher may supply native objects.",
+       {},
+       {"if_review", "locked", "include_lock", "verbose"}},
+      {"graph.app_run",
+       "Verify, then run a command or one service step in the worker. Use args, input and "
+       "replay for deterministic execution. No native adapters or listeners.",
+       {},
+       {"args", "input", "replay", "locked", "if_review", "verbose"}},
       {"graph.package_init",
        "Scaffold a new member with a tested function and contract in the launcher workspace. "
        "Requires specification access. Existing files are preserved.",

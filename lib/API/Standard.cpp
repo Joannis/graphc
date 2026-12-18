@@ -150,7 +150,9 @@ Value build(Store &store, const SessionOptions &options, std::vector<Artifact> &
     if (project && !needed.contains(source.at("manifest").at("name").string()))
       continue;
     LibrarySource library(source);
-    auto draft = std::make_unique<Transaction>(store.begin());
+    // A project may already contain an application and earlier versions.
+    // Recipes always start with an empty graph, sharing only query storage.
+    auto draft = std::make_unique<Transaction>(store.scratch(store.head().subset({})));
     Object entry{{"manifest", library.manifest.value()}};
     if (!library.manifest.dependencies.empty()) {
       auto lock = resolve(library.manifest, catalog);

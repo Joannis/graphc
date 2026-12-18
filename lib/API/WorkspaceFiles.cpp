@@ -188,7 +188,9 @@ void Files::validate() const {
   }
 }
 
-void Files::finish(const std::optional<Value> &config) {
+void Files::finish(const std::optional<Value> &config, const std::function<void()> &commit) {
+  if (config && commit)
+    throw Error("workspace", "use one final selection operation");
   validate();
   // Only replace an index selection managed by this output directory.
   std::optional<std::string> previous;
@@ -207,6 +209,8 @@ void Files::finish(const std::optional<Value> &config) {
     }
     if (config && previous != serialized(*config))
       replaceFile(path, previous, serialized(*config));
+    if (commit)
+      commit();
   } catch (...) {
     for (auto it = written.rbegin(); it != written.rend(); ++it) {
       auto file = root / *it;
@@ -285,7 +289,7 @@ std::string_view Files::adapterSource(const Member &member) {
   return *inputs.at(fs::path(member.manifest.name) / "adapter.c");
 }
 
-std::unique_ptr<Store> Files::cache(CacheMode mode) {
+void Files::prepareOutput() {
   directory(output.parent_path(), true);
   directory(output, true);
   if (fs::equivalent(output, root) || fs::exists(output / Descriptor) ||
@@ -299,9 +303,9 @@ std::unique_ptr<Store> Files::cache(CacheMode mode) {
   if (fs::is_empty(output))
     replaceFile(output / ".gitignore", {}, "*\n");
   directory(output / "catalog", true);
-  if (mode != CacheMode::Persistent)
-    return std::make_unique<Store>(":memory:");
-  auto db = output / "verification.sqlite";
+}
+
+static void checkDatabase(const fs::path &db) {
   regularOrAbsent(db);
   for (auto suffix : {"-wal", "-shm", "-journal"}) {
     auto file = db.string() + suffix;
@@ -309,6 +313,25 @@ std::unique_ptr<Store> Files::cache(CacheMode mode) {
     if (fs::exists(file) && !fs::exists(db))
       throw Error("workspace", "verification cache sidecar without its store");
   }
+}
+
+std::unique_ptr<Store> Files::applicationStore(const fs::path &database) {
+  if (database != root / ".graphc" / "graph.sqlite" || output != root / ".graphc" / "app")
+    throw Error("project", "an application requires its own default project store");
+  prepareOutput();
+  auto ignore = database.parent_path() / ".gitignore";
+  if (!fs::exists(fs::symlink_status(ignore)))
+    replaceFile(ignore, {}, "/graph.sqlite*\n/app/\n/catalog/\n/sources.json\n");
+  checkDatabase(database);
+  return std::make_unique<Store>(database.string());
+}
+
+std::unique_ptr<Store> Files::cache(CacheMode mode) {
+  prepareOutput();
+  if (mode != CacheMode::Persistent)
+    return std::make_unique<Store>(":memory:");
+  auto db = output / "verification.sqlite";
+  checkDatabase(db);
   auto store = std::make_unique<Store>(db.string());
   if (store->head().size())
     throw Error("workspace", "workspace cache contains a project graph");

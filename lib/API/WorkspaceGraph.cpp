@@ -145,6 +145,15 @@ Documents scaffold(const Manifest &m) {
           {"exports.json", Object{{"exports", Object{{"identity", fn.str()}}}}}};
 }
 
+Value sourceBatch(NodeID module, const Documents &files, bool segmented, Object aliases) {
+  Array items;
+  for (auto file : {"graph.json", "contracts.json", "tests.json"})
+    if (auto it = files.find(file); it != files.end())
+      append(items, aliases, it->second, module, std::string_view(file) == "tests.json",
+             segmented);
+  return Object{{"changes", std::move(items)}, {"refs", std::move(aliases)}};
+}
+
 Member prepare(const Manifest &m, const Documents &files) {
   if (!m.module)
     throw Error("manifest", "a workspace member must declare its module");
@@ -157,16 +166,7 @@ Member prepare(const Manifest &m, const Documents &files) {
   auto &exports = declarations.at("exports").object();
   if (exports.empty() || exports.size() > 256)
     throw Error("workspace", "expected 1..256 public exports");
-  Array items;
-  Object aliases;
-  for (auto file : {"graph.json", "contracts.json", "tests.json"})
-    if (auto it = files.find(file); it != files.end())
-      append(items, aliases, it->second, *m.module, std::string_view(file) == "tests.json",
-             segmented);
-  return {m,
-          declarations,
-          Object{{"changes", std::move(items)}, {"refs", std::move(aliases)}},
-          {}};
+  return {m, declarations, sourceBatch(*m.module, files, segmented), {}};
 }
 
 Module assemble(Transaction &tx, const Member &member) {

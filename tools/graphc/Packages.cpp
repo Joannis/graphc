@@ -1,6 +1,7 @@
 #include "../../lib/API/WorkspaceFiles.h"
 #include "../../lib/Runtime/Native.h"
 #include "../Project.h"
+#include "Application.h"
 #include "Build.h"
 #include "Selection.h"
 #include "graphc/Packages/Native.h"
@@ -14,7 +15,31 @@ using namespace packages;
   throw Error("usage", "invalid package command or options, see graphc package --help");
 }
 
-// An explicit local operator action. No build, preview or MCP request can
+Object compileMember(api::workspace_graph::Files &files,
+                     const api::workspace_graph::Member &member,
+                     const std::filesystem::path &output, const std::optional<Digest> &pin,
+                     const std::vector<std::string> &includes, Array libraries) {
+  auto source = files.adapterSource(member);
+  auto &recipe = member.adapter;
+  if (pin && pin->hex() != recipe.at("sha256"))
+    throw Error("conflict", "declared adapter source changed");
+  auto &m = member.manifest;
+  auto &contract = m.native.isNull() ? m.transport : m.native;
+  auto &targets = contract.at("targets").array();
+  if (std::ranges::find(targets, Value(Target::native().triple)) == targets.end())
+    throw Error("adapter", "native target is outside the package contract");
+  auto symbol = m.native.isNull()
+                    ? "graphc_transport"
+                    : host::providerSymbol(contract.at("abi") == BufferedNativeABI,
+                                           recipe.at("id").string());
+  auto sha = host::compileAdapter(source, output, includes, symbol);
+  return Object{{"object", output.string()},
+                {"sha256", sha.hex()},
+                {"libraries", recipe.at("libraries")},
+                {"library_dirs", std::move(libraries)}};
+}
+
+// An explicit local operator action. No preview or MCP request can
 // invoke the host compiler on a package-supplied source.
 Value adapterCommand(int argc, char **argv) try {
   namespace fs = std::filesystem;
@@ -57,24 +82,7 @@ Value adapterCommand(int argc, char **argv) try {
   if (!project || !ws::Project::parse(*project).members.contains(name))
     throw Error("workspace", "unknown workspace member " + name);
   auto member = files.load(name);
-  auto source = files.adapterSource(member);
-  auto &recipe = member.adapter;
-  if (pin && pin->hex() != recipe.at("sha256"))
-    throw Error("conflict", "declared adapter source changed");
-  auto &m = member.manifest;
-  auto &contract = m.native.isNull() ? m.transport : m.native;
-  auto &targets = contract.at("targets").array();
-  if (std::ranges::find(targets, Value(Target::native().triple)) == targets.end())
-    throw Error("adapter", "native target is outside the package contract");
-  auto symbol = m.native.isNull()
-                    ? "graphc_transport"
-                    : host::providerSymbol(contract.at("abi") == BufferedNativeABI,
-                                           recipe.at("id").string());
-  auto sha = host::compileAdapter(source, output, includes, symbol);
-  return Object{{"object", output.string()},
-                {"sha256", sha.hex()},
-                {"libraries", recipe.at("libraries")},
-                {"library_dirs", std::move(libraries)}};
+  return compileMember(files, member, output, pin, includes, std::move(libraries));
 } catch (const std::filesystem::filesystem_error &e) {
   throw Error("adapter", e.what());
 }
@@ -213,6 +221,86 @@ Value apply(Session &session, bool update, bool preview, const Selection &view, 
   return result;
 }
 } // namespace
+
+void approveAdapters(ApplicationHost &host, const std::filesystem::path &file,
+                     std::vector<std::string> includes, Array libraries) {
+  namespace fs = std::filesystem;
+  namespace ws = api::workspace_graph;
+  auto config = optionDocument(file.c_str(), "adapter");
+  if (config.object().size() != 5 || config.at("format") != ApplicationHost::Adapters ||
+      config.at("bindings").object().size() > MaxCapabilities ||
+      config.at("max_resources").unsignedInteger() > packages::MaxNativeResources)
+    throw Error(
+        "adapter",
+        "expected graphc.adapters/1 with workspace, bindings, max_resources and transport");
+  auto base = fs::absolute(file).parent_path();
+  auto workspace = config.at("workspace").string();
+  if (workspace.empty() || workspace.find('\0') != workspace.npos)
+    throw Error("adapter", "expected a local adapter workspace");
+  auto root = fs::canonical(base / workspace);
+  host.compile = [config = std::move(config), root, base, includes = std::move(includes),
+                  libraries = std::move(libraries)](const packages::Lockfile &installed,
+                                                    const fs::path &out) -> Value {
+    ws::Files files({root, {}});
+    auto descriptor = files.document(ws::Descriptor), pins = files.document(ws::Pins);
+    if (!descriptor || !pins)
+      throw Error("adapter", "expected a locked package workspace");
+    auto project = ws::Project::parse(*descriptor);
+    auto lock = packages::Lockfile::parse(*pins);
+    Object bindings;
+    Value transport;
+    auto compile = [&](const std::string &name, const Value &spec, bool tls) {
+      auto *paths = spec.find("use_search_paths");
+      if (spec.object().size() != 3 + size_t(paths != nullptr) ||
+          !project.members.contains(name) || !installed.packages.contains(name) ||
+          !lock.packages.contains(name) ||
+          installed.packages.at(name).value() != lock.packages.at(name).value())
+        throw Error("adapter", "adapter must match a locked application dependency: " + name);
+      auto member = files.load(name);
+      auto &release = installed.packages.at(name);
+      if (member.manifest.value() != release.manifest.value() || member.adapter.isNull() ||
+          tls != !member.manifest.transport.isNull() ||
+          spec.at("libraries") != member.adapter.at("libraries"))
+        throw Error("adapter",
+                    "adapter contract, kind or approved libraries differ: " + name);
+      auto id = member.adapter.at("id").string();
+      auto pin = Digest::parse(spec.at("sha256").string());
+      auto object = out / (name + ".o");
+      bool search = !paths || paths->boolean();
+      auto record = compileMember(files, member, object, pin,
+                                  search ? includes : std::vector<std::string>{},
+                                  search ? libraries : Array{});
+      record["package"] = name;
+      record["digest"] = release.digest.hex();
+      if (tls) {
+        transport = std::move(record);
+      } else {
+        const auto &grants = spec.at("grants");
+        if (std::holds_alternative<Object>(grants.data))
+          record["grants"] = grants;
+        else {
+          auto &path = grants.string();
+          if (path.empty() || path.find('\0') != path.npos)
+            throw Error("adapter", "expected a grant document");
+          record["grants"] = optionDocument((base / path).c_str(), "grant");
+        }
+        if (!bindings.emplace(id, std::move(record)).second)
+          throw Error("adapter", "duplicate adapter id");
+      }
+    };
+    for (auto &[name, spec] : config.at("bindings").object())
+      compile(name, spec, false);
+    auto &network = config.at("transport");
+    if (!network.isNull())
+      compile(network.at("package").string(), network, true);
+    files.validate();
+    return Object{{"format", packages::ServiceLinks},
+                  {"target", Target::native().triple},
+                  {"max_resources", config.at("max_resources")},
+                  {"bindings", std::move(bindings)},
+                  {"transport", std::move(transport)}};
+  };
+}
 
 Value packageCommand(int argc, char **argv) {
   if (argc < 3)

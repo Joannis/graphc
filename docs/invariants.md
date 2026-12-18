@@ -42,6 +42,11 @@
   launch policy and proposed solution. Preserve the selected catalog
   after failed checks. Keep adapter compilation an explicit host action.
   Workspace edits never bypass installation or upgrade gates.
+- Resolve [application projects](rfcs/0065-application-projects.md) from
+  their declared local entry and public direct imports. Preserve locked
+  dependencies and reject independent store edits. Publish only verified
+  sources. Check adapter approval separately from graph review. A service
+  action returned by an agent run carries no authority to open a socket.
 - A package cannot choose a registry or grant itself host services. Source
   trust belongs to the launcher. Keep remote fetch separate from sessions,
   verification and graph execution.

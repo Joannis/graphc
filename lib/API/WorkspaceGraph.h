@@ -10,6 +10,8 @@ struct Member {
 
 using Documents = std::map<std::string, Value, std::less<>>;
 Documents scaffold(const packages::Manifest &);
+Value sourceBatch(NodeID module, const Documents &, bool segmented = false,
+                  Object aliases = {});
 Member prepare(const packages::Manifest &, const Documents &files);
 // Create the local graph on top of already selected dependencies. Returns
 // the checked public declarations. Verification is required before packing.

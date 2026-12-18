@@ -1,0 +1,238 @@
+"""Application projects use the same checked graph, worker and native host as explicit DB commands."""
+
+import argparse
+import http.client
+import json
+import os
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples"))
+from agent import Client
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--bin", required=True, type=Path)
+tools = parser.parse_args().bin.resolve()
+cli = tools / "graphc"
+mcp = tools / "graph-mcp"
+allow = "--allow-spec-changes"
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def save(path, data):
+    path.write_text(json.dumps(data) + "\n")
+
+
+def run(directory, *args, error=None, failed=False, data=b"", selector=None):
+    env = os.environ.copy()
+    if selector:
+        env["GRAPHC_PACKAGES"] = str(selector)
+    p = subprocess.run(
+        [cli, *args],
+        check=False,
+        cwd=directory,
+        input=data,
+        capture_output=True,
+        timeout=160,
+        env=env,
+    )
+    status = 1 if error else 2 if failed else 0
+    assert p.returncode == status, (args, p.returncode, p.stderr[:500], p.stdout[:1200])
+    result = json.loads(p.stderr if error else p.stdout)
+    if error:
+        assert result["error"] == error, result
+    if failed:
+        assert not result["ok"]
+    return result
+
+
+def same(warm, fresh):
+    for key in ("snapshot", "entry", "lock_digest", "artifact", "native"):
+        assert warm.get(key) == fresh.get(key), key
+    assert warm["stats"]["query_reused"] > 0
+    assert fresh["stats"]["query_reused"] == 0
+    for key in ("test_executions", "compilation_executions"):
+        assert warm["stats"][key] == 0 and fresh["stats"][key] > 0
+    assert warm["stats"]["external_calls"] == fresh["stats"]["external_calls"] == 0
+
+
+def command(directory):
+    run(directory, "init", "--template", "bad", error="application")
+    assert not list(directory.iterdir())
+    run(directory, "init", "--template", "command", "--name", "tiny.app")
+    run(directory, "init", "--template", "command", error="exists")
+    lock = directory / "graphc.lock"
+    source = directory / "graph.json"
+    tests = directory / "tests.json"
+    part = directory / "src"
+    part.mkdir()
+    run(part, "build", "--locked", error="lockfile")
+    preview = run(part, "install", "--preview")
+    assert not preview["written"] and not lock.exists()
+    assert run(part, "run")["result"] == 42
+    assert not lock.exists()
+    first = run(directory, "build", "--if-review", preview["review"])
+    assert first["written"] and first["committed"] and lock.exists()
+    assert run(directory, "run", "--standalone") == 42
+    warm = run(part, "build", "--locked")
+    assert warm["committed"] == first["committed"] and warm["unchanged"]
+    same(warm, run(part, "build", "--locked", "--no-cache"))
+    original = read(source)
+    proposal = run(directory, "build", "--preview")
+    save(source, original)
+    run(directory, "build", "--if-review", proposal["review"], error="conflict")
+    assert run(directory, "test")["unchanged"]
+    original["changes"][0]["args"]["payload"]["body"] = ["block", ["return", 43]]
+    save(source, original)
+    failed = run(directory, "build", failed=True)
+    assert failed["stats"]["test_executions"] == 1
+    assert run(directory, "run", first["database"], "--root", first["entry"])["result"] == 42
+    cases = read(tests)
+    cases["changes"][0]["args"]["expected"] = 43
+    save(tests, cases)
+    changed = run(directory, "install")
+    assert changed["snapshot"] != first["snapshot"]
+    assert run(directory, "run")["result"] == 43
+    original_lock = lock.read_bytes()
+    pins = read(lock)
+    pins["root"]["version"] = "1.2.0"
+    save(lock, pins)
+    run(directory, "test", error="lockfile")
+    lock.write_bytes(original_lock)
+    with Client(mcp, None, "--project", directory, allow, "--structured-only") as agent:
+        assert agent.call("app_run")["result"] == 43
+        tx = agent.call("begin")["tx"]
+        agent.call("mutate", tx=tx, id=first["entry"], name="Independent")
+        agent.call("commit", tx=tx)
+    run(directory, "build", error="conflict")
+    assert lock.read_bytes() == original_lock
+
+
+def imports(directory):
+    workspace = directory / "packages"
+    workspace.mkdir()
+    application = directory / "tool"
+    application.mkdir()
+    for name in ("local.math", "local.strings"):
+        run(workspace, "package", "init", name)
+    catalog = run(workspace, "package", "build")["sources"]
+    config = application / "graphc.app.json"
+    with Client(
+        mcp, None, "--project", application, "--packages", catalog, "--structured-only"
+    ) as agent:
+        assert agent.call("app_init", template="command", error=True)["error"] == "protected"
+        assert not config.exists()
+    with Client(
+        mcp, None, "--project", application, "--packages", catalog, allow, "--structured-only"
+    ) as agent:
+        tools = {t["name"] for t in agent.rpc("tools/list", {})["tools"]}
+        assert all(
+            "graph.app_" + name in tools
+            for name in ("init", "test", "build", "add", "install", "preview", "run")
+        )
+        assert agent.call("describe", topic="packages")["application"]["enabled"]
+        agent.call("app_init", template="command")
+        deps = {"local.math": "^0.1.0", "local.strings": "*"}
+        review = agent.call("app_add", packages=deps)
+        assert not review["written"] and not (application / "graphc.lock").exists()
+        applied = run(
+            application,
+            "add",
+            "local.math@^0.1.0",
+            "local.strings",
+            "--if-review",
+            review["review"],
+            selector=catalog,
+        )
+        assert applied["snapshot"] == review["snapshot"]
+        assert agent.call("packages")["installed"]
+        run(application, "add", "local.math", error="exists")
+        run(application, "add", "no.such.package", error="resolution")
+        assert read(application / "package.json")["dependencies"] == deps
+        graph = read(application / "graph.json")
+        graph["changes"][0]["args"]["payload"]["body"] = ["block", ["return", ["call", "$id", 42]]]
+        save(application / "graph.json", graph)
+        descriptor = read(config)
+        descriptor["imports"] = {"id": ["local.math", "missing"]}
+        save(config, descriptor)
+        assert agent.call("app_test", error=True)["error"] == "package_import"
+        descriptor["imports"]["id"][1] = "identity"
+        save(config, descriptor)
+        proposal = run(application, "install", "--preview")
+        installed = agent.call("app_install", if_review=proposal["review"])
+        assert installed["committed"] and agent.call("app_test")["unchanged"]
+        assert agent.call("app_run")["result"] == 42
+        built = agent.call("app_build", locked=True)
+        assert Path(built["binary"]).is_file()
+        assert agent.call("app_build", path="elsewhere", error=True)["error"] == "field"
+    with Client(mcp, installed["database"], allow) as agent:
+        assert agent.call("app_test", error=True)["error"] == "application"
+    with Client(mcp, None, "--project", application, "--structured-only") as agent:
+        assert agent.call("app_run")["result"] == 42
+        assert agent.call("app_build", error=True)["error"] == "protected"
+    restored = directory / "restored"
+    shutil.copytree(application, restored, ignore=shutil.ignore_patterns(".graphc"))
+    run(restored, "install", "--locked", error="lockfile")
+    rebuilt = run(restored, "build", "--locked", "--packages", catalog)
+    assert rebuilt["snapshot"] == built["snapshot"] and rebuilt["artifact"] == built["artifact"]
+    one = next((restored / ".graphc/app/catalog").glob("*.gcp"))
+    one.write_bytes(b"bad")
+    run(restored, "test", error="package_digest")
+
+
+def service(directory):
+    run(directory, "init", "--template", "service")
+    preview = run(directory, "build", "--preview", "--jobs", "2")
+    built = run(directory, "build", "--if-review", preview["review"], "--jobs", "2")
+    assert built["kind"] == "service" and built["entry"] == preview["entry"]
+    step = run(directory, "run")
+    assert step["mode"] == "service_step" and step["result"]["action"]["kind"] == "bind"
+    assert not step["stats"]["external_calls"]
+    with Client(mcp, None, "--project", directory, "--structured-only") as agent:
+        assert agent.call("app_run", locked=True)["result"] == step["result"]
+        fixture = read(directory / "tests.json")["changes"][2]["args"]
+        response = agent.call("app_run", args=fixture["args"], input=fixture["input"])
+        capture = agent.call("output", digest=response["output"]["digest"], offset=1)
+        assert capture["data"] == fixture["expected_output"][1:]
+        agent.call("app_run")
+        assert agent.call("output", digest=capture["digest"], error=True)["error"] == "output"
+    with subprocess.Popen(
+        [cli, "run", "--locked", "--", "--listen", "127.0.0.1:0", "--max-connections", "2"],
+        cwd=directory,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    ) as server:
+        try:
+            assert select.select([server.stdout], [], [], 80)[0]
+            line = server.stdout.readline()
+            assert line, (server.poll(), server.stderr.read()[:500])
+            endpoint = json.loads(line)
+            for method in ("GET", "HEAD"):
+                connection = http.client.HTTPConnection("127.0.0.1", endpoint["port"], timeout=8)
+                connection.request(method, "/")
+                response = connection.getresponse()
+                assert response.status == 200 and response.getheader("Content-Length") == "19"
+                assert response.read() == (b"Hello from GraphC!\n" if method == "GET" else b"")
+                connection.close()
+            output, err = server.communicate(timeout=10)
+            assert server.returncode == 0 and not err and json.loads(output)["connections"] == 2
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                server.wait(timeout=12)
+
+
+if __name__ == "__main__":
+    os.environ.pop("GRAPHC_PACKAGES", None)
+    for check in (command, imports, service):
+        with tempfile.TemporaryDirectory() as work:
+            check(Path(work))
