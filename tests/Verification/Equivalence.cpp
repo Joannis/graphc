@@ -252,8 +252,9 @@ TEST(Equivalence, BothTransitiveClosuresAndTheDomainParticipateInReuse) {
     auto stats = check.statistics(true);
     auto &query = stats.at("queries").at("equivalence");
     EXPECT_EQ(query.at("executed").integer() == 0, warm);
-    if (warm)
+    if (warm) {
       EXPECT_GE(query.at("reused").integer(), 1);
+    }
     EXPECT_EQ(stats.at("solver_checks").integer() == 0, warm);
     return result;
   };
@@ -336,7 +337,39 @@ TEST(Equivalence, StaticDepthAndExpansionLimitsPrecedeAnyProof) {
   EXPECT_EQ(check.statistics().at("solver_checks"), Value(0));
   Value fold = Array{"fold", 64, 64, 0, Array{"add", local, 1}};
   Value nested = Array{"fold", 64, 64, 0, Array{"fold", 64, 64, 0, fold}};
-  EXPECT_EQ(compare(nested, x).status, Status::Unsupported);
+  auto excessive = compare(nested, x);
+  EXPECT_EQ(excessive.status, Status::Unsupported);
+  EXPECT_EQ(excessive.details.at("reason"), "expanded formula exceeds 65536 slots");
+  EXPECT_FALSE(excessive.reusable);
+}
+
+TEST(Equivalence, NestedExpansionCountsInitializersOnceAndSkipsZeroLimitSteps) {
+  Value step = Array{"fold", 3, 3, local, Array{"add", local, 1}};
+  Value bounded = Array{"fold", 2, 2, x, step};
+  EXPECT_TRUE(compare(bounded, Array{"add", x, 6}).proven());
+
+  Value huge = local;
+  for (int i = 0; i < 12; ++i)
+    huge = Array{"fold", 64, 64, 0, std::move(huge)};
+  Value skipped = Array{"fold", 0, 0, step, huge};
+  Value outer = Array{"fold", 2, 2, x, skipped};
+  EXPECT_TRUE(compare(outer, Array{"add", x, 6}).proven());
+  EXPECT_EQ(compare(outer, x).status, Status::Disproven);
+}
+
+TEST(Equivalence, UnrollingAcceptsTheLastAvailableSlot) {
+  auto wide = Type::array(Type::I64, 62);
+  Signature sig{{wide}, wide};
+  auto unroll = [&](Value count) {
+    Value inner = Array{"fold", 15, 15, local, local};
+    return compare(Array{"fold", 62, std::move(count), x, inner}, x, sig);
+  };
+  // Two slots for the count, then 62-wide results and initializers.
+  // 2 + 124 + 62 * (1 + 124 + 15 * 62) = 65,536.
+  EXPECT_TRUE(unroll(Array{"cast", "i64", 62}).proven());
+  auto extra = unroll(Array{"add", 62, 0});
+  EXPECT_EQ(extra.status, Status::Unsupported);
+  EXPECT_EQ(extra.details.at("reason"), "expanded formula exceeds 65536 slots");
 }
 
 TEST(Equivalence, ReusesOnlyPositiveContextIndependentProofsThroughLargeLoops) {

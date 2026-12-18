@@ -54,6 +54,17 @@ Return `unsupported` when either limit is exceeded. The empirical predicate
 interpreter has a separate 65,536-operation budget per case. Exhaustion is
 inconclusive. A concrete invalid loop bound in a property fails that case.
 
+Before unrolling a repeated step, the translator may reject it if a lower
+bound on the required slots already exceeds the remaining budget. Count
+the width of each guaranteed visit. Count the bound and initializer of a
+nested `fold` once and its step at the static limit, including zero.
+An induction checkpoint or specialized storage operation contributes only
+its own width to this estimate. Stop counting above the translation budget
+and check multiplication before performing it. Every admitted expression
+still incurs its normal charge. This shortcut can only return `unsupported`.
+It supplies no execution bound or proof. The symbolic query implementation
+stamps change, while the formula limits and evidence formats stay the same.
+
 [Population count](../../examples/popcount.json) uses every bit position of its
 input. Its contract establishes the result range. The attached tests and the
 independent native differential check examine the actual counts.

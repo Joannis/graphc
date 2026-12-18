@@ -16,6 +16,26 @@ namespace {
 Term variable(z3::context &z, std::string name, const Type &type) {
   return z.constant(name.c_str(), valueSort(z, type));
 }
+
+// Reject impossible unrolls before building their intermediate SMT terms.
+// Count only guaranteed visits. Calls may add summaries, and storage and
+// induction have their own evaluation rules. The normal charges still apply.
+size_t minimumSlots(const Expr &expr, const Expr *induction) {
+  size_t slots = expr.type.width();
+  if (&expr == induction || expr.memoryOperation() ||
+      (expr.op == Op::Let && expr.inputs.front().type.owner()))
+    return slots;
+  for (size_t i = 0; i < expr.inputs.size(); ++i) {
+    size_t copies = expr.op == Op::Fold && i == 2 ? expr.number : 1;
+    if (!copies)
+      continue;
+    size_t child = minimumSlots(expr.inputs[i], induction);
+    if (child > (FormulaSlots - slots) / copies)
+      return FormulaSlots + 1;
+    slots += child * copies;
+  }
+  return slots;
+}
 } // namespace
 
 Inputs::Inputs(const Signature &sig, bool fresh) : valid(z.bool_val(true)) {
@@ -294,6 +314,8 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
       throw Error("unsupported", "SMT loop expansion is limited to 64 iterations");
     require(live, z3::ule(count, z.bv_val(limit, 64)), "bounds", record, expr);
     auto state = child(1);
+    if (limit > 1 && minimumSlots(expr.inputs.at(2), loop) > budget / limit)
+      throw Error("unsupported", "expanded formula exceeds 65536 slots");
     for (uint64_t i = 0; i < limit; ++i) {
       auto index = z.bv_val(i, 64);
       auto more = z3::ult(index, count);
