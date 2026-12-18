@@ -1,5 +1,7 @@
 #include "../TestStore.h"
 #include "graphc/API/Session.h"
+#include "graphc/Semantics/Module.h"
+#include "graphc/Verification/Component.h"
 #include "graphc/Verification/Library.h"
 #include <gtest/gtest.h>
 
@@ -460,6 +462,183 @@ TEST_F(SemanticLibrary, UnselectedTestsAndSearchTermsDoNotInvalidatePinnedResult
   ASSERT_EQ(verify.at("ok"), Value(true));
   EXPECT_EQ(verify.at("stats").at("test_executions").integer(), 1);
   EXPECT_EQ(verify.at("stats").at("solver_checks").integer(), 0);
+}
+
+Value identityFamily() {
+  return Object{{"version", 1},
+                {"parameters", Object{{"T", Object{{"requires", "copy"}}}}},
+                {"interface", Object{{"params", Array{"$T"}}, {"result", "$T"}}},
+                {"example", Object{{"args", Array{0}}, {"expected", 0}}}};
+}
+
+TEST_F(SemanticLibrary, ParametricProofIsSharedButInstancesHaveIndependentEvidence) {
+  Object data{{"request",
+               Object{{"id", members.back().id.str()}, {"declaration", identityFamily()}}}};
+  auto proposal = api.call("stdlib.generalize", data);
+  ASSERT_EQ(proposal.at("accepted"), Value(true));
+  ASSERT_TRUE(proposal.at("authorized").boolean());
+  auto family = NodeID::parse(proposal.at("generic").string());
+  EXPECT_FALSE(store.head().find(family));
+  auto apply = [&](const Value &program) {
+    auto tx = api.call("graph.begin").at("tx");
+    api.call("graph.batch", Object{{"tx", tx}, {"changes", program.at("changes")}});
+    ASSERT_TRUE(api.call("graph.commit", Object{{"tx", tx}}).at("ok").boolean());
+  };
+  apply(proposal);
+  auto pinned = store.head();
+  Object requirements{{"generic", family.str()},
+                      {"bindings", Object{{"T", "bool"}}},
+                      {"properties", Array{"identity"}},
+                      {"verbose", true}};
+  auto onSnapshot = requirements;
+  onSnapshot["snapshot"] = pinned.id();
+  auto found = api.call("stdlib.find", onSnapshot);
+  ASSERT_EQ(found.at("total"), Value(1));
+  EXPECT_EQ(found.at("stats").at("solver_checks"), Value(0));
+  auto detached = store.scratch(pinned);
+  EXPECT_THROW((void)detached.fork().commit(), Error);
+  EXPECT_THROW((void)detached.commit(), Error);
+  auto plan = api.call("stdlib.specialize", requirements);
+  ASSERT_EQ(plan.at("status"), Value("compatible"));
+  auto &selected = plan.at("steps").array().front();
+  auto id = NodeID::parse(selected.at("subject").string());
+  EXPECT_FALSE(pinned.find(id));
+  ASSERT_EQ(selected.at("checks").at("contract").at("theorem"),
+            proposal.at("proof").at("artifact"));
+  auto entry = NodeID::parse(plan.at("entry").string());
+  auto contractID =
+      NodeID::parse(selected.at("checks").at("contract").at("obligation").string());
+  apply(plan);
+  EXPECT_TRUE(api.call("stdlib.specialize", requirements).at("changes").array().empty());
+  auto other = requirements;
+  other["bindings"] = Object{{"T", "u8"}};
+  auto another = api.call("stdlib.find", other);
+  auto &derived = another.at("items").array().front().at("checks").at("contract");
+  EXPECT_NE(derived.at("obligation"), Value(contractID.str()));
+  EXPECT_NE(derived.at("key"), selected.at("checks").at("contract").at("key"));
+  EXPECT_EQ(derived.at("theorem"), proposal.at("proof").at("artifact"));
+  EXPECT_EQ(another.at("stats").at("solver_checks"), Value(0));
+  EXPECT_EQ(another.at("stats").at("queries").at("generic_theorem").at("reused"), Value(1));
+
+  // A portable component must retain the declaration AND the original theorem.
+  auto portable = store.begin();
+  Module exports;
+  auto module = NodeID::named("instance export module");
+  exports.exports.emplace("copy", Export{entry, readSignature(store.head(), entry)});
+  portable.put(exports.node(module));
+  auto component = moduleSnapshot(portable.preview(), module);
+  EXPECT_EQ(componentRoot(component), module);
+  ASSERT_TRUE(component.find(family));
+  ASSERT_TRUE(component.find(law));
+  Engine fresh(store, component, CacheMode::Disabled);
+  registerVerification(fresh, Target::native(), runner);
+  EXPECT_TRUE(verify(fresh).ok());
+  EXPECT_GT(fresh.stats("generic_theorem").executions, 0u);
+  EXPECT_EQ(fresh.stats("generic_theorem").reused, 0u);
+
+  auto tamper = [&](Node node) {
+    auto updated = store.begin();
+    updated.put(node);
+    stale(updated.preview(), entry);
+  };
+  // Each edit leaves a well-typed graph. None can inherit this theorem.
+  tamper(makeFunction(id, {{Type::Bool}, Type::Bool}, Array{"not", x}));
+  tamper(makeFunction(subject, unary, Array{"add", x, 0}));
+  auto declaration = store.head().at(family).payload.object();
+  declaration["version"] = 2;
+  tamper(library::record(family, declaration));
+  auto manifest = plan.at("resolution");
+  auto fields = manifest.at("manifest").object();
+  auto steps = fields.at("steps").array();
+  auto first = steps.at(0).object();
+  first["evidence"] = Array{};
+  fields["steps"] = Array{first};
+  tamper(library::record(NodeID::parse(manifest.at("id").string()), fields));
+  auto changed = store.begin();
+  changed.put(makeTest(fixture, subject, {7}, 7));
+  Engine warm(store, changed.preview());
+  registerVerification(warm, Target::native(), runner);
+  EXPECT_TRUE(verifyTarget(warm, entry).ok());
+  EXPECT_EQ(warm.stats("generic_theorem").executions, 0u);
+  EXPECT_EQ(warm.events("solver_check"), 0u);
+}
+
+TEST_F(SemanticLibrary, ArithmeticOnElementsCannotBecomeAnEmbeddingProof) {
+  Object data{{"request",
+               Object{{"id", members.back().id.str()}, {"declaration", identityFamily()}}}};
+  auto before = store.head();
+  Session reader(store, {.runner = runner});
+  auto allowed = reader.call("stdlib.generalize", data);
+  ASSERT_TRUE(allowed.at("accepted").boolean());
+  EXPECT_FALSE(allowed.at("authorized").boolean());
+  auto tx = reader.call("graph.begin").at("tx");
+  EXPECT_THROW((void)reader.call("graph.batch",
+                                 Object{{"tx", tx}, {"changes", allowed.at("changes")}}),
+               Error);
+  EXPECT_EQ(before.digest(), store.head().digest());
+  // All these bodies are provably the identity on the carrier. None
+  // justifies replacing the carrier with an arbitrary copyable type.
+  for (auto body : Array{Array{"add", x, 0}, Array{"if", Array{"le", x, x}, x, x},
+                         Array{"if", Array{"eq", x, 0}, 0, x}}) {
+    auto updated = store.begin();
+    updated.put(makeFunction(subject, unary, body));
+    auto snapshot = updated.commit();
+    Engine check(store, snapshot);
+    registerVerification(check, Target::native(), runner);
+    ASSERT_EQ(checkObligation(check, law).status, Status::Proven);
+    auto denied = api.call("stdlib.generalize", data);
+    EXPECT_FALSE(denied.at("accepted").boolean());
+    EXPECT_TRUE(denied.at("changes").array().empty());
+    EXPECT_EQ(denied.at("obligations").array()[0].at("code"),
+              Value("unestablished_parameterization"));
+  }
+}
+
+TEST_F(SemanticLibrary, SizeRestrictionCannotMakeTheDomainVacuous) {
+  auto owner = NodeID::named("vector representative"), test = NodeID::named("vector sample");
+  auto claim = NodeID::named("vector length claim");
+  Signature sig{{Type::vector(Type::I64, 4)}, Type::I64};
+  Value pre = Array{"ge", Array{"length", x}, 3};
+  auto theorem = makeContract(claim, owner, pre, Array{"eq", out, 0});
+  auto bindings = library::bindings(
+      owner, sig,
+      Object{{"key", "example.window"}, {"description", "Require at least three."}},
+      std::array{test}, &theorem);
+  auto family = library::generic(
+      bindings.back(), claim,
+      Object{
+          {"version", 1},
+          {"interface", Object{{"params", Array{Object{{"array", "$T"}, {"length", "$N"}}}},
+                               {"result", "i64"}}},
+          {"parameters", Object{{"T", Object{{"requires", "copy"}}},
+                                {"N", Object{{"min", 1}, {"max", 4}}}}},
+          {"example", Object{{"args", Array{0}}, {"expected", 0}}}});
+  auto tx = store.begin();
+  tx.put(makeFunction(owner, sig, 0));
+  tx.put(theorem);
+  tx.put(makeTest(test, owner, {Array{0, 0, 0}}, 0));
+  for (auto &node : bindings)
+    tx.put(node);
+  tx.put(family);
+  (void)tx.commit();
+  for (auto mode : {CacheMode::Persistent, CacheMode::Persistent, CacheMode::Disabled}) {
+    Session request(store, {.runner = runner, .cache = mode});
+    for (int n : {1, 3}) {
+      auto answer = request.call("stdlib.select_implementation",
+                                 Object{{"generic", family.id.str()},
+                                        {"bindings", Object{{"T", "u8"}, {"N", n}}},
+                                        {"requires", pre},
+                                        {"evidence", Array{"formal_proof"}}});
+      if (n == 3)
+        ASSERT_FALSE(answer.at("selected").isNull());
+      else {
+        ASSERT_TRUE(answer.at("selected").isNull());
+        auto &reason = answer.at("excluded").array().at(0);
+        ASSERT_EQ(reason.at("status"), Value("unknown"));
+        EXPECT_EQ(reason.at("reasons").array()[0].at("code"), Value("contract_not_proven"));
+      }
+    }
+  }
 }
 } // namespace
 } // namespace graphc::test

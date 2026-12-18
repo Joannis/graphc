@@ -564,6 +564,9 @@ by typed laws and bounds, `stdlib.compose` to plan an executable graph
 and `stdlib.specialize` to pin a target or replay a selection. The
 [demonstrations](tests/Integration/semantic_library.py) exercise contract
 implication, resource limits, counterexample reuse and cross-compilation.
+The [interval example](examples/stdlib/interval.py) selects three generic
+operations by their typed contracts. GraphC [reuses their proofs](docs/semantic-library.md#instantiate-a-generic-operation)
+and checks the result for both orderings of the input limits.
 
 ## Group a JSON Lines stream by string key
 

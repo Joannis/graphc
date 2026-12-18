@@ -463,6 +463,9 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
           auto *a = old->payload.find("invariant"), *b = now->payload.find("invariant");
           if ((a && !b) || (!a && b) || (a && b && *a != *b))
             changes.emplace_back("invariant");
+          auto *left = old->payload.find("instance"), *right = now->payload.find("instance");
+          if ((left && !right) || (!left && right) || (left && right && *left != *right))
+            changes.emplace_back("instance");
         }
         if (!differentKind && old->kind == NodeKind::Function &&
             old->payload.at("body") != now->payload.at("body")) {

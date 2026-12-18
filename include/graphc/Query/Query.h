@@ -126,6 +126,9 @@ public:
   // Allows a proof, one contract per live function and a type check.
   static constexpr unsigned MaxActiveQueries = 264;
   std::vector<QueryOutcome> runMany(std::span<const QueryRequest> requests, unsigned jobs);
+  // Aggregate work on disposable overlays or batch readers. Never import
+  // memo entries or take a query result as evidence on a different view.
+  void includeStatistics(const Engine &other);
   const QueryStats &stats(std::string_view name) const;
   const auto &statistics() const { return counters; }
   uint64_t events(std::string_view event) const;

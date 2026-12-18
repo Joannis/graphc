@@ -72,6 +72,9 @@ public:
   Snapshot head(std::string_view branch = "main") const;
   Snapshot snapshot(SnapshotID number) const;
   Transaction begin(std::string_view branch = "main");
+  // A disposable overlay for checking prospective bindings on a pinned view.
+  // Neither it nor a fork of it can be committed.
+  Transaction scratch(Snapshot base);
   void branch(std::string_view name, SnapshotID from);
   std::vector<BranchHead> branches() const;
   std::vector<SnapshotID> history(std::string_view branch = "main") const;

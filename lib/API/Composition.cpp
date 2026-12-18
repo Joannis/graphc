@@ -125,6 +125,28 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   registerVerification(checked, target, catalog.options.runner, catalog.options.solver);
   checked.run("type_check", entry);
   library::checkResolutions(checked, catalog.options.policy, entry);
+  // A generated fixture must also pass before proposing native changes.
+  // Never reuse a host observation as cross-target validation.
+  std::set<NodeID> checkedInstances;
+  for (const auto &call : path.calls) {
+    auto &entry = *call.entry;
+    if (!entry.instance || !checkedInstances.insert(entry.subject).second ||
+        call.checks.contains("unit"))
+      continue;
+    if (!target.isNative()) {
+      obligations.emplace_back(
+          Object{{"code", "target_fixture_unverified"}, {"subject", entry.subject.str()}});
+      continue;
+    }
+    for (auto &ref : entry.evidence->payload.at("obligations").array()) {
+      auto id = NodeID::parse(ref.string());
+      if (method(view.at(id)) != "unit")
+        continue;
+      auto sample = checkObligation(checked, id);
+      if (sample.status != Status::Passed)
+        return blocked("instance_fixture_failed", sample.value());
+    }
+  }
   Array evidence;
   Value proof;
   for (auto item : {theorem, fixture}) {
@@ -161,10 +183,11 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
           {"resolution", Object{{"id", manifestID.str()},
                                 {"revision", manifest.revision.hex()},
                                 {"manifest", manifest.payload}}},
-          {"strategy", flow                    ? "dataflow"
-                       : subjects.size() > 1   ? "compose"
-                       : path.bindings.empty() ? "direct"
-                                               : "instantiate"},
+          {"strategy", flow                  ? "dataflow"
+                       : subjects.size() > 1 ? "compose"
+                       : path.bindings.empty() && !path.calls.front().entry->instance
+                           ? "direct"
+                           : "instantiate"},
           {"bindings", path.bindings},
           {"steps", std::move(stages)},
           {"connections", path.links},
@@ -179,7 +202,8 @@ Value Catalog::compose(std::string_view op, const Value &request) {
     return replay(*this, request);
   if (!draft)
     throw Error("view", "a candidate transaction requires a branch or draft");
-  if (!request.find("id") && !request.find("capability") && !request.find("output"))
+  if (!request.find("id") && !request.find("capability") && !request.find("generic") &&
+      !request.find("output"))
     throw Error("field", "choose a requested output, capability or implementation");
   auto target = targetFor(options.target, request);
   if (!target)
@@ -242,7 +266,8 @@ Value Catalog::compose(std::string_view op, const Value &request) {
     }
   }
   if (op == "specialize" || depth == 1 || !request.find("params") ||
-      !request.find("output") || request.find("capability") || request.find("id")) {
+      !request.find("output") || request.find("capability") || request.find("generic") ||
+      request.find("id")) {
     if (!via.empty())
       throw Error("field", "waypoints require an unnamed input and output composition");
     if (rejected)

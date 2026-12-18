@@ -85,6 +85,8 @@ std::vector<Match> Catalog::find(const Value &request, bool declarationsOnly) {
       return a.typeMatches;
     if (a.score != b.score)
       return a.score > b.score;
+    if (bool(a.entry->instance) != bool(b.entry->instance))
+      return !a.entry->instance;
     if (a.reasons.size() != b.reasons.size())
       return a.reasons.size() < b.reasons.size();
     return a.entry->implementation->id < b.entry->implementation->id;

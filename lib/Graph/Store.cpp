@@ -197,7 +197,11 @@ Transaction Store::begin(std::string_view branch) {
   return Transaction(*this, std::string(branch), head(branch));
 }
 
+Transaction Store::scratch(Snapshot base) { return Transaction(*this, {}, std::move(base)); }
+
 Snapshot Store::commit(const Transaction &tx) {
+  if (tx.branch.empty())
+    throw Error("transaction", "cannot commit a detached preview");
   Snapshot result = tx.preview();
   result.draftBase.reset();
   auto pages = result.pages;

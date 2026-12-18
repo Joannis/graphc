@@ -1,4 +1,5 @@
 #include "Dataflow.h"
+#include "Generics.h"
 #include <algorithm>
 #include <set>
 
@@ -10,7 +11,7 @@ using K = NodeKind;
 constexpr std::pair<std::string_view, K> formats[] = {
     {Capability, K::Interface}, {Specification, K::Interface}, {Implementation, K::Operation},
     {Applicability, K::Effect}, {Evidence, K::Environment},    {Resolution, K::Environment},
-    {Dataflow, K::Environment}};
+    {Dataflow, K::Environment}, {Generic, K::Operation}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -178,6 +179,13 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     for (auto &claim : data.at("obligations").array())
       edges.push_back({NodeID::parse(claim.string()), D::Contract});
     require(data.at("challenges").array().size() <= 8, "too many challenges");
+  } else if (tag == Generic) {
+    fields(data, {"format", "version", "subject", "implementation", "contract", "interface",
+                  "parameters", "example"});
+    edges = {{ref(data, "subject"), D::Implementation},
+             {ref(data, "implementation"), D::Interface},
+             {ref(data, "contract"), D::Contract}};
+    (void)Family(data);
   } else if (tag == Resolution || tag == Dataflow) {
     fields(data,
            {"format", "entry", "target", "request", "steps", "policy", "body", "contract"});
@@ -199,6 +207,9 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     }
     const auto &steps = data.at("steps").array();
     require(!steps.empty() && steps.size() <= 8, "expected 1..8 resolution steps");
+    if (tag == Dataflow)
+      require(steps.size() == data.at("request").at("steps").array().size(),
+              "expected one wiring description per step");
     for (const auto &step : steps) {
       fields(step, {"subject", "implementation", "fingerprint", "evidence", "objects"});
       require(step.at("objects").array().size() <= 4096, "too many target objects");
@@ -246,7 +257,15 @@ void validate(const Snapshot &snapshot) {
               "inconsistent semantic record edges");
       if (is(node, Implementation))
         checkImplementation(snapshot, node);
-      else if (is(node, Evidence)) {
+      else if (is(node, Generic)) {
+        auto &impl = link(snapshot, node, "implementation", Implementation);
+        auto prototype = Entry::read(snapshot, impl);
+        require(prototype.subject == ref(node.payload, "subject") &&
+                    prototype.contract(snapshot) == ref(node.payload, "contract") &&
+                    !snapshot.at(ref(node.payload, "contract")).payload.find("instance") &&
+                    prototype.sig == Family(node.payload).representative(),
+                "invalid generic representative or original theorem");
+      } else if (is(node, Evidence)) {
         checkEvidence(snapshot, node);
         if (!node.payload.at("obligations").array().empty())
           continue;

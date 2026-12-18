@@ -134,6 +134,8 @@ struct Resolver {
       break;
     case NodeKind::Contract:
       bind(data, "subject");
+      if (auto *instance = field(data, "instance"))
+        bind(*instance, "generic");
       if (auto *claim = field(data, "contract"))
         eachFieldValue(*claim, "assumptions", [&](Value &id) { bind(id); });
       break;

@@ -227,6 +227,8 @@ Value normalize(const Value &request, std::string_view op) {
   static const Words common{"text",
                             "id",
                             "capability",
+                            "generic",
+                            "bindings",
                             "params",
                             "input",
                             "output",
@@ -247,6 +249,8 @@ Value normalize(const Value &request, std::string_view op) {
   for (auto &[key, value] : fields) {
     if (common.contains(key) || key == "memory_bytes")
       continue;
+    if (op == "generalize" && key == "declaration")
+      continue;
     if (op == "compose" && key == "steps")
       continue;
     if ((op == "compose" || op == "specialize") &&
@@ -263,6 +267,15 @@ Value normalize(const Value &request, std::string_view op) {
                             key == "tests" || key == "replace"))
       continue;
     throw Error("field", "unknown semantic request field: " + key);
+  }
+  if (auto *family = request.find("generic"))
+    (void)NodeID::parse(family->string());
+  if (auto *bindings = request.find("bindings")) {
+    if (!request.find("generic"))
+      throw Error("field", "bindings require a generic UUID");
+    for (auto &[key, value] : bindings->object())
+      if (key != "T" && key != "N")
+        throw Error("field", "unexpected generic binding: " + key);
   }
   if (auto *input = request.find("input")) {
     if (request.find("params"))
@@ -482,6 +495,16 @@ Match Matcher::evaluate(const Entry &e, const Value &request) const {
   if (auto *output = request.find("output");
       output && !unify(*output, interface.at("result"), m.substitutions))
     m.reject("result_type_mismatch", interface.at("result"));
+  if (auto *selector = request.find("generic")) {
+    if (!e.instance || e.instance->at("generic") != *selector)
+      m.reject("different_generic", *selector);
+    else if (auto *bindings = request.find("bindings"))
+      for (auto &[key, value] : bindings->object()) {
+        auto *actual = e.instance->at("bindings").find(key);
+        if (!actual || *actual != value)
+          m.reject("generic_binding_mismatch", key);
+      }
+  }
   m.typeMatches = m.accepted();
   if (!e.direct)
     m.reject("not_a_direct_export", e.package);
@@ -579,15 +602,18 @@ Entry Entry::read(const Snapshot &snapshot, const Node &impl) {
     return &snapshot.at(NodeID::parse(impl.payload.at(field).string()));
   };
   auto subject = get("subject")->id;
-  return {&impl,
-          get("capability"),
-          get("specification"),
-          get("applicability"),
-          get("evidence"),
-          subject,
-          readSignature(snapshot, subject),
-          {},
-          true};
+  Entry entry{&impl,
+              get("capability"),
+              get("specification"),
+              get("applicability"),
+              get("evidence"),
+              subject,
+              readSignature(snapshot, subject),
+              {},
+              true};
+  if (auto claim = entry.contract(snapshot))
+    entry.instance = snapshot.at(*claim).payload.find("instance");
+  return entry;
 }
 bool Entry::refersTo(NodeID id) const {
   for (auto node : {implementation, capability, specification, applicability, evidence})
@@ -597,18 +623,21 @@ bool Entry::refersTo(NodeID id) const {
 }
 
 Object Entry::summary() const {
-  return {{"id", implementation->id.str()},
-          {"version", implementation->payload.at("version")},
-          {"key", key()},
-          {"subject", subject.str()},
-          {"package", package},
-          {"strategy", implementation->payload.at("strategy")},
-          {"capability", capability->id.str()},
-          {"specification", specification->id.str()},
-          {"applicability", applicability->id.str()},
-          {"evidence", evidence->id.str()},
-          {"signature", sig.value()},
-          {"declared_properties", specification->payload.at("properties")}};
+  Object fields{{"id", implementation->id.str()},
+                {"version", implementation->payload.at("version")},
+                {"key", key()},
+                {"subject", subject.str()},
+                {"package", package},
+                {"strategy", implementation->payload.at("strategy")},
+                {"capability", capability->id.str()},
+                {"specification", specification->id.str()},
+                {"applicability", applicability->id.str()},
+                {"evidence", evidence->id.str()},
+                {"signature", sig.value()},
+                {"declared_properties", specification->payload.at("properties")}};
+  if (instance)
+    fields["instance"] = *instance;
+  return fields;
 }
 
 std::optional<NodeID> Entry::contract(const Snapshot &snapshot) const {

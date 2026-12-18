@@ -25,6 +25,8 @@ struct Index {
   std::map<std::string, std::vector<size_t>, std::less<>> byKey;
   std::map<NodeID, std::vector<size_t>> byID;
   std::map<NodeID, std::vector<const Node *>> retained;
+  // Direct public declarations only, mapped to the representative implementation.
+  std::map<NodeID, size_t> families;
   std::vector<size_t> visible;
   std::map<std::string, std::vector<size_t>, std::less<>> unary;
   std::vector<size_t> continuations(const Type &source) const;
@@ -50,6 +52,10 @@ struct Catalog {
   Value compose(std::string_view op, const Value &request);
   Value missing(const Value &request, const Value &args);
   Value propose(const Value &request);
+  Value generics(const Value &request, const Value &args);
+  Value generalize(const Value &request);
+  Value dispatch(std::string_view op, const Value &args, const Value &request);
+  Value specialize(std::string_view op, const Value &args, const Value &request);
   Value run(std::string_view op, const Value &args);
 };
 

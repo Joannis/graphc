@@ -107,6 +107,7 @@ endif()
 add_dependencies(graphc_runtime graph-runner)
 
 add_library(graphc_verification lib/Verification/Observation.cpp
+  lib/Library/Generics.cpp lib/Verification/Parametric.cpp
   lib/Library/Records.cpp lib/Library/Queries.cpp lib/Library/Resolution.cpp
   lib/Library/Matching.cpp lib/Library/Compatibility.cpp lib/Library/Plan.cpp lib/Library/Dataflow.cpp
   lib/Packages/Manifest.cpp lib/Packages/Resolve.cpp lib/Packages/Package.cpp
@@ -130,7 +131,7 @@ add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sou
   lib/API/Session.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/Packages.cpp
   lib/API/Library.cpp lib/API/Discovery.cpp lib/API/LibraryComparison.cpp
-  lib/API/Composition.cpp lib/API/Dataflow.cpp lib/API/Improvement.cpp
+  lib/API/Composition.cpp lib/API/Dataflow.cpp lib/API/Generics.cpp lib/API/Improvement.cpp
   lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp
   lib/API/Structural.cpp lib/API/Find.cpp lib/API/Refactor.cpp
   lib/API/Signature.cpp lib/API/Transform.cpp lib/API/Equivalence.cpp)
@@ -145,7 +146,7 @@ add_custom_command(OUTPUT "${graphc_standard}"
   COMMAND "${Python3_EXECUTABLE}" -B -m stdlib.generate "${graphc_standard}"
   DEPENDS stdlib/__init__.py stdlib/generate.py stdlib/graph.py stdlib/numeric.py stdlib/collections.py
           stdlib/encoding.py stdlib/strings.py stdlib/services.py stdlib/json.py
-          stdlib/json_lines.py stdlib/specializations.py stdlib/composition.py
+          stdlib/json_lines.py stdlib/specializations.py stdlib/composition.py stdlib/generics.py
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
   VERBATIM)
 add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp

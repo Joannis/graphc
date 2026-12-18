@@ -7,6 +7,7 @@ from pathlib import Path
 from .collections import collections_package
 from .composition import verified_operations
 from .encoding import encoding_package
+from .generics import generalize
 from .json import json_package
 from .numeric import math_package, time_package
 from .services import io_package, testing_package
@@ -61,6 +62,15 @@ def releases():
         if verified_operations(p):
             p.manifest["version"] = "2.2.0"
             yield p
+    for p in (math_package(), collections_package()):
+        if p.name == "std.math":
+            numeric(p)
+        else:
+            sorting(p)
+            verified_operations(p)
+        generalize(p)
+        p.manifest["version"] = "2.3.0"
+        yield p
 
 
 def main(output):

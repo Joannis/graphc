@@ -87,7 +87,7 @@ Value statistics(const Engine &engine, bool verbose) {
       compilations += s.executions;
     if (name == "type_check" || name == "type_layout" || name == "constant_value" ||
         name == "check_module" || name == "verify_contract" || name == "verify_proof" ||
-        name == "equivalence" || name == "reproduce")
+        name == "generic_theorem" || name == "equivalence" || name == "reproduce")
       checks += s.executions;
     if (verbose) {
       Array nodes;
@@ -307,6 +307,13 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
   // the manifest may need to run an ordinary test in its worker.
   try {
     library::checkResolutions(engine, launchPolicy, target);
+    if (!target) {
+      for (auto id : snapshot.select({NodeKind::Operation}))
+        if (library::is(snapshot.at(id), library::Generic))
+          (void)engine.run("generic_theorem", id);
+    } else if (library::is(snapshot.at(*target), library::Generic)) {
+      (void)engine.run("generic_theorem", *target);
+    }
   } catch (const Error &error) {
     report.diagnostics.push_back(diagnostic(error));
     return report;

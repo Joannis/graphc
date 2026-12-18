@@ -55,17 +55,20 @@ std::string artifact(const Manifest &manifest, const Library &library,
     throw Error("limit", "expected 1..65536 library members");
   size_t remaining = MaxArtifactBytes;
   Object records;
-  bool semantic = false;
+  bool semantic = false, generic = false;
   for (auto id : library.members) {
     auto &node = snapshot.at(id);
     checkMember(id, node, manifest);
     semantic |= library::reserved(node.payload);
+    generic |= library::is(node, library::Generic);
     if (node.encodedBytes() > remaining)
       throw Error("limit", "package exceeds 16 MiB");
     remaining -= node.encodedBytes();
     records.emplace(id.str(), Array{decode(node.canonical()), node.bindingData()});
   }
-  return encode(Object{{"format", semantic ? SemanticArtifactFormat : ArtifactFormat},
+  return encode(Object{{"format", generic    ? GenericArtifactFormat
+                                  : semantic ? SemanticArtifactFormat
+                                             : ArtifactFormat},
                        {"semantics", SemanticsVersion},
                        {"manifest", manifest.value()},
                        {"header", header(library)},
@@ -141,7 +144,7 @@ void checkConsumers(const Snapshot &snapshot, const Installation &installation,
                     const Exports &exports) {
   // Only pinned public guarantees and records of direct exports are visible
   // to downstream contracts and semantic resolution records respectively.
-  std::set<NodeID> guarantees, strategies, descriptions;
+  std::set<NodeID> guarantees, strategies, descriptions, generics;
   for (const auto &[name, range] : installation.lock.root.dependencies)
     for (const auto &[key, item] : installation.libraries.at(name).api.exports) {
       for (auto &[contract, revision] : item.contracts)
@@ -151,6 +154,9 @@ void checkConsumers(const Snapshot &snapshot, const Installation &installation,
         if (it == installation.owners.end() || it->second != name)
           continue;
         const auto &node = snapshot.at(edge.target);
+        if (library::is(node, library::Generic) &&
+            item.contracts.contains(NodeID::parse(node.payload.at("contract").string())))
+          generics.insert(node.id);
         if (node.kind != NodeKind::Operation || !library::is(node, library::Implementation))
           continue;
         strategies.insert(node.id);
@@ -166,6 +172,9 @@ void checkConsumers(const Snapshot &snapshot, const Installation &installation,
       if (installation.lock.root.dependencies.contains(owner) &&
           ((guarantees.contains(id) && consumer.kind == NodeKind::Contract &&
             edge.kind == DependencyKind::Contract) ||
+           (generics.contains(id) && consumer.kind == NodeKind::Contract &&
+            edge.kind == DependencyKind::Environment && consumer.payload.find("instance") &&
+            consumer.payload.at("instance").at("generic") == id.str()) ||
            (strategies.contains(id) && library::isResolution(consumer) &&
             edge.kind == DependencyKind::Environment) ||
            (descriptions.contains(id) && (library::is(consumer, library::Implementation) ||
@@ -213,7 +222,8 @@ NodeID lockID() {
 
 internal::Bundle internal::Bundle::read(std::string_view bytes) {
   auto data = decode(bytes);
-  bool semantic = data.at("format").string() == SemanticArtifactFormat;
+  bool generic = data.at("format").string() == GenericArtifactFormat;
+  bool semantic = generic || data.at("format").string() == SemanticArtifactFormat;
   if (data.object().size() != 5 ||
       (!semantic && data.at("format").string() != ArtifactFormat) ||
       data.at("semantics").integer() != SemanticsVersion)
@@ -226,7 +236,7 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   if (members.empty() || members.size() > MaxMembers)
     throw Error("limit", "expected 1..65536 library members");
   Bindings nodes;
-  bool records = false;
+  bool records = false, families = false;
   for (const auto &[key, record] : members) {
     auto id = NodeID::parse(key);
     const auto &item = record.array();
@@ -236,12 +246,13 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
         std::make_shared<Node>(Node::fromBytes(id, encode(item.front()), item.back()));
     checkMember(id, *node, manifest);
     records |= library::reserved(node->payload);
+    families |= library::is(*node, library::Generic);
     nodes.emplace(id, std::move(node));
     library.members.insert(id);
   }
   Exports exports;
   addExports(exports, library);
-  if (semantic != records || encode(data) != bytes)
+  if (generic != families || semantic != records || encode(data) != bytes)
     throw Error("package_format", "noncanonical package encoding");
   return {{std::move(manifest), identity(bytes)}, std::move(library), std::move(nodes)};
 }

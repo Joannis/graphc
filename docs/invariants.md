@@ -45,6 +45,10 @@
   the order and guards of individual calls, including repeated uses of
   the same implementation. Establish every reached precondition from the
   entry domain and existing proofs. Never assume a stage's domain globally.
+- Transfer a generic theorem only through a checked element embedding.
+  Keep element roles separate from indices and literals. Recheck the
+  specialized signature, exact body, formula, invariant and domain.
+  A successful example cannot authorize a parameter substitution.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
 - Follow every by-value layout declaration to its leaves. Validate the exact

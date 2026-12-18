@@ -97,11 +97,14 @@ Catalog::Catalog(Store &store, const SessionOptions &options, Snapshot snapshot,
 Index::Index(Snapshot snapshot)
     : view(std::move(snapshot)), installation(packages::installed(view)) {
   library::validate(view);
-  std::set<NodeID> direct;
+  std::set<NodeID> direct, contracts;
   if (installation)
     for (const auto &[name, range] : installation->lock.root.dependencies)
-      for (const auto &[key, exp] : installation->libraries.at(name).api.exports)
+      for (const auto &[key, exp] : installation->libraries.at(name).api.exports) {
         direct.insert(exp.target);
+        for (auto &[claim, revision] : exp.contracts)
+          contracts.insert(claim);
+      }
   for (auto item : view.select({NodeKind::Operation})) {
     const auto &node = view.at(item);
     if (!library::is(node, library::Implementation))
@@ -112,6 +115,13 @@ Index::Index(Snapshot snapshot)
     e.package = owner(installation, subject);
     e.direct = e.package.empty() || direct.contains(subject);
     if (e.direct) {
+      for (auto edge : view.incoming(item)) {
+        const auto &family = view.at(edge.target);
+        if (library::is(family, library::Generic) &&
+            (e.package.empty() || (owner(installation, family.id) == e.package &&
+                                   contracts.contains(id(family.payload, "contract")))))
+          families.emplace(family.id, index);
+      }
       visible.push_back(index);
       if (e.sig.parameters.size() == 1)
         unary[encode(e.sig.parameters.front().value())].push_back(index);
@@ -158,6 +168,9 @@ std::vector<const Entry *> Catalog::lookup(const Value &request) const {
   auto append = [&](const auto &indices) {
     for (auto offset : indices) {
       auto &e = index->entries[offset];
+      if (auto *family = request.find("generic");
+          family && (!e.instance || e.instance->at("generic") != *family))
+        continue;
       if (auto *key = request.find("capability");
           key && key->string() != e.key() && key->string() != e.capability->id.str())
         continue;
@@ -476,17 +489,25 @@ Value Catalog::inspect(std::string_view op, const Value &args, const Value &requ
   return std::move(page).finish(std::move(header));
 }
 
+Value Catalog::dispatch(std::string_view op, const Value &args, const Value &request) {
+  if (op == "compose" || op == "specialize")
+    return compose(op, request);
+  if (op == "find_missing_capabilities")
+    return missing(request, args);
+  return inspect(op, args, request);
+}
+
 Value Catalog::run(std::string_view op, const Value &args) {
   op.remove_prefix(std::string_view("stdlib.").size());
   auto one = [&](const Value &raw) -> Value {
     Value request = normalize(raw, op);
-    if (op == "compose" || op == "specialize")
-      return compose(op, request);
     if (op == "propose")
       return propose(request);
-    if (op == "find_missing_capabilities")
-      return missing(request, args);
-    return inspect(op, args, request);
+    if (op == "get_generics")
+      return generics(request, args);
+    if (op == "generalize")
+      return generalize(request);
+    return specialize(op, args, request);
   };
   Object fields;
   for (auto &[key, value] : args.object())

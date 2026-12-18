@@ -1,3 +1,4 @@
+#include "../Library/Generics.h"
 #include "../Semantics/Invariant.h"
 #include "Solver.h"
 #include <algorithm>
@@ -31,10 +32,11 @@ static_assert(MaxCallDepth + 2 <= Engine::MaxActiveQueries);
 
 std::vector<NodeID> references(const Value &payload) {
   const auto &contract = payload.at("contract");
-  if (payload.object().size() != (payload.find("invariant") ? 3u : 2u) ||
+  if (payload.object().size() != 2u + size_t(payload.find("invariant") != nullptr) +
+                                     size_t(payload.find("instance") != nullptr) ||
       contract.object().size() != 3)
     throw Error("contract", "expected subject, contract with requires, ensures and "
-                            "assumptions, and optional invariant");
+                            "assumptions, and optional invariant or generic derivation");
   contract.at("requires");
   contract.at("ensures");
   std::vector<NodeID> assumptions;
@@ -42,10 +44,13 @@ std::vector<NodeID> references(const Value &payload) {
     assumptions.push_back(NodeID::parse(id.string()));
   return assumptions;
 }
-std::vector<Dependency> edges(NodeID subject, const std::vector<NodeID> &assumptions) {
+std::vector<Dependency> edges(NodeID subject, const std::vector<NodeID> &assumptions,
+                              const Value *instance = nullptr) {
   std::vector<Dependency> result{{subject, DependencyKind::Implementation}};
   for (auto id : assumptions)
     result.push_back({id, DependencyKind::Contract});
+  if (instance)
+    result.push_back({library::instanceSource(*instance), DependencyKind::Environment});
   std::sort(result.begin(), result.end());
   return result;
 }
@@ -66,7 +71,7 @@ enum class Purpose { Verify, Export };
 Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
               Purpose purpose) {
   auto assumptions = references(node.payload);
-  if (edges(subject, assumptions) != node.dependencies ||
+  if (edges(subject, assumptions, node.payload.find("instance")) != node.dependencies ||
       !std::is_sorted(assumptions.begin(), assumptions.end()) ||
       std::adjacent_find(assumptions.begin(), assumptions.end()) != assumptions.end())
     throw Error("contract", "contract edges or assumption order mismatch", id.str());
@@ -125,6 +130,9 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
   auto subject = NodeID::parse(node.payload.at("subject").string());
   try {
     auto claim = prepare(ctx, id, node, subject, Purpose::Verify);
+    if (node.payload.find("instance"))
+      return outcome(subject, Status::Proven,
+                     library::verifyInstance(ctx, node, claim.fn, claim.spec.pre, options));
     int64_t depth = 1;
     for (auto [assumed, callee] : claim.assumptions) {
       // The child's output is the checked guarantee, not its implementation or
@@ -202,9 +210,15 @@ Node contractNode(NodeID id, Value payload, Value metadata) {
   std::optional<Value> invariant;
   if (const auto *predicate = payload.find("invariant"))
     invariant = *predicate;
-  return makeContract(id, NodeID::parse(payload.at("subject").string()),
-                      contract.at("requires"), contract.at("ensures"), references(payload),
-                      std::move(metadata), std::move(invariant));
+  auto claim = makeContract(id, NodeID::parse(payload.at("subject").string()),
+                            contract.at("requires"), contract.at("ensures"),
+                            references(payload), std::move(metadata), std::move(invariant));
+  auto *instance = payload.find("instance");
+  if (!instance)
+    return claim;
+  auto subject = NodeID::parse(payload.at("subject").string());
+  return Node(id, NodeKind::Contract, payload, edges(subject, references(payload), instance),
+              claim.metadata);
 }
 Node makeProof(NodeID id, NodeID contract, Value metadata) {
   return Node(id, NodeKind::Proof, Object{{"contract", contract.str()}},
@@ -212,6 +226,7 @@ Node makeProof(NodeID id, NodeID contract, Value metadata) {
 }
 
 void detail::registerContracts(Engine &engine, SolverOptions options) {
+  library::registerGenericQuery(engine, options);
   engine.define("smt", GRAPHC_SMT_VERSION, smtIdentity(), exportFormula);
   auto environment = solverIdentity(options);
   engine.define("verify_contract", GRAPHC_CONTRACT_VERSION, environment,

@@ -10,6 +10,7 @@ struct Entry {
   Signature sig;
   std::string package;
   bool direct;
+  const Value *instance = nullptr;
   static Entry read(const Snapshot &, const Node &implementation);
   bool refersTo(NodeID id) const;
   std::string key() const { return capability->payload.at("key").string(); }

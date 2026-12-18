@@ -41,8 +41,11 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/SymbolicOutput.h lib/Verification/Symbolic.h lib/Verification/Symbolic.cpp
   lib/Verification/SymbolicMemory.cpp lib/Verification/SymbolicArena.cpp
   lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
-  lib/Verification/Solver.h lib/Verification/Solver.cpp lib/Verification/Contracts.cpp)
-graphc_query_version(graphc_verification CONTRACT 9 ${symbolic})
+  lib/Verification/Solver.h lib/Verification/Solver.cpp lib/Verification/Contracts.cpp
+  include/graphc/Verification/Library.h lib/Library/Generics.h lib/Library/Generics.cpp
+  lib/Verification/Parametric.cpp)
+graphc_query_version(graphc_verification CONTRACT 10 ${symbolic})
+graphc_query_version(graphc_verification GENERIC 1 ${symbolic})
 graphc_query_version(graphc_verification LIBRARY_PROFILE 1 ${types}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
 graphc_query_version(graphc_verification LIBRARY_BINDING 1 ${types}
@@ -57,7 +60,7 @@ graphc_query_version(graphc_verification IMPLICATION 1 ${symbolic}
 graphc_query_version(graphc_verification EQUIVALENCE 4 ${symbolic}
   include/graphc/Verification/Equivalence.h lib/Verification/Equivalence.cpp
   lib/Verification/Relation.h lib/Verification/Relation.cpp lib/Verification/StorageRelation.cpp)
-graphc_query_version(graphc_verification SMT 8 ${symbolic}
+graphc_query_version(graphc_verification SMT 9 ${symbolic}
   lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
   tools/graph-runner/Filter.h tools/graph-runner/Filter.cpp tools/graph-runner/Transfers.h

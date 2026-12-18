@@ -69,6 +69,16 @@ struct LibrarySource {
               identity["id"] = binding.id.str();
               identity["revision"] = binding.revision.hex();
               description["semantic"] = std::move(identity);
+              if (auto *family = fn.find("generic")) {
+                if (item.contracts.empty())
+                  throw Error("library", "generic representative lacks a contract", id.str());
+                auto node = library::generic(binding, item.contracts.begin()->first, *family);
+                auto schema = node.payload.object();
+                schema["id"] = node.id.str();
+                schema["revision"] = node.revision.hex();
+                description["generic"] = std::move(schema);
+                nodes.push_back(std::move(node));
+              }
             }
             auto [it, added] = declarations.emplace(binding.id, binding.revision);
             if (it->second != binding.revision)

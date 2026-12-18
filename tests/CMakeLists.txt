@@ -127,6 +127,9 @@ set_tests_properties(acceptance.semantic_library PROPERTIES TIMEOUT 420)
 add_test(NAME acceptance.verified_composition COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/verified_composition.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.verified_composition PROPERTIES TIMEOUT 300)
+add_test(NAME acceptance.semantic_generics COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/semantic_generics.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.semantic_generics PROPERTIES TIMEOUT 300)
 add_test(NAME acceptance.group_records COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/group_records_test.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})

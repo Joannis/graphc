@@ -12,6 +12,12 @@ inline constexpr std::string_view Applicability = "graphc.applicability/1";
 inline constexpr std::string_view Evidence = "graphc.evidence/1";
 inline constexpr std::string_view Resolution = "graphc.resolution/1";
 inline constexpr std::string_view Dataflow = "graphc.resolution/2";
+inline constexpr std::string_view Generic = "graphc.generic/1";
+inline constexpr std::string_view Instance = "graphc.instance/1";
+
+// An order- or copy-parametric family is backed by an ordinary verified
+// representative, with a checked fragment for transporting its theorem.
+Node generic(const Node &implementation, NodeID contract, const Value &declaration);
 
 bool reserved(const Value &payload);
 bool is(const Node &, std::string_view format);

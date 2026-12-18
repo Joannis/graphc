@@ -46,7 +46,7 @@ const std::vector<Method> &steps() {
 std::string_view fieldType(std::string_view key) {
   if (key == "payload" || key == "metadata" || key == "refs" || key == "replay" ||
       key == "stream" || key == "manifest" || key == "lock" || key == "request" ||
-      key == "constraints")
+      key == "constraints" || key == "bindings")
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
       key == "fields" || key == "edits" || key == "ids" || key == "roots" ||
@@ -437,7 +437,7 @@ const std::vector<Method> &methods() {
        "capability", "input",          "params",          "output",      "requires",
        "ensures",    "properties",     "effects",         "constraints", "target",
        "features",   "evidence",       "evidence_policy", "objectives",  "required_effects",
-       "external",   "trust_external", "memory_bytes"},
+       "external",   "trust_external", "memory_bytes",    "generic",     "bindings"},
       true);
   static const std::vector<Method> methods{
       {"stdlib.search",
@@ -458,6 +458,14 @@ const std::vector<Method> &methods() {
        semantic},
       {"stdlib.get_implementations",
        "List strategies, targets and limitations for a capability or a semantic query.",
+       {},
+       semantic},
+      {"stdlib.get_generics",
+       "List direct generic declarations and the checked theorem behind each one.",
+       {},
+       semantic},
+      {"stdlib.generalize",
+       "Propose a checked generic declaration for an existing local implementation.",
        {},
        semantic},
       {"stdlib.get_evidence",
@@ -842,6 +850,10 @@ static void semanticFields(Object &fields, std::string_view op) {
       "Require these operation sites in the typed closure. Execution may be conditional.";
   fields["required_effects"] = std::move(sites);
   fields["external"] = Object{{"enum", Array{"live", "replay"}}};
+  fields["generic"] = uuid;
+  fields["bindings"] =
+      Object{{"type", "object"},
+             {"description", "Concrete T and optional N for a selected generic UUID."}};
   fields["input"] = Object{{"description", "A single GraphC type. Exclusive with params."}};
   fields["params"] = Object{
       {"type", "array"},
@@ -907,6 +919,10 @@ static void semanticFields(Object &fields, std::string_view op) {
                           {"description", "Previous and proposed implementation UUIDs."}};
     extra["from"] =
         Object{{"type", "integer"}, {"minimum", 1}, {"description", "Previous commit."}};
+  } else if (op == "stdlib.generalize") {
+    extra["declaration"] =
+        Object{{"type", "object"},
+               {"required", Array{"version", "interface", "parameters", "example"}}};
   } else if (op == "stdlib.propose") {
     extra["subject"] = uuid;
     extra["contract"] = uuid;

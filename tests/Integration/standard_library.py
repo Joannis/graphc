@@ -38,6 +38,11 @@ ORIGINAL = {
     "std.io@2.0.0": "64d4b1e10b45f1dd57dc554b62e1979b883536a16cff168da73b11623619c51f",
     "std.testing@2.0.0": "e9191d3290ddea917ef9c3c26ff55c1f404b507ee5b83e3ea1d97857ea63f50f",
     "std.json@2.0.0": "736573d130aabfb7344b9cb531c55fb8bec7843a0568f83ad1c8ea6eea93aef2",
+    # Multi-input proofs from 8d321a1.
+    "std.collections@2.2.0": "95189939562bc035590ba3c1c371bccc5043ceea85f5bc2d43d0ee269e3b34cd",
+    "std.string@2.2.0": "b6146e757b3a0eb0a345213066cfa59da3f029d1df68946842486c3612cb7cd8",
+    "std.io@2.2.0": "9e62fafd5116cfa7bd1781c8783ad109a7e1975d09e2111783f31615a48d8cd1",
+    "std.json@2.2.0": "a0cb8f0bc4b346cd447e14e72ff64d3166eb5f1ccbe5288cb57daaf4c94ac698",
 }
 MIN, MAX = -(2**63), 2**63 - 1
 FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
@@ -133,7 +138,7 @@ class Client:
         original = {
             f"{r['manifest']['name']}@{r['manifest']['version']}": r["digest"]
             for r in built["releases"]
-            if r["manifest"]["version"] in ("1.0.0", "1.1.0", "2.0.0", "2.1.0")
+            if r["manifest"]["version"] in ("1.0.0", "1.1.0", "2.0.0", "2.1.0", "2.2.0")
         }
         assert original == ORIGINAL
         for release in built["releases"]:

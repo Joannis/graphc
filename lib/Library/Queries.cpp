@@ -382,6 +382,10 @@ void registerQueries(Engine &engine, const Target &target, SolverOptions options
           throw Error("library", "expected a resolution", id.str());
         if (node.payload.at("target") != target.identity())
           throw Error("stale_resolution", "target differs from pinned selection", id.str());
+        if (node.payload.at("format") == Dataflow &&
+            node.payload.at("steps").array().size() !=
+                node.payload.at("request").at("steps").array().size())
+          throw Error("library", "inconsistent call wiring", id.str());
         Array selected;
         for (auto &step : node.payload.at("steps").array()) {
           auto impl = NodeID::parse(step.at("implementation").string());

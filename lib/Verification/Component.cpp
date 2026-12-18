@@ -77,7 +77,7 @@ std::set<NodeID> detail::componentMembers(const Snapshot &source, const Module &
         continue;
       auto kind = source.at(incoming.target).kind;
       const auto &binding = source.at(incoming.target);
-      if (library::isResolution(binding))
+      if (library::isResolution(binding) || library::is(binding, library::Generic))
         selected.insert(binding.id);
       if (library::is(binding, library::Implementation)) {
         selected.insert(binding.id);
@@ -101,6 +101,13 @@ std::set<NodeID> detail::componentMembers(const Snapshot &source, const Module &
       }
       if (kind == NodeKind::Contract) {
         selected.insert(incoming.target);
+        if (auto *derivation = binding.payload.find("instance")) {
+          auto family = NodeID::parse(derivation->at("generic").string());
+          if (local(family)) {
+            selected.insert(family);
+            visit(NodeID::parse(source.at(family).payload.at("subject").string()));
+          }
+        }
         for (auto back : source.incoming(incoming.target))
           if (local(back.target) && source.at(back.target).kind == NodeKind::Proof)
             selected.insert(back.target);

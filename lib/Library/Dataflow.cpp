@@ -45,7 +45,7 @@ void mergeItems(Object &out, const std::string &key, const Value &list) {
 
 Array normalizeSteps(const Value &request) {
   require(request.find("params") && request.find("output") && !request.find("id") &&
-              !request.find("capability") && !request.find("via"),
+              !request.find("capability") && !request.find("generic") && !request.find("via"),
           "steps require params and output, with selectors in each step");
   auto count = request.at("params").array().size();
   auto depth = request.find("depth") ? request.at("depth").unsignedInteger() : 8;
@@ -70,9 +70,10 @@ Array normalizeSteps(const Value &request) {
       criteria.erase("otherwise");
     }
     for (const auto &[key, value] : criteria)
-      require(key == "id" || key == "capability" || key == "output" || key == "params" ||
-                  key == "ensures" || key == "properties" || key == "constraints" ||
-                  key == "evidence" || key == "evidence_policy" || key == "required_effects",
+      require(key == "id" || key == "capability" || key == "generic" || key == "bindings" ||
+                  key == "output" || key == "params" || key == "ensures" ||
+                  key == "properties" || key == "constraints" || key == "evidence" ||
+                  key == "evidence_policy" || key == "required_effects",
               "unexpected stage requirement: " + key);
     auto fields = normalize(criteria, "find").object();
     fields["args"] = args;
@@ -147,6 +148,13 @@ Flow::Source Flow::source(const Value &ref) const {
             Array{"field", std::move(base.expression), a[2]}};
   }
   return {Type::parse(a[1]), ref};
+}
+
+Array Flow::argumentTypes(const Value &step) const {
+  Array types;
+  for (const auto &arg : step.at("args").array())
+    types.emplace_back(source(arg).type.value());
+  return types;
 }
 
 bool Flow::accepts(const Value &step, const Signature &callee) const {

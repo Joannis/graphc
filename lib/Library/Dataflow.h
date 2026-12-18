@@ -8,6 +8,7 @@ namespace graphc::library {
 // lexical local depths only after the schedule has been checked.
 struct Flow {
   explicit Flow(const Value &request);
+  Array argumentTypes(const Value &step) const;
   bool accepts(const Value &step, const Signature &callee) const;
   void append(const Value &step, NodeID subject, const Signature &callee);
   Node finish(NodeID entry) &&;

@@ -4,8 +4,9 @@
 namespace graphc::library {
 Object stageRequirements(const Value &request) {
   Object common = request.object();
-  for (auto key : {"params", "output", "requires", "ensures", "properties", "text", "via",
-                   "test", "entry", "depth", "required_effects", "steps"})
+  for (auto key :
+       {"params", "output", "requires", "ensures", "properties", "text", "via", "test",
+        "entry", "depth", "required_effects", "steps", "generic", "bindings"})
     common.erase(key);
   // Filter out calls lacking a summary before expending a wrapper proof.
   if (proofRequested(request)) {
@@ -30,7 +31,7 @@ Value selectionStep(Engine &engine, const Match &m, const Value &request, bool c
   for (const auto &ref : e.evidence->payload.at("obligations").array()) {
     const auto &node = engine.view().at(NodeID::parse(ref.string()));
     if (node.kind == NodeKind::Contract) {
-      if (!contract || node.id != e.contract(engine.view()))
+      if ((!contract && !e.instance) || node.id != e.contract(engine.view()))
         continue;
     } else {
       auto *methods = request.find("evidence");
@@ -106,7 +107,7 @@ void validateSelection(Engine &engine, const Node &manifest) {
   auto n = steps.size();
   bool flow = is(manifest, Dataflow);
   bool single = n == 1 && !flow;
-  bool named = request.find("id") || request.find("capability");
+  bool named = request.find("id") || request.find("capability") || request.find("generic");
   require(single ? (named || request.find("output"))
                  : (!named && request.find("params") && request.find("output")),
           "missing or mismatched pipeline endpoints");

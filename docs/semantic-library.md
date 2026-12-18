@@ -24,8 +24,9 @@ in direct dependencies and locally registered functions can be selected.
 A release lock determines what is installed. A resolution determines which
 specific implementations and evidence a program uses.
 
-The eight selected 2.x releases expose 108 implementations. Their 255 checks
-comprise 220 worker tests and 35 formal contracts. Every package exports a
+The eight selected 2.x releases expose 109 implementations. Their 259
+obligations comprise 223 worker tests and 36 formal contracts. GraphC also
+checks seven generic declarations. Every package exports a
 proved law. For example, `std.time.after` depends on the public
 `std.math.checked_add` theorem. Its time-domain contract and proof inputs
 remain inspectable through `stdlib.get_evidence` with `verbose: true`.
@@ -227,7 +228,7 @@ Syntax errors return `{"error":1}`. An ID outside the inclusive bounds
 returns `{"error":2}`. The wrapper theorem covers every possible snapshot
 and pair of bounds. File access is the caller's responsibility.
 
-Use the installation above with the 2.2 releases of `std.collections`,
+Use the installation above with 2.2 or newer releases of `std.collections`,
 `std.string`, `std.io` and `std.json`.
 
 ```sh
@@ -255,6 +256,43 @@ resolve its subexpressions to proved capabilities.
 
 See [RFC 0052](rfcs/0052-verified-dataflow.md) for proof scope and replay.
 
+## Instantiate a generic operation
+
+Install `std.collections` and `std.math` 2.3 or later as direct
+dependencies. Request concrete input types to infer parameters. The sort
+below reuses a proof over a signed 64-bit representative for unsigned
+8-bit values. The last request uses formal predicates to select three
+specializations. The wrapper proves that the result lies between the two
+limits regardless of their order.
+
+```sh
+"$cli" call "$db" stdlib.get_generics --args '{}' \
+  | jq '.items[] | {id,key,parameters,interface,status}'
+"$cli" call "$db" stdlib.find --args '{
+  "input":{"array":"u8","length":3},"output":{"array":"u8","length":3},
+  "properties":["sorted","permutation","stable"],"effects":"pure"
+}' | jq -e '.items[0] | {key,instance,proof:.checks.contract.theorem}'
+python3 examples/stdlib/interval.py | "$cli" call "$db" stdlib.compose \
+  --policy tested > "$work/interval.json"
+jq -e 'select(.status=="compatible" and .obligations==[]) |
+  {entry,instantiations,steps:[.steps[].key]}' "$work/interval.json"
+```
+
+An `instance` identifies the family and its bindings. For example, to
+choose an instance directly, give `stdlib.specialize` the `generic`
+UUID from `stdlib.get_generics` and `bindings:{"T":"u32","N":4}` for
+`collection.get_or`. The size interval is 1–60 subject to signature limits.
+The family proof applies to every admissible length. Unit tests and target
+objects belong to each concrete instance.
+
+`prospective_subjects` identifies temporary candidates. Review and apply
+the `changes` from specialization or composition to add the selected
+subjects to the graph. Use their returned `resolution` for replay. To
+propose a family for a registered local implementation, pass its `id` and
+a `declaration` containing `version`, `parameters`, `interface` and
+`example` to `stdlib.generalize`. See [RFC 0053](rfcs/0053-semantic-generics.md)
+for supported operations, proof transfer and publication requirements.
+
 ## Query reference
 
 Use `graphc tools stdlib.find` for the top-level schema. Place
@@ -268,6 +306,7 @@ environment details, costs, exclusions and per-query reuse.
 | --- | --- |
 | `stdlib.search`, `stdlib.describe` | Retrieve short descriptions or use `verbose` to inspect the five records and their revisions. |
 | `stdlib.find`, `stdlib.get_implementations` | Filter for eligible implementations or inspect individual alternatives with reasons. |
+| `stdlib.get_generics`, `stdlib.generalize` | Inspect checked parametric declarations or propose one for a verified local implementation. |
 | `stdlib.get_contract`, `stdlib.get_assumptions` | Inspect typed formulas, domain restrictions, effects, grants and external assumptions. |
 | `stdlib.get_evidence` | Read cached tests and proofs, optionally for one `obligation`. Set `verify` to check missing evidence. |
 | `stdlib.get_counterexamples` | Recheck stored challenges or test proposed `requires` and `ensures` on a private fork. Set `retain` to propose recording a refuted law. |

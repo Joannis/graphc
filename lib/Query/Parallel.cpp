@@ -55,6 +55,15 @@ void merge(QueryStats &into, const QueryStats &from) {
 }
 } // namespace
 
+void Engine::includeStatistics(const Engine &other) {
+  if (&other == this)
+    throw Error("query", "cannot aggregate engine statistics twice");
+  for (const auto &[name, stats] : other.counters)
+    merge(counters.at(name), stats);
+  for (const auto &[event, n] : other.eventsByName)
+    eventsByName[event] += n;
+}
+
 Digest Engine::Batch::resolved(NodeID id) {
   std::call_once(resolve, [&] {
     if (!parent.groups)
@@ -239,12 +248,8 @@ std::vector<QueryOutcome> Engine::runMany(std::span<const QueryRequest> requests
     memoPayloadBytes = 0;
     throw;
   }
-  for (const auto &worker : workers) {
-    for (const auto &[name, stats] : worker->counters)
-      merge(counters.at(name), stats);
-    for (const auto &[event, n] : worker->eventsByName)
-      eventsByName[event] += n;
-  }
+  for (const auto &worker : workers)
+    includeStatistics(*worker);
   for (auto &[_, stats] : counters)
     std::sort(stats.executedNodes.begin(), stats.executedNodes.end());
   state.finish();

@@ -80,6 +80,14 @@ element smaller than the threshold or returns the vector length.
 entire preceding prefix. The other four form the [verified ID file
 program](semantic-library.md#prove-a-multi-input-program).
 
+The 2.3 releases of `std.collections` and `std.math` expose seven
+[generic declarations](../stdlib/generics.py). Both three-element sorting
+networks, first-below search, minimum, maximum and clamp accept integer
+element types. `collection.get_or` returns a selected element or its
+fallback for an out-of-range index. It accepts a variable array length
+and copyable inline elements, including records without floating-point
+fields. See [the proof rule](rfcs/0053-semantic-generics.md).
+
 The fixed-size array specializations include three-element sorting
 networks, a four-word modular sum for generic CPUs, ARM64 and x86-64, and
 two big-endian u16 output strategies. The buffered writer needs a fresh

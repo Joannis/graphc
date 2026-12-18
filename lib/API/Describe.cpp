@@ -43,7 +43,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"operations", tools},
         {"records", Array{library::Capability, library::Specification,
                           library::Implementation, library::Evidence, library::Applicability,
-                          library::Resolution, library::Dataflow}},
+                          library::Resolution, library::Dataflow, library::Generic}},
         {"catalog", "Install a launcher-selected package set. Only direct exports and local "
                     "bindings are selectable."},
         {"discovery", "Use stdlib.search for lexical hints. stdlib.find checks typed "
@@ -58,6 +58,10 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"types", "Use input for one argument or params for a list. A repeated $T must have "
                   "one binding. Use {var:T,requires:integer} or {var:N,min:1,max:4} for "
                   "constrained variables."},
+        {"generics", "stdlib.get_generics lists checked families. Use concrete params for "
+                     "automatic inference or generic with bindings {T,N} for a specific "
+                     "family. stdlib.specialize returns changes for selected instances. "
+                     "stdlib.generalize checks a local representative and declaration."},
         {"status", Array{"compatible", "conditional", "incompatible", "unknown"}},
         {"contracts", "Use typed requires and ensures predicates from topic contract. Named "
                       "properties expand to typed predicates. Only proved implications "

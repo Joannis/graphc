@@ -137,7 +137,9 @@ Object evaluateClaim(Engine &engine, const Entry &e, const Value &request) {
   if (!contract && proofRequested(request))
     return unknown("no_matching_formal_contract");
   auto pre = request.find("requires") ? request.at("requires") : Value(true);
-  if (!proofRequested(request) && spec.at("requires") == true) {
+  // A specialization always has to justify transfer from its representative,
+  // even when a client relies only on the signature.
+  if (!e.instance && !proofRequested(request) && spec.at("requires") == true) {
     if (pre == true)
       return {{"status", "compatible"}, {"reason", "no_guarantee_requested"}};
     // Check an explicit input restriction for totality and nonemptiness even
@@ -196,6 +198,10 @@ Object evaluateClaim(Engine &engine, const Entry &e, const Value &request) {
   result["obligation"] = contract->str();
   result["artifact"] = proof->output.hex();
   result["key"] = proof->key.hex();
+  if (e.instance) {
+    result["theorem"] = proof->details.at("theorem");
+    result["derivation"] = proof->details.at("derivation");
+  }
   if (auto *scope = proof->details.find("memory_scope"))
     result["scope"] = *scope;
   return result;
