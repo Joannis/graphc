@@ -596,6 +596,11 @@ std::string host::serviceAdapter(NodeID id, const Signature &signature, size_t m
   define("MAX_PEER_STEPS", MaxConnectionSteps);
   define("MAX_CONNECTIONS", MaxServiceConnections);
   define("MAX_BACKLOG", MaxServiceBacklog);
+  define("MAX_CONCURRENT_PEERS", MaxConcurrentPeers);
+  define("MAX_WORKERS", MaxServiceWorkers);
+  define("DEFAULT_BUFFER_BYTES", DefaultServiceBufferBytes);
+  define("MAX_BUFFER_BYTES", MaxServiceBufferBytes);
+  define("DEFAULT_SHUTDOWN_MS", DefaultShutdownMs);
   if (signature.parameters[1].borrowed())
     source += "#define GRAPHC_STATE_BYTES " + std::to_string(MaxCollectionBytes) + "\n";
   if (signature.effects.memory)
@@ -605,7 +610,7 @@ std::string host::serviceAdapter(NodeID id, const Signature &signature, size_t m
             ", *const reply_type = " + result + ";\n";
   if (signature.effects.memory)
     source.append(cMemoryRuntime()).append(MemoryCommand);
-  return source.append(Service);
+  return source.append(Service).append(Scheduler);
 }
 
 std::string cFunction(NodeID id) { return "call_" + symbol(id); }

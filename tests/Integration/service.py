@@ -18,6 +18,7 @@ sys.path.insert(0, str(EXAMPLES))
 sys.path.insert(0, str(EXAMPLES / "stdlib"))
 from agent import Client
 from bounds import two_words
+from service_load import exercise
 from web_server import PAGE, SEND_MS, send_requirements
 
 BLOCK = "0123456789abcdef" * 64
@@ -38,7 +39,7 @@ def run(cwd, *argv, error=None):
 
 
 @contextlib.contextmanager
-def service(binary, *args, host="127.0.0.1", port=0, failed=()):
+def service(binary, *args, host="127.0.0.1", port=0, failed=(), metrics=None):
     endpoint = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     with subprocess.Popen(
         [binary, "--listen", endpoint, *args],
@@ -69,6 +70,8 @@ def service(binary, *args, host="127.0.0.1", port=0, failed=()):
             assert [json.loads(row)["error"] for row in err.splitlines()] == list(failed), err
             stopped = json.loads(output)
             assert stopped["event"] == "stopped"
+            if metrics is not None:
+                metrics.update(stopped)
             if "--max-connections" in args:
                 assert stopped["connections"] == int(args[args.index("--max-connections") + 1])
         finally:
@@ -122,6 +125,22 @@ def web(binary):
         ("--listen", "127.0.0.1:0", "--max-connections", "0"),
         ("--listen", "127.0.0.1:0", "--step-ms", "1e4"),
         ("--listen", "127.0.0.1:0", "--connection-ms", "60001"),
+        *[
+            ("--listen", "127.0.0.1:0", *options)
+            for options in [
+                ("--concurrency", "0"),
+                ("--concurrency", "4097"),
+                ("--workers", "2"),
+                ("--concurrency", "4", "--workers", "2"),
+                ("--state-scope", "peer", "--workers", "2"),
+                ("--state-scope", "peer", "--state-scope", "shared"),
+                ("--state-scope", "global"),
+                ("--concurrency", "32", "--workers", "17", "--state-scope", "peer"),
+                ("--buffer-bytes", "1073741825"),
+                ("--peer-bytes", "16777217"),
+                ("--shutdown-ms", "0"),
+            ]
+        ],
     ]:
         run(root, binary, *flags, error="usage")
     with service(binary, "--state", "98") as (_, endpoint):
@@ -276,6 +295,9 @@ def lifecycle(root, tools, db):
         info = call("describe", topic="service")
         assert info["limits"]["max_inline_state_slots"] == 57
         assert info["limits"]["max_connection_steps"] == 4096
+        assert info["limits"]["max_concurrency"] == 4096
+        assert info["limits"]["max_workers"] == 16
+        assert "--state-scope" in info["scheduling"]
         assert "network.transmit" in info["supervisor_effects"]
         entry = info["entry"]
         found = call("stdlib.find", **send_requirements(entry, SEND_MS))
@@ -341,6 +363,8 @@ def lifecycle(root, tools, db):
         ]
         reply = ["if", ["or", key("t"), key("d")], large, write]
         reply = ["if", key("e"), net("receive", peer, 16, 300), reply]
+        fragment = ["and", key("r"), ["eq", ["input_length"], 1]]
+        reply = ["if", fragment, net("receive", peer, 1, 5000), reply]
         on_eof = ["let", ["emit", ["byte", 0]], net("send", peer, 2000)]
         entry["body"] = [
             "record",
@@ -382,6 +406,7 @@ def lifecycle(root, tools, db):
         assert simulated["stats"]["external_calls"] == 0
     binary = root / "tcp"
     run(root, tools / "graphc", "build", db, "--root", fn, "--service", "--exe", binary)
+    concurrent_peers(binary, json.dumps(initial))
     failures = ["service_action"] * 3 + [
         "assertion",
         "step_failed",
@@ -439,6 +464,125 @@ def lifecycle(root, tools, db):
         proc.terminate()
         assert first + drain(reader) == expected
         assert proc.wait(timeout=4) == 0
+
+
+def concurrent_peers(binary, state):
+    shared = ["--state", state, "--concurrency", "2"]
+    private = [*shared, "--state-scope", "peer", "--workers", "2"]
+    metrics = {}
+    # Do not accept beyond the granted window. A client making progress
+    # occupies the next slot even while an earlier peer is idle.
+    with (
+        service(binary, *shared, "--max-connections", "3", metrics=metrics) as (_, target),
+        connect(target) as idle,
+        connect(target) as fast,
+        connect(target) as waiting,
+    ):
+        waiting.sendall(b"n")
+        assert not select.select([waiting], [], [], 0.08)[0]
+        fast.sendall(b"n")
+        assert drain(fast) == b"A"
+        assert drain(waiting) == b"B"
+        idle.sendall(b"n")
+        assert drain(idle) == b"C"
+    assert metrics["peak_peers"] == 2 and metrics["peak_workers"] == 1
+
+    # Shared handlers run one at a time even with many ready requests.
+    with (
+        service(
+            binary,
+            "--state",
+            state,
+            "--concurrency",
+            "32",
+            "--max-connections",
+            "32",
+            metrics=metrics,
+        ) as (_, target),
+        contextlib.ExitStack() as stack,
+    ):
+        peers = [stack.enter_context(connect(target)) for _ in range(32)]
+        for peer in peers:
+            peer.sendall(b"n")
+        assert sorted(drain(p) for p in peers) == [bytes([i]) for i in range(65, 97)]
+    assert metrics["peak_workers"] == 1
+
+    # A previous handle remains live, but belongs to another task. A
+    # blocked send cannot prevent a new peer from completing an exchange.
+    with (
+        service(binary, *shared, failed=["service_action"]) as (_, target),
+        socket.socket() as stalled,
+    ):
+        stalled.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
+        stalled.settimeout(8)
+        stalled.connect(target)
+        stalled.sendall(b"d")
+        assert select.select([stalled], [], [], 3)[0]
+        assert raw(target, [b"@"]) == b""
+        assert raw(target, [b"n"]) == b"B"
+        assert drain(stalled) == BLOCK.encode() * REPEATS
+
+    # A private task can hold updates across fragments, but cannot leak
+    # them to a sibling or the next peer admitted into the same slot.
+    with service(binary, *private) as (_, target), connect(target) as fragmented:
+        fragmented.sendall(b"r")
+        assert not select.select([fragmented], [], [], 0.08)[0]
+        assert raw(target, [b"n"]) == b"A"
+        fragmented.sendall(b"n")
+        assert drain(fragmented) == b"B"
+        assert raw(target, [b"n"]) == b"A"
+
+    with (
+        service(
+            binary, *private, "--step-ms", "1200", failed=["step_timeout"], metrics=metrics
+        ) as (_, target),
+        connect(target) as busy,
+    ):
+        busy.sendall(b"s")
+        assert not select.select([busy], [], [], 0.1)[0]
+        assert raw(target, [b"n"]) == b"A"
+        assert not select.select([busy], [], [], 0)[0]
+        assert drain(busy) == b""
+        assert raw(target, [b"n"]) == b"A"
+    assert metrics["peak_workers"] == 2 and metrics["timeouts"] == 1
+
+    for budget in ["--buffer-bytes", "--peer-bytes"]:
+        with service(binary, *shared, budget, "16", metrics=metrics) as (_, target):
+            assert raw(target, [b"d"]) == b""
+            # A discarded output must also roll back its tentative shared state.
+            assert raw(target, [b"n"]) == b"A"
+        assert metrics["overloads"] == 1 and metrics["peak_buffer_bytes"] <= 16
+
+    # Charge all retained inputs together, then free the original reservation.
+    with service(binary, *private, "--buffer-bytes", "1", metrics=metrics) as (_, target):
+        with connect(target) as holding:
+            holding.sendall(b"r")
+            assert not select.select([holding], [], [], 0.1)[0]
+            assert raw(target, [b"n"]) == b""
+            holding.shutdown(socket.SHUT_WR)
+            assert drain(holding) == b"r"
+        assert raw(target, [b"n"]) == b"A"
+    assert metrics["overloads"] == 1 and metrics["peak_buffer_bytes"] == 1
+
+    # A signal cancels pending reads. The global grace period also bounds
+    # an in-flight compute step even when its own deadline is much later.
+    with (
+        service(
+            binary,
+            *private,
+            "--shutdown-ms",
+            "150",
+            "--step-ms",
+            "60000",
+        ) as (process, target),
+        connect(target) as busy,
+        connect(target) as idle,
+    ):
+        busy.sendall(b"s")
+        assert not select.select([busy], [], [], 0.1)[0]
+        process.terminate()
+        assert process.wait(timeout=3) == 0
+        assert not idle.recv(1) and not busy.recv(1)
 
 
 def collections(root, tools, db):
@@ -506,6 +650,28 @@ def collections(root, tools, db):
         assert raw(endpoint, [b"!"]) == b""
         assert raw(endpoint, [b"?"]) == b""
         assert raw(endpoint, [b"b"]) == data + b"ab"
+
+    # Every private task owns its packed state. Neither committed data, a
+    # failed guard nor a recycled slot can change any later peer's seed.
+    with service(
+        binary,
+        "--state",
+        json.dumps(initial),
+        "--concurrency",
+        "4",
+        "--workers",
+        "2",
+        "--state-scope",
+        "peer",
+        failed=["assertion", "step_failed"],
+    ) as (_, endpoint):
+        with connect(endpoint) as a, connect(endpoint) as b:
+            a.sendall(b"a")
+            b.sendall(b"b")
+            assert drain(b) == data + b"b"
+            assert drain(a) == data + b"a"
+        assert raw(endpoint, [b"!"]) == b""
+        assert raw(endpoint, [b"c"]) == data + b"c"
 
 
 def pinned_budget(root, tools, db):
@@ -586,6 +752,9 @@ def main():
             pinned_budget(root, tools, db)
         # Serve the original page after removing the entire project.
         web(standalone)
+        result = exercise(standalone)
+        assert 1 < result["peak_workers"] <= 4
+        print(json.dumps(result))
         print("GraphC service ready, HTTP/1.1 round trips and shutdown passed")
 
 

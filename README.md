@@ -300,11 +300,26 @@ curl -i --data-binary 'hello' http://127.0.0.1:8080/echo
 
 Press Ctrl-C to stop. Use `--listen 127.0.0.1:0` for an OS-assigned
 port or `--max-connections 4` for a finite run. A service requires an
-explicit listen address. Only launch trusted builds. This example handles
-one connection at a time, closes after each response and limits the
+explicit listen address. Only launch trusted builds. This example closes
+after each response and limits the
 decoded body to 64 KiB. It uses a [subset of HTTP/1.1](docs/rfcs/0058-http.md)
 without TLS. See [authoring a service](docs/agents.md#author-a-service)
 for the handler interface, state, deadlines and shutdown.
+
+Use `--concurrency 256` to serve overlapping connections with a shared
+counter. One graph step at a time updates the counter while other sockets
+can make progress. For independent sessions, `--state-scope peer --workers 4`
+allows four parallel steps with private state. The default is one connection.
+The [scheduler](docs/rfcs/0059-service-scheduling.md) bounds admission,
+pending bytes and time spent draining during shutdown.
+
+Run the [loopback exercise](examples/service_load.py) on the linked server
+to open 1,000 connections, check every echo and report the server's peak
+open sockets, worker slots and retained payload bytes.
+
+```sh
+python3 examples/service_load.py "$app/server"
+```
 
 ## Build a binary filter
 

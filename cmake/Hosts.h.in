@@ -13,6 +13,7 @@ inline constexpr std::string_view Memory = R"grc(@GRAPHC_MEMORY_C@)grc";
 inline constexpr std::string_view MemoryCommand = R"grc(@GRAPHC_MEMORY_COMMAND_C@)grc";
 inline constexpr std::string_view Service = R"grc(@GRAPHC_NET_C@
 @GRAPHC_SERVICE_C@)grc";
+inline constexpr std::string_view Scheduler = R"grc(@GRAPHC_SCHEDULER_C@)grc";
 std::string adapter(NodeID id, const Signature &signature, size_t memoryBytes);
 std::string serviceAdapter(NodeID id, const Signature &signature, size_t memoryBytes);
 } // namespace graphc::host

@@ -138,6 +138,9 @@ graphc package update "$db" --packages "$new/sources.json" --locked "$new/graphc
 The final initialization should report `unchanged` and ten installed
 packages. Keep the updated portable lock and restart MCP. The service
 packages grant no live I/O. See [the launch protocol](rfcs/0057-tcp-services.md).
+Relink a service to use [concurrent scheduling](rfcs/0059-service-scheduling.md).
+The entry layout and package releases are unchanged. Without new launcher
+options the server still accepts one peer at a time.
 
 ## Recheck a pinned program
 

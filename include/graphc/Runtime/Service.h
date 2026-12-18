@@ -11,6 +11,11 @@ inline constexpr int MaxServiceTimeoutMs = 60000;
 inline constexpr int MaxConnectionSteps = 4096;
 inline constexpr int MaxServiceConnections = 1000000000;
 inline constexpr int MaxServiceBacklog = 1024;
+inline constexpr int MaxConcurrentPeers = 4096;
+inline constexpr int MaxServiceWorkers = 16;
+inline constexpr int DefaultServiceBufferBytes = 64 * 1024 * 1024;
+inline constexpr int MaxServiceBufferBytes = 1024 * 1024 * 1024;
+inline constexpr int DefaultShutdownMs = 5000;
 
 // An ordinary deterministic graph step. Only a separately launched service
 // interprets its returned action and holds live sockets. State is either

@@ -28,7 +28,7 @@ static int decimal(const char *p, unsigned max, unsigned *out) {
   unsigned n = 0;
   for (; *p; ++p) {
     unsigned digit = (unsigned)*p - '0';
-    if (digit > 9 || n > (max - digit) / 10)
+    if (digit > 9 || digit > max || n > (max - digit) / 10)
       return 0;
     n = 10 * n + digit;
   }
@@ -83,31 +83,6 @@ static int64_t now_ms(void) {
 
 static int64_t earlier(int64_t a, int64_t b) { return a < b ? a : b; }
 
-enum io_status { IO_READY, IO_TIMEOUT, IO_FAILED, IO_CANCELLED, IO_EOF };
-
-// Retrying short I/O and EINTR must not extend an absolute deadline. Limit
-// the sleep to cover a signal arriving between the flag check and poll.
-static enum io_status wait_for(int fd, short events, int64_t deadline, int drain) {
-  for (;;) {
-    if (stopping > drain)
-      return IO_CANCELLED;
-    int64_t left = deadline - now_ms();
-    if (left <= 0)
-      return IO_TIMEOUT;
-    struct pollfd request = {fd, events, 0};
-    int ready = poll(&request, 1, (int)earlier(left, 50));
-    if (ready > 0) {
-      if (stopping > drain)
-        return IO_CANCELLED;
-      if (now_ms() >= deadline)
-        return IO_TIMEOUT;
-      return request.revents & POLLNVAL ? IO_FAILED : IO_READY;
-    }
-    if (ready < 0 && errno != EINTR)
-      return IO_FAILED;
-  }
-}
-
 static void retire(struct channel *channel) {
   if (channel->fd >= 0)
     close(channel->fd);
@@ -161,67 +136,4 @@ static int bind_grant(struct channel *listener, struct endpoint *grant, int64_t 
 
 static int retry_io(void) {
   return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK;
-}
-
-static enum io_status accept_peer(int fd, int64_t deadline, struct channel *peer,
-                                  int64_t *generation) {
-  for (;;) {
-    enum io_status status = wait_for(fd, POLLIN, deadline, 0);
-    if (status != IO_READY)
-      return status;
-    int accepted = accept(fd, NULL, NULL);
-    if (accepted >= 0)
-      return issue(peer, accepted, generation) ? IO_READY : IO_FAILED;
-    if (!retry_io() && errno != ECONNABORTED)
-      return IO_FAILED;
-  }
-}
-
-static enum io_status receive_some(int fd, int64_t deadline, uint8_t *buffer, size_t capacity,
-                                   int64_t *count) {
-  for (;;) {
-    enum io_status status = wait_for(fd, POLLIN, deadline, 0);
-    if (status != IO_READY)
-      return status;
-    ssize_t n = recv(fd, buffer, capacity, 0);
-    if (n >= 0) {
-      *count = n;
-      return n ? IO_READY : IO_EOF;
-    }
-    if (!retry_io())
-      return IO_FAILED;
-  }
-}
-
-static enum io_status send_all(int fd, int64_t deadline, const uint8_t *buffer, size_t size,
-                               int64_t *count) {
-  while ((size_t)*count < size) {
-    enum io_status status = wait_for(fd, POLLOUT, deadline, 1);
-    if (status != IO_READY)
-      return status;
-    ssize_t n = send(fd, buffer + *count, size - *count, 0);
-    if (n > 0)
-      *count += n;
-    else if (!n || !retry_io())
-      return IO_FAILED;
-  }
-  return IO_READY;
-}
-
-// Closing with unread input can reset the connection before the client sees
-// the response (for example, rejecting an oversized upload). Signal EOF first
-// and discard a bounded tail. Never extend the peer's original deadline.
-static void finish_send(int fd, int64_t deadline) {
-  if (shutdown(fd, SHUT_WR))
-    return;
-  deadline = earlier(deadline, now_ms() + 250);
-  uint8_t tail[16384];
-  int64_t remaining = GRAPHC_MAX_INPUT;
-  while (remaining > 0) {
-    int64_t count;
-    if (receive_some(fd, deadline, tail, (size_t)earlier(sizeof tail, remaining), &count) !=
-        IO_READY)
-      break;
-    remaining -= count;
-  }
 }

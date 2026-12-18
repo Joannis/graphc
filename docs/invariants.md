@@ -167,5 +167,9 @@
   descriptors out of graph steps. Discard failed steps' state and output.
   Never retry a transmitted prefix on a different peer. Preserve only
   checked state values between invocations, never loans or arena tickets.
+- Bind every live socket to one [task](rfcs/0059-service-scheduling.md).
+  Retire each worker before recycling its reply. Serialize shared updates,
+  isolate private state and charge pending payloads before publication.
+  Cancellation must reap workers and discard incomplete replies.
 - Treat graph payloads and serialized inputs as untrusted. Keep native execution out of
   privileged authoring processes. Document the limits of any execution isolation.

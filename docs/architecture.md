@@ -28,6 +28,8 @@ The following boundaries describe the design. The README tracks implemented feat
    A standalone TCP service has its own supervisor. It holds the granted
    sockets, bounds each graph step in a separate process and validates
    the result before committing state or dispatching a network action.
+   The scheduler multiplexes peer tasks over nonblocking sockets. It
+   serializes shared state or runs isolated state updates in parallel.
    The application and HTTP protocol are graph functions.
 7. **API** provides structured operations shared by a native library, CLI and stdio MCP.
    A transaction can be inspected and checked before it moves a branch head.
@@ -94,3 +96,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0056 — Static UTF-8 output](rfcs/0056-static-text.md)
 - [0057 — TCP grants and persistent GraphC services](rfcs/0057-tcp-services.md)
 - [0058 — Bounded HTTP/1.1 messages in GraphC](rfcs/0058-http.md)
+- [0059 — Bounded asynchronous service tasks](rfcs/0059-service-scheduling.md)

@@ -61,6 +61,11 @@ Value describe(const SessionOptions &options, const Value &args) {
                 {"max_backlog", MaxServiceBacklog},
                 {"max_timeout_ms", MaxServiceTimeoutMs},
                 {"max_connections", MaxServiceConnections},
+                {"max_concurrency", MaxConcurrentPeers},
+                {"max_workers", MaxServiceWorkers},
+                {"max_buffer_bytes", MaxServiceBufferBytes},
+                {"default_buffer_bytes", DefaultServiceBufferBytes},
+                {"default_shutdown_ms", DefaultShutdownMs},
                 {"default_step_ms", DefaultStepMs},
                 {"default_connection_ms", DefaultConnectionMs}}},
         {"http", "Use http.read_request(max_body_bytes). Status 0 needs more input, "
@@ -70,7 +75,15 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Find net.advance for default transitions. On received, inspect input "
          "and return net.receive for more bytes or emit the response and return "
          "net.send. Both use the event peer. Copy handles intact. Stop on shutdown."},
-        {"runtime", "One listener and one active peer. Receive appends to input until send "
+        {"scheduling",
+         "One peer by default. --concurrency N opens an accept window. "
+         "Shared state serializes graph steps while sockets progress together. "
+         "--state-scope peer starts each task with a private copy of --state "
+         "and permits --workers N parallel steps. No shared writes or retries."},
+        {"backpressure", "Pause accepts at capacity. Bound each input and response with "
+                         "--peer-bytes and total retained payloads with --buffer-bytes. "
+                         "An over-budget peer disconnects. --shutdown-ms bounds draining."},
+        {"runtime", "Receive appends to input until send "
                     "or close. Only send accepts output and requires nonempty bytes. "
                     "Size counts bytes in the last operation. Timeout and disconnected "
                     "retire the peer. State commits before I/O. Count sends on sent."},

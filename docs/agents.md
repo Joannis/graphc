@@ -412,7 +412,17 @@ The service preserves state for the lifetime of the process. Supply
 whole lifetime. A failed step rolls back changes and staged output.
 A successful step commits before the requested I/O. Stop with `SIGINT`,
 `SIGTERM`, `net.stop()` or a connection limit. See the [service
-protocol](rfcs/0057-tcp-services.md) for all transitions and limits.
+protocol](rfcs/0057-tcp-services.md) for the action layout.
+
+Choose the [scheduling model](rfcs/0059-service-scheduling.md) at launch.
+`--concurrency N` allows overlapping peers with serialized shared state.
+Treat each handler step as one atomic update. Other handlers may run
+between a send and its completion. For independent sessions, choose
+`--state-scope peer` to start every task with its own launch state and
+`--workers N` for parallel steps. Never reuse a peer handle in another
+task. Bound each peer's input and reply with `--peer-bytes`, total retained
+payloads with `--buffer-bytes` and graceful draining with `--shutdown-ms`.
+Read peak resource counts and overloads from the `stopped` event.
 
 ### Use an external capability
 
