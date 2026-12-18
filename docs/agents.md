@@ -391,14 +391,15 @@ Grant `--allow-spec-changes` only to authorized authors. See
 `graph.describe` with `topic=packages` for launch settings.
 
 1. In an empty project call `graph.app_init` with
-   `{"template":"service","checked":true}` or
-   `{"template":"command","checked":true}`. Edit the resulting source batches on disk.
+   `{"template":"service","checked":true}`,
+   `{"template":"command","checked":true}` or
+   `{"template":"tasks"}`. Edit the resulting source batches on disk.
    The manifest pins the module identity. `graphc.app.json` selects the
    local entry and maps aliases to direct public imports.
 2. Call `graph.app_add` with e.g. `{"packages":{"web":"*"}}`. Review
    `changes`, `trust`, `operations` and `review`. Repeat with the same
    package map and `if_review` to install. Use `include_lock` for exact
-   release records. No new dependency is required to run either starter.
+   release records. All three starters work with the bundled compiler.
 3. Check `graph.app_obligations` for
    [outstanding work](#check-application-obligations). Use
    `graph.app_test` or `graph.app_preview` after edits. Apply the
@@ -423,6 +424,46 @@ In source test arguments, expected values and replay data use
 `{"graphc.bytes/1":["OK\r\n",0,255]}` for
 [readable byte fixtures](rfcs/0069-readable-byte-fixtures.md).
 GraphC converts them to standard hex before verification.
+
+### Run a task group
+
+Use `graph.describe` with `{"topic":"tasks"}`. Pass its `changes` to
+`graph.batch` in a new transaction. Save `refs.main`, verify the changes
+and commit. Call `graph.execute` with that ID and `args:[]`. The two
+producers return 24 and 18 and the join returns 42. For a source
+project use `graph.app_init` with `{"template":"tasks"}`, then follow
+the ordinary checked build workflow above.
+
+1. Declare a pure function entry with `interface` and `tasks`. Set
+   `format` to `graphc.tasks/1`, `workers` to 1–8 and `deadline_ms` to
+   1–60000. The deadline covers a complete invocation. The worker's
+   separate timeout also covers linking and the entire request.
+2. Provide 1–16 `spawn` items. Give each a unique `channel`, a `call`
+   UUID or batch reference, and `args` drawn from `["arg",index]` and
+   `["channel",earlierName]`. Each channel holds one immutable value
+   that several later jobs can read. The optional `channel_bytes` bounds
+   the combined producer result frames, up to 8192 bytes.
+3. Use `cancel_on_error:true` on a Result producer to send its success
+   payload and propagate its error directly to the entry. The entry
+   must return a Result with the same error type. Earlier declared
+   failures win even when a later job finishes first.
+4. Supply a single `join` with `call` and `args`. Every producer must
+   feed the join directly or through another job. Use ordinary pure
+   local functions and direct package exports. Keep native handles,
+   mutable collections, streams and service steps outside this group.
+
+Function summaries mark a task entry with `entry_only:true`. Select
+`fields:["tasks"]` in `graph.query` to inspect the declaration.
+`graph.compile`, build and run responses include a schedule digest. Use `tasks_started`,
+`tasks_cancelled`, `tasks_skipped` and `parallel_groups` in `stats` to
+inspect actual work. The join counts as a job. A cache hit contributes
+no launches. See [RFC 0081](rfcs/0081-structured-task-groups.md) for
+failure behavior, execution limits and the scope of proofs.
+
+Cancellation can skip work that would have consumed another pending
+Result. For two inputs that already carry obligations, inspect both
+outcomes at the join as in [Rally's margin](../examples/rally_margin).
+Use `graph.app_obligations` to locate pending values on an early exit.
 
 ### Develop workspace packages
 
@@ -751,7 +792,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.search | Optional `text` matches a case-sensitive display name substring or canonical UUID prefix. Set `match` to `name` for exact display names or `id` for UUID prefixes only. Filter by `kind`. Returns stable IDs and local revisions. |
 | graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects, capabilities and pinned contract revisions. External entries have `requires_worker` for ordinary exports. Standalone execution requires a native binding. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
-| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `resolved_interface`, `layout`, `effects`, `capabilities`, `resolved_capabilities`, `contract`, `invariant`, `input`, `expected_output`, `replay`, `resources`, `dependencies` or `fingerprints` as needed. |
+| graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `tasks`, `interface`, `resolved_interface`, `layout`, `effects`, `capabilities`, `resolved_capabilities`, `contract`, `invariant`, `input`, `expected_output`, `replay`, `resources`, `dependencies` or `fingerprints` as needed. |
 | graph.expressions | Page through the typed expressions of function `id`. Select by `expression_id`, `path` or `site` with relative `depth`. Filter on `operation` or a call or constant `target`. Set `verbose` for the selected body, scope and full type. |
 | graph.find | [Search across functions](#refactor-a-graph) by typed `pattern`, `operation`, `target`, `type`, `capability` or duplicate `group`. Select an analysis with `mode`. |
 | graph.dependencies, graph.dependents | Direct typed outgoing or reverse edges of `id`. |
@@ -1189,7 +1230,8 @@ The CLI and MCP launch option `--jobs N` permits 1–16 workers, defaulting to o
 It applies to multi-unit compilation and to verification, including the publication
 gate. For example, run `graphc verify DB --jobs 4 --verbose`. This setting has no
 effect on program semantics. Control it in the parent process to bound concurrency.
-The server continues to read requests serially.
+The server continues to read requests serially. A [task group](#run-a-task-group)
+has its own `workers` setting in the graph for runtime concurrency.
 
 Unpaired UTF-16 surrogates in JSON escapes are rejected, including in keys.
 Access to change a protected specification also controls removing, rewriting or moving

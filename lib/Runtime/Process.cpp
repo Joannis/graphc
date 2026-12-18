@@ -56,11 +56,23 @@ struct Attributes {
 
 struct Child {
   pid_t pid = -1;
-  bool group = false;
+  bool group = false, tasks = false;
   Child() = default;
   Child(const Child &) = delete;
   ~Child() {
     if (pid > 0) {
+      if (tasks) {
+        // Allow the coordinator to reap its children on an outer timeout.
+        // Fall back to killing the entire private group if it stops responding.
+        kill(pid, SIGTERM);
+        for (int attempt = 0; attempt < 50; ++attempt) {
+          siginfo_t info{};
+          if (waitid(P_PID, pid, &info, WEXITED | WNOHANG | WNOWAIT) == 0 &&
+              info.si_pid == pid)
+            break;
+          poll(nullptr, 0, 1);
+        }
+      }
       kill(group ? -pid : pid, SIGKILL);
       while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
       }
@@ -83,7 +95,7 @@ struct Child {
           group = false;
         } else {
           if (Clock::now() >= deadline)
-            throw Error("timeout", "provider failed to exit before its deadline");
+            throw Error("timeout", "child group failed to exit before its deadline");
           poll(nullptr, 0, 1);
           continue;
         }
@@ -141,7 +153,7 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
                       std::span<const std::string_view> input, Deadline deadline,
                       size_t limit, const OnCall &onCall) {
   if (command.empty() || !command.front().starts_with('/') ||
-      (kind == ProcessKind::Provider && onCall))
+      (kind != ProcessKind::Worker && onCall))
     throw Error("worker", "invalid child configuration");
   if (Clock::now() >= deadline)
     throw Error("timeout", "expired execution deadline");
@@ -152,7 +164,8 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
   Attributes attrs;
   Actions actions;
   Child child;
-  child.group = kind == ProcessKind::Provider;
+  child.group = kind != ProcessKind::Worker;
+  child.tasks = kind == ProcessKind::TaskWorker;
   short flags = 0;
   if (child.group) {
     flags |= POSIX_SPAWN_SETPGROUP;

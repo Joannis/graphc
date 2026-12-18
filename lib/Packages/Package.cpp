@@ -14,6 +14,8 @@ using namespace internal;
 int requiredSemantics(const Node &node) {
   if (node.kind != NodeKind::Function)
     return BaseSemantics;
+  if (node.payload.find("tasks"))
+    return 17;
   if (auto *caps = node.payload.find("capabilities"))
     for (const auto &[_, endpoint] : caps->object())
       if (endpoint.find("buffers"))

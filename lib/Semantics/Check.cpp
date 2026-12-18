@@ -5,6 +5,7 @@
 #include "Ownership.h"
 #include "graphc/Semantics/Function.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Semantics/Tasks.h"
 #include <algorithm>
 #include <bit>
 
@@ -376,7 +377,7 @@ struct Checker {
       expect(ctx && a.size() >= 2, "invalid call or call in predicate");
       auto target = NodeID::parse(a[1].string());
       if (!calls.contains(target)) {
-        auto signature = readSignature(*ctx, target);
+        auto signature = readSignature(*ctx, target, true);
         for (const auto &type : signature.parameters)
           charge(type);
         charge(signature.result);
@@ -690,8 +691,11 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
   try {
     auto node = ctx.read(id);
     expect(node.kind == NodeKind::Function, "expected a function");
-    expect(node.payload.object().size() == (node.payload.find("capabilities") ? 4 : 3),
-           "expected interface, body, effects and optional capabilities");
+    auto *tasks = node.payload.find("tasks");
+    expect(node.payload.object().size() ==
+               3 + size_t(node.payload.find("capabilities") != nullptr) +
+                   size_t(tasks != nullptr),
+           "expected interface, body, effects and optional capabilities or tasks");
     // Only the function's own references are direct layout edges. A
     // callee's references are observed independently through readSignature.
     std::map<NodeID, Type> layouts;
@@ -716,6 +720,13 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     expect(node.dependencies == expected,
            "declared edges do not match calls, constants and layouts");
     Function fn{id, std::move(sig), std::move(body), std::move(checker.calls)};
+    if (tasks) {
+      auto group = TaskGroup::parse(*tasks);
+      if (group.body(node.payload.at("interface").at("result")) != node.payload.at("body"))
+        throw Error("task_group", "task schedule differs from the checked expression");
+      (void)group.lower(fn.sig, [&](NodeID target) { return fn.callees.at(target); });
+      fn.taskGroup = true;
+    }
     if (fn.sig.effects.memory)
       detail::checkOwnership(fn, &node.payload.at("body"));
     return fn.serialize();
@@ -729,11 +740,15 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
 }
 } // namespace
 
-Signature readSignature(Context &ctx, NodeID id) {
+Signature readSignature(Context &ctx, NodeID id, bool asCallee) {
   if (ctx.kind(id) != NodeKind::Function)
     throw Error("type", "expected function", id.str());
   auto declaration = ctx.facet(id, DependencyKind::Effect).object();
-  declaration.emplace("interface", ctx.facet(id, DependencyKind::ABI).at("interface"));
+  auto abi = ctx.facet(id, DependencyKind::ABI);
+  if (asCallee && abi.find("entry_only"))
+    throw Error("task_group", "a task group is an invocation entry and cannot be called",
+                id.str());
+  declaration.emplace("interface", abi.at("interface"));
   return Signature::fromPayload(declaration, [&](NodeID ref) { return layout(ctx, ref); });
 }
 
@@ -749,8 +764,11 @@ Constant readConstant(const Snapshot &snapshot, NodeID id) try {
   throw e.atNode(id.str());
 }
 
-Signature readSignature(const Snapshot &snapshot, NodeID id) {
+Signature readSignature(const Snapshot &snapshot, NodeID id, bool asCallee) {
   const auto &node = snapshot.at(id);
+  if (asCallee && node.kind == NodeKind::Function && node.payload.find("tasks"))
+    throw Error("task_group", "a task group is an invocation entry and cannot be called",
+                id.str());
   if (node.kind != NodeKind::Function)
     throw Error("type", "expected a function", id.str());
   return Signature::fromPayload(node.payload,

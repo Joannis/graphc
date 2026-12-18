@@ -86,6 +86,11 @@ struct Resolver {
   }
 
   void function(Value &value) const {
+    if (auto *tasks = field(value, "tasks")) {
+      eachFieldValue(*tasks, "spawn", [&](Value &job) { bind(job, "call"); });
+      if (auto *join = field(*tasks, "join"))
+        bind(*join, "call");
+    }
     if (auto *expr = field(value, "body"))
       body(*expr, *expr);
   }

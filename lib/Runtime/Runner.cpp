@@ -6,6 +6,7 @@
 #include "Stream.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Semantics/Storage.h"
+#include "graphc/Semantics/Tasks.h"
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Support/FileSystem.h>
 
@@ -86,12 +87,13 @@ struct Arguments {
   }
 };
 
-template <class Read, class Compile>
+template <class Read, class Resolve, class Compile>
 Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      std::span<const Runner::Row> cases, const Input *input,
                      std::vector<std::string> *outputs, ExternalCalls calls,
                      std::vector<MemoryReport> *reports, detail::Broker::Event event,
-                     Read read, Compile compile, detail::StreamExchange *stream = nullptr) {
+                     Read read, Resolve signature, Compile compile,
+                     detail::StreamExchange *stream = nullptr) {
   if (cases.empty() || cases.size() > MaxCases)
     throw Error("limit", "worker requires 1..256 cases", subject.str());
   if (sig.effects.output && !outputs)
@@ -127,7 +129,7 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
   };
   auto broker = [&]() {
     try {
-      return detail::Broker(sig.capabilities, calls, cases.size(), resolve, std::move(event));
+      return detail::Broker(sig.capabilities, calls, cases.size(), resolve, event);
     } catch (const Error &e) {
       throw e.atNode(subject.str());
     }
@@ -154,7 +156,22 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
   if (!runner.binary.is_absolute() || runner.timeout.count() < 1 ||
       runner.timeout > minutes(1))
     throw Error("worker", "expected an absolute worker path and a timeout of 1..60000 ms");
+  Value schedule;
+  TaskReply tasks;
+  if (auto *declaration = linked.at(subject)->find("tasks")) {
+    auto group = TaskGroup::parse(*declaration);
+    schedule = group.lower(sig, signature);
+    auto &steps = schedule.at("steps").array();
+    if (cases.size() > MaxTaskLaunches / steps.size())
+      throw Error("limit", "task batch exceeds 256 launches, use smaller batches",
+                  subject.str());
+    tasks.jobs = steps.size();
+    tasks.workers = schedule.at("workers").unsignedInteger();
+    for (auto &step : steps)
+      tasks.fallible |= step.at("error_width").integer() != 0;
+  }
   auto header = encode(Object{{"version", Version},
+                              {"tasks", std::move(schedule)},
                               {"worker", GRAPHC_WORKER_VERSION},
                               {"entry", subject.str()},
                               {"framed", sig.framed()},
@@ -192,13 +209,15 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
     else if (!sig.capabilities.empty())
       onCall = [&](std::string_view bytes) { return broker.accept(bytes, deadline); };
     auto response = detail::supervise(
-        detail::ProcessKind::Worker, {runner.binary.string()}, packet, deadline,
+        tasks.jobs ? detail::ProcessKind::TaskWorker : detail::ProcessKind::Worker,
+        {runner.binary.string()}, packet, deadline,
         MaxResponse + (sig.effects.output ? MaxOutputBytes : 0) +
             (memory.collection ? MaxCollectionBytes : 0),
         onCall);
-    results = parseReply(response, GRAPHC_WORKER_VERSION, cases.size(), sig.result.width(),
-                         sig.effects.output ? &captured : nullptr,
-                         sig.effects.memory ? &memory : nullptr);
+    results =
+        parseReply(response, GRAPHC_WORKER_VERSION, cases.size(), sig.result.width(),
+                   sig.effects.output ? &captured : nullptr,
+                   sig.effects.memory ? &memory : nullptr, tasks.jobs ? &tasks : nullptr);
   } catch (GuardFailure &failure) {
     auto origin = NodeID::parse(failure.node);
     auto unit = linked.find(origin);
@@ -225,6 +244,17 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
         throw Error("worker", e.what(), subject.str());
       }
     }
+  if (tasks.jobs) {
+    auto count = [&](std::string_view name, size_t n) {
+      for (size_t i = 0; i < n; ++i)
+        event(name);
+    };
+    count("task_groups", cases.size());
+    count("parallel_groups", tasks.parallel);
+    count("tasks_started", tasks.started);
+    count("tasks_cancelled", tasks.cancelled);
+    count("tasks_skipped", tasks.jobs * cases.size() - tasks.started);
+  }
   broker.finish(subject);
   if (outputs)
     *outputs = std::move(captured);
@@ -313,6 +343,7 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
       runner, id, readSignature(e.view(), id), cases, input, outputs, calls, memory,
       [&](std::string_view name) { e.event(name); },
       [&](NodeID n) -> const Node & { return e.view().at(n); },
+      [&](NodeID n) { return readSignature(e.view(), n, true); },
       [&](NodeID n) {
         auto object = e.run("compile", n);
         if (verified) {
@@ -367,6 +398,7 @@ Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases,
       *this, id, readSignature(ctx, id), borrowRows(id, cases), input, outputs,
       ExternalCalls{.replay = replay}, memory,
       [&](std::string_view name) { ctx.event(name); }, [&](NodeID n) { return ctx.read(n); },
+      [&](NodeID n) { return readSignature(ctx, n, true); },
       [&](NodeID n) { return ctx.query("compile", n); });
 }
 } // namespace graphc

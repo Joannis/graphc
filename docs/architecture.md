@@ -29,6 +29,9 @@ The following boundaries describe the design. The README tracks implemented feat
    native adapter. The executable checks grants and call sites and owns
    native resources for one command or service step. Verification uses
    recordings without loading adapters.
+   For a pure task entry, the worker and linked command share a bounded
+   scheduler. Each call runs in its own child. Only the coordinator can
+   publish completed values to subsequent tasks or return the join result.
    A standalone TCP service has its own supervisor. It holds the granted
    sockets, bounds each graph step in a separate process and validates
    the result before committing state or dispatching a network action.
@@ -122,3 +125,6 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0076 — Obligation diagnostics](rfcs/0076-obligation-diagnostics.md)
 - [0077 — Integer reduction proofs](rfcs/0077-integer-reduction-proof-cost.md)
 - [0078 — Checked composition and recovery](rfcs/0078-checked-composition.md)
+- [0079 — Guarantee projections](rfcs/0079-guarantee-projections.md)
+- [0080 — Incremental application obligation checks](rfcs/0080-obligation-summaries.md)
+- [0081 — Structured task groups](rfcs/0081-structured-task-groups.md)

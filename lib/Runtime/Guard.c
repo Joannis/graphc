@@ -4,6 +4,10 @@
 #include <stdlib.h>
 
 _Noreturn void graphc_fail(int64_t code, uint64_t high, uint64_t low, uint64_t site) {
+#ifdef GRAPHC_TASK_RUNTIME_H
+  if (gc_task_child())
+    gc_task_guard(code, high, low, site);
+#endif
   // Keep the standalone source in sync with graphc/Lowering/GuardCodes.h.
   static const char *const reasons[] = {
       "guard",   "division",   "assertion",     "depth",       "bounds",

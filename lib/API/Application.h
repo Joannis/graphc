@@ -22,6 +22,7 @@ struct Source {
 };
 
 Value scaffold(Files &, const Value &);
+Array taskExample();
 Value startEvent();
 Object execute(Engine &, const SessionOptions &, const Value &, NodeID, bool service,
                const Runner::ObjectPins *, std::map<Digest, Output> &);

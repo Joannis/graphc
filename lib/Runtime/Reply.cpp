@@ -2,6 +2,7 @@
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Semantics/Storage.h"
+#include "graphc/Semantics/Tasks.h"
 #include <algorithm>
 #include <bit>
 
@@ -59,7 +60,8 @@ std::string resultPacket(std::span<const int64_t> slots, std::string_view payloa
 }
 
 Array parseReply(std::string_view bytes, std::string_view implementation, size_t count,
-                 size_t width, std::vector<std::string> *outputs, MemoryReply *memory) {
+                 size_t width, std::vector<std::string> *outputs, MemoryReply *memory,
+                 TaskReply *tasks) {
   const auto *collection = memory ? memory->collection : nullptr;
   if ((memory && (memory->budget > MaxMemoryBytes ||
                   (!memory->imported.empty() && memory->imported.size() != count))) ||
@@ -69,8 +71,12 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
       MaxResponse + (outputs ? MaxOutputBytes : 0) + (collection ? MaxCollectionBytes : 0);
   if (!count || count > MaxCases || !width || width > MaxSlots || bytes.size() > maximum)
     throw Error("worker", "invalid worker reply shape");
-  // Only setup failures use the canonical diagnostic encoding. In particular
-  // a pre-filter packet can never supply an evaluated result or guard failure.
+  if (tasks && (memory || outputs || !tasks->workers || tasks->workers > MaxWorkers ||
+                tasks->jobs < 2 || tasks->jobs > MaxChannels + 1 ||
+                tasks->jobs > MaxTaskLaunches / count || (tasks->fallible && width < 3)))
+    throw Error("worker", "invalid task reply shape");
+  // Only setup and orchestration failures use canonical diagnostics.
+  // They cannot supply a result or guard failure.
   if (!bytes.starts_with(ReplyMagic)) {
     if (bytes.size() > MaxResponse)
       throw Error("worker", "oversized worker diagnostic");
@@ -121,6 +127,7 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
   size_t remaining = MaxCollectionBytes, values = MaxHostValues;
   std::vector<MemoryReport> reports;
   std::vector<std::string> captured;
+  size_t started = 0, cancelled = 0, parallel = 0;
   auto word = [&]() {
     if (bytes.size() < 8)
       throw Error("worker", "truncated worker word");
@@ -135,6 +142,23 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     row.reserve(width);
     for (size_t j = 0; j < width; ++j)
       row.emplace_back(std::bit_cast<int64_t>(word()));
+    if (tasks) {
+      if (bytes.size() < 3)
+        throw Error("worker", "truncated task receipt");
+      auto launches = static_cast<unsigned char>(bytes[0]);
+      auto peak = static_cast<unsigned char>(bytes[1]);
+      auto stopped = static_cast<unsigned char>(bytes[2]);
+      bytes.remove_prefix(3);
+      if (!launches || launches > tasks->jobs || !peak || peak > tasks->workers ||
+          peak > launches || peak >= tasks->jobs || stopped >= launches ||
+          (stopped && peak == 1) ||
+          (launches == tasks->jobs ? stopped != 0
+                                   : !tasks->fallible || row[0].integer() != 0))
+        throw Error("worker", "invalid task receipt");
+      started += launches;
+      cancelled += stopped;
+      parallel += peak > 1;
+    }
     if (memory) {
       auto peak = word(), allocations = word();
       if (peak > memory->budget || allocations > INT64_MAX ||
@@ -174,6 +198,11 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
   }
   if (!bytes.empty())
     throw Error("worker", "trailing worker bytes");
+  if (tasks) {
+    tasks->started = started;
+    tasks->cancelled = cancelled;
+    tasks->parallel = parallel;
+  }
   if (outputs)
     *outputs = std::move(captured);
   if (memory)

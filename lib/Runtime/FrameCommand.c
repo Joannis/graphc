@@ -53,6 +53,13 @@ extern void GRAPHC_ENTRY(const int64_t *, int64_t *);
 #endif
 
 int main(int argc, char **argv) {
+#ifdef GRAPHC_TASK_RUNTIME_H
+  if (argc == GRAPHC_COUNT + 2 && !strcmp(argv[1], "--task-stats")) {
+    gc_report_tasks = 1;
+    --argc;
+    ++argv;
+  }
+#endif
 #ifdef GRAPHC_OPTION_COUNT
   if (!authorize_options(&argc, argv))
     return 1;

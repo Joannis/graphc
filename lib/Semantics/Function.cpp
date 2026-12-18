@@ -3,6 +3,7 @@
 #include "TypeReferences.h"
 #include "graphc/Semantics/Flow.h"
 #include "graphc/Semantics/Storage.h"
+#include "graphc/Semantics/Tasks.h"
 #include <algorithm>
 #include <array>
 #include <set>
@@ -533,10 +534,13 @@ std::string Function::serialize() const {
   Object calls;
   for (const auto &[callee, signature] : callees)
     calls.emplace(callee.str(), signature.description());
-  return encode(Object{{"id", id.str()},
-                       {"signature", sig.description()},
-                       {"body", body.pack()},
-                       {"calls", std::move(calls)}});
+  Object result{{"id", id.str()},
+                {"signature", sig.description()},
+                {"body", body.pack()},
+                {"calls", std::move(calls)}};
+  if (taskGroup)
+    result["task_group"] = true;
+  return encode(result);
 }
 Function Function::deserialize(std::string_view bytes) {
   auto value = decode(bytes);
@@ -544,6 +548,7 @@ Function Function::deserialize(std::string_view bytes) {
                     Signature::fromPayload(value.at("signature")),
                     Expr::unpack(value.at("body")),
                     {}};
+  function.taskGroup = value.find("task_group") != nullptr;
   for (const auto &[id, sig] : value.at("calls").object())
     function.callees.emplace(NodeID::parse(id), Signature::fromPayload(sig));
   return function;
@@ -552,6 +557,14 @@ Function Function::deserialize(std::string_view bytes) {
 Node functionNode(NodeID id, Value payload, Value metadata) {
   std::vector<Dependency> edges;
   try {
+    if (auto *tasks = payload.find("tasks")) {
+      auto body = TaskGroup::parse(*tasks).body(payload.at("interface").at("result"));
+      auto &fields = std::get<Object>(payload.data);
+      if (auto *provided = payload.find("body"); provided && *provided != body)
+        throw Error("task_group", "edit the tasks declaration instead of its generated body");
+      fields["body"] = std::move(body);
+      fields.try_emplace("effects", Array{});
+    }
     if (structuredBody(payload.at("body"))) {
       auto &fields = std::get<Object>(payload.data);
       expandStructured(fields.at("body"), payload.at("interface").at("result"));

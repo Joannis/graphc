@@ -4,6 +4,7 @@
 #include "Internal.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Packages/Native.h"
+#include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
 
@@ -332,6 +333,8 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
     checkedPolicy["outstanding"] = std::move(outstanding);
     result["semantic_obligations"] = std::move(checkedPolicy);
   }
+  if (auto tasks = taskSchedule(graph, entry); !tasks.isNull())
+    result["tasks"] = describeTasks(tasks);
   if (source.transport)
     result["transport_package"] = *source.transport;
   if (!selected.empty())

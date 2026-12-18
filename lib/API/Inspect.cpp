@@ -70,6 +70,9 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
     } else if (key == "capabilities" && node.kind == NodeKind::Function) {
       auto *caps = node.payload.find(key);
       response[key] = caps ? *caps : Value(Object{});
+    } else if (key == "tasks" && node.kind == NodeKind::Function) {
+      auto *tasks = node.payload.find(key);
+      response[key] = tasks ? *tasks : Value{};
     } else if (key == "suite" && node.kind == NodeKind::Test) {
       response[key] = text(node.payload, "suite", "unit");
     } else if (key == "body" || key == "effects" || key == "interface" || key == "contract" ||
@@ -171,6 +174,8 @@ Value summary(const Node &node) {
       {"id", node.id.str()}, {"kind", name(node.kind)}, {"revision", node.revision.hex()}};
   if (const auto *v = node.metadata.find("name"))
     data["name"] = *v;
+  if (node.kind == NodeKind::Function && node.payload.find("tasks"))
+    data["entry_only"] = true;
   return data;
 }
 

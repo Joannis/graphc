@@ -2,6 +2,7 @@
 #include "Internal.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Runtime/Service.h"
+#include "graphc/Semantics/Tasks.h"
 #include <algorithm>
 
 namespace graphc::api::app {
@@ -18,6 +19,57 @@ Array tests(Array cases) {
   for (auto &item : cases)
     changes.emplace_back(Object{{"op", "graph.add_test"}, {"args", std::move(item)}});
   return changes;
+}
+
+Object taskTemplate(Array &graph, Array &laws, Array &cases) {
+  auto law = [&](std::string name, Value expected, Array assumptions = {}) {
+    Object claim{{"requires", true},
+                 {"ensures", Array{"eq", Array{"result"}, std::move(expected)}},
+                 {"assumptions", std::move(assumptions)}};
+    Object payload{{"subject", "$" + name}, {"contract", std::move(claim)}};
+    laws.emplace_back(Object{{"op", "graph.create"},
+                             {"args", Object{{"id", "$" + name + "Law"},
+                                             {"kind", "contract"},
+                                             {"payload", std::move(payload)}}}});
+  };
+  auto function = [&](std::string name, Signature sig, Value body, Array args, int expected) {
+    auto payload = sig.description();
+    payload["body"] = std::move(body);
+    graph.emplace_back(Object{{"op", "graph.create"},
+                              {"args", Object{{"id", "$" + name},
+                                              {"kind", "function"},
+                                              {"name", name},
+                                              {"payload", std::move(payload)}}}});
+    cases.emplace_back(
+        Object{{"subject", "$" + name}, {"args", std::move(args)}, {"expected", expected}});
+  };
+  Signature number{{}, Type::I64};
+  function("left", number, Array{"mul", 6, 4}, {}, 24);
+  function("right", number, Array{"mul", 6, 3}, {}, 18);
+  Value sum = Array{"add", Array{"arg", 0}, Array{"arg", 1}};
+  function("combine", {{Type::I64, Type::I64}, Type::I64}, sum, {1, 2}, 3);
+  law("left", 24);
+  law("right", 18);
+  law("combine", sum);
+  law("main", 42, {"$leftLaw", "$rightLaw", "$combineLaw"});
+  cases.emplace_back(example({}, 42));
+  Array spawn;
+  for (std::string name : {"left", "right"})
+    spawn.emplace_back(Object{{"channel", name}, {"call", "$" + name}, {"args", Array{}}});
+  Object join{{"call", "$combine"},
+              {"args", Array{Array{"channel", "left"}, Array{"channel", "right"}}}};
+  Object tasks{{"format", TaskFormat},      {"workers", 2},
+               {"deadline_ms", 2000},       {"channel_bytes", 16},
+               {"spawn", std::move(spawn)}, {"join", std::move(join)}};
+  return {{"interface", number.value()}, {"tasks", std::move(tasks)}};
+}
+
+Object mainFunction(Object payload) {
+  return {{"op", "graph.create"},
+          {"args", Object{{"id", "$main"},
+                          {"name", "main"},
+                          {"kind", "function"},
+                          {"payload", std::move(payload)}}}};
 }
 
 // A working starter built from ordinary std.http and std.net exports.
@@ -91,10 +143,21 @@ Value required(Files &files, const fs::path &name) {
   auto value = files.document(name);
   if (!value)
     throw Error("application", "missing " + name.string() +
-                                   ", use graphc init --template command or service");
+                                   ", use graphc init --template command, service or tasks");
   return std::move(*value);
 }
 } // namespace
+
+Array taskExample() {
+  Array graph, laws, cases;
+  auto main = taskTemplate(graph, laws, cases);
+  graph.emplace_back(mainFunction(std::move(main)));
+  for (auto &law : laws)
+    graph.push_back(std::move(law));
+  for (auto &test : tests(std::move(cases)))
+    graph.push_back(std::move(test));
+  return graph;
+}
 
 Value startEvent() {
   return Object{{"kind", "start"},
@@ -106,9 +169,9 @@ Value startEvent() {
 
 Value scaffold(Files &files, const Value &args) {
   auto kind = text(args, "template", "command");
-  bool service = kind == "service";
-  if (!service && kind != "command")
-    throw Error("application", "expected command or service template");
+  bool service = kind == "service", tasks = kind == "tasks";
+  if (!service && !tasks && kind != "command")
+    throw Error("application", "expected command, service or tasks template");
   auto name = text(args, "name", "local.app");
   Manifest manifest{name, Version::parse("0.1.0"), NodeID::random(), {}};
   if (service) {
@@ -127,9 +190,11 @@ Value scaffold(Files &files, const Value &args) {
   if (fs::exists(db) && Store(db.string()).head().size())
     throw Error("exists", "existing project store has graph bindings");
   Object imports;
-  Array cases;
+  Array cases, graph, laws;
   Object payload;
-  if (service)
+  if (tasks)
+    payload = taskTemplate(graph, laws, cases);
+  else if (service)
     payload = serviceTemplate(imports, cases);
   else {
     payload = {{"interface", Signature{{}, Type::I64}.value()},
@@ -137,19 +202,17 @@ Value scaffold(Files &files, const Value &args) {
     cases.emplace_back(example({}, 42));
   }
   Object config{{"format", ApplicationHost::Format},
-                {"kind", kind},
+                {"kind", tasks ? "command" : kind},
                 {"entry", "$main"},
                 {"imports", imports}};
-  if (flag(args, "checked")) {
+  if (flag(args, "checked") || tasks) {
     config["format"] = ApplicationHost::CheckedFormat;
     config["obligations"] = Object{{"format", Obligations}, {"operations", Object{}}};
   }
-  Object function{{"op", "graph.create"},
-                  {"args", Object{{"id", "$main"},
-                                  {"name", "main"},
-                                  {"kind", "function"},
-                                  {"payload", std::move(payload)}}}};
-  files.change("graph.json", Object{{"changes", Array{std::move(function)}}});
+  graph.emplace_back(mainFunction(std::move(payload)));
+  files.change("graph.json", Object{{"changes", std::move(graph)}});
+  if (!laws.empty())
+    files.change("contracts.json", Object{{"changes", std::move(laws)}});
   files.change("tests.json", Object{{"changes", tests(std::move(cases))}});
   files.change("package.json", manifest.value());
   files.change(Descriptor, config);

@@ -163,6 +163,35 @@ Use [checked application contracts](docs/agents.md#check-application-obligations
 to catch unhandled errors, unjoined tasks, invalid protocol transitions,
 unsafe retries, classified data flows, unit mismatches and budget overruns.
 
+### Run a parallel command
+
+In another empty directory, try a checked task group with two independent
+producers and a join. It has no package or adapter dependencies.
+
+```sh
+graphc init --template tasks
+graphc install
+graphc test --locked --policy critical
+graphc run --locked
+graphc run --locked --standalone -- --task-stats
+```
+
+Both executions return 42. The worker reports three starts including
+the join. The standalone command prints its task counts to stderr.
+Edit `workers` in `graph.json` to change the concurrency limit. The
+[task group guide](docs/agents.md#run-a-task-group) covers typed
+channels, deadlines and cancellation on a failed Result.
+
+Rally is GraphPkg's two-player table tennis scoreboard. Try the
+[standalone margin example](examples/rally_margin) without setting up
+the server. It takes two query results, checks the scores concurrently
+and proves that a successful difference is in the range −999 to 999. Its
+[proof](docs/rfcs/0079-guarantee-projections.md) depends on which
+scores are valid and their values. Changing the validator's error
+number preserves the margin proof once GraphC reestablishes those
+properties. The [validation record](docs/validation.md) shows which
+compilations, tests and solver checks ran after the edit.
+
 ## Build your first native program
 
 The following graph defines two functions, two tests and two contracts. The
@@ -744,6 +773,12 @@ implication, resource limits, counterexample reuse and cross-compilation.
 The [interval example](examples/stdlib/interval.py) selects three generic
 operations by their typed contracts. GraphC [reuses their proofs](docs/semantic-library.md#instantiate-a-generic-operation)
 and checks the result for both orderings of the input limits.
+
+Use `request.recovery` to [generate error handling and cleanup](docs/semantic-library.md#generate-error-handling-and-cleanup)
+for a Result-valued composition. The [Rally query](examples/rally_query.py)
+selects seven SQLite operations, checks the handle lifetimes and
+preserves the first error if cleanup also fails. Its live mode requires
+an approved local adapter. Replay uses recorded calls.
 
 ## Group a JSON Lines stream by string key
 

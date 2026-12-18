@@ -4,7 +4,7 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/ObligationSummary.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
-target_sources(graphc_tests PRIVATE Unit/ServiceTest.cpp Unit/NativeTest.cpp)
+target_sources(graphc_tests PRIVATE Unit/ServiceTest.cpp Unit/NativeTest.cpp Unit/TasksTest.cpp ../lib/Runtime/Tasks.c)
 target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
 target_sources(graphc_tests PRIVATE Unit/PackageTest.cpp)
 target_sources(graphc_tests PRIVATE Invalidation/SemanticLibrary.cpp Invalidation/Bounds.cpp)
@@ -37,6 +37,7 @@ endif()
 target_compile_definitions(graphc_tests PRIVATE GRAPHC_RUNNER="$<TARGET_FILE:graph-runner>")
 if(GRAPHC_SECCOMP)
   add_executable(graphc_filter_probe Integration/FilterTest.cpp
+    ${PROJECT_SOURCE_DIR}/lib/Runtime/Tasks.c
     ${PROJECT_SOURCE_DIR}/tools/graph-runner/Filter.cpp)
   target_link_libraries(graphc_filter_probe PRIVATE graphc_options)
   target_compile_definitions(graphc_filter_probe PRIVATE GRAPHC_SECCOMP)
@@ -45,7 +46,8 @@ if(GRAPHC_SECCOMP)
   endif()
   add_test(NAME runner.seccomp COMMAND graphc_filter_probe)
   add_test(NAME runner.seccomp_external COMMAND graphc_filter_probe external)
-  set_tests_properties(runner.seccomp runner.seccomp_external PROPERTIES TIMEOUT 5)
+  add_test(NAME runner.seccomp_tasks COMMAND graphc_filter_probe tasks)
+  set_tests_properties(runner.seccomp runner.seccomp_external runner.seccomp_tasks PROPERTIES TIMEOUT 5)
 endif()
 add_test(NAME runner.protocol COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/worker.py $<TARGET_FILE:graph-runner>)
@@ -187,6 +189,9 @@ set_tests_properties(api.workspace PROPERTIES TIMEOUT 240)
 add_test(NAME api.application COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/application.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.application PROPERTIES TIMEOUT 300)
+add_test(NAME api.tasks COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/tasks.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.tasks PROPERTIES TIMEOUT 180)
 add_test(NAME api.input COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/input_bytes.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER})

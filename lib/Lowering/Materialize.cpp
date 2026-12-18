@@ -202,30 +202,30 @@ private:
 
   // Frame offsets are constants derived from checked signatures. The optional
   // input region is read-only and has no graph-visible addresses.
-  void frameWrapper() {
+  void frameWrapper(const Signature &sig, NodeID target, llvm::StringRef name,
+                    int64_t frames) {
     namespace L = mlir::LLVM;
     b.getContext()->loadDialect<L::LLVMDialect>();
     auto ptr = L::LLVMPointerType::get(b.getContext());
-    bool input = function.sig.effects.input;
-    auto name = hostSymbol(function.id, true, function.sig.effects);
+    bool input = sig.effects.input;
     Types parameters{ptr, ptr};
     // One stable host ABI for all memory entry points. Internal calls pass
     // only the effects explicitly declared by the callee.
-    appendEffects(parameters, runtime ? Effects{true, true, true} : function.sig.effects);
+    appendEffects(parameters, runtime ? Effects{true, true, true} : sig.effects);
     auto entry = func::FuncOp::create(b, loc, name, b.getFunctionType(parameters, {}));
     b.setInsertionPointToStart(entry.addEntryBlock());
     auto address = [&](unsigned arg, int32_t index) -> V {
       return L::GEPOp::create(b, loc, ptr, b.getI64Type(), entry.getArgument(arg),
                               llvm::ArrayRef<L::GEPArg>{index});
     };
-    Values args{integer(MaxCallDepth)};
+    Values args{integer(frames)};
     if (input) {
       V size = entry.getArgument(3);
       guard(compare(Predicate::ule, size, integer(MaxInputBytes)), "bounds");
       args.push_back(entry.getArgument(2));
       args.push_back(size);
     }
-    if (function.sig.effects.output) {
+    if (sig.effects.output) {
       auto first = input || runtime ? 4 : 2;
       V limit = entry.getArgument(first + 1);
       V position = entry.getArgument(first + 2);
@@ -236,12 +236,12 @@ private:
     if (runtime)
       args.push_back(entry.getArgument(7));
     int32_t index = 0;
-    for (const auto &param : function.sig.parameters)
+    for (const auto &param : sig.parameters)
       for (auto slot : param.slots()) {
         auto word = L::LoadOp::create(b, loc, b.getI64Type(), address(0, index++));
         args.push_back(fromHost(word, slot));
       }
-    auto call = func::CallOp::create(b, loc, impl, args);
+    auto call = func::CallOp::create(b, loc, symbol(target), types(sig.result), args);
     index = 0;
     for (V value : call.getResults()) {
       auto word = toHost(value);
@@ -252,8 +252,18 @@ private:
 
   void wrapper() {
     b.setInsertionPointToEnd(module->getBody());
+    if (function.taskGroup) {
+      // Only a scheduler can enter this group. Each task receives the
+      // same remaining call depth as the reference body's direct call.
+      for (const auto &[target, sig] : function.callees) {
+        b.setInsertionPointToEnd(module->getBody());
+        frameWrapper(sig, target, taskSymbol(function.id, target), MaxCallDepth - 1);
+      }
+      return;
+    }
     if (function.sig.framed())
-      return frameWrapper();
+      return frameWrapper(function.sig, function.id,
+                          hostSymbol(function.id, true, function.sig.effects), MaxCallDepth);
     llvm::SmallVector<mlir::Type> signature(MaxParameters, b.getI64Type());
     auto entry = func::FuncOp::create(b, loc, entrySymbol(function.id),
                                       b.getFunctionType(signature, b.getI64Type()));

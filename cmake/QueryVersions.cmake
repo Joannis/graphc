@@ -15,7 +15,8 @@ endfunction()
 set(graph include/graphc/Graph/Graph.h lib/Graph/Graph.cpp
   include/graphc/Graph/Value.h lib/Graph/Value.cpp
   include/graphc/Graph/Identity.h lib/Graph/Identity.cpp lib/Graph/Hasher.h)
-set(types include/graphc/Semantics/Function.h lib/Semantics/Function.cpp
+set(types include/graphc/Semantics/Tasks.h lib/Semantics/Tasks.cpp
+  include/graphc/Semantics/Function.h lib/Semantics/Function.cpp
   include/graphc/Graph/Expressions.h lib/Graph/Operands.h
   include/graphc/Semantics/Type.h lib/Semantics/Type.cpp lib/Semantics/Body.h lib/Semantics/TypeReferences.h
   lib/Semantics/Layouts.h include/graphc/Semantics/Storage.h lib/Semantics/Collections.cpp
@@ -29,11 +30,11 @@ set(evidence ${guards} include/graphc/Verification/Verification.h include/graphc
   lib/Verification/Observation.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
-graphc_query_version(graphc_semantics TYPE 10 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics TYPE 11 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
 graphc_query_version(graphc_semantics MODULE 6 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
-graphc_query_version(graphc_compiler MLIR 8 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
+graphc_query_version(graphc_compiler MLIR 9 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler OBJECT 5 ${abi} lib/Lowering/Codegen.cpp)
 set(symbolic ${sites} ${graph} ${types} ${evidence}
@@ -68,6 +69,7 @@ graphc_query_version(graphc_verification SMT 12 ${symbolic}
   lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
   tools/graph-runner/Filter.h tools/graph-runner/Filter.cpp tools/graph-runner/Transfers.h
+  tools/graph-runner/Tasks.h lib/Runtime/TaskRuntime.h lib/Runtime/Tasks.c
   lib/Runtime/Memory.h lib/Runtime/Memory.c)
 foreach(target graph-runner graphc_runtime)
   graphc_query_version(${target} WORKER "${GRAPHC_LLVM_VERSION}-${GRAPHC_SANITIZE}-${GRAPHC_SECCOMP}" ${worker})
@@ -75,7 +77,7 @@ endforeach()
 set(fixtures include/graphc/Runtime/Fixture.h lib/Runtime/Fixture.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp)
 graphc_query_version(graphc_runtime FIXTURE 1 ${graph} ${fixtures} include/graphc/Semantics/Function.h)
-graphc_query_version(graphc_verification TEST 11 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
+graphc_query_version(graphc_verification TEST 12 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
   include/graphc/Runtime/Capabilities.h lib/Runtime/Capabilities.cpp lib/Runtime/Buffers.h

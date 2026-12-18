@@ -37,6 +37,8 @@ Object execute(Engine &engine, const SessionOptions &options, const Value &reque
                              sig.effects.output ? &bytes : nullptr, evidence, calls, &memory);
   engine.event("jit_link");
   Object result{{"result", std::move(value)}, {"mode", service ? "service_step" : "command"}};
+  if (engine.view().at(entry).payload.find("tasks"))
+    result["mode"] = "task_group";
   if (input)
     result["input"] = input->identity();
   if (sig.effects.output) {
@@ -73,7 +75,8 @@ Object build(Engine &engine, const SessionOptions &options, const packages::Lock
   if (::mkdir(dir.c_str(), 0700))
     throw Error("file", "cannot reserve private application build directory");
   auto destination = dir / "program";
-  Object result{{"artifact", objectSet(options.target, units).hex()},
+  auto artifact = objectSet(engine.view(), options.target, units);
+  Object result{{"artifact", artifact.hex()},
                 {"units", units.size()},
                 {"target", options.target.triple},
                 {"binary", destination.string()},

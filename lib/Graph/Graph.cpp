@@ -180,10 +180,14 @@ Value Node::projection(DependencyKind facet) const {
   if (facet == DependencyKind::ABI || facet == DependencyKind::Contract)
     include("interface");
   if (facet == DependencyKind::ABI) {
+    if (kind == NodeKind::Function && payload.find("tasks"))
+      fields["entry_only"] = true;
     include("layout");
     if (kind == NodeKind::Function)
       include("effects");
   }
+  if (facet == DependencyKind::Resource && kind == NodeKind::Function)
+    include("tasks");
   if (facet == DependencyKind::Contract) {
     if (kind == NodeKind::Contract)
       include("subject");

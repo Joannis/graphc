@@ -7,6 +7,7 @@
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Flow.h"
+#include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Verification.h"
 #include <llvm/Support/raw_ostream.h>
 #include <sodium.h>
@@ -30,9 +31,10 @@ using namespace graphc;
 Value help(std::string_view command = {}) {
   Object commands{
       {"version", "graphc version"},
-      {"init", "graphc init [DIR] [--template command|service [--name NAME] [--checked]] "
-               "[--jobs 1..16] "
-               "[--no-cache]"},
+      {"init",
+       "graphc init [DIR] [--template command|service|tasks [--name NAME] [--checked]] "
+       "[--jobs 1..16] "
+       "[--no-cache]"},
       {"add", "graphc add NAME[@RANGE]... [--packages FILE] [--preview | --if-review DIGEST] "
               "[--project DIR]"},
       {"install", "graphc install [--locked] [--packages FILE] [--preview | --if-review "
@@ -105,7 +107,7 @@ Value help(std::string_view command = {}) {
   if (command == "build" || command == "run" || command == "init" || command == "test" ||
       command == "add" || command == "install" || command == "obligations")
     result["application"] =
-        "Start with graphc init --template command or service. Add --checked for "
+        "Start with graphc init --template command, service or tasks. Add --checked for "
         "graphc.app/2 and inspect drafts with graphc obligations. Discover graphc.app.json "
         "or "
         "select --project DIR. Use --packages FILE or GRAPHC_PACKAGES for external catalogs. "
@@ -239,6 +241,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"service_format", ServiceFormat},
                   {"package_format", packages::Manifest::Format},
                   {"flow_format", FlowFormat},
+                  {"task_format", TaskFormat},
                   {"workspace_format", PackageWorkspace::Format},
                   {"test_bytes_format", PackageWorkspace::BytesFormat},
                   {"application_format", ApplicationHost::Format},

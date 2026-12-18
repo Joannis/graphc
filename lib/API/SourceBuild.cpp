@@ -1,6 +1,7 @@
 #include "SourceBuild.h"
 #include "Internal.h"
 #include "Standard.h"
+#include "graphc/Semantics/Tasks.h"
 
 namespace graphc::api::workspace_graph {
 using namespace packages;
@@ -102,15 +103,23 @@ Object addBundled(Store &cache, const SessionOptions &options, const Manifest &i
     artifacts.emplace(item.release.digest, std::move(item));
   return Object{{"ok", true}};
 }
-Digest objectSet(const Target &target, const std::vector<CompiledUnit> &units) {
+Digest objectSet(const Snapshot &snapshot, const Target &target,
+                 const std::vector<CompiledUnit> &units) {
   auto contents = encode(Array{1, target.identity()});
+  Array plans;
   for (const auto &unit : units) {
     contents.append(reinterpret_cast<const char *>(unit.id.bytes.data()),
                     unit.id.bytes.size());
     contents.append(reinterpret_cast<const char *>(unit.digest.bytes.data()),
                     unit.digest.bytes.size());
+    if (auto schedule = taskSchedule(snapshot, unit.id); !schedule.isNull())
+      plans.emplace_back(Array{unit.id.str(), std::move(schedule)});
   }
-  return hash("object-set", contents);
+  // The host schedule can change independently of its compiled frame thunks.
+  auto digest = hash("object-set", contents);
+  return plans.empty()
+             ? digest
+             : hash("task-artifact/1", encode(Array{digest.hex(), std::move(plans)}));
 }
 
 } // namespace graphc::api::workspace_graph

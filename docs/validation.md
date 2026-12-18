@@ -1,5 +1,138 @@
 # GraphC validation record
 
+## Milestones 23–25 — Checked composition, proof reuse and task groups
+
+The [checked composition tests](../tests/Integration/checked_composition.py)
+select SQLite calls from their interfaces and effects, check the selected
+policy and run the resulting graph against a local adapter and recordings.
+The [verified composition tests](../tests/Integration/verified_composition.py)
+check the guard that permits division and reject an unsafe cleanup call.
+The [workspace tests](../tests/Integration/workspace.py) import a
+published subject and premise from another local package, check a
+consumer projection and reject incompatible upgrades.
+
+The [margin example](../examples/rally_margin) also runs without an
+external catalog. The [task tests](../tests/Integration/tasks.py)
+compare a clean build with a second build after changing the score
+validator's error code, its exact contract and its examples. The
+projection deliberately omits error numbers. The program still has to
+establish that success requires two scores between zero and 999 and
+that the returned difference is exact. The consumer's
+`verify_contract` identity, inputs and output were unchanged. A
+cache-disabled build produced the same artifact as the edited build.
+
+| Margin build on macOS | Compilations executed | Tests executed | Solver checks |
+| --- | ---: | ---: | ---: |
+| Empty store | 3 | 10 | 5 |
+| Revised validator, same projected property | 1 | 9 | 2 |
+
+The [scheduler tests](../tests/Unit/TasksTest.cpp) include two producers
+that must signal each other before either can finish. Other cases cover
+failed isolation, malformed messages, child death, EOF before exit and
+deadline cleanup. The worker and linked executable agree on the first
+declared error, including races with a guard. A 16-stage chain carrying
+64-word arrays reserves all 8192 logical channel bytes. A batch of 15
+cases launches 255 children including joins. A 16th case exceeds the
+256-launch request limit. Eight independent producers can occupy eight
+worker slots. These observations establish no latency guarantee.
+
+The seeded task test constructs 32 acyclic schedules with shared
+inputs, fan-out and early error propagation. It checks 14 input pairs
+per schedule, including signed integer limits. Across the default and
+`-O2` builds, all 448 results matched an independent Python model of
+wrapping arithmetic and declaration-order failure. The run included
+158 error results. The test compares return values and total scheduled
+work because completion order can change how many jobs are cancelled.
+
+For the task starter, renaming a channel preserved both the schedule
+digest and the artifact. Changing the deadline or worker limit produced
+a different host schedule while reusing all compiled objects and value
+proofs. Reversing the two producers changed the order of the calls in
+the checked expression. That edit required one compilation and one
+solver check. Each edit ran the entry test once. The subsequent warm
+builds agreed with cache-disabled builds.
+
+Use the following commands after building the development preset. The
+last two require the sibling GraphPkg checkout and a local source catalog
+from `./build.sh --locked` in its packages directory. Only use `--live`
+with a trusted checkout. It authorizes compilation of the selected
+SQLite adapter in a private project.
+
+```sh
+ctest --preset dev -R 'TaskGroup|TaskRuntime|WorkerReply|ObligationSummary|api.tasks|acceptance.checked_composition'
+python3 examples/rally_query.py
+python3 examples/rally_query.py --live
+```
+
+The [Rally query](../examples/rally_query.py) exercises seven paths
+through open, prepare, bind, step, read, finalize and close. Recordings
+cover failed cleanup and preservation of the first error. The live
+fixture returned scores 8 and 5 and status 101 for a missing row. After
+deleting the database, replay fed only the Results into the separate
+parallel command. Both execution hosts returned a margin of 3, error
+101 for a single missing score and error −4 for two failures.
+
+| SQLite query build | Compilations executed | Tests executed | Calls replayed | Summaries reused | Direct walks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Warm | 0 | 0 | 0 | 8 | 0 |
+| Cache disabled | 663 | 198 | 317 | 0 | 3 |
+
+Both builds agreed on the artifact, native receipt and application
+obligations. Repeated work in the cache-disabled run counts every
+execution. These are replay and local integration results. The margin
+proof makes no assertion about SQLite, host scheduling or transaction
+isolation.
+
+### Host and package checks
+
+Both ARM64 hosts used LLVM and MLIR 22.1.8. The sanitizer runs used
+ASan and UBSan with `UBSAN_OPTIONS=halt_on_error=1`. Linux required the
+post-link syscall filter, including in producers and joins. The Linux
+sanitizer run used a clean source archive and an empty build directory.
+The extended task tests also passed individually in all five configurations.
+
+| Host | C++ compiler | Preset | Tests passed |
+| --- | --- | --- | ---: |
+| macOS | Apple Clang 21 | dev | 486 |
+| macOS | Apple Clang 21 | release | 486 |
+| macOS | Apple Clang 21 | sanitize | 485 |
+| Ubuntu 24.04 | GCC 13.3 | release | 489 |
+| Ubuntu 24.04 | Clang 22.1.8 | sanitize | 488 |
+
+The installed macOS release also passed the [task starter](../README.md#run-a-parallel-command)
+in an empty directory with a fresh home and no configured package
+catalog. The install prefix and project paths contained spaces. The
+worker and standalone executable returned 42 for the starter and
+`{"ok":3}` for the two example scores. Both standalone receipts reported
+three starts and a peak of two children.
+
+An independent C++ consumer linked the installed `GraphC::API` and
+used `GraphC::runner` to execute two copies and a sum. On a second
+process launch, verifying the three tests started zero jobs. Executing
+the entry started three jobs and returned 39 again. The Linux and macOS
+Rally runs also agreed on the policy, margin schedule, results and
+reuse counts. Their SQLite selections had different entry identities.
+
+The four scheduler tests passed 25 consecutive times on both the macOS
+release and Linux sanitizer builds. The Linux filter probe also passed
+25 times. An earlier incremental Linux test binary contained an old
+scheduler object because a copied source file retained an older
+timestamp. The malformed Result test caught it. Rebuilding the test
+object fixed that mismatch. Use a fresh build directory when copying
+sources with preserved timestamps.
+
+The sibling package suite passed with the macOS development and
+sanitizer builds and the Linux GCC release. It checked the 17 local
+releases, the Rally migration, 1,000 concurrent TLS clients and
+agreement between the edited, warm and cache-disabled builds. The
+Linux audit reused 17,015 queries without executing a compilation,
+test, solver check or external call.
+
+In a separate GraphC development run with concurrent suites, one
+connection reset during the 1,000-client service test. The unchanged
+test passed in isolation with 1,000 responses, zero timeouts and zero
+overloads. It also passed in the full development and sanitizer reruns.
+
 ## Milestones 22, 27 and 28 — Applications and checked packages
 
 Run the compiler tests from the GraphC checkout. The package checks

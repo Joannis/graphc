@@ -2,6 +2,7 @@
 #include "Library.h"
 #include "Structural.h"
 #include "graphc/Packages/Package.h"
+#include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Component.h"
 #include "graphc/Verification/SMT.h"
 #include <algorithm>
@@ -25,6 +26,11 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
   auto selected = library::checkResolutions(engine, options.policy, root);
   auto emit = text(args, "emit", "object");
   bool verbose = flag(args, "verbose");
+  auto describeUnit = [&](NodeID id, Object unit) {
+    if (auto schedule = taskSchedule(engine.view(), id); !schedule.isNull())
+      unit["tasks"] = describeTasks(schedule);
+    return unit;
+  };
   if (emit != "object") {
     if (emit != "mlir" && emit != "llvm_ir")
       throw Error("emit", "expected object, mlir or llvm_ir");
@@ -32,19 +38,20 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
     auto result = engine.run(emit, subject);
     if (result.bytes.size() > 512 * 1024)
       throw Error("limit", "IR exceeds the response limit");
-    return Object{{"id", subject.str()},
-                  {"target", target.triple},
-                  {"format", emit},
-                  {"ir", std::move(result.bytes)},
-                  {"resolutions", std::move(selected)},
-                  {"digest", result.output.hex()},
-                  {"stats", statistics(engine, verbose)}};
+    return describeUnit(subject, {{"id", subject.str()},
+                                  {"target", target.triple},
+                                  {"format", emit},
+                                  {"ir", std::move(result.bytes)},
+                                  {"resolutions", std::move(selected)},
+                                  {"digest", result.output.hex()},
+                                  {"stats", statistics(engine, verbose)}});
   }
   Page results(args);
   for (const auto &unit : compileUnits(engine, root, options.jobs, UnitOutput::DigestOnly))
     results.append([&] {
-      return Object{
-          {"id", unit.id.str()}, {"object", unit.digest.hex()}, {"size", unit.size}};
+      return describeUnit(
+          unit.id,
+          {{"id", unit.id.str()}, {"object", unit.digest.hex()}, {"size", unit.size}});
     });
   return std::move(results).finish(
       {{"target", target.triple},

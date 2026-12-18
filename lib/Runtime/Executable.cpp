@@ -5,6 +5,7 @@
 #include "ObjectExport.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Semantics/Tasks.h"
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -254,7 +255,13 @@ static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
     throw Error("file", "output path already exists");
   Workspace work(output.parent_path());
   auto adapter = service ? host::serviceAdapter : host::adapter;
-  work.write("driver.c", adapter(entry, readSignature(snapshot, entry), memoryBytes, plan));
+  auto sig = readSignature(snapshot, entry);
+  auto tasks = taskSchedule(snapshot, entry);
+  if (!tasks.isNull() && (service || plan))
+    throw Error("task_group", "task entries cannot have native bindings or a service host",
+                entry.str());
+  work.write("driver.c", tasks.isNull() ? adapter(entry, sig, memoryBytes, plan)
+                                        : host::taskAdapter(entry, sig, tasks));
   std::string list;
   for (auto &unit : units) {
     if (unit.object.empty() || unit.object.size() != unit.size ||

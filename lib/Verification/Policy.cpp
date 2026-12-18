@@ -130,6 +130,10 @@ Value statistics(const Engine &engine, bool verbose) {
     result["obligation_summary_executions"] = it->second.executions;
     result["obligation_summary_reused"] = it->second.reused;
   }
+  if (engine.events("task_groups"))
+    for (auto name : {"task_groups", "parallel_groups", "tasks_started", "tasks_cancelled",
+                      "tasks_skipped"})
+      result[name] = engine.events(name);
   if (engine.events("obligation_walk"))
     result["obligation_walks"] = engine.events("obligation_walk");
   if (verbose)

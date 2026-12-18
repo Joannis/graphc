@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Compose Rally's score query, verify failure paths and optionally link a private database."""
+"""Compose a checked score query and pass completed rows to a proved parallel margin."""
 
 import argparse
 import json
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -20,6 +21,14 @@ def read(path):
 
 def write(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def copy_margin(directory):
+    directory.mkdir(exist_ok=True)
+    for name in ("package", "graphc.app", "graph", "contracts", "tests"):
+        shutil.copyfile(
+            ROOT / "examples/rally_margin" / (name + ".json"), directory / (name + ".json")
+        )
 
 
 def request(packages):
@@ -171,16 +180,25 @@ def run(work, cli, packages, sources, live):
     database = work / "rally.sqlite"
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE score(k INTEGER PRIMARY KEY,n INTEGER)")
-        db.execute("INSERT INTO score VALUES(1,8)")
+        db.execute("INSERT INTO score VALUES(1,8),(2,5)")
     db.close()
-    recording = work / "score.json"
     grants = [arg for key in OPS for arg in ("--grant", key)]
-    for key, extra, expected in (
-        ("1", ["--record", recording], {"ok": 8}),
-        ("2", [], {"error": 101}),
-    ):
+    # This private fixture has no concurrent writer. The service uses a
+    # single transaction when taking its live two-player snapshot.
+    cases = (("1", {"ok": 8}), ("2", {"ok": 5}), ("3", {"error": 101}))
+    for key, expected in cases:
+        recording = work / f"score-{key}.json"
         result = subprocess.run(
-            [build["binary"], *grants, "--option", "database", database, *extra, key],
+            [
+                build["binary"],
+                *grants,
+                "--option",
+                "database",
+                database,
+                "--record",
+                recording,
+                key,
+            ],
             check=True,
             capture_output=True,
             text=True,
@@ -188,16 +206,62 @@ def run(work, cli, packages, sources, live):
         )
         assert json.loads(result.stdout) == expected
     database.unlink()
-    assert checked("run", "--replay", recording, "--", "1")["result"] == {"ok": 8}
+    scores = []
+    for key, expected in cases:
+        replay = checked("run", "--replay", work / f"score-{key}.json", "--", key)
+        assert replay["result"] == expected
+        scores.append(json.dumps(replay["result"]))
     assert not database.exists()
+    # A pure group receives two completed Results. No database ticket,
+    # adapter, path or grant enters the task graph.
+    project = work / "margin"
+    copy_margin(project)
+    flags = ["--project", project, "--policy", "critical"]
+    margin = graph("build", *flags)
+    margins = []
+    for home, away, expected in (
+        (scores[0], scores[1], {"ok": 3}),
+        (scores[2], scores[0], {"error": 101}),
+        (scores[2], scores[2], {"error": -4}),
+    ):
+        outcome = graph("run", *flags, "--locked", "--", home, away)
+        assert outcome["result"] == expected and not outcome["stats"]["external_calls"]
+        standalone = subprocess.check_output([margin["binary"], home, away], timeout=15)
+        assert json.loads(standalone) == expected
+        margins.append(outcome["result"])
+    summary["margin"] = {
+        "result": margins[0],
+        "one_failure": margins[1],
+        "both_failed": margins[2],
+        "obligations": margin["obligations"],
+        "schedule": margin["tasks"]["schedule"],
+        "solver_checks": margin["stats"]["solver_checks"],
+    }
     for name, flags in (("warm", []), ("fresh", ["--no-cache"])):
         again = checked("build", "--adapters", approval, *flags)
         assert again["artifact"] == build["artifact"] and again["native"] == build["native"]
+        assert again["semantic_obligations"] == build["semantic_obligations"]
         summary[name] = {
-            key: again["stats"][key]
-            for key in ("test_executions", "compilation_executions", "external_replayed")
+            key: again["stats"].get(key, 0)
+            for key in (
+                "test_executions",
+                "compilation_executions",
+                "external_replayed",
+                "obligation_summary_executions",
+                "obligation_summary_reused",
+                "obligation_walks",
+            )
         }
-    assert summary["warm"]["test_executions"] == 0
+    for key in (
+        "test_executions",
+        "compilation_executions",
+        "external_replayed",
+        "obligation_summary_executions",
+    ):
+        assert summary["warm"][key] == 0
+    assert summary["warm"]["obligation_summary_reused"] > 0
+    assert summary["fresh"]["obligation_walks"] > 0
+    assert summary["fresh"]["obligation_summary_reused"] == 0
     assert summary["fresh"]["test_executions"] >= len(tests)
     return summary
 

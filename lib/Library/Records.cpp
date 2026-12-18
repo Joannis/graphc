@@ -74,7 +74,7 @@ void checkImplementation(const Snapshot &snapshot, const Node &impl) {
   const auto &app = link(snapshot, impl, "applicability", Applicability);
   const auto &evidence = link(snapshot, impl, "evidence", Evidence);
   auto subject = ref(impl.payload, "subject");
-  auto sig = readSignature(snapshot, subject);
+  auto sig = readSignature(snapshot, subject, true);
   require(ref(spec.payload, "capability") == cap.id &&
               ref(evidence.payload, "subject") == subject &&
               spec.payload.at("signature") == sig.description(),

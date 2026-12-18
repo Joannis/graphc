@@ -10,6 +10,7 @@
 #include "graphc/Runtime/Output.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
 #include <cerrno>
@@ -330,6 +331,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                   {"snapshot", engine.view().digest().hex()},
                   {"stats", statistics(engine, read.verbose)}};
     calls.describe(result);
+    if (auto tasks = taskSchedule(engine.view(), *build.root); !tasks.isNull())
+      result["tasks"] = describeTasks(tasks);
     if (!resolutions.empty())
       result["resolutions"] = std::move(resolutions);
     if (sig.effects.memory)
@@ -367,7 +370,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     for (auto &unit : units)
       if (!checked.contains(unit.id) || checked.at(unit.id) != unit.digest)
         throw Error("nonreproducible", "object differs from release evidence", unit.id.str());
-  auto digest = api::workspace_graph::objectSet(options.target, units);
+  auto digest = api::workspace_graph::objectSet(engine.view(), options.target, units);
   Object result{{"ok", true},
                 {"units", units.size()},
                 {"artifact", digest.hex()},
@@ -380,8 +383,11 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   read.view.describe(result, source);
   if (!exports.names.empty())
     result["public_interface"] = exports.digest.hex();
-  if (build.root)
+  if (build.root) {
     result["entry"] = build.root->str();
+    if (auto tasks = taskSchedule(engine.view(), *build.root); !tasks.isNull())
+      result["tasks"] = describeTasks(tasks);
+  }
   if (build.output)
     result.merge(emit(*build.output, build.library, units, engine, options.target, digest,
                       exports, resolutions));

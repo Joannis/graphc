@@ -22,9 +22,15 @@ struct MemoryReply {
   std::vector<CollectionUsage> imported{};
 };
 
+struct TaskReply {
+  size_t jobs = 0, workers = 0;
+  bool fallible = false;
+  size_t started = 0, cancelled = 0, parallel = 0;
+};
+
 // Parse only a bounded, completed child response. The expected shape and
 // implementation come from the parent, never from the returned bytes.
 Array parseReply(std::string_view bytes, std::string_view implementation, size_t count,
                  size_t width, std::vector<std::string> *outputs = nullptr,
-                 MemoryReply *memory = nullptr);
+                 MemoryReply *memory = nullptr, TaskReply *tasks = nullptr);
 } // namespace graphc::protocol

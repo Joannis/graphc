@@ -12,7 +12,7 @@ using OnCall = std::function<std::optional<std::string>(std::string_view)>;
 // a separate process group. Only the worker may exchange intermediate frames.
 // Borrow request parts for the synchronous transfer. No contiguous packet is
 // needed for the input snapshot, large arguments and linked object bytes.
-enum class ProcessKind { Worker, Provider };
+enum class ProcessKind { Worker, TaskWorker, Provider };
 std::string supervise(ProcessKind kind, std::vector<std::string> command,
                       std::span<const std::string_view> input, Deadline deadline,
                       size_t limit, const OnCall &onCall = {});

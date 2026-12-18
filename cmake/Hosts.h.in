@@ -6,6 +6,9 @@ namespace graphc::host {
 inline constexpr std::string_view NativeHeader = R"grc(@GRAPHC_NATIVE_H@)grc";
 inline constexpr std::string_view OptionsHeader = R"grc(@GRAPHC_NATIVE_OPTIONS_H@)grc";
 inline constexpr std::string_view TransportHeader = R"grc(@GRAPHC_TRANSPORT_H@)grc";
+inline constexpr std::string_view Tasks = R"grc(@GRAPHC_TASK_H@
+@GRAPHC_TASK_C@)grc";
+inline constexpr std::string_view TaskCommand = R"grc(@GRAPHC_TASK_COMMAND_C@)grc";
 inline constexpr std::string_view Guard = R"grc(@GRAPHC_GUARD_C@)grc";
 inline constexpr std::string_view Command = R"grc(@GRAPHC_COMMAND_C@)grc";
 inline constexpr std::string_view Frame = R"grc(@GRAPHC_FRAME_C@)grc";
@@ -26,6 +29,7 @@ inline constexpr std::string_view Options = R"grc(@GRAPHC_NATIVE_OPTIONS_H@
 #endif
 @GRAPHC_NATIVE_OPTIONS_C@)grc";
 struct NativePlan;
+std::string taskAdapter(NodeID id, const Signature &, const Value &schedule);
 std::string adapter(NodeID id, const Signature &signature, size_t memoryBytes,
                     const NativePlan *bindings);
 std::string serviceAdapter(NodeID id, const Signature &signature, size_t memoryBytes,

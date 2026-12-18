@@ -754,7 +754,11 @@ std::string summarize(Context &ctx, NodeID id, const Value &sizes) {
   Budget budget{ctx, {id}};
   auto cost = Cost::opaque();
   Array sites;
-  if (budget.check(fn.body, 0)) {
+  // A speculative job may run even when the serial expansion returns
+  // early. Sequential resource bounds do not describe the scheduler.
+  if (fn.taskGroup)
+    budget.failure = "task_group";
+  else if (budget.check(fn.body, 0)) {
     Evaluator evaluator(ctx, fn, Array{input.pack(), std::move(parameters)}, &sites);
     cost = evaluator.run().cost;
   }

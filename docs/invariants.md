@@ -211,6 +211,14 @@
   descriptors out of graph steps. Discard failed steps' state and output.
   Never retry a transmitted prefix on a different peer. Preserve only
   checked state values between invocations, never loans or arena tickets.
+- A [pure task group](rfcs/0081-structured-task-groups.md) has exactly
+  one typed expansion and one join. Only the coordinator may publish a
+  complete value after successful child exit. Keep generated code in
+  isolated children and preserve filtered execution on Linux. Discard
+  speculative work after the earliest declared failure. Reap all
+  children on every return path, including cancellation and timeout.
+  Bind the schedule to execution evidence and artifacts. Do not infer
+  host resource or timing bounds from a value proof.
 - Bind every live socket to one [task](rfcs/0059-service-scheduling.md).
   Retire each worker before recycling its reply. Serialize shared updates,
   isolate private state and charge pending payloads before publication.

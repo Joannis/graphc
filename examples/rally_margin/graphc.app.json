@@ -1,0 +1,4 @@
+{
+  "format":"graphc.app/2", "kind":"command", "entry":"$main",
+  "obligations":{"format":"graphc.obligations/1","operations":{}}
+}

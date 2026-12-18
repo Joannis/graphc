@@ -155,7 +155,8 @@ void Module::registerCheck(Engine &engine) {
                 [](Context &ctx, NodeID id, const Value &) {
                   auto node = ctx.read(id);
                   check(
-                      id, node, [&](NodeID target) { return readSignature(ctx, target); },
+                      id, node,
+                      [&](NodeID target) { return readSignature(ctx, target, true); },
                       [&](NodeID target) { return ctx.read(target); });
                   return node.revision.hex();
                 });
@@ -173,7 +174,7 @@ void validateModule(const Snapshot &snapshot, const Node &node) {
   };
   check(
       node.id, {node.kind, node.payload, node.dependencies, node.revision},
-      [&](NodeID target) { return readSignature(snapshot, target); }, read);
+      [&](NodeID target) { return readSignature(snapshot, target, true); }, read);
 }
 
 ExportTable publicExports(const Snapshot &snapshot) {

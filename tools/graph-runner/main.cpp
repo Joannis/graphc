@@ -1,4 +1,5 @@
 #include "Filter.h"
+#include "Tasks.h"
 #include "Transfers.h"
 #include "graphc/Lowering/Compiler.h"
 #include "graphc/Lowering/GuardCodes.h"
@@ -186,6 +187,8 @@ extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo,
                                          uint64_t site) noexcept {
   if (guardReason(code).empty() || site > MaxExpressionOperations)
     std::_Exit(2);
+  if (gc_task_child())
+    gc_task_guard(code, hi, lo, site);
   response[tag] = static_cast<char>(code);
   response[tag + 1] = static_cast<char>(currentCase);
   word(response + tag + 2, hi);
@@ -292,7 +295,10 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   }
   auto in = static_cast<uint64_t>(request.at("inputs").integer());
   auto out = static_cast<uint64_t>(request.at("outputs").integer());
-  if (request.object().size() != 13 ||
+  auto &schedule = request.at("tasks");
+  bool parallel = !schedule.isNull();
+  if (request.object().size() != 14 ||
+      (parallel && (reads || writes || external || !request.at("memory").isNull())) ||
       ((writes || external || !request.at("memory").isNull()) && !framed) ||
       in > (framed ? MaxSlots : MaxParameters) || !out || out > (framed ? MaxSlots : 1))
     throw Error("protocol", "invalid worker frame");
@@ -358,8 +364,18 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     auto bytes = receive(size.integer());
     check(jit->addObjectFile(llvm::MemoryBuffer::getMemBufferCopy(bytes, "graphc-unit")));
   }
-  auto address =
-      unwrap(jit->lookup(hostSymbol(entry, framed, {reads, writes, transfers.active})));
+  llvm::orc::ExecutorAddr address;
+  GCTaskPlan tasks{};
+  if (parallel) {
+    tasks = worker::taskPlan(schedule, entry, in, out, cases.size(),
+                             [&](const std::string &name) {
+                               return unwrap(jit->lookup(name)).toPtr<GCTaskCall>();
+                             });
+    if (!gc_task_install())
+      throw Error("isolation", "cannot install task cancellation handlers");
+  } else
+    address =
+        unwrap(jit->lookup(hostSymbol(entry, framed, {reads, writes, transfers.active})));
   using Entry =
       int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
   using Framed = void (*)(const int64_t *, int64_t *);
@@ -397,7 +413,9 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     for (size_t j = 0; j < in; ++j)
       inputs[i][j] = cases[i].array()[j].integer();
 
-  if (!worker::restrictExecution(external || stream))
+  // For a task group this process only coordinates. Each single-use
+  // child installs the ordinary pure-worker filter before entering JIT code.
+  if (!parallel && !worker::restrictExecution(external || stream))
     fail(Error("isolation", "cannot install worker syscall filter"));
   for (currentCase = 0; currentCase < inputs.size(); ++currentCase) {
     // Full frames keep a mismatched request width within the allocation.
@@ -405,7 +423,25 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     std::array<int64_t, MaxSlots> output{};
     uint64_t written = 0;
     GCMemory m{};
-    if (transfers.active) {
+    GCTaskCounters counters{};
+    if (parallel) {
+      GCTaskOutcome value{};
+      switch (gc_task_run(&tasks, input.data(), worker::restrictTask, &value, &counters)) {
+      case GC_TASK_OK:
+        std::copy_n(value.result, out, output.begin());
+        break;
+      case GC_TASK_GUARD:
+        graphc_fail(value.code, value.high, value.low, value.site);
+      case GC_TASK_TIMEOUT:
+        throw Error("timeout", "task group exceeded its deadline", entry.str());
+      case GC_TASK_CANCELLED:
+        throw Error("cancelled", "task group was cancelled", entry.str());
+      case GC_TASK_ISOLATION:
+        throw Error("isolation", "cannot restrict task child", entry.str());
+      default:
+        throw Error("worker", "task failed before a complete join", entry.str());
+      }
+    } else if (transfers.active) {
       require(graphc_init(&m, region.get(), transfers.budget,
                           reinterpret_cast<const uint8_t *>(data.data()), data.size(),
                           buffer.get(), writes ? MaxOutputBytes : 0, &written));
@@ -463,6 +499,11 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
       // The private return ticket is never sent back.
       word(cursor, transfers.result ? 0 : static_cast<uint64_t>(output[j]));
       cursor += 8;
+    }
+    if (parallel) {
+      *cursor++ = static_cast<char>(counters.started);
+      *cursor++ = static_cast<char>(counters.peak);
+      *cursor++ = static_cast<char>(counters.cancelled);
     }
     if (transfers.active) {
       word(cursor, m.peak);

@@ -1,0 +1,14 @@
+{
+  "changes":[
+    {"op":"graph.add_test","args":{"subject":"$score","args":[{"ok":8}],"expected":{"ok":8}}},
+    {"op":"graph.add_test","args":{"subject":"$score","args":[{"ok":-1}],"expected":{"error":-3}}},
+    {"op":"graph.add_test","args":{"subject":"$difference","args":[{"ok":8},{"ok":5}],"expected":{"ok":3}}},
+    {"op":"graph.add_test","args":{"subject":"$main","args":[{"ok":8},{"ok":5}],"expected":{"ok":3}}},
+    {"op":"graph.add_test","args":{"subject":"$main","args":[{"ok":0},{"ok":999}],"expected":{"ok":-999}}},
+    {"op":"graph.add_test","args":{"subject":"$main","args":[{"ok":999},{"ok":0}],"expected":{"ok":999}}},
+    {"op":"graph.add_test","args":{"subject":"$main","args":[{"ok":0},{"ok":1000}],"expected":{"error":-3}}},
+    {"op":"graph.add_test","args":{"subject":"$main","args":[{"error":101},{"ok":5}],"expected":{"error":101}}},
+    {"op":"graph.add_test","args":{"subject":"$main","args":[{"error":101},{"ok":-1}],"expected":{"error":-4}}},
+    {"op":"graph.add_test","args":{"subject":"$main","args":[{"ok":5},{"error":20}],"expected":{"error":20}}}
+  ]
+}

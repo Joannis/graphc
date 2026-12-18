@@ -234,9 +234,10 @@ TEST(Contracts, ReproveOnlyTheAffectedGuaranteeBeforeReusingTheCaller) {
       auto &attempt = lookup(report, guarantee);
       EXPECT_EQ(attempt.status, Status::Unknown);
       EXPECT_TRUE(attempt.details.at("counterexample").at("abstract").boolean());
-      if (restricted)
+      if (restricted) {
         EXPECT_EQ(attempt.details.at("counterexample").at("location").at("field"),
                   Value("projection"));
+      }
       EXPECT_EQ(lookup(report, CG).status, Status::Unsupported);
       EXPECT_NE(lookup(report, PG).status, Status::Proven);
     }

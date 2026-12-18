@@ -312,6 +312,14 @@ python3 examples/rally_query.py
 python3 examples/rally_query.py --live
 ```
 
+The live example records both player scores and a missing row, deletes
+the fixture database, then replays all three queries. A separate
+[pure task group](../examples/rally_margin) consumes only the returned
+values. It proves a bound on the margin using a projection of the score
+validator's contract. The SQLite calls still rely on the approved
+adapter and the recorded scenarios. Run the package build and live
+example sequentially because both may need the workspace lock.
+
 ## Prove a multi-input program
 
 The [ID file example](../examples/stdlib/verified.py) specifies four calls

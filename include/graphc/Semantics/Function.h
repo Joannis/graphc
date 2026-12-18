@@ -7,7 +7,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 16;
+inline constexpr int SemanticsVersion = 17;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr size_t MaxCapabilities = 32;
 inline constexpr size_t MaxExternalBytes = 64 * 1024;
@@ -234,6 +234,7 @@ struct Function {
   Signature sig;
   Expr body;
   std::map<NodeID, Signature> callees;
+  bool taskGroup = false;
   std::string serialize() const;
   static Function deserialize(std::string_view);
 };
@@ -246,8 +247,8 @@ Expr checkPredicate(const Value &predicate, const Signature &sig, bool allowResu
 // Formal guarantees can mention an arbitrary proof index. Ordinary predicates
 // (including sampled properties) and preconditions have no such binding.
 Expr checkPostcondition(const Value &predicate, const Signature &sig);
-Signature readSignature(Context &ctx, NodeID id);
-Signature readSignature(const Snapshot &snapshot, NodeID id);
+Signature readSignature(Context &ctx, NodeID id, bool asCallee = false);
+Signature readSignature(const Snapshot &snapshot, NodeID id, bool asCallee = false);
 void registerSemantics(Engine &engine);
 
 } // namespace graphc

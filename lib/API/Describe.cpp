@@ -1,4 +1,5 @@
 #include "../Library/Dataflow.h"
+#include "Application.h"
 #include "Internal.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Packages/Native.h"
@@ -8,6 +9,7 @@
 #include "graphc/Semantics/Flow.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Semantics/Storage.h"
+#include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Library.h"
 
 namespace graphc::api {
@@ -26,17 +28,44 @@ Value create(const Node &node, std::string label) {
                                 {"name", std::move(label)},
                                 {"payload", node.payload}}}};
 }
+Object taskHelp() {
+  return Object{{"format", TaskFormat},
+                {"max_workers", MaxWorkers},
+                {"max_channels", MaxChannels},
+                {"max_channel_bytes", MaxChannelBytes},
+                {"max_deadline_ms", MaxTaskDeadline},
+                {"max_batch_launches", protocol::MaxTaskLaunches},
+                {"syntax",
+                 "On a pure entry use tasks instead of body. Set format, workers, "
+                 "deadline_ms, optional channel_bytes, spawn and join. Each spawn item "
+                 "names a channel, call UUID and args of [arg,index] or [channel,name]. "
+                 "Set cancel_on_error:true on a Result to propagate the first declared "
+                 "error. Join takes call and args. Use the tasks template for an "
+                 "example."}};
+}
 } // namespace
 
 Array topics() {
   return {"overview", "function",     "types",    "expressions", "contract", "test",
           "policy",   "module",       "example",  "input",       "constant", "batch",
           "layout",   "capabilities", "refactor", "equivalence", "memory",   "packages",
-          "stdlib",   "service",      "native",   "flow"};
+          "stdlib",   "service",      "native",   "flow",        "tasks"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "tasks") {
+    auto help = taskHelp();
+    help["changes"] = app::taskExample();
+    help["example"] = "Apply changes via graph.batch. Run the returned main binding "
+                      "with args:[] to get 42. Or use graph.app_init template=tasks.";
+    help["limits"] = "Pure inline values only. One immutable value per channel, sent to "
+                     "one or more later jobs. Every job feeds join. No nested task groups. "
+                     "The deadline covers all jobs and join for one invocation.";
+    help["evidence"] = "Contracts address returned values. Timing and actual parallelism "
+                       "are runtime observations. Query fields:[tasks] for the declaration.";
+    return help;
+  }
   if (topic == "flow") {
     Object result{{"ok", "i64"}, {"error", "bool"}};
     return Object{
@@ -370,7 +399,8 @@ Value describe(const SessionOptions &options, const Value &args) {
                  "A reused summary still counts against all path budgets."},
                 {"manifest", "graphc.app.json"},
                 {"lock", "graphc.lock"},
-                {"templates", Array{"command", "service"}},
+                {"templates", Array{"command", "service", "tasks"}},
+                {"task_group", taskHelp()},
                 {"source",
                  "Edit graph.json, tests.json and optional contracts.json. The application "
                  "entry is a local UUID or $alias. Map imports to [package, export]."},
@@ -720,6 +750,7 @@ Value describe(const SessionOptions &options, const Value &args) {
   if (topic == "function") {
     return Object{
         {"payload", makeFunction(fn, sig, body).payload},
+        {"tasks", "For a pure parallel entry use tasks in place of body. See topic tasks."},
         {"types",
          Array{"i8",     "i16", "i32",   "i64",   "u8",     "u16",    "u32",    "u64",
                "f32",    "f64", "bool",  "array", "vector", "string", "record", "enum",

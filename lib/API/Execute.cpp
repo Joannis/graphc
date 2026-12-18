@@ -3,6 +3,7 @@
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Runtime/Protocol.h"
+#include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Library.h"
 
 namespace graphc {
@@ -27,6 +28,8 @@ Value Session::execute(const Value &args) {
   if (bool(args.find("args")) == bool(inputs))
     throw Error("arguments", "supply exactly one of args or inputs", subject.str());
   Object result{{"id", subject.str()}};
+  if (auto tasks = taskSchedule(engine.view(), subject); !tasks.isNull())
+    result["tasks"] = describeTasks(tasks);
   auto resolutions = library::checkResolutions(engine, options.policy, subject,
                                                api::flag(args, "live"), runner.memoryBytes);
   if (!resolutions.empty())

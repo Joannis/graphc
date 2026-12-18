@@ -608,6 +608,45 @@ struct Header {
 };
 } // namespace
 
+std::string host::taskAdapter(NodeID id, const Signature &signature, const Value &schedule) {
+  Descriptors types;
+  std::string source(Platform);
+  source += "#define GRAPHC_ENTRY graphc_task_entry\n#define GRAPHC_COUNT " +
+            std::to_string(signature.parameters.size()) + "\n";
+  source.append(Tasks).append(Guard).append(Frame);
+  std::string table = "static const struct spec *const signature[] = {";
+  for (auto &param : signature.parameters)
+    table += types.add(param) + ",";
+  table += types.add(signature.result) + "};\n";
+  source.append(types.source).append(table);
+
+  // The host source contains only compiler-derived UUID symbols and
+  // checked numeric constants. All channel names stay in the graph.
+  auto n = [](const Value &v) { return std::to_string(v.unsignedInteger()); };
+  const auto &steps = schedule.at("steps").array();
+  std::string jobs;
+  for (auto &step : steps) {
+    auto symbol = taskSymbol(id, NodeID::parse(step.at("target").string()));
+    source += "extern void " + symbol + "(const int64_t *, int64_t *);\n";
+    auto &args = step.at("args").array();
+    jobs += "{" + symbol + "," + std::to_string(args.size()) + "," + n(step.at("width")) +
+            "," + n(step.at("error_width")) + ",{";
+    if (args.empty())
+      jobs += "{0,0,0}";
+    for (auto &arg : args) {
+      auto &slice = arg.array();
+      jobs += "{" + n(slice.at(0)) + "," + n(slice.at(1)) + "," + n(slice.at(2)) + "},";
+    }
+    jobs += "}},\n";
+  }
+  source += "static const GCTaskPlan gc_plan = {" + n(schedule.at("workers")) + "," +
+            n(schedule.at("deadline_ms")) + "," + std::to_string(signature.inputWidth()) +
+            "," + std::to_string(signature.result.width()) + "," +
+            n(schedule.at("channel_bytes")) + "," + std::to_string(steps.size()) + ",{\n" +
+            jobs + "}};\n";
+  return source.append(TaskCommand).append(FrameCommand);
+}
+
 std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBytes,
                           const NativePlan *bindings) {
   if (!signature.capabilities.empty() && !bindings)
@@ -784,6 +823,9 @@ void graphc_fail(int64_t code, uint64_t high, uint64_t low, uint64_t site);
   for (const auto &[label, binding] : exports.names)
     aliases.emplace(binding.target, cExportName(label));
   for (auto &unit : units) {
+    if (snapshot.at(unit.id).payload.find("tasks"))
+      throw Error("task_group", "task entries require a scheduler, use an executable",
+                  unit.id.str());
     header.function(unit.id, readSignature(snapshot, unit.id));
     auto [first, end] = aliases.equal_range(unit.id);
     for (auto it = first; it != end; ++it)

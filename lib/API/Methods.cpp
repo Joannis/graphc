@@ -125,7 +125,7 @@ Object property(std::string_view key, const ToolSelection &selection) {
   if (key == "if_source" || key == "if_base")
     result["minimum"] = 1;
   if (key == "template")
-    result["enum"] = Array{"command", "service"};
+    result["enum"] = Array{"command", "service", "tasks"};
   if (key == "packages") {
     result["minProperties"] = 1;
     result["maxProperties"] = 64;
@@ -561,7 +561,8 @@ const std::vector<Method> &methods() {
        {},
        {"name", "limit", "offset"}},
       {"graph.app_init",
-       "Create a command or service project in the launcher directory. Set checked for "
+       "Create a command, service or checked tasks project in the launcher directory. Set "
+       "checked for "
        "graphc.app/2 obligation checks. Requires specification access. Existing project "
        "sources are preserved.",
        {"template"},
@@ -652,7 +653,8 @@ const std::vector<Method> &methods() {
        {},
        {"tx", "branch", "manifest", "lock", "if_base", "if_review", "preview"}},
       {"graph.query",
-       "Inspect one node. Optional fields include body, interface, resolved_interface, "
+       "Inspect one node. Optional fields include body, tasks, interface, "
+       "resolved_interface, "
        "layout, resolved_layout, effects, capabilities, resolved_capabilities, replay, "
        "payload, "
        "dependencies, obligations, metadata and fingerprints.",
@@ -698,10 +700,10 @@ const std::vector<Method> &methods() {
        {"id"},
        view({}, true)},
       {"graph.create",
-       "Stage a node. Function payload has interface {params,result}, effects (a subset of "
-       "[\"input\",\"output\"]) and body. "
-       "Declare external calls in capabilities. See graph.describe topics types, "
-       "capabilities and constant. Omit id to generate one.",
+       "Stage a node. Function payload has interface {params,result}, effects and body. "
+       "Pure entry points can declare tasks in place of body. Declare external calls in "
+       "capabilities. See graph.describe topics types, tasks, capabilities and constant. "
+       "Omit id to generate one.",
        {"tx", "kind", "payload"},
        {"id", "name", "metadata", "dependencies"}},
       {"graph.mutate",
@@ -785,8 +787,8 @@ const std::vector<Method> &methods() {
        {},
        view({"id"}, true)},
       {"graph.compile",
-       "Compile one function and its dependencies or all functions. Return object hashes, or "
-       "select mlir or llvm_ir for one id or public entry.",
+       "Compile one function and its dependencies or all functions. Return object hashes "
+       "and task schedule identities, or select mlir or llvm_ir for one id or public entry.",
        {},
        view({"id", "entry", "expect_interface", "emit", "triple", "verbose"}, true)},
       {"graph.input",
