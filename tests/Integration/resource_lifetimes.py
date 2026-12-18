@@ -361,7 +361,7 @@ def exercise(exe, flags, path):
                 assert drain(client) == expected, (message, expected)
 
 
-def application(root, tools, cc):
+def application(root, tools, cc, policies=None):
     """Pinned package contracts are available before linking or granting I/O."""
     cli = tools / "graphc"
     workspace = root / "workspace"
@@ -394,6 +394,8 @@ def application(root, tools, cc):
             "protocol": {"format": "graphc.resource/1", "rules": rules[label]},
         }
         ops[key] = {"interface": signature, "ownership": ownership, "effects": ["filesystem.read"]}
+        if policies:
+            ops[key]["obligations"] = policies[label]
         payload = {"interface": signature, "effects": "infer", "capabilities": {key: signature}}
         funcs.append(
             kv.create(label, payload, ["external", key, *[["arg", i] for i in range(len(args))]])
@@ -420,6 +422,10 @@ def application(root, tools, cc):
     run(root, cli, "init", app, "--template", "command")
     run(app, cli, "add", "probe.file", "--packages", built["sources"])
     descriptor = json.loads((app / "graphc.app.json").read_text())
+    if policies:
+        descriptor.update(
+            format="graphc.app/2", obligations={"format": "graphc.obligations/1", "operations": {}}
+        )
     descriptor["imports"] = {label: ["probe.file", label] for label in exports}
     save(app / "graphc.app.json", descriptor)
     src = json.loads((app / "graph.json").read_text())
@@ -445,6 +451,13 @@ def application(root, tools, cc):
     change(True)
     checked = run(app, cli, "test", "--locked")
     assert checked["package_resources_checked"] and checked["stats"]["external_calls"] == 0
+    if policies:
+        assert checked["semantic_obligations"]["peak_live"] == 1
+        descriptor["obligations"]["operations"]["test.close"] = policies["read"]
+        save(app / "graphc.app.json", descriptor)
+        run(app, cli, "test", "--locked", error="obligation_policy")
+        descriptor["obligations"]["operations"].clear()
+        save(app / "graphc.app.json", descriptor)
     adapter = kv.adapter(cc, Path(__file__).with_name("lease_probe.c"), root / "app.o")
     binding = dict(
         adapter,

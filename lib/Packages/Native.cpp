@@ -68,11 +68,14 @@ Imports imports(const Value &contract) try {
   Imports result;
   std::set<std::string> created;
   for (const auto &[name, value] : operations) {
-    require(validCapability(name) && value.object().size() == 3,
+    auto *policy = value.find("obligations");
+    require(validCapability(name) && value.object().size() == 3 + size_t(policy != nullptr),
             "invalid native operation or fields");
     labels(value.at("effects"), true, validCapability);
     const auto &abi = value.at("interface");
     auto sig = CallInterface::external(abi);
+    if (policy)
+      validateOperation(*policy, sig);
     require((v2 || !sig.buffers) && sig.value() == abi,
             "expected a concrete interface, with graphc.native/2 for buffer transfers");
     auto &ownership = value.at("ownership");
@@ -373,7 +376,7 @@ void validateNativeContract(const Value &contract) { (void)imports(contract); }
 // Detached source applications can already check every package-owned
 // handle. Direct host calls only acquire their semantics at native link.
 bool checkApplicationResources(const Snapshot &snapshot, const Installation &installation,
-                               NodeID entry, bool service) {
+                               NodeID entry, bool service, Object *operations) {
   host::NativePlan plan{};
   plan.maxResources = MaxNativeResources;
   for (auto &[key, sig] : readSignature(snapshot, entry).capabilities)
@@ -401,6 +404,12 @@ bool checkApplicationResources(const Snapshot &snapshot, const Installation &ins
             throw Error("resource_protocol", "conflicting resource domains for " + name);
           binding.operation = declared.at(name);
           binding.adapter = owner->second;
+          if (auto *pinned = contract.at("operations").at(name).find("obligations")) {
+            if (!operations || (!operations->emplace(name, *pinned).second &&
+                                operations->at(name) != *pinned))
+              throw Error("obligation_policy",
+                          "graphc.app/2 must honor the pinned policy for " + name);
+          }
           if (binding.operation.ownership == Ownership::Value)
             return;
           any = true;
@@ -456,7 +465,8 @@ void internal::checkNativeMembers(const Snapshot &snapshot, const Manifest &mani
 NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID entry,
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,
-                       bool service, size_t memoryBytes, bool requireLifetimes) {
+                       bool service, size_t memoryBytes, bool requireLifetimes,
+                       const Value *policy) {
   auto required = readSignature(program, entry).capabilities;
   auto installation = installed(source);
   std::set<NodeID> reachable;
@@ -512,6 +522,10 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
   for (auto &[name, binding] : plan.bindings) {
     auto &operation =
         receipt.at("bindings").at(binding.adapter).at("contract").at("operations").at(name);
+    auto *pin = operation.find("obligations");
+    if (bool(pin) != bool(policy) || (pin && policy->at("operations").at(name) != *pin))
+      throw Error("obligation_policy",
+                  "native and application policies must agree for " + name);
     auto &ownership = operation.at("ownership");
     if (ownership == "value")
       continue;
@@ -536,11 +550,36 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
     receipt["format"] = ResourceResolution;
     receipt["protocols"] = std::move(rules);
   }
+  if (policy) {
+    receipt["format"] = "graphc.obligation-resolution/1";
+    receipt["obligations"] = *policy;
+    if (auto *limit = policy->find("deadline_ms"))
+      plan.deadlineMs = limit->unsignedInteger();
+    // A native transcript stores arguments and results in clear text.
+    auto classified = [](const Value &boundary) {
+      auto tagged = [](const Value &mark) {
+        auto *tags = mark.find("labels");
+        return tags && !tags->array().empty();
+      };
+      auto *params = boundary.find("params");
+      auto *result = boundary.find("result");
+      return (params && std::ranges::any_of(params->array(), tagged)) ||
+             (result && tagged(*result));
+    };
+    auto *input = policy->find("input_labels");
+    plan.classified = (input && !input->array().empty()) || classified(*policy);
+    for (auto &[key, rule] : policy->at("operations").object()) {
+      if (auto *timeout = rule.find("timeout_ms"))
+        plan.timeouts[key] = timeout->unsignedInteger();
+      plan.classified |= classified(rule);
+    }
+  }
   receipt["entry"] = entry.str();
   receipt["service"] = service;
-  auto domain = receipt.at("format") == ResourceResolution  ? "resource-resolution/1"
-                : receipt.at("format") == ServiceResolution ? "native-resolution/2"
-                                                            : "native-resolution/1";
+  auto domain = policy                                       ? "obligation-resolution/1"
+                : receipt.at("format") == ResourceResolution ? "resource-resolution/1"
+                : receipt.at("format") == ServiceResolution  ? "native-resolution/2"
+                                                             : "native-resolution/1";
   receipt["digest"] = hash(domain, encode(receipt)).hex();
   return {host::linkBound(program, entry, units, plan, destination, service, memoryBytes),
           std::move(receipt)};

@@ -248,9 +248,10 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                 "application sources, resolution, head, toolchain or policy changed");
   Engine engine(*store, graph, options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
-  auto report = verify(engine, Policy::Tested, options.jobs);
+  bool inspect = op == "graph.app_obligations";
+  auto report = verify(engine, inspect ? Policy::Default : Policy::Tested, options.jobs);
   if (report.ok() && options.policy.value() != EvidencePolicy(Policy::Default).value() &&
-      options.policy.value() != EvidencePolicy(Policy::Tested).value())
+      (inspect || options.policy.value() != EvidencePolicy(Policy::Tested).value()))
     report = verify(engine, options.policy, options.jobs);
   if (!report.ok()) {
     counts.accumulate(statistics(engine));
@@ -265,7 +266,30 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   auto selected = library::checkResolutions(engine, options.policy, entry, false,
                                             options.runner.memoryBytes);
   auto sig = readSignature(graph, entry);
-  bool tracked = checkApplicationResources(graph, *dependencies, entry, source.service);
+  bool tracked = false;
+  Object checkedPolicy;
+  Array outstanding;
+  auto *rules = source.policy.isNull() ? nullptr : &source.policy;
+  try {
+    Object operations;
+    if (rules)
+      operations = rules->at("operations").object();
+    tracked = checkApplicationResources(graph, *dependencies, entry, source.service,
+                                        rules ? &operations : nullptr);
+    if (rules) {
+      auto merged = rules->object();
+      merged["operations"] = std::move(operations);
+      *rules = std::move(merged);
+      checkedPolicy = checkObligations(engine, entry, *rules, outstanding);
+    }
+  } catch (const Error &error) {
+    if (!inspect)
+      throw;
+    return Object{{"ok", false},
+                  {"written", false},
+                  {"diagnostic", diagnostic(error)},
+                  {"outstanding", std::move(outstanding)}};
+  }
   Object result{{"ok", true},
                 {"entry", entry.str()},
                 {"kind", source.service ? "service" : "command"},
@@ -282,6 +306,11 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                 {"database", host.database.string()},
                 {"unchanged", changes.empty()},
                 {"written", publish}};
+  if (rules || inspect) {
+    checkedPolicy["enabled"] = bool(rules);
+    checkedPolicy["outstanding"] = std::move(outstanding);
+    result["semantic_obligations"] = std::move(checkedPolicy);
+  }
   if (source.transport)
     result["transport_package"] = *source.transport;
   if (!selected.empty())
@@ -306,10 +335,16 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   files.validate();
   if (buildApp)
     result.merge(app::build(engine, options, lock, entry, source.service, source.transport,
-                            files.output, evidence));
-  if (run)
+                            files.output, evidence, rules));
+  if (run) {
+    auto bounded = options;
+    if (rules && rules->find("deadline_ms"))
+      bounded.runner.timeout =
+          std::min(bounded.runner.timeout,
+                   std::chrono::milliseconds(rules->at("deadline_ms").unsignedInteger()));
     result.merge(
-        app::execute(engine, options, args, entry, source.service, evidence, outputs));
+        app::execute(engine, bounded, args, entry, source.service, evidence, outputs));
+  }
   counts.accumulate(statistics(engine));
   result["stats"] = std::move(counts.data);
   if (json(result).size() > 1024 * 1024 - 256)

@@ -34,6 +34,9 @@ struct Transport {
 struct NativePlan {
   unsigned maxResources;
   bool pool = false;
+  unsigned deadlineMs = 0;
+  std::map<std::string, unsigned> timeouts;
+  bool classified = false;
   std::map<std::string, Binding, std::less<>> bindings;
   std::vector<Site> sites;
   std::vector<std::string> objects;

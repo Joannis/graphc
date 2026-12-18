@@ -236,6 +236,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"flow_format", FlowFormat},
                   {"workspace_format", PackageWorkspace::Format},
                   {"application_format", ApplicationHost::Format},
+                  {"checked_application_format", ApplicationHost::CheckedFormat},
+                  {"obligations_format", packages::Obligations},
                   {"application_adapters", ApplicationHost::Adapters},
                   {"adapter_format", PackageWorkspace::AdapterFormat},
                   {"native_package_format", packages::Manifest::NativeFormat},

@@ -122,7 +122,11 @@ std::optional<Object> nativeOwnership(const Snapshot &view, const Value &request
       continue;
     const Value *step = steps ? &steps->array().at(i) : nullptr;
     for (const auto &[name, sig] : e.sig.capabilities) {
-      const auto &use = external.at("operations").at(name).at("ownership");
+      const auto &operation = external.at("operations").at(name);
+      if (operation.find("obligations"))
+        return Object{
+            {"step", i}, {"operation", name}, {"reason", "requires_application_obligations"}};
+      const auto &use = operation.at("ownership");
       if (use == "value")
         continue;
       auto issue = [&](std::string reason) {

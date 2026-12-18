@@ -22,8 +22,11 @@ inline constexpr unsigned MaxNativeOptions = 64;
 // The portable token is meaningful only in the invocation that issued it.
 Type nativeHandle();
 struct Installation;
+inline constexpr std::string_view Obligations = "graphc.obligations/1";
+void validateOperation(const Value &, const CallInterface &);
+Object checkObligations(Engine &, NodeID, const Value &, Array &outstanding);
 bool checkApplicationResources(const Snapshot &, const Installation &, NodeID entry,
-                               bool service);
+                               bool service, Object *operations = nullptr);
 void validateNativeContract(const Value &);
 void validateTransportContract(const Value &);
 
@@ -41,5 +44,5 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,
                        bool service = false, size_t memoryBytes = DefaultMemoryBytes,
-                       bool requireLifetimes = false);
+                       bool requireLifetimes = false, const Value *policy = nullptr);
 } // namespace graphc::packages

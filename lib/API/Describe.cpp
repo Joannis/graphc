@@ -51,8 +51,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                    "the active payload. Enum match uses an enum descriptor instead of name "
                    "and requires exactly one branch per label."},
         {"statements",
-         Array{"[bind, name, value]", "[do, value]", "[require, test, failure]",
-               "[return_if, test, value]", "[try, name, result, failure?]",
+         Array{"[bind, name, value]", "[do, value]", "[ignore_result, result, justification]",
+               "[require, test, failure]", "[return_if, test, value]",
+               "[try, name, result, failure?]",
                "[using, name, acquire, cleanup, cleanupFailure?]", "[defer, cleanup]",
                "[lease, name, acquire, reusable, release, discard]",
                "[transaction, beginOK, commitOK, rollback, failure, successTest?]"}},
@@ -335,6 +336,16 @@ Value describe(const SessionOptions &options, const Value &args) {
                 {"write",
                  options.application.has_value() && options.access == Access::Specification},
                 {"format", ApplicationHost::Format},
+                {"checked_format", ApplicationHost::CheckedFormat},
+                {"obligations", Object{{"format", packages::Obligations},
+                                       {"operations", Object{}},
+                                       {"params", Array{}},
+                                       {"result", Object{}}}},
+                {"policy_help",
+                 "In graphc.app/2 declare obligations. Use graph.app_obligations "
+                 "for unmatched tickets and errors. Each graphc.operation/1 "
+                 "declares effect, optional start/use, must_check, retry, "
+                 "timeout_ms, params and result with unit and labels."},
                 {"manifest", "graphc.app.json"},
                 {"lock", "graphc.lock"},
                 {"templates", Array{"command", "service"}},

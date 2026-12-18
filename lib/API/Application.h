@@ -16,6 +16,7 @@ struct Source {
   Object imports;
   std::optional<std::string> transport;
   Documents documents;
+  Value policy{};
   static Source load(Files &);
   NodeID stage(Transaction &, const packages::Installation &) const;
 };
@@ -26,5 +27,5 @@ Object execute(Engine &, const SessionOptions &, const Value &, NodeID, bool ser
                const Runner::ObjectPins *, std::map<Digest, Output> &);
 Object build(Engine &, const SessionOptions &, const packages::Lockfile &, NodeID,
              bool service, const std::optional<std::string> &transport,
-             const fs::path &directory, const Runner::ObjectPins *);
+             const fs::path &directory, const Runner::ObjectPins *, const Value *policy);
 } // namespace graphc::api::app

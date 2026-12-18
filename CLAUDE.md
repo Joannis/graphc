@@ -18,3 +18,7 @@ working around it.
 Read [resource lifetime guidance](docs/agents.md#manage-native-resources)
 before wiring native handles. Use scoped cleanup and check the locked
 application with its operator-approved links before relying on a lifetime.
+
+For checked applications run `graph.app_obligations` during construction.
+Inspect [the rules](docs/agents.md#check-application-obligations) before
+changing a policy. Keep package pins and operator approvals intact.
