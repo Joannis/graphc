@@ -153,8 +153,9 @@ std::shared_ptr<const packages::Sources> Project::sources() const {
 void Project::ignoreLocalFiles() const {
   auto file = root / ".graphc" / ".gitignore";
   // A second launcher may have created it. Never alter user-owned rules.
-  using File = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
-  File stream(std::fopen(file.c_str(), "wx"), &std::fclose);
+  auto closeFile = [](std::FILE *stream) { std::fclose(stream); };
+  std::unique_ptr<std::FILE, decltype(closeFile)> stream(std::fopen(file.c_str(), "wx"),
+                                                         closeFile);
   if (!stream && errno == EEXIST)
     return;
   if (!stream || std::fputs("/graph.sqlite*\n/catalog/\n/sources.json\n", stream.get()) < 0 ||

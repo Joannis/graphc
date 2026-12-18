@@ -154,8 +154,9 @@ TEST(Output, StaticTextIsOneOperationAndProvesExactUTF8BytesAtSymbolicOffsets) {
     EXPECT_EQ(evidence(report, T).details.at("output_mismatch").at("offset"), 38);
     EXPECT_EQ(changed.stats("compile").executedNodes, std::vector<NodeID>{F});
     EXPECT_EQ(changed.events("test_case"), 1u);
-    if (proof)
+    if (proof) {
       EXPECT_EQ(rejected.output, *proof);
+    }
     proof = rejected.output;
   }
 }
