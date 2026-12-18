@@ -111,6 +111,12 @@ the resolved paths without opening the database, run `graph-mcp --show-project`.
 For an empty graph, skip initialization. The first graph tool call creates
 `.graphc/graph.sqlite` on demand.
 
+In Claude Code, check `/mcp` for `graphc`, then try “List up to five functions
+in this GraphC project.” Look for a `graph_search` tool call. The server
+asks Claude to prefer MCP for graph work and [load two discovery tools
+up front](docs/agents.md#claude-code). Keep using the CLI for setup and
+linking standalone executables.
+
 The CLI can also create a project with `graphc init path/to/app`. Keep
 `.graphc/graphc.lock` and `.graphc/.gitignore` to restore the same packages
 on another machine. Application changes live in the local database. Use

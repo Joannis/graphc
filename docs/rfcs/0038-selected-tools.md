@@ -22,6 +22,16 @@ zero time to live. This marks it immediately stale as defined by the
 The full catalog retains its 60-second private hint. This choice never
 caches the results of a tool invocation.
 
+## Client discovery hints
+
+For both MCP handshakes the server recommends MCP for GraphC operations.
+After filtering by the launcher's selection, `tools/list` adds
+`"_meta": {"anthropic/alwaysLoad": true}` to `graph.describe` and `graph.search`
+when present. This [Claude Code hint](https://code.claude.com/docs/en/mcp#mark-a-tool-to-load-upfront-or-stay-deferred)
+lets the client offer syntax help and node lookup without loading the entire
+catalog. Clients can ignore the hint. It grants no permissions and leaves
+the shared method names, schemas, dispatch and wire version unchanged.
+
 ## Composed operations
 
 - Selecting `graph.batch` or `graph.preview` requires at least one of

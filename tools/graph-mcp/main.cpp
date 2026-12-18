@@ -10,13 +10,18 @@ constexpr std::string_view Modern = "2026-07-28";
 const Array Legacy{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
 const Object Server{{"name", "graph-mcp"}, {"version", GRAPHC_VERSION}};
 const Object Capabilities{{"tools", Object{}}};
-const char *FullInstructions =
-    "Use graph.search and graph.query for discovery. Find typed patterns with graph.find. "
-    "Use stdlib.find for installed capabilities. In a new project run graphc init "
-    "and restart the server to load its local catalog. "
-    "Compare functions with graph.equivalence. Use equivalence=true in graph.refactor "
-    "to require proof before staging. Carry the tx from graph.begin "
-    "through staging, verification and graph.commit. A failed commit leaves the draft open.";
+
+Array mcpTools(const ToolSelection &selection) {
+  // Give Claude Code two small entry points even when it defers tool schemas.
+  // Apply client hints only to the tools the launcher chose to expose.
+  auto tools = selection.catalog();
+  for (auto &tool : tools) {
+    const auto &name = tool.at("name").string();
+    if (name == "graph.describe" || name == "graph.search")
+      std::get<Object>(tool.data)["_meta"] = Object{{"anthropic/alwaysLoad", true}};
+  }
+  return tools;
+}
 
 Array supported() {
   Array versions{Modern};
@@ -56,10 +61,27 @@ public:
     if (!this->project.inferred)
       (void)session();
   }
-  const char *instructions() const {
-    return options.tools.all() ? FullInstructions
-                               : "Use only the graph tools listed for this session. "
-                                 "Keep any transaction handle private.";
+  std::string instructions() const {
+    std::string guidance =
+        "Prefer this server's MCP tools over the graphc CLI to inspect, edit, verify "
+        "and run GraphC programs. Never use the CLI to bypass a permission or policy "
+        "check. In Claude Code, use ToolSearch with `select:` followed by the full "
+        "deferred tool name. ";
+    if (!options.tools.all())
+      return guidance + "Use only the tools listed for this session. "
+                        "Keep any transaction handle private.";
+    return guidance +
+           "For example, load graph.query with `select:mcp__graphc__graph_query` "
+           "when registered as graphc. Use graph.describe for syntax and examples, "
+           "graph.search to find nodes, graph.query to inspect them and graph.find "
+           "for typed patterns. "
+           "Use stdlib.find for installed capabilities. Compare functions with "
+           "graph.equivalence or require equivalence=true in graph.refactor. "
+           "Keep the tx from graph.begin on this connection for graph.batch, graph.verify, "
+           "graph.execute and graph.commit. Use dotted operation names inside batches. "
+           "A failed commit leaves the draft open. Reserve the CLI for explicit CLI "
+           "requests or tasks without an MCP equivalent, such as project initialization "
+           "or linking an executable.";
   }
   std::optional<Value> handle(const Value &request) {
     if (!std::holds_alternative<Object>(request.data) || !request.find("jsonrpc") ||
@@ -115,7 +137,7 @@ public:
       if (method == "tools/list") {
         if (params.find("cursor"))
           return error(id, -32602, "Unknown cursor");
-        Object catalog{{"tools", options.tools.catalog()}};
+        Object catalog{{"tools", mcpTools(options.tools)}};
         if (modern) {
           // A launcher-selected catalog can vary by session. Include the
           // required hints but mark those catalogs immediately stale.

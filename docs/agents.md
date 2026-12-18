@@ -62,6 +62,27 @@ perform real I/O even if the request eventually fails.
 
 ## MCP stdio
 
+### Claude Code
+
+Use the [one-time registration](../README.md#use-graphc-in-codex-or-claude-code)
+and start a new session after rebuilding `graph-mcp`. The server asks
+Claude Code to [load two tools up front](https://code.claude.com/docs/en/mcp#mark-a-tool-to-load-upfront-or-stay-deferred)
+when the launcher exposes them. `graph.describe` explains GraphC syntax and
+provides examples. `graph.search` finds nodes by name or UUID. The other tools
+stay available through tool search. The client's loading settings take precedence.
+
+With the server registered as `graphc`, use the ToolSearch query
+`select:mcp__graphc__graph_query` to load `graph.query`. If you chose
+another server name, use the full name from Claude's deferred tool list.
+Keep the original dotted names in data, including `op` inside `graph.batch`.
+Use the same MCP connection through edits, verification and execution.
+A separate CLI process cannot use its draft handles.
+
+If Claude sees the wrong graph, run `claude mcp get graphc` in the project
+and check the active command and arguments. A [local registration can override
+the user registration](https://code.claude.com/docs/en/mcp#scope-hierarchy-and-precedence).
+An explicit `--db` selects that store even when the working directory changes.
+
 ### Project discovery
 
 Register [`graph-mcp` once](../README.md#use-graphc-in-codex-or-claude-code)

@@ -73,12 +73,22 @@ with tempfile.TemporaryDirectory() as tmp:
     discovery = rpc("server/discover")["result"]
     assert "2026-07-28" in discovery["supportedVersions"]
     assert discovery["resultType"] == "complete"
+    guidance = discovery["instructions"]
+    assert "MCP tools over the graphc CLI" in guidance
+    assert "graph.search" in guidance and "graph.describe" in guidance
+    assert "select:mcp__graphc__graph_query" in guidance
     assert rpc("ping")["result"]["resultType"] == "complete"
     assert rpc("unknown")["error"]["code"] == -32601
     catalog = rpc("tools/list")["result"]
     assert catalog["cacheScope"] == "private" and catalog["ttlMs"] == 60000
     tools = catalog["tools"]
-    assert tools == json.loads(subprocess.check_output([cli, "tools"]))["tools"]
+    # Only the two small discovery tools should load up front in Claude Code.
+    # The method registry, descriptions and schemas must still match the CLI.
+    expected = json.loads(subprocess.check_output([cli, "tools"]))["tools"]
+    for tool in expected:
+        if tool["name"] in ("graph.describe", "graph.search"):
+            tool["_meta"] = {"anthropic/alwaysLoad": True}
+    assert tools == expected
     assert all(t["inputSchema"]["additionalProperties"] is False for t in tools)
     assert rpc("tools/call", {"name": "graph.inject"})["error"]["code"] == -32602
     bad = rpc("tools/call", {"name": "graph.begin", "arguments": {"allow_spec_changes": True}})
@@ -96,8 +106,9 @@ with tempfile.TemporaryDirectory() as tmp:
     query = {"name": "graph.search", "arguments": {"kind": "function"}}
     modern = rpc("tools/call", query)["result"]
     assert modern["content"] == [] and modern["structuredContent"]["total"] == 1
-    assert frame(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
-                             "params": {"protocolVersion": "2024-11-05"}}))["result"]
+    hello = frame(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                              "params": {"protocolVersion": "2024-11-05"}}))["result"]
+    assert hello["instructions"] == guidance
     assert frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))["result"] == {"tools": tools}
     legacy = frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                "params": query}))["result"]
@@ -109,6 +120,10 @@ with tempfile.TemporaryDirectory() as tmp:
     selected = ["graph.query", "graph.search", "graph.preview", "graph.mutate"]
     process = subprocess.Popen([mcp, "--db", db, "--tools", ",".join(selected), "--structured-only"],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    restricted = rpc("server/discover")["result"]["instructions"]
+    assert "MCP tools over the graphc CLI" in restricted
+    assert "graph.describe" not in restricted and "graph.begin" not in restricted
+    assert "select:mcp__" not in restricted
     partial = rpc("tools/list")["result"]
     assert partial["cacheScope"] == "private" and partial["ttlMs"] == 0
     assert [t["name"] for t in partial["tools"]] == [t["name"] for t in tools if t["name"] in selected]
@@ -121,8 +136,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert rpc("tools/call", query)["result"]["structuredContent"] == modern["structuredContent"]
     for hidden in ["graph.begin", "graph.execute", "graph.commit"]:
         assert rpc("tools/call", {"name": hidden})["error"]["code"] == -32602
-    assert frame(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
-                             "params": {"protocolVersion": "2025-11-25"}}))["result"]
+    hello = frame(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                              "params": {"protocolVersion": "2025-11-25"}}))["result"]
+    assert hello["instructions"] == restricted
     legacy = frame(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))["result"]
     assert legacy == {"tools": partial["tools"]}
     hidden = frame(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",

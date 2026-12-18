@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as work:
     db = Path(work) / "empty.sqlite"
     with Client(mcp, db, "--policy", "critical", "--structured-only") as client:
         tools = client.rpc("tools/list", {})["tools"]
-        assert schema in tools
+        assert {**schema, "_meta": {"anthropic/alwaysLoad": True}} in tools
         call = client.call
         topics = call("describe")["topics"]
         assert topics == schema["inputSchema"]["properties"]["topic"]["enum"]
