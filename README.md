@@ -130,17 +130,18 @@ service using the bundled HTTP and TCP packages.
 
 ```sh
 graphc init --template service --name demo.hello --checked
+graphc install
 graphc obligations --locked
-graphc test
-graphc build
+graphc test --locked
+graphc build --locked
 graphc run --locked
 graphc run --locked -- --listen 127.0.0.1:8080
 ```
 
 Inspect `semantic_obligations` for the checked entry, its policy and
 any outstanding obligations. The first run returns a bind action in
-the isolated worker. The second
-starts a separate executable. Try `curl http://127.0.0.1:8080/` in
+the isolated worker. The second starts a separate executable.
+Try `curl http://127.0.0.1:8080/` in
 another shell and stop the server with Ctrl-C. Use `--template command`
 for an application that initially returns 42.
 
