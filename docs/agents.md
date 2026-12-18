@@ -309,6 +309,17 @@ Pass the manifest ID to `graph.explain` to inspect its evidence dependencies.
 [Semantic templates](rfcs/0085-semantic-templates.md) support qualified
 ownership, dimensions, precision, effect bounds and callback laws.
 
+### Differentiate a numerical function
+
+Use `graph.differentiate` with a function ID to request a scalar loss
+gradient. For example, the payload in `graph.describe` topic
+`differentiation` multiplies two doubles. Preview and stage the returned
+changes, commit, and execute `entry` with `[4.0,7.0]` for
+`{"value":28.0,"d0":7.0,"d1":4.0}`. For one coordinate use
+`request: {"mode":"partial","coordinate":0}`. Use `{"mode":"jvp"}`
+for directional derivatives. See [differentiation semantics](rfcs/0086-forward-differentiation.md)
+for tangent precision, branches and invalidation.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

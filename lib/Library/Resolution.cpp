@@ -18,7 +18,8 @@ NodeID ref(const Value &payload, std::string_view key) {
   return NodeID::parse(payload.at(key).string());
 }
 
-std::set<NodeID> closure(const Snapshot &snapshot, NodeID root) {
+std::set<NodeID> closure(const Snapshot &snapshot, NodeID root,
+                         const std::map<NodeID, NodeID> &origins) {
   std::set<NodeID> result;
   std::vector<NodeID> pending{root};
   while (!pending.empty()) {
@@ -26,6 +27,8 @@ std::set<NodeID> closure(const Snapshot &snapshot, NodeID root) {
     pending.pop_back();
     if (!result.insert(subject).second)
       continue;
+    if (auto source = origins.find(subject); source != origins.end())
+      pending.push_back(source->second);
     for (auto edge : snapshot.at(subject).dependencies)
       if (edge.kind == DependencyKind::Implementation)
         pending.push_back(edge.target);
@@ -86,12 +89,22 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
   const auto &snapshot = engine.view();
   std::vector<NodeID> manifests;
   for (auto id : snapshot.select({NodeKind::Environment}))
-    if (isResolution(snapshot.at(id)) || is(snapshot.at(id), Specialization))
+    if (isResolution(snapshot.at(id)) || is(snapshot.at(id), Specialization) ||
+        is(snapshot.at(id), Derivative))
       manifests.push_back(id);
   if (manifests.empty())
     return {};
   validate(snapshot);
-  auto reachable = root ? closure(snapshot, *root) : std::set<NodeID>{};
+  // A differentiated program relies on the admissibility of its source,
+  // even when forward transformation removed the original call edges.
+  std::map<NodeID, NodeID> origins;
+  for (auto id : manifests) {
+    auto &node = snapshot.at(id);
+    if (is(node, Derivative) &&
+        !origins.emplace(ref(node.payload, "entry"), ref(node.payload, "source")).second)
+      throw Error("differentiation", "ambiguous derivative provenance", id.str());
+  }
+  auto reachable = root ? closure(snapshot, *root, origins) : std::set<NodeID>{};
   Array results;
   for (auto manifest : manifests) {
     const auto &node = snapshot.at(manifest);
@@ -99,6 +112,14 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
     auto entry = ref(data, "entry");
     if (root && !reachable.contains(entry) && *root != manifest)
       continue;
+    if (is(node, Derivative)) {
+      auto checked = engine.run("check_derivative", manifest);
+      results.emplace_back(Object{{"id", manifest.str()},
+                                  {"revision", node.revision.hex()},
+                                  {"entry", entry.str()},
+                                  {"derivative", checked.output.hex()}});
+      continue;
+    }
     if (is(node, Specialization)) {
       auto checked = engine.run("specialization", manifest);
       auto evidence = decode(checked.bytes);

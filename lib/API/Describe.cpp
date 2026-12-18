@@ -47,11 +47,11 @@ Object taskHelp() {
 } // namespace
 
 Array topics() {
-  return {"overview",    "function", "types",    "expressions",  "contract",
-          "test",        "policy",   "module",   "example",      "input",
-          "constant",    "batch",    "layout",   "capabilities", "refactor",
-          "equivalence", "memory",   "packages", "stdlib",       "service",
-          "native",      "flow",     "tasks",    "callbacks",    "generics"};
+  return {"overview", "function",       "types",    "expressions", "contract", "test",
+          "policy",   "module",         "example",  "input",       "constant", "batch",
+          "layout",   "capabilities",   "refactor", "equivalence", "memory",   "packages",
+          "stdlib",   "service",        "native",   "flow",        "tasks",    "callbacks",
+          "generics", "differentiation"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -68,6 +68,24 @@ Value describe(const SessionOptions &options, const Value &args) {
                        "are runtime observations. Query fields:[tasks] for the declaration.";
     return help;
   }
+  if (topic == "differentiation")
+    return Object{
+        {"payload",
+         Object{{"interface", Object{{"params", Array{"f64", "f64"}}, {"result", "f64"}}},
+                {"effects", Array{}},
+                {"body", Array{"mul", Array{"arg", 0}, Array{"arg", 1}}}}},
+        {"requests",
+         Array{Object{{"mode", "gradient"}}, Object{{"mode", "partial"}, {"coordinate", 0}},
+               Object{{"mode", "jvp"}}}},
+        {"workflow",
+         "Call graph.differentiate with a pure function ID and optional request. "
+         "Preview the changes, stage with specification access, verify and commit. "
+         "Gradient returns value and d0, d1, ... for active argument indices. "
+         "Partial takes a zero-based flattened floating coordinate. JVP replaces "
+         "each floating scalar in the interface with {primal,tangent}."},
+        {"semantics",
+         "Forward differentiation of real arithmetic along the executed path, "
+         "rounded and guarded at source precision. No boundary smoothness claim."}};
   if (topic == "generics")
     return Object{
         {"kind", "operation"},

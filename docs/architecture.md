@@ -131,3 +131,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0082 — Algebraic variants and bounded recursive values](rfcs/0082-variants.md)
 - [0084 — Higher-order functions with finite environments](rfcs/0084-callbacks.md)
 - [0085 — Checked semantic specialization](rfcs/0085-semantic-templates.md)
+- [0086 — Forward-mode automatic differentiation](rfcs/0086-forward-differentiation.md)

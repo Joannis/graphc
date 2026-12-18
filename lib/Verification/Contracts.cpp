@@ -1,5 +1,6 @@
 #include "../Library/Generics.h"
 #include "../Semantics/Invariant.h"
+#include "Differentiation.h"
 #include "Solver.h"
 #include <algorithm>
 
@@ -314,6 +315,7 @@ Node makeProof(NodeID id, NodeID contract, Value metadata) {
 }
 
 void detail::registerContracts(Engine &engine, SolverOptions options) {
+  registerDifferentiation(engine);
   library::registerGenericQuery(engine, options);
   engine.define("smt", GRAPHC_SMT_VERSION, smtIdentity(), exportFormula);
   auto environment = solverIdentity(options).object();

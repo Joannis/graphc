@@ -760,6 +760,11 @@ const std::vector<Method> &methods() {
        "Use verbose to include successful results.",
        {},
        view({"id", "module", "policy", "verbose"}, true)},
+      {"graph.differentiate",
+       "Derive a checked forward-mode gradient, partial or Jacobian-vector product. "
+       "Returns ordinary graph changes. See graph.describe topic differentiation.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.instantiate",
        "Check a template and concrete semantic bindings. Returns graph changes only when all "
        "required callback laws are proven. See graph.describe topic generics.",
