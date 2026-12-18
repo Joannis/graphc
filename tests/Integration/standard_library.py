@@ -43,6 +43,9 @@ ORIGINAL = {
     "std.string@2.2.0": "b6146e757b3a0eb0a345213066cfa59da3f029d1df68946842486c3612cb7cd8",
     "std.io@2.2.0": "9e62fafd5116cfa7bd1781c8783ad109a7e1975d09e2111783f31615a48d8cd1",
     "std.json@2.2.0": "a0cb8f0bc4b346cd447e14e72ff64d3166eb5f1ccbe5288cb57daaf4c94ac698",
+    # Generic declarations and representative proofs from 60e3c47.
+    "std.collections@2.3.0": "1484adfcb0cdabdb53e47c8de12a66798d5b5d9dac9732ea785eb9ca7216004c",
+    "std.math@2.3.0": "fcca272e802e931993072a8beb34e18ddbeabaad5b47ef0ccff89438b4a2707a",
 }
 MIN, MAX = -(2**63), 2**63 - 1
 FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
@@ -62,8 +65,13 @@ class Client:
     def command(self, *args, data=b"", error=None, raw=False):
         if not isinstance(data, bytes):
             data = json.dumps(data).encode()
+        uncached_build = args[:2] == ("stdlib", "build") and "--no-cache" in args
         proc = subprocess.run(
-            [self.cli, *args], input=data, capture_output=True, check=False, timeout=150
+            [self.cli, *args],
+            input=data,
+            capture_output=True,
+            check=False,
+            timeout=300 if uncached_build else 150,
         )
         assert proc.returncode == int(bool(error)), (args, proc.stderr[:1500], proc.stdout[:900])
         if error:
@@ -135,12 +143,11 @@ class Client:
         assert built["count"] == len(releases) and built["config"] == json.loads(
             sources.read_text()
         )
-        original = {
+        digests = {
             f"{r['manifest']['name']}@{r['manifest']['version']}": r["digest"]
             for r in built["releases"]
-            if r["manifest"]["version"] in ("1.0.0", "1.1.0", "2.0.0", "2.1.0", "2.2.0")
         }
-        assert original == ORIGINAL
+        assert digests == ORIGINAL, ORIGINAL.items() ^ digests.items()
         for release in built["releases"]:
             check = release["verification"]
             assert check["ok"] and check["policy"] == "tested" and check["obligations"] > 0

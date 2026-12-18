@@ -123,7 +123,9 @@ add_test(NAME acceptance.packages COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(acceptance.packages PROPERTIES TIMEOUT 240)
 add_test(NAME acceptance.standard_library COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/standard_library.py --bin $<TARGET_FILE_DIR:graphc>)
-set_tests_properties(acceptance.standard_library PROPERTIES TIMEOUT 300)
+# Builds all 24 releases twice (including a serial uncached verification),
+# then installs eight packages and exercises them through the public CLI.
+set_tests_properties(acceptance.standard_library PROPERTIES TIMEOUT 600)
 add_test(NAME acceptance.semantic_library COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/semantic_library.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.semantic_library PROPERTIES TIMEOUT 420)
