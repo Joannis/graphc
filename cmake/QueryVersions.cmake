@@ -44,7 +44,7 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/Solver.h lib/Verification/Solver.cpp lib/Verification/Contracts.cpp
   include/graphc/Verification/Library.h lib/Library/Generics.h lib/Library/Generics.cpp
   lib/Verification/Parametric.cpp)
-graphc_query_version(graphc_verification CONTRACT 12 ${symbolic})
+graphc_query_version(graphc_verification CONTRACT 13 ${symbolic})
 graphc_query_version(graphc_verification GENERIC 1 ${symbolic})
 graphc_query_version(graphc_verification LIBRARY_PROFILE 3 ${types} include/graphc/Packages/Native.h
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)

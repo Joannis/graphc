@@ -280,6 +280,10 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
     auto check = [&](const std::optional<Term> &partition) -> SolverResult {
       z3::solver solver(z, problem.logic());
       configure(solver, options);
+      // Let Z3 normalize associative, commutative bit-vector terms before
+      // bit-blasting. Target-specific reductions may reorder integer lanes.
+      if (problem.logic() == SortedViolationLogic)
+        solver.set("bv_sort_ac", true);
       if (partition)
         solver.add(*partition);
       solver.add(violation);

@@ -236,6 +236,47 @@ TEST(Contracts, SolverAndNativeAgreeOnSignedOperationsAndBoundaryValues) {
   }
 }
 
+TEST(Contracts, ReorderedLaneSumFitsTheBudgetAndStillChecksEveryOperand) {
+  // The standard library's four-lane sum has a different reduction tree
+  // on each target. Compare modular additions at their actual lane width.
+  Store store(":memory:");
+  auto tx = store.begin();
+  Signature lanes{{Type::array(Type::I32, 4)}, Type::I32};
+  auto at = [](int index) -> Value { return Array{"at", x, index}; };
+  auto add = [](Value a, Value b) -> Value { return Array{"add", a, b}; };
+  auto pairwise = [&](int last) { return add(add(at(0), at(2)), add(at(1), at(last))); };
+  auto expected = add(add(add(at(0), at(1)), at(2)), at(3));
+  tx.put(makeFunction(F, lanes, pairwise(3)));
+  tx.put(makeContract(CF, F, true, Array{"eq", result, expected}));
+  auto snapshot = tx.commit();
+  auto check = [&](CacheMode mode, bool warm, SolverOptions budget) {
+    Engine engine(store, snapshot, mode);
+    registerVerification(engine, Target::native(), runner, budget);
+    auto evidence = verify(engine, Policy::Critical).evidence.at(0);
+    EXPECT_EQ(evidence.status, Status::Proven);
+    EXPECT_TRUE(evidence.reusable);
+    EXPECT_EQ(engine.events("solver_check"), warm ? 0u : 1u);
+    return evidence.value();
+  };
+  constexpr SolverOptions small{.resourceLimit = 10'000};
+  auto first = check(CacheMode::Persistent, false, small);
+  EXPECT_EQ(check(CacheMode::Persistent, true, small), first);
+  EXPECT_EQ(check(CacheMode::Disabled, false, small), first);
+
+  // Use the ordinary verification budget for concrete witness selection.
+  auto normal = check(CacheMode::Persistent, false, {});
+  EXPECT_NE(normal.at("key"), first.at("key"));
+  auto changed = store.begin();
+  changed.put(makeFunction(F, lanes, pairwise(2)));
+  Engine engine(store, changed.preview());
+  registerVerification(engine, Target::native(), runner);
+  auto evidence = verify(engine, Policy::Critical).evidence.at(0);
+  ASSERT_EQ(evidence.status, Status::Disproven);
+  EXPECT_NE(evidence.value().at("key"), normal.at("key"));
+  auto &example = evidence.details.at("counterexample");
+  EXPECT_EQ(runner.execute(engine, F, example.at("args").array()), example.at("actual"));
+}
+
 TEST(Contracts, SolverResourceExhaustionIsNotSuccess) {
   auto evidence =
       establish(Array{"mul", x, x}, true, Array{"gt", result, 10}, unary, {1000, 1});

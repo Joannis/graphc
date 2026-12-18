@@ -282,7 +282,8 @@ Node makeProof(NodeID id, NodeID contract, Value metadata) {
 void detail::registerContracts(Engine &engine, SolverOptions options) {
   library::registerGenericQuery(engine, options);
   engine.define("smt", GRAPHC_SMT_VERSION, smtIdentity(), exportFormula);
-  auto environment = solverIdentity(options);
+  auto environment = solverIdentity(options).object();
+  environment["violation_bv_sort_ac"] = SortedViolationLogic;
   engine.define("verify_contract", GRAPHC_CONTRACT_VERSION, environment,
                 [options](Context &ctx, NodeID id, const Value &) {
                   return verifyContract(ctx, id, options);

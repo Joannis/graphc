@@ -7,6 +7,7 @@ inline constexpr unsigned FormulaDepth = 128;
 inline constexpr size_t CongruenceLimit = 64;
 inline constexpr size_t IndexInstances = 64;
 inline constexpr size_t IndexSlots = 4096;
+inline constexpr std::string_view SortedViolationLogic = "QF_BV";
 
 struct Specification {
   Expr pre;
