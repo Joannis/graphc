@@ -40,7 +40,15 @@ def main(root, tools, cc):
     descriptor, source, sample = map(load, ["graphc.app.json", "graph.json", "tests.json"])
 
     def check(
-        body, expected, operations=None, rows=(), args=(), error=None, returns="i64", **extra
+        body,
+        expected,
+        operations=None,
+        rows=(),
+        args=(),
+        error=None,
+        returns="i64",
+        types=None,
+        **extra,
     ):
         caps = {}
         rules = {}
@@ -51,7 +59,7 @@ def main(root, tools, cc):
         descriptor.update(format="graphc.app/2", obligations=policy)
         payload = {
             "body": body,
-            "interface": {"params": ["i64"] * len(args), "result": returns},
+            "interface": {"params": types or ["i64"] * len(args), "result": returns},
             "effects": "infer",
         }
         if caps:
@@ -75,6 +83,17 @@ def main(root, tools, cc):
         with Client(tools / "graph-mcp", None, "--project", app, "--structured-only") as agent:
             return agent.call("app_obligations", error=True)
 
+    def compare_uncached(failed):
+        uncached = subprocess.run(
+            [cli, "obligations", "--no-cache"], cwd=app, capture_output=True, timeout=30
+        )
+        assert uncached.returncode == 2, uncached
+        fresh = json.loads(uncached.stdout)
+        assert fresh["stats"]["query_reused"] == 0
+        assert fresh["outstanding"] == failed["outstanding"]
+        assert fresh["diagnostic"] == failed["diagnostic"]
+        assert fresh["results"] == failed["results"]
+
     # Diagnostics must not depend on which arm was evaluated last. A
     # failing unit fixture retains its failure alongside the dropped Result.
     dropped = ["let", ["ok", "i64", 7], 1]
@@ -93,15 +112,7 @@ def main(root, tools, cc):
         assert failed["diagnostic"] == issue["diagnostic"]
         assert failed["outstanding"] == issue["outstanding"]
         assert any(row["status"] == "failed" for row in failed["results"])
-        uncached = subprocess.run(
-            [cli, "obligations", "--no-cache"], cwd=app, capture_output=True, timeout=30
-        )
-        assert uncached.returncode == 2, uncached
-        fresh = json.loads(uncached.stdout)
-        assert fresh["stats"]["query_reused"] == 0
-        assert fresh["outstanding"] == failed["outstanding"]
-        assert fresh["diagnostic"] == failed["diagnostic"]
-        assert fresh["results"] == failed["results"]
+        compare_uncached(failed)
     units = [{"unit": "Bytes"}, {"unit": "Millis"}]
     check(["add", a, b], 5, args=(2, 3), params=units, error="semantic_unit")
     check(["add", a, b], 5, args=(2, 3), params=[units[0]] * 2, result=units[0])
@@ -138,6 +149,42 @@ def main(root, tools, cc):
         1,
         error="obligation_join",
     )
+    # Each delivers an element as a local. Enforce the same Result
+    # obligation as indexed reads, independently of the accumulator.
+    result = {"ok": "i64", "error": "i64"}
+    vector = [{"vector": result}]
+    item = ["local", 1]
+    good = ([{"ok": 2}, {"ok": 5}],)
+    mixed = ([{"ok": 2}, {"error": 4}],)
+    for expr in [["each", a, 0, ["unwrap", item]], ["unwrap", ["at", a, 1]]]:
+        check(expr, 5, args=good, types=vector, error="unchecked_result")
+    check(["each", a, 0, local], 0, args=([],), types=vector, error="unchecked_result")
+    issue = inspect_failure()
+    assert issue["outstanding"][0]["acquired_by"] == "each"
+    assert issue["diagnostic"]["error"] == "unchecked_result"
+    assert issue["stats"]["query_reused"] > 0
+    compare_uncached(issue)
+    total = ["if", ["is_ok", item], ["add", local, ["unwrap", item]], local]
+    for values, expected in [(good, 7), (mixed, 2), (([],), 0)]:
+        check(["each", a, 0, total], expected, args=values, types=vector)
+    prior = ["ok", "i64", 1]
+    check(
+        ["each", a, prior, item],
+        {"error": 4},
+        args=mixed,
+        types=vector,
+        returns=result,
+        error="obligation_join",
+    )
+    add_both = ["ok", "i64", ["add", ["unwrap", local], ["unwrap", item]]]
+    step = [
+        "if",
+        ["is_ok", local],
+        ["if", ["is_ok", item], add_both, item],
+        ["if", ["is_ok", item], local, item],
+    ]
+    for values, expected in [(mixed, {"error": 4}), (good, {"ok": 8}), (([],), {"ok": 1})]:
+        check(["each", a, prior, step], expected, args=values, types=vector, returns=result)
     attempt = ["mut", local, ["try_push", local, 65]]
     check(["let", ["alloc", "bytes", 1], ["let", attempt, 1]], 1, error="unchecked_result")
     check(["let", ["alloc", "bytes", 1], ["if", attempt, 1, 0]], 1)

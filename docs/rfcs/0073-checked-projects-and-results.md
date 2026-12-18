@@ -26,6 +26,15 @@ including on the zero-trip path. A transition waiting for a particular
 operation outcome cannot use this substitution. A pending result from
 outside the initial expression must first be handled by its owner.
 
+An `each` over a collection of Results creates a separate obligation for
+the current element. The element enters the body as a local, without the
+`at` expression that normally creates the obligation. Check the element
+or propagate it into the next Result accumulator after handling the prior
+one. Checking only one of these values leaves the other pending. Verify
+the body even if a fixture supplies an empty collection. Checked drafts
+that previously dropped or unwrapped this local without a test now fail
+on both warm and fresh inspection.
+
 A Result-valued branch joins freshly produced plain Results, including a
 checked value propagated in the error arm. Preserve pending identities
 created before the split. Compare identities against the original split

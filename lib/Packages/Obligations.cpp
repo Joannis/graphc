@@ -478,6 +478,14 @@ struct Analysis {
       // in from its predecessor. The loop expression itself gets a new
       // pending Result below, also covering the zero-iteration path.
       before = next;
+      // Unlike an indexed read, the element enters an each body as a
+      // local, with no expression that could create its Result check.
+      Id elementStatus = 0;
+      if (op == Op::Each && expr.inputs[0].type.element().kind() == Type::Kind::Result) {
+        auto &element = scope.locals.back();
+        pending(element, {"each", 0, {}, {}});
+        elementStatus = element.status;
+      }
       Fact accumulator = f;
       if (carriesResult)
         pending(accumulator, {"accumulator", 0, {}, {}});
@@ -487,6 +495,8 @@ struct Analysis {
         transferResult(step, before);
       ordinary(step);
       scope.locals.resize(size);
+      if (elementStatus && state.pending.contains(elementStatus))
+        reject("unchecked_result", "check or propagate each element's Result");
       if (initial.live != state.live || initial.pending != state.pending ||
           step.unit != f.unit || step.tags != f.tags)
         reject("obligation_join", "loop changes obligations, units or labels");

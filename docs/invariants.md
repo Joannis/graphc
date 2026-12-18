@@ -233,6 +233,8 @@
   operator contracts. Keep graph identity separate from link policy identity.
 - Require matching tickets and transitions at control-flow joins. Account for
   both outcomes regardless of observed replay. Unknown flows fail closed.
+- Give a Result bound by `each` the same check as an indexed read. Keep
+  the element and any Result accumulator as independent obligations.
 - A supplemental operation rule needs an installed package and exact
   operator approval. Preserve existing pins. Recheck the approved entry,
   rules and native lifetimes when linking a detached snapshot.
