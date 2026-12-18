@@ -6,9 +6,9 @@
 _Noreturn void graphc_fail(int64_t code, uint64_t high, uint64_t low, uint64_t site) {
   // Keep the standalone source in sync with graphc/Lowering/GuardCodes.h.
   static const char *const reasons[] = {
-      "guard",   "division",   "assertion",     "depth",      "bounds",
-      "variant", "byte_range", "output_limit",  "capacity",   "unicode",
-      "numeric", "allocation", "invalid_owner", "missing_key"};
+      "guard",   "division",   "assertion",     "depth",       "bounds",
+      "variant", "byte_range", "output_limit",  "capacity",    "unicode",
+      "numeric", "allocation", "invalid_owner", "missing_key", "capability_limit"};
   const char *reason =
       (uint64_t)code < sizeof reasons / sizeof reasons[0] ? reasons[code] : reasons[0];
   fprintf(stderr,

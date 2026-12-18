@@ -466,7 +466,8 @@ events and plaintext. Failed handshakes never produce `accepted`.
 
 Ask `graph.describe` for `{"topic":"capabilities"}` to see granted
 interfaces and budgets. The optional `capabilities` field on a function
-is a map from operation names to `{params,result}`. Supply the same
+is a map from operation names to `{params,result}` with optional
+`buffers` for collection transfers. Supply the same
 resolved declarations on callers and public exports. Check
 `resolved_capabilities` with `graph.query` if the function uses shared
 types. The following payload reads a double-precision temperature.
@@ -497,6 +498,24 @@ the test's recording. Formal proofs of functions with external requirements
 are unsupported. See [the full protocol](rfcs/0044-external-calls.md)
 for limits, failures and the CLI example in the [README](../README.md#call-a-host-service-and-replay-its-result).
 
+### Transfer variable-length data
+
+Use the memory effect or request inference. A capability accepting a
+borrowed byte slice and returning an owned string can declare
+
+```json
+{"params":[{"view":"bytes"}],"result":"string",
+ "buffers":{"lifetime":"call","inputs":[65536],"result":4096}}
+```
+
+Declare limits in bytes. Use zero for each inline position. Input limits
+sum to at most 65,536 bytes and the result has its own 65,536 byte limit.
+Collections may be `bytes`, `string` or `{"vector":"i64"}`. Lend an
+immutable `borrow` or `slice` for the duration of a call. A returned
+collection is a new owner. Construct a string with `["text_literal","π"]`
+or its UTF-8 bytes with `["bytes_literal","π"]`. Use `try_alloc` for
+recoverable literal allocation failure. See the [transfer contract](rfcs/0063-bounded-native-transfers.md).
+
 ### Use a native package
 
 Ask `graph.describe` for `{"topic":"native"}` to get a typed
@@ -515,6 +534,13 @@ server cannot load adapters. A native plan still needs a reviewed
 `--grant NAME` per operation at launch. A worker provider grant cannot
 replace a native binding. See the [SQLite example](../README.md#link-a-native-package)
 and [ABI and trust model](rfcs/0060-native-package-bindings.md).
+
+Use `graphc.native/2` for any buffered operation. A linked command
+accepts `--record NEW_FILE` alongside its explicit grants. Use the
+recording with `graphc run --replay FILE` or as `replay` in a test.
+The format is `graphc.replay/2` when any declared operation has buffers,
+`graphc.replay/1` otherwise. A recording covers up to 256 calls and
+256 KiB of JSON. It can contain sensitive data. Services cannot record.
 
 If `manifest.native.options` is present, use `graphc.native-links/2`.
 Include `library_dirs` on every binding and set `transport` to `null`

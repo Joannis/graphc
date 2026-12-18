@@ -116,16 +116,22 @@ struct Checker {
       expect(index.type == I64, "byte index must be i64");
       return {Op::Byte, I64, 0, {}, {std::move(index)}};
     }
-    if (op == "emit_text") {
+    if (op == "emit_text" || op == "text_literal" || op == "bytes_literal") {
       arity(1);
-      if (!sig.effects.output)
+      bool emit = op == "emit_text";
+      if (emit && !sig.effects.output)
         throw Error("effects", "emit_text requires the output effect");
-      expect(ctx != nullptr, "emit_text is only valid in a function body");
+      if (!emit && !sig.effects.memory)
+        throw Error("effects", op + " requires the memory effect");
+      expect(ctx != nullptr && scope == Scope::Body,
+             op + " is only valid in a function body");
       auto &bytes = a[1].string();
       if (bytes.size() > textBytes)
         throw Error("limit", "static text in one function exceeds 1 MiB");
       textBytes -= bytes.size();
-      Expr expr{Op::EmitText, I64};
+      Expr expr = emit                   ? Expr{Op::EmitText, I64}
+                  : op == "text_literal" ? Expr{Op::TextLiteral, Type::string()}
+                                         : Expr{Op::BytesLiteral, Type::bytes()};
       expr.text = std::make_shared<const std::string>(bytes);
       return expr;
     }
@@ -499,8 +505,10 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
     arity(3);
     auto type = child(1);
     expect(children.front().op == Op::Allocate || children.front().op == Op::Utf8 ||
+               children.front().op == Op::TextLiteral ||
+               children.front().op == Op::BytesLiteral ||
                (children.front().op == Op::Record && type.boxed()),
-           "try_alloc requires alloc, utf8 or an owned record");
+           "try_alloc requires alloc, utf8, an owned literal or an owned record");
     locals.push_back(type);
     auto result = child(2);
     locals.pop_back();

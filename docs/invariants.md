@@ -162,6 +162,11 @@
   the launcher supplies live grants. Validate the call site, signature and
   arguments before dispatch. Keep provider commands and credentials out of
   graph payloads, artifacts and worker messages.
+- For [buffered calls](rfcs/0063-bounded-native-transfers.md), hold every
+  input loan through the last operand and the dispatch. Send only the
+  selected slice and its validated byte length. Never transmit a private
+  descriptor or accept a provider-supplied owner. Check byte budgets,
+  encoding and alignment before importing a fresh, charged result.
 - A [native package](rfcs/0060-native-package-bindings.md) can declare
   requirements but cannot select an object, linker argument or grant.
   Bind each external site to its package owner. Recheck release pins,

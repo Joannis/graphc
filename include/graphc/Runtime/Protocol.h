@@ -3,12 +3,12 @@
 #include <string_view>
 
 namespace graphc::protocol {
-inline constexpr int Version = 11;
-inline constexpr std::string_view ReplyMagic = "GCR\x0b";
-inline constexpr std::string_view CallMagic = "GCX\x0b";
-inline constexpr std::string_view ResultMagic = "GCY\x0b";
-inline constexpr std::string_view StreamMagic = "GCS\x0b";
-inline constexpr std::string_view PageMagic = "GCP\x0b";
+inline constexpr int Version = 12;
+inline constexpr std::string_view ReplyMagic = "GCR\x0c";
+inline constexpr std::string_view CallMagic = "GCX\x0c";
+inline constexpr std::string_view ResultMagic = "GCY\x0c";
+inline constexpr std::string_view StreamMagic = "GCS\x0c";
+inline constexpr std::string_view PageMagic = "GCP\x0c";
 enum StreamPhase : unsigned char { Pull = 0, Drain, Complete };
 inline constexpr size_t StreamHeader = 17; // phase, page number, output size
 inline constexpr size_t MaxStreamPages = 65536;
@@ -20,7 +20,8 @@ inline constexpr size_t CallSite = CallNode + 16;
 inline constexpr size_t CallKey = CallSite + 2;
 inline constexpr size_t CallInputs = CallKey + 32;
 inline constexpr size_t CallOutputs = CallInputs + 1;
-inline constexpr size_t CallHeader = CallOutputs + 1;
+inline constexpr size_t CallPayload = CallOutputs + 1; // big-endian byte count
+inline constexpr size_t CallHeader = CallPayload + 4;
 inline constexpr size_t MaxCalls = 256;
 inline constexpr size_t MaxCases = 256;
 inline constexpr size_t MaxInput = 64 * 1024 * 1024;

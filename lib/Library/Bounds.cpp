@@ -499,6 +499,12 @@ class Evaluator {
       cost.bulk = std::max(cost.bulk, count.order);
       break;
     }
+    case Op::TextLiteral:
+    case Op::BytesLiteral:
+      // UTF-8 byte length bounds the number of decoded scalars.
+      value.length = fixed(expr.text->size());
+      cost.allocate(bytesFor(expr.type, value.length));
+      break;
     case Op::Allocate:
       value.number = operands[0].number;
       value.length = {};

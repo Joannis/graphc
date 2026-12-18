@@ -1,6 +1,7 @@
 #include "../Semantics/Ownership.h"
 #include "../Semantics/Sites.h"
 #include "MLIR.h"
+#include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Semantics/Storage.h"
 #include <algorithm>
 #include <cmath>
@@ -41,6 +42,13 @@ public:
       bridge = func::FuncOp::create(b, loc, "graphc_external",
                                     b.getFunctionType({i64, i64, i64, i64, i64, ptr}, {}));
       bridge.setPrivate();
+      if (std::ranges::any_of(function.sig.capabilities,
+                              [](const auto &op) { return op.second.buffers.has_value(); })) {
+        buffered = func::FuncOp::create(
+            b, loc, "graphc_buffered",
+            b.getFunctionType({i64, i64, i64, i64, i64, ptr, ptr, i64, i64}, {}));
+        buffered.setPrivate();
+      }
     }
     for (const auto &[id, sig] : function.callees)
       if (id != function.id)
@@ -82,7 +90,7 @@ private:
   mlir::OpBuilder b;
   mlir::Location loc;
   mlir::OwningOpRef<mlir::ModuleOp> module;
-  func::FuncOp impl, bridge, runtime;
+  func::FuncOp impl, bridge, buffered, runtime, staticBuffer;
   llvm::DenseMap<mlir::StringAttr, mlir::LLVM::GlobalOp> strings;
   V depth, data, length, sink, capacity, written, scratch, memory;
   detail::Cleanup cleanup;
@@ -177,7 +185,12 @@ private:
                  integer(args.size()),
                  integer(expr.type.width()),
                  scratch};
-    func::CallOp::create(b, loc, bridge, frame);
+    if (cap.buffers) {
+      frame.push_back(memory);
+      frame.push_back(integer(cap.bufferLayout()));
+      frame.push_back(integer(cap.outputKind()));
+    }
+    func::CallOp::create(b, loc, cap.buffers ? buffered : bridge, frame);
     Values result;
     index = 0;
     for (auto type : expr.type.slots()) {
@@ -419,25 +432,31 @@ private:
     return value;
   }
 
+  V textAddress(const Expr &expr) {
+    namespace L = mlir::LLVM;
+    // Length-delimited LLVM attributes preserve interior zero bytes.
+    if (expr.text->empty())
+      return L::ZeroOp::create(b, loc, L::LLVMPointerType::get(b.getContext()));
+    auto contents = b.getStringAttr(*expr.text);
+    auto &global = strings[contents];
+    if (!global) {
+      mlir::OpBuilder::InsertionGuard restore(b);
+      b.setInsertionPointToStart(module->getBody());
+      auto type = L::LLVMArrayType::get(b.getI8Type(), expr.text->size());
+      global =
+          L::GlobalOp::create(b, loc, type, true, L::Linkage::Private,
+                              "graphc_text_" + std::to_string(strings.size()), contents, 1);
+    }
+
+    return L::AddressOfOp::create(b, loc, global);
+  }
+
   V emitText(const Expr &expr) {
     namespace L = mlir::LLVM;
     auto size = expr.text->size();
     auto count = integer(size);
     if (!size)
       return count;
-    // Keep literal data out of the flat ABI and the arena. LLVM string
-    // attributes are length-delimited, including interior zero bytes.
-    auto contents = b.getStringAttr(*expr.text);
-    auto &global = strings[contents];
-    if (!global) {
-      mlir::OpBuilder::InsertionGuard restore(b);
-      b.setInsertionPointToStart(module->getBody());
-      auto type = L::LLVMArrayType::get(b.getI8Type(), size);
-      global =
-          L::GlobalOp::create(b, loc, type, true, L::Linkage::Private,
-                              "graphc_text_" + std::to_string(strings.size()), contents, 1);
-    }
-
     auto position = L::LoadOp::create(b, loc, b.getI64Type(), written);
     auto remaining = arith::SubIOp::create(b, loc, capacity, position);
     auto fits = arith::AndIOp::create(b, loc, compare(Predicate::ule, position, capacity),
@@ -445,7 +464,7 @@ private:
     auto branch = scf::IfOp::create(b, loc, fits, true);
     mlir::OpBuilder::InsertionGuard restore(b);
     b.setInsertionPointToStart(branch.thenBlock());
-    auto start = L::AddressOfOp::create(b, loc, global);
+    auto start = textAddress(expr);
     auto offset = [&](V base, V index) {
       return L::GEPOp::create(b, loc, base.getType(), b.getI8Type(), base,
                               mlir::ValueRange{index});
@@ -548,6 +567,31 @@ private:
   }
 
   Values allocate(const Expr &expr, bool recover) {
+    if (expr.op == Op::TextLiteral || expr.op == Op::BytesLiteral) {
+      namespace L = mlir::LLVM;
+      if (!staticBuffer) {
+        mlir::OpBuilder::InsertionGuard restore(b);
+        b.setInsertionPointToStart(module->getBody());
+        auto ptr = L::LLVMPointerType::get(b.getContext());
+        auto i64 = b.getI64Type();
+        staticBuffer = func::FuncOp::create(
+            b, loc, "graphc_own_buffer",
+            b.getFunctionType({ptr, i64, ptr, i64, ptr}, {b.getI32Type()}));
+        staticBuffer.setPrivate();
+      }
+      Values args{memory, integer(gc_kind(expr.type.storageFormat())), textAddress(expr),
+                  integer(expr.text->size()), scratch};
+      L::StoreOp::create(b, loc, integer(0), slot(0));
+      auto code = func::CallOp::create(b, loc, staticBuffer, args).getResult(0);
+      // Canonical source strings are always valid UTF-8. Only allocation
+      // failure is recoverable. A failed transfer cannot yield an owner.
+      auto ok = compare(Predicate::eq, code, integer(0, 32));
+      if (recover)
+        ok = arith::OrIOp::create(
+            b, loc, ok, compare(Predicate::eq, code, integer(guardCode("allocation"), 32)));
+      guard(ok, "allocation", &expr);
+      return {L::LoadOp::create(b, loc, b.getI64Type(), slot(0))};
+    }
     if (expr.op == Op::Utf8) {
       Values input{integer(expr.inputs[0].type.storageFormat())};
       descriptor(input, expression(expr.inputs[0]));
@@ -659,6 +703,8 @@ private:
     }
     case Op::Each:
       return iterate(expr);
+    case Op::TextLiteral:
+    case Op::BytesLiteral:
     case Op::Allocate:
     case Op::Utf8:
     case Op::Record:

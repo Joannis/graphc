@@ -158,11 +158,11 @@ static int collection_result(const struct spec *type, uint64_t owner, int print)
       if (bytes)
         printf("%02x", (unsigned)words[0]);
       else if (text)
-        write_point((unsigned)words[0]);
+        write_point(stdout, (unsigned)words[0]);
       else {
         if (i)
           putchar(',');
-        write_item(item, words);
+        write_item(stdout, item, words);
       }
     }
 #endif

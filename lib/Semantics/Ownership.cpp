@@ -168,6 +168,7 @@ class Ownership {
     case Op::Each:
       loop(expr);
       return;
+    case Op::External:
     case Op::Call: {
       Loans loans;
       for (const auto &arg : args)

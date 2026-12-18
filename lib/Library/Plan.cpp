@@ -118,7 +118,7 @@ std::optional<Object> nativeOwnership(const Snapshot &view, const Value &request
     if (e.sig.capabilities.empty())
       continue;
     const auto &external = e.applicability->payload.at("external");
-    if (external.at("abi") != packages::NativeABI)
+    if (!packages::isNativeABI(external.at("abi")))
       continue;
     const Value *step = steps ? &steps->array().at(i) : nullptr;
     for (const auto &[name, sig] : e.sig.capabilities) {

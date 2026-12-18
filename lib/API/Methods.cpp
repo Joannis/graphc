@@ -296,7 +296,8 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["description"] =
         "Allow real I/O using explicit launcher grants. Defaults to false.";
   if (key == "replay") {
-    result["description"] = "Complete graphc.replay/1 recording. Never invokes a provider.";
+    result["description"] = "Complete graphc.replay/1 or buffered graphc.replay/2 recording. "
+                            "Never invokes a provider.";
     Object entry{{"type", "object"},
                  {"required", Array{"case", "name", "args", "result"}},
                  {"additionalProperties", false},
@@ -310,7 +311,7 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["required"] = Array{"format", "capabilities", "calls"};
     result["additionalProperties"] = false;
     result["properties"] =
-        Object{{"format", Object{{"const", ReplayFormat}}},
+        Object{{"format", Object{{"enum", Array{ReplayFormat, BufferedReplayFormat}}}},
                {"capabilities", Object{{"type", "object"},
                                        {"minProperties", 1},
                                        {"maxProperties", MaxCapabilities}}},

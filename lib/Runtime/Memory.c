@@ -750,20 +750,19 @@ static void gc_sort(GCMemory *m, const GCBlock *b, uint64_t lane, uint64_t order
 
 // Strict UTF-8. Size once before allocating, so a failed conversion or
 // reservation leaves both the source and all previous allocations intact.
-static int gc_utf8(GCMemory *m, const GCView *view, uint64_t *ticket) {
-  const uint8_t *input = gc_data(m, view);
+static int gc_utf8(GCMemory *m, const uint8_t *input, uint64_t size, uint64_t *ticket) {
   uint8_t *out = NULL;
   GCBlock *text = &m->source.block;
   *ticket = 0;
   for (int pass = 0; pass <= 1; ++pass) {
     uint64_t count = 0;
-    for (uint64_t i = 0; i < view->count;) {
+    for (uint64_t i = 0; i < size;) {
       uint32_t first = input[i++], c = first;
       if (first >= 128) {
         if (first < 0xc2 || first > 0xf4)
           return GC_UNICODE;
         unsigned n = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
-        if (view->count - i < n)
+        if (size - i < n)
           return GC_UNICODE;
         c &= 0x7f >> (n + 1);
         for (unsigned j = 0; j < n; ++j) {
@@ -824,6 +823,49 @@ static int gc_emit(GCMemory *m, const GCView *v, uint64_t kind, uint64_t *out) {
   }
   *m->written += *out;
   return 0;
+}
+
+int graphc_copy_view(const GCMemory *m, uint64_t kind, const int64_t descriptor[3],
+                     uint8_t *data, uint64_t capacity, uint64_t *size) {
+  if (!m || !descriptor || !data || !size ||
+      (kind != GC_TEXT && kind != GC_BYTES && kind != GC_VECTOR))
+    return GC_INVALID_OWNER;
+  uint64_t d[3];
+  memcpy(d, descriptor, sizeof d);
+  GCView v;
+  int result = gc_view(m, gc_format(kind, 1, 0), d, &v);
+  if (result)
+    return result;
+  if (kind == GC_VECTOR) {
+    if (v.count > capacity / 8)
+      return GC_CAPABILITY_LIMIT;
+    const uint8_t *items = gc_data(m, &v);
+    for (uint64_t i = 0; i < v.count; ++i)
+      gc_write_be(data + 8 * i, gc_word(items + 8 * i), 8);
+    *size = v.count * 8;
+    return 0;
+  }
+  // Use the ordinary UTF-8 encoder without touching the execution sink.
+  GCMemory writer = *m;
+  uint64_t written = 0;
+  writer.written = &written;
+  writer.sink = data;
+  writer.capacity = capacity;
+  result = gc_emit(&writer, &v, kind, size);
+  return result == GC_OUTPUT_LIMIT ? GC_CAPABILITY_LIMIT : result;
+}
+
+int graphc_own_buffer(GCMemory *m, uint64_t kind, const uint8_t *data, uint64_t size,
+                      int64_t *slot) {
+  if (!m || !slot || (!data && size) ||
+      (kind != GC_TEXT && kind != GC_BYTES && kind != GC_VECTOR))
+    return GC_INVALID_OWNER;
+  uint64_t ticket = 0;
+  int error = kind == GC_TEXT ? gc_utf8(m, data, size, &ticket)
+                              : graphc_import(m, gc_format(kind, 1, 0), data, size, &ticket);
+  if (!error)
+    memcpy(slot, &ticket, sizeof ticket);
+  return error;
 }
 
 static int gc_child(const GCMemory *m, uint64_t ticket, uint64_t *frame) {
@@ -1082,7 +1124,7 @@ int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS
   case GC_TRY_UTF8:
     if (kind != GC_BYTES)
       return GC_INVALID_OWNER;
-    result = gc_utf8(m, view, frame);
+    result = gc_utf8(m, gc_data(m, view), view->count, frame);
     return command == GC_TRY_UTF8 && result == GC_ALLOCATION ? 0 : result;
   case GC_EMIT:
     return gc_emit(m, view, kind, frame);

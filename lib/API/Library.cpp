@@ -48,7 +48,7 @@ Object resourceEvidence(Engine &inspect, Engine &engine, NodeID subject, const V
 Object grantStatus(const SessionOptions &options, const Entry &entry) {
   Object permissions;
   const auto &external = entry.applicability->payload.at("external");
-  bool native = !external.isNull() && external.at("abi") == packages::NativeABI;
+  bool native = !external.isNull() && packages::isNativeABI(external.at("abi"));
   for (auto &[name, abi] : entry.sig.capabilities) {
     bool granted = !native && options.grants.has_value();
     if (granted) {

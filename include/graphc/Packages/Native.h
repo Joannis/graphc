@@ -4,6 +4,10 @@
 
 namespace graphc::packages {
 inline constexpr std::string_view NativeABI = "graphc.native/1";
+inline constexpr std::string_view BufferedNativeABI = "graphc.native/2";
+inline bool isNativeABI(const Value &abi) {
+  return abi == NativeABI || abi == BufferedNativeABI;
+}
 inline constexpr std::string_view NativeLinks = "graphc.native-links/1";
 inline constexpr std::string_view NativeResolution = "graphc.native-resolution/1";
 inline constexpr std::string_view TransportABI = "graphc.transport/1";

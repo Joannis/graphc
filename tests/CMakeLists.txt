@@ -230,6 +230,10 @@ add_test(NAME api.memory COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/memory.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER})
 set_tests_properties(api.memory PROPERTIES TIMEOUT 240)
+add_test(NAME api.buffers COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/buffers.py --bin $<TARGET_FILE_DIR:graphc>
+  --cc ${CMAKE_C_COMPILER})
+set_tests_properties(api.buffers PROPERTIES TIMEOUT 240)
 add_test(NAME api.capabilities COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/capabilities.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.capabilities PROPERTIES TIMEOUT 180)

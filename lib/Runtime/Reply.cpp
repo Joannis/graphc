@@ -24,13 +24,16 @@ std::optional<Call> parseCall(std::string_view bytes, std::string_view implement
   std::copy_n(bytes.begin() + CallKey, call.key.bytes.size(), call.key.bytes.begin());
   size_t in = byte(CallInputs);
   call.width = byte(CallOutputs);
+  size_t payload = 0;
+  for (size_t i = 0; i < 4; ++i)
+    payload = (payload << 8) | byte(CallPayload + i);
   if (call.index >= count || !call.site || call.site > MaxExpressionOperations ||
-      in > MaxSlots || !call.width || call.width > MaxSlots)
+      in > MaxSlots || !call.width || call.width > MaxSlots || payload > MaxExternalBytes)
     throw Error("worker", "invalid worker call shape");
   bytes.remove_prefix(CallHeader);
-  if (bytes.size() < in * 8)
+  if (bytes.size() < in * 8 + payload)
     return std::nullopt;
-  if (bytes.size() != in * 8)
+  if (bytes.size() != in * 8 + payload)
     throw Error("worker", "trailing worker call bytes");
   for (size_t i = 0; i < in; ++i) {
     uint64_t bits = 0;
@@ -38,17 +41,20 @@ std::optional<Call> parseCall(std::string_view bytes, std::string_view implement
       bits = (bits << 8) | byte(i * 8 + j);
     call.inputs.push_back(std::bit_cast<int64_t>(bits));
   }
+  call.payload = bytes.substr(in * 8);
   return call;
 }
 
-std::string resultPacket(std::span<const int64_t> slots) {
-  if (slots.empty() || slots.size() > MaxSlots)
+std::string resultPacket(std::span<const int64_t> slots, std::string_view payload) {
+  if (slots.empty() || slots.size() > MaxSlots || payload.size() > MaxExternalBytes ||
+      (!payload.empty() && (slots.size() != 1 || uint64_t(slots.front()) != payload.size())))
     throw Error("worker", "invalid external result width");
   std::string data(ResultMagic);
   data.push_back(static_cast<char>(slots.size()));
   for (uint64_t bits : slots)
     for (int shift = 56; shift >= 0; shift -= 8)
       data.push_back(static_cast<char>(bits >> shift));
+  data.append(payload);
   return data;
 }
 
@@ -90,8 +96,8 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     NodeID id;
     if (name.empty() || (!outputs && name == "output_limit") ||
         (!outputs && !memory && name == "byte_range") ||
-        (!memory &&
-         (name == "allocation" || name == "invalid_owner" || name == "missing_key")) ||
+        (!memory && (name == "allocation" || name == "invalid_owner" ||
+                     name == "missing_key" || name == "capability_limit")) ||
         bytes.size() != 3 + id.bytes.size() ||
         static_cast<unsigned char>(bytes.front()) >= count)
       throw Error("worker", "invalid worker guard reply");

@@ -38,7 +38,8 @@ enum {
   GC_UNICODE = 9,
   GC_ALLOCATION = 11,
   GC_INVALID_OWNER = 12,
-  GC_MISSING_KEY = 13
+  GC_MISSING_KEY = 13,
+  GC_CAPABILITY_LIMIT = 14
 };
 
 int graphc_init(GCMemory *, uint8_t *region, uint64_t bytes, const uint8_t *input,
@@ -60,6 +61,12 @@ int graphc_import(GCMemory *, uint64_t format, const uint8_t *data, uint64_t siz
                   uint64_t *ticket);
 int graphc_export(const GCMemory *, uint64_t format, uint64_t ticket, uint8_t *data,
                   uint64_t capacity, uint64_t *size);
+// Bounded external transfers. Copy only the referenced slice. Wire values
+// contain bytes, strict UTF-8 or big-endian i64 lanes, never descriptors.
+int graphc_copy_view(const GCMemory *, uint64_t kind, const int64_t descriptor[3],
+                     uint8_t *data, uint64_t capacity, uint64_t *size);
+int graphc_own_buffer(GCMemory *, uint64_t kind, const uint8_t *data, uint64_t size,
+                      int64_t *slot);
 // Internal bridge callers supply a full command frame. Sorting reuses its
 // first GC_MAX_LANES words for swapping two elements.
 int graphc_dispatch(GCMemory *, uint64_t command, uint64_t frame[GC_FRAME_WORDS]);

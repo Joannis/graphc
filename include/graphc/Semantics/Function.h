@@ -3,12 +3,14 @@
 #include "graphc/Graph/Expressions.h"
 #include "graphc/Query/Query.h"
 #include "graphc/Semantics/Type.h"
+#include <optional>
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 15;
+inline constexpr int SemanticsVersion = 16;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr size_t MaxCapabilities = 32;
+inline constexpr size_t MaxExternalBytes = 64 * 1024;
 inline constexpr int64_t MaxCallDepth = 256;
 inline constexpr size_t MaxExpressionSlots = 32768;
 inline constexpr int64_t MaxIterations = 16 * 1024 * 1024;
@@ -65,8 +67,18 @@ Constant readConstant(const Snapshot &, NodeID id);
 struct CallInterface {
   std::vector<Type> parameters;
   Type result;
+  // Only for external operations. Zero marks an inline parameter or result.
+  struct Buffers {
+    std::vector<size_t> inputs;
+    size_t output;
+    bool operator==(const Buffers &) const = default;
+  };
+  std::optional<Buffers> buffers{};
   Value value() const;
   static CallInterface parse(const Value &, const Type::Resolver &resolve = {});
+  static CallInterface external(const Value &, const Type::Resolver &resolve = {});
+  uint64_t bufferLayout() const;
+  unsigned outputKind() const;
   void validate(const Array &arguments) const;
   size_t inputWidth() const;
   bool hasCollections() const;
@@ -184,7 +196,9 @@ enum class Op {
   Utf8,
   MemoryLimit,
   MemoryUsed,
-  MemoryPeak
+  MemoryPeak,
+  TextLiteral,
+  BytesLiteral
 };
 std::string_view name(Op);
 
@@ -197,6 +211,9 @@ struct Expr {
   std::string capability{};
   // Shared by symbolic output segments and any copies of this typed tree.
   std::shared_ptr<const std::string> text{};
+  bool staticText() const {
+    return op == Op::EmitText || op == Op::TextLiteral || op == Op::BytesLiteral;
+  }
   bool writesOutput() const {
     return op == Op::Emit || op == Op::EmitText || op == Op::EmitBytes;
   }

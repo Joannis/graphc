@@ -13,7 +13,7 @@ using namespace detail::symbolic;
 // key and output bytes for worker and pure functions.
 Value profileParameters(NodeID id, const Value &app) {
   const auto &external = app.at("external");
-  return !external.isNull() && external.at("abi") == packages::NativeABI ? Value(id.str())
+  return !external.isNull() && packages::isNativeABI(external.at("abi")) ? Value(id.str())
                                                                          : Value{};
 }
 
@@ -46,6 +46,13 @@ struct Profile {
       if (!native)
         sites.insert("process.spawn");
       sites.insert(externalEffect(e.capability));
+      for (auto &arg : e.inputs)
+        if (arg.type.collection())
+          sites.insert("memory.read");
+      if (e.type.owner()) {
+        sites.insert("heap.allocate");
+        sites.insert("memory.write");
+      }
       break;
     case Op::InputLength:
     case Op::Byte:
@@ -57,6 +64,8 @@ struct Profile {
     case Op::EmitBytes:
       sites.insert("output.write");
       break;
+    case Op::TextLiteral:
+    case Op::BytesLiteral:
     case Op::Allocate:
     case Op::TryAllocate:
     case Op::Utf8:

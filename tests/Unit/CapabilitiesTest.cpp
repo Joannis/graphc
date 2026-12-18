@@ -33,6 +33,7 @@ std::string packet() {
   data.append("\x00\x01", 2);
   data.append(key.bytes.begin(), key.bytes.end());
   data.append("\x01\x01", 2);
+  data.append(4, '\0');
   data.append(7, '\0');
   data += '\1';
   return data;
@@ -138,6 +139,49 @@ TEST(WorkerReply, ExternalFrameChecksEveryTruncationStampWidthsAndCase) {
   auto response = resultPacket(std::vector<int64_t>{-3, INT64_MIN});
   EXPECT_EQ(response, std::string(ResultMagic) + std::string("\2", 1) +
                           std::string(7, '\xff') + "\xfd\x80" + std::string(7, '\0'));
+}
+
+TEST(WorkerReply, BufferedFrameRejectsTruncationSurplusAndForgedDescriptors) {
+  const CallInterface echo{
+      {Type::view(Type::string())}, Type::string(), CallInterface::Buffers{{8}, 8}};
+  Capabilities endpoints{{"value.echo", echo}};
+  Value tape = Object{
+      {"format", BufferedReplayFormat},
+      {"capabilities", capabilityTable(endpoints)},
+      {"calls",
+       Array{Object{
+           {"case", 0}, {"name", "value.echo"}, {"args", Array{"π"}}, {"result", "🌍"}}}}};
+  size_t events = 0;
+  detail::Broker broker(
+      endpoints, {.replay = &tape}, 1, [](NodeID, size_t) { return "value.echo"; },
+      [&](std::string_view) { ++events; });
+  const auto offset = CallMagic.size() + version.size();
+  auto key = capabilityKey("value.echo", echo);
+  auto data = packet().substr(0, offset + CallKey);
+  data.append(key.bytes.begin(), key.bytes.end());
+  data.append("\3\1\0\0\0\2", 6);
+  data.append(7, '\0');
+  data += '\2';
+  data.append(16, '\0');
+  data += "π";
+  for (size_t n = CallMagic.size(); n < data.size(); ++n)
+    EXPECT_FALSE(broker.accept(data.substr(0, n), {}));
+  EXPECT_THROW(broker.accept(data + "!", {}), Error);
+  for (auto index : {offset + CallPayload + 1, offset + CallHeader + 7,
+                     offset + CallHeader + 8, offset + CallHeader + 23, data.size() - 1}) {
+    auto bad = data;
+    bad[index] ^= 0x40;
+    EXPECT_THROW(broker.accept(bad, {}), Error);
+  }
+  EXPECT_EQ(events, 0u);
+  EXPECT_THROW(resultPacket(std::vector<int64_t>{4, 0}, "🌍"), Error);
+  EXPECT_THROW(resultPacket(std::vector<int64_t>{1}, "🌍"), Error);
+  EXPECT_THROW(resultPacket(std::vector<int64_t>{MaxExternalBytes + 1},
+                            std::string(MaxExternalBytes + 1, 'a')),
+               Error);
+  EXPECT_EQ(broker.accept(data, {}), resultPacket(std::vector<int64_t>{4}, "🌍"));
+  EXPECT_EQ(events, 1u);
+  broker.finish(subject);
 }
 
 TEST(Capabilities, BrokerChecksSiteKeyAndCanonicalLanesBeforeConsumingReplay) {

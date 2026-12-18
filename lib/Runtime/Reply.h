@@ -8,11 +8,12 @@ struct Call {
   Digest key;
   std::vector<int64_t> inputs;
   size_t width;
+  std::string payload;
 };
 // Returns no value only for a prefix of one external-call frame.
 std::optional<Call> parseCall(std::string_view bytes, std::string_view implementation,
                               size_t count);
-std::string resultPacket(std::span<const int64_t> slots);
+std::string resultPacket(std::span<const int64_t> slots, std::string_view payload = {});
 
 struct MemoryReply {
   size_t budget = 0;

@@ -24,7 +24,9 @@ private:
 };
 
 inline constexpr std::string_view ReplayFormat = "graphc.replay/1";
+inline constexpr std::string_view BufferedReplayFormat = "graphc.replay/2";
 inline constexpr size_t MaxReplayBytes = 256 * 1024;
+std::string_view replayFormat(const Capabilities &);
 void validateReplay(const Value &replay, const Capabilities &, size_t cases);
 Value replayIdentity(const Value &replay);
 

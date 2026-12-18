@@ -104,6 +104,9 @@ int main(int argc, char **argv) {
   if (error)
     return error;
 #endif
+#ifdef GRAPHC_NATIVE_RECORD
+  record_begin();
+#endif
 #ifdef GRAPHC_MEMORY_BYTES
   uint64_t written = 0;
   arena.written = &written;
@@ -136,6 +139,9 @@ int main(int argc, char **argv) {
   if (format) {
     if (!collection_result(result, (uint64_t)outputs[0], 0))
       return 3;
+#ifdef GRAPHC_NATIVE_RECORD
+    record_finish();
+#endif
 #ifndef GRAPHC_MAX_OUTPUT
     if (!collection_result(result, (uint64_t)outputs[0], 1))
       return 3;
@@ -173,11 +179,14 @@ int main(int argc, char **argv) {
 #endif
   if (!valid_item(result, outputs))
     return 3;
+#ifdef GRAPHC_NATIVE_RECORD
+  record_finish();
+#endif
 #ifdef GRAPHC_MAX_OUTPUT
   if (written > sizeof(sink) || fwrite(sink, 1, written, stdout) != written)
     return 3;
 #else
-  write_item(result, outputs);
+  write_item(stdout, result, outputs);
   putchar('\n');
 #endif
   return fflush(stdout) == EOF || ferror(stdout) ? 3 : 0;

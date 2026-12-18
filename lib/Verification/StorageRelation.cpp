@@ -64,7 +64,7 @@ struct Variables {
 bool sameOperation(const Expr &a, const Expr &b) {
   return a.op == b.op && a.type == b.type && a.number == b.number && a.target == b.target &&
          a.capability == b.capability && a.inputs.size() == b.inputs.size() &&
-         (a.op != Op::EmitText || *a.text == *b.text);
+         (!a.staticText() || *a.text == *b.text);
 }
 
 bool identical(const Expr &a, const Expr &b) {

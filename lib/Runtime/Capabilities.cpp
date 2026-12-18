@@ -1,4 +1,5 @@
 #include "graphc/Runtime/Capabilities.h"
+#include "Buffers.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Runtime/Protocol.h"
 
@@ -13,9 +14,7 @@ CapabilityGrants CapabilityGrants::parse(const Value &document) try {
   for (const auto &[name, value] : items) {
     if (!validCapability(name) || value.object().size() != 4)
       throw Error("grant", "invalid grant name or fields");
-    auto sig = CallInterface::parse(value.at("interface"));
-    if (sig.hasCollections())
-      throw Error("grant", "external calls require inline values");
+    auto sig = CallInterface::external(value.at("interface"));
     const auto &command = value.at("command").array();
     auto limit = value.at("max_calls").unsignedInteger();
     auto timeout = value.at("timeout_ms").unsignedInteger();
@@ -59,11 +58,19 @@ Object CapabilityGrants::describe() const {
   return result;
 }
 
+std::string_view replayFormat(const Capabilities &caps) {
+  for (auto &[_, sig] : caps)
+    if (sig.buffers)
+      return BufferedReplayFormat;
+  return ReplayFormat;
+}
+
 void validateReplay(const Value &replay, const Capabilities &caps, size_t cases) try {
   if (caps.empty() || replay.object().size() != 3 ||
-      replay.at("format").string() != ReplayFormat ||
+      replay.at("format").string() != replayFormat(caps) ||
       replay.at("capabilities").object() != capabilityTable(caps))
-    throw Error("replay", "expected graphc.replay/1 with the exact capability interfaces");
+    throw Error("replay", "expected " + std::string(replayFormat(caps)) +
+                              " with the exact capability interfaces");
   const auto &rows = replay.at("calls").array();
   if (rows.size() > protocol::MaxCalls || json(replay).size() > MaxReplayBytes)
     throw Error("replay", "recording exceeds 256 calls or 256 KiB");
@@ -74,8 +81,17 @@ void validateReplay(const Value &replay, const Capabilities &caps, size_t cases)
     if (row.object().size() != 4 || it == caps.end() || index < previous || index >= cases)
       throw Error("replay", "invalid recorded call or case order");
     previous = index;
-    it->second.validate(row.at("args").array());
-    it->second.result.validate(row.at("result"));
+    auto &sig = it->second;
+    const auto &args = row.at("args").array();
+    sig.validate(args);
+    sig.result.validate(row.at("result"));
+    if (sig.buffers) {
+      for (size_t i = 0; i < args.size(); ++i)
+        if (sig.parameters[i].collection())
+          (void)detail::encodeBuffer(sig.parameters[i], args[i], sig.buffers->inputs[i]);
+      if (sig.result.collection())
+        (void)detail::encodeBuffer(sig.result, row.at("result"), sig.buffers->output);
+    }
   }
 } catch (const Error &error) {
   if (error.code == "replay")
@@ -84,7 +100,7 @@ void validateReplay(const Value &replay, const Capabilities &caps, size_t cases)
 }
 
 Value replayIdentity(const Value &replay) {
-  return Object{{"format", ReplayFormat},
+  return Object{{"format", replay.at("format")},
                 {"digest", hash("replay", encode(replay)).hex()},
                 {"calls", replay.at("calls").array().size()}};
 }

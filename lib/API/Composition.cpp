@@ -42,7 +42,7 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
       auto e = Entry::read(view, view.at(id(steps[i], "implementation")));
       if (!e.sig.capabilities.empty()) {
         auto &external = e.applicability->payload.at("external");
-        bool native = external.at("abi") == packages::NativeABI;
+        bool native = packages::isNativeABI(external.at("abi"));
         obligations.emplace_back(
             Object{{"code", native ? "native_assumptions" : "provider_assumptions"},
                    {"step", i},

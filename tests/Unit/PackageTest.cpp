@@ -201,7 +201,7 @@ TEST(Packages, ArtifactRoundTripAndUntrustedFields) {
   EXPECT_EQ(store.head().size(), 0u);
 }
 
-TEST(Packages, OnlyStaticWritersNeedTheNewLanguageVersion) {
+TEST(Packages, StaticWritersRetainVersionFifteen) {
   Store source(":memory:");
   auto tx = source.begin();
   auto library = manifest("math", "1.0.0");
@@ -228,6 +228,27 @@ TEST(Packages, OnlyStaticWritersNeedTheNewLanguageVersion) {
   payload["semantics"] = 14;
   edit.put(Node(lockID(), receipt.kind, payload, receipt.dependencies));
   EXPECT_THROW(installed(edit.preview()), Error);
+}
+
+TEST(Packages, OwnedLiteralsAndBufferedCallsRequireVersionSixteen) {
+  Store source(":memory:");
+  auto library = manifest("math", "1.0.0");
+  auto checkVersion = [&](const Signature &signature, Value body) {
+    auto tx = source.begin();
+    tx.put(makeFunction(fn, signature, body));
+    tx.put(Module{{{"get", Export{fn, signature}}}, "get"}.node(*library.module));
+    auto original = pack(tx.preview(), library);
+    auto fields = decode(original.bytes).object();
+    EXPECT_EQ(fields.at("semantics"), 16);
+    EXPECT_EQ(Artifact::inspect(original.bytes).value(), original.release.value());
+    fields["semantics"] = 15;
+    EXPECT_THROW(Artifact::inspect(encode(fields)), Error);
+  };
+  Signature get{{}, Type::string(), {.memory = true}};
+  checkVersion(get, Array{"text_literal", "π"});
+  get.capabilities.emplace(
+      "device.read", CallInterface{{}, Type::string(), CallInterface::Buffers{{}, 128}});
+  checkVersion(get, Array{"external", "device.read"});
 }
 
 TEST(Packages, SemanticContractsCanOnlyImportPublicDirectGuarantees) {

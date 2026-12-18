@@ -158,7 +158,7 @@ Filter::Filter(const Snapshot &snapshot, const Value &args)
     : operation(text(args, "operation")), capability(text(args, "capability")) {
   if (args.find("operation")) {
     bool found = false;
-    for (int i = 0; i <= static_cast<int>(Op::MemoryPeak); ++i)
+    for (int i = 0; i <= static_cast<int>(Op::BytesLiteral); ++i)
       found |= operation == name(static_cast<Op>(i));
     if (!found)
       throw Error("operation", "unknown expression operation " + operation);

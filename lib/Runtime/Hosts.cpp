@@ -1,6 +1,8 @@
 #include "Hosts.h"
 #include "Native.h"
+#include "graphc/API/JSON.h"
 #include "graphc/Lowering/GuardCodes.h"
+#include "graphc/Runtime/Capabilities.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Runtime/Service.h"
@@ -10,7 +12,7 @@
 namespace graphc {
 namespace {
 using Kind = Type::Kind;
-static_assert(MaxParameters == 8 && MaxSlots == 64);
+static_assert(MaxParameters == 8 && MaxSlots == 64 && MaxExternalBytes == 65536);
 
 std::string descriptor(const Type &t) { return hash("c-type", encode(t.value())).hex(); }
 
@@ -135,24 +137,35 @@ std::string nativeBridge(const host::NativePlan *plan, Descriptors &types) {
     indices.emplace(name, indices.size());
     const auto &op = binding.operation;
     const auto &sig = op.signature;
-    auto symbol = "graphc_native_" + binding.adapter;
+    auto symbol = (op.version2 ? "graphc_native_2_" : "graphc_native_") + binding.adapter;
     if (providers.insert(symbol).second)
-      source += "extern const GCNativeProvider " + symbol + ";\n";
+      source += std::string("extern const GCNativeProvider") + (op.version2 ? "V2 " : " ") +
+                symbol + ";\n";
     // Only validated ASCII names and a restricted ABI version reach C source.
     const char *mode = op.ownership == host::Ownership::Create    ? "NATIVE_CREATE"
                        : op.ownership == host::Ownership::Borrow  ? "NATIVE_BORROW"
                        : op.ownership == host::Ownership::Release ? "NATIVE_RELEASE"
                                                                   : "NATIVE_VALUE";
-    table += "{&" + symbol + ",\"" + binding.library + "\",\"" + binding.version + "\",\"" +
-             name + "\",\"" + op.resource + "\"," + mode + "," +
-             std::to_string(binding.maxCalls) + "," + std::to_string(sig.inputWidth()) + "," +
-             std::to_string(sig.parameters.size()) + "," + types.add(sig.result) + ",{";
+    table += (op.version2 ? "{NULL,&" + symbol : "{&" + symbol + ",NULL") + ",\"" +
+             binding.library + "\",\"" + binding.version + "\",\"" + name + "\",\"" +
+             op.resource + "\"," + mode + "," + std::to_string(binding.maxCalls) + "," +
+             std::to_string(sig.inputWidth()) + "," + std::to_string(sig.parameters.size()) +
+             "," + types.add(sig.result) + ",{";
     if (sig.parameters.empty())
       table += "NULL";
     for (const auto &p : sig.parameters)
-      table += types.add(p) + ",";
+      table += types.add(p.storage()) + ",";
     auto key = capabilityKey(name, sig);
-    table += "},{" + word(key, 0) + word(key, 8) + word(key, 16) + word(key, 24) + "}},\n";
+    table += "},{" + word(key, 0) + word(key, 8) + word(key, 16) + word(key, 24) + "},";
+    table += "UINT64_C(" + std::to_string(sig.bufferLayout()) + ")," +
+             std::to_string(sig.outputKind()) + "," +
+             std::to_string(sig.buffers ? sig.buffers->output : 0) + ",{";
+    if (sig.buffers && !sig.buffers->inputs.empty()) {
+      for (auto bound : sig.buffers->inputs)
+        table += std::to_string(bound) + ",";
+    } else
+      table += "0";
+    table += "}},\n";
   }
   source += table + "};\nstatic const struct native_site "
                     "native_sites[GRAPHC_NATIVE_SITES+1] = {\n";
@@ -607,13 +620,26 @@ std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBy
     if (signature.effects.memory)
       prefix += "#define GRAPHC_MEMORY_BYTES " + std::to_string(memoryBytes) + "\n";
     auto bridge = nativeBridge(bindings, types);
-    if (bindings)
+    if (bindings) {
       prefix.insert(0, Platform);
-    prefix.append(Guard).append(Frame).append(types.source).append(table).append(bridge);
+      prefix += "#define GRAPHC_NATIVE_RECORD " + std::to_string(MaxReplayBytes) + "\n";
+      // Emit validated interface data as bytes. Never splice operator
+      // options, diagnostics or untrusted strings into generated C source.
+      auto header = "{\"format\":" + json(replayFormat(signature.capabilities)) +
+                    ",\"capabilities\":" + json(capabilityTable(signature.capabilities)) +
+                    ",\"calls\":[";
+      bridge += "static const char record_header[] = {";
+      if (header.size() < MaxReplayBytes)
+        for (auto c : header)
+          bridge += std::to_string(static_cast<unsigned char>(c)) + ",";
+      bridge += "0};\n";
+      bridge.append(NativeRecord);
+    }
+    prefix.append(Guard).append(Frame).append(types.source).append(table);
     if (signature.effects.memory) {
       prefix.append(cMemoryRuntime()).append(MemoryCommand).append(layouts);
     }
-    return prefix.append(FrameCommand);
+    return prefix.append(bridge).append(FrameCommand);
   }
   std::string parameters;
   for (auto type : signature.parameters)
@@ -691,12 +717,12 @@ std::string host::serviceAdapter(NodeID id, const Signature &signature, size_t m
   if (signature.effects.memory)
     source += "#define GRAPHC_MEMORY_BYTES " + std::to_string(memoryBytes) + "\n";
   auto bridge = nativeBridge(bindings, types);
-  source.append(Guard).append(Frame).append(types.source).append(bridge);
+  source.append(Guard).append(Frame).append(types.source);
   source += "static const struct spec *const state_type = " + state +
             ", *const reply_type = " + result + ";\n";
   if (signature.effects.memory)
     source.append(cMemoryRuntime()).append(MemoryCommand);
-  return source.append(Service).append(Scheduler);
+  return source.append(bridge).append(Service).append(Scheduler);
 }
 
 std::string cFunction(NodeID id) { return "call_" + symbol(id); }

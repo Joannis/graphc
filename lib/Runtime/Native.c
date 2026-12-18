@@ -1,4 +1,4 @@
-// Standalone graphc.native/1 bridge. Descriptors and call sites are generated
+// Standalone graphc.native bridge. Descriptors and call sites are generated
 // from the checked closure. No dynamic symbol lookup or graph-supplied address.
 #include <sys/random.h>
 #include <unistd.h>
@@ -6,12 +6,15 @@
 enum native_mode { NATIVE_VALUE, NATIVE_CREATE, NATIVE_BORROW, NATIVE_RELEASE };
 struct native_operation {
   const GCNativeProvider *provider;
+  const GCNativeProviderV2 *provider2;
   const char *library, *version, *name, *resource;
   enum native_mode mode;
   unsigned maximum, input_words, count;
   const struct spec *result;
   const struct spec *params[8];
   uint64_t key[4];
+  uint64_t layout;
+  unsigned output_kind, output_bytes, input_bytes[8];
 };
 struct native_site {
   uint64_t high, low, position;
@@ -23,12 +26,26 @@ static const struct native_site native_sites[GRAPHC_NATIVE_SITES + 1];
 static unsigned native_grants[GRAPHC_NATIVE_COUNT];
 static unsigned native_calls;
 static int native_active;
+#ifdef GRAPHC_NATIVE_RECORD
+static const char *record_path;
+static void record_args(const struct native_operation *, const GCNativeCallV2 *);
+static void record_result(const struct native_operation *, const int64_t *,
+                          const GCNativeBuffer *);
+#endif
 
 // The link policy limits the available operations. Require an exact, duplicate-
 // free runtime allowlist too, including declarations on untaken branches.
 static int authorize_native(int *argc, char **argv) {
   int next = 1;
   for (int i = 1; i < *argc; ++i) {
+#ifdef GRAPHC_NATIVE_RECORD
+    if (!strcmp(argv[i], "--record")) {
+      if (record_path || ++i == *argc || !*argv[i])
+        goto denied;
+      record_path = argv[i];
+      continue;
+    }
+#endif
     if (strcmp(argv[i], "--grant")) {
       argv[next++] = argv[i];
       continue;
@@ -47,10 +64,15 @@ static int authorize_native(int *argc, char **argv) {
   for (unsigned i = 0; i < GRAPHC_NATIVE_COUNT; ++i) {
     const struct native_operation *op = native_operations + i;
     const GCNativeProvider *p = op->provider;
+    const GCNativeProviderV2 *v2 = op->provider2;
     if (!native_grants[i])
       goto denied;
-    if (p->abi != GRAPHC_NATIVE_ABI || !p->library || !p->version || !p->invoke ||
-        strcmp(op->library, p->library) || strcmp(op->version, p->version)) {
+    const char *library = v2 ? v2->library : p->library;
+    const char *version = v2 ? v2->version : p->version;
+    if ((v2 ? v2->abi != GRAPHC_NATIVE_ABI_V2 || !v2->invoke
+            : p->abi != GRAPHC_NATIVE_ABI || !p->invoke) ||
+        !library || !version || strcmp(op->library, library) ||
+        strcmp(op->version, version)) {
       fputs("{\"error\":\"native_abi\"}\n", stderr);
       return 0;
     }
@@ -108,14 +130,23 @@ static struct native_handle *native_lookup(const struct native_operation *op,
     struct native_handle *handle = &native_handles[args[0] - 1];
     if (handle->object.data && handle->nonce == args[1] &&
         handle->creator->provider == op->provider &&
+        handle->creator->provider2 == op->provider2 &&
         !strcmp(handle->creator->resource, op->resource))
       return handle;
   }
   native_error("native_resource", op->name, site);
 }
 
-void graphc_external(uint64_t high, uint64_t low, uint64_t site, uint64_t in, uint64_t out,
-                     int64_t *frame) {
+#ifdef GRAPHC_MEMORY_BYTES
+_Static_assert((int)GC_VECTOR == (int)GC_NATIVE_I64 && (int)GC_TEXT == (int)GC_NATIVE_UTF8 &&
+                   (int)GC_BYTES == (int)GC_NATIVE_BYTES,
+               "external buffer encodings differ");
+static uint8_t native_input[GC_NATIVE_MAX_BYTES], native_output[GC_NATIVE_MAX_BYTES];
+#endif
+
+static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t in,
+                            uint64_t out, int64_t *frame, void *memory, uint64_t layout,
+                            uint64_t kind) {
   const struct native_site *at = NULL;
   for (unsigned i = 0; i < GRAPHC_NATIVE_SITES; ++i) {
     const struct native_site *p = native_sites + i;
@@ -127,31 +158,66 @@ void graphc_external(uint64_t high, uint64_t low, uint64_t site, uint64_t in, ui
   if (!native_active || !at || !frame)
     native_error("native_site", "", site);
   const struct native_operation *op = &native_operations[at->operation];
-  if (in != op->input_words || out != op->result->width ||
+  if (in != op->input_words || out != op->result->width || layout != op->layout ||
+      kind != op->output_kind || !!memory != !!(layout || kind) ||
       memcmp(frame, op->key, sizeof op->key))
     native_error("native_site", op->name, site);
-  const int64_t *args = frame + 4;
+  int64_t *args = frame + 4;
+  int64_t result[64] = {0};
+  GCNativeCallV2 call = {
+      {op->name, args, in, result, out, NULL, {NULL, NULL}}, op->count, {{0}}, {0}};
+#ifdef GRAPHC_MEMORY_BYTES
+  uint64_t used = 0;
+  if (kind) {
+    memset(native_output, 0, op->output_bytes);
+    call.output = (GCNativeBuffer){native_output, op->output_bytes, 0, op->output_kind};
+  }
+#endif
   unsigned offset = 0;
   for (unsigned i = 0; i < op->count; ++i) {
+#ifdef GRAPHC_MEMORY_BYTES
+    if (op->input_bytes[i]) {
+      unsigned encoding = (layout >> (8 * i + 6)) & 3;
+      uint64_t size = 0;
+      if (op->input_bytes[i] > sizeof native_input - used || offset + 3 > in ||
+          ((layout >> (8 * i)) & 63) != offset)
+        native_error("native_site", op->name, site);
+      int code = graphc_copy_view(memory, encoding, args + offset, native_input + used,
+                                  op->input_bytes[i], &size);
+      if (code)
+        graphc_fail(code, high, low, site);
+      call.inputs[i] = (GCNativeSpan){native_input + used, size, encoding};
+      memset(args + offset, 0, 3 * sizeof *args);
+      used += size;
+      offset += 3;
+      continue;
+    }
+#endif
     const struct spec *param = op->params[i];
-    if (!valid_item(param, args + offset))
+    if (offset + param->width > in || !valid_item(param, args + offset))
       native_error("native_argument", op->name, site);
     offset += param->width;
   }
+  if (offset != in)
+    native_error("native_site", op->name, site);
   if (!native_grants[at->operation] || native_calls >= GRAPHC_NATIVE_CALLS)
     native_error("capability_limit", op->name, site);
   --native_grants[at->operation];
   ++native_calls;
+#ifdef GRAPHC_NATIVE_RECORD
+  record_args(op, &call);
+#endif
 
-  int64_t result[64] = {0};
-  GCNativeCall call = {op->name, args, in, result, out, NULL, {NULL, NULL}};
   if (op->mode == NATIVE_RELEASE) {
     native_drop(native_lookup(op, args, site));
     frame[0] = 1;
+#ifdef GRAPHC_NATIVE_RECORD
+    record_result(op, frame, NULL);
+#endif
     return;
   }
   if (op->mode == NATIVE_BORROW)
-    call.resource = native_lookup(op, args, site)->object.data;
+    call.base.resource = native_lookup(op, args, site)->object.data;
   int64_t nonce = 0;
   if (op->mode == NATIVE_CREATE) {
     if (native_live >= GRAPHC_NATIVE_RESOURCES)
@@ -159,22 +225,57 @@ void graphc_external(uint64_t high, uint64_t low, uint64_t site, uint64_t in, ui
     if (getentropy(&nonce, sizeof nonce))
       native_error("native_resource", op->name, site);
   }
-  int status = op->provider->invoke(&call);
-  int created = call.created.data && call.created.destroy;
-  if (status || (op->mode == NATIVE_CREATE
-                     ? !created
-                     : call.created.data != NULL || call.created.destroy != NULL)) {
+  int status =
+      op->provider2 ? op->provider2->invoke(&call) : op->provider->invoke(&call.base);
+  GCNativeResource object = call.base.created;
+  int created = object.data && object.destroy;
+  if (status || (op->mode == NATIVE_CREATE ? !created
+                                           : object.data != NULL || object.destroy != NULL)) {
     if (created)
-      call.created.destroy(call.created.data);
+      object.destroy(object.data);
     native_error("capability_failed", op->name, site);
   }
   if (created) {
-    native_handles[native_issued++] = (struct native_handle){call.created, op, nonce};
+    native_handles[native_issued++] = (struct native_handle){object, op, nonce};
     ++native_live;
     result[0] = native_issued;
     result[1] = nonce;
   }
-  if (!valid_item(op->result, result))
+  if (call.output.capacity != op->output_bytes || call.output.kind != kind ||
+      call.output.written > op->output_bytes)
     native_error("capability_response", op->name, site);
+#ifdef GRAPHC_MEMORY_BYTES
+  if (kind) {
+    if (call.output.data != native_output || result[0] ||
+        (kind == GC_NATIVE_I64 && call.output.written % 8))
+      native_error("capability_response", op->name, site);
+    int code = graphc_own_buffer(memory, kind, native_output, call.output.written, frame);
+    if (code == GC_UNICODE)
+      native_error("capability_response", op->name, site);
+    if (code)
+      graphc_fail(code, high, low, site);
+#ifdef GRAPHC_NATIVE_RECORD
+    record_result(op, NULL, &call.output);
+#endif
+    return;
+  }
+#endif
+  if (call.output.data || !valid_item(op->result, result))
+    native_error("capability_response", op->name, site);
+#ifdef GRAPHC_NATIVE_RECORD
+  record_result(op, result, NULL);
+#endif
   memcpy(frame, result, out * sizeof *frame);
 }
+
+void graphc_external(uint64_t high, uint64_t low, uint64_t site, uint64_t in, uint64_t out,
+                     int64_t *frame) {
+  native_dispatch(high, low, site, in, out, frame, NULL, 0, 0);
+}
+
+#ifdef GRAPHC_MEMORY_BYTES
+void graphc_buffered(uint64_t high, uint64_t low, uint64_t site, uint64_t in, uint64_t out,
+                     int64_t *frame, GCMemory *memory, uint64_t layout, uint64_t kind) {
+  native_dispatch(high, low, site, in, out, frame, memory, layout, kind);
+}
+#endif

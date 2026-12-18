@@ -122,7 +122,7 @@ void permissions(Match &m, const Matcher &matcher, const Value &request) {
     return;
   }
   const auto &external = m.entry->applicability->payload.at("external");
-  bool native = external.at("abi") == packages::NativeABI;
+  bool native = packages::isNativeABI(external.at("abi"));
   if (mode != "replay" && (mode == "native") != native)
     m.reject("external_abi_mismatch", external.at("abi"));
   if (mode == "live" && !native && !matcher.replay) {
@@ -564,7 +564,7 @@ Match Matcher::evaluate(const Entry &e, const Value &request) const {
   m.effects = profile.at("effects").array();
   m.sites = profile.at("sites").array();
   const auto &external = app.at("external");
-  if (!external.isNull() && external.at("abi") != packages::NativeABI)
+  if (!external.isNull() && !packages::isNativeABI(external.at("abi")))
     for (auto &effect : external.at("effects").array())
       addUnique(m.effects, effect);
   if (auto *required = request.find("required_effects"))

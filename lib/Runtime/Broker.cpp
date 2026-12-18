@@ -1,4 +1,5 @@
 #include "Broker.h"
+#include "Buffers.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
@@ -8,42 +9,77 @@ namespace {
 using namespace std::chrono;
 constexpr size_t MaxProviderBytes = 64 * 1024;
 
-Array expand(const CallInterface &sig, std::span<const int64_t> inputs) try {
+Array expand(const CallInterface &sig, std::span<const int64_t> inputs,
+             std::string_view payload) try {
   Array args;
   for (const auto &type : sig.parameters) {
-    args.emplace_back(type.expand(inputs.first(type.width())));
+    if (type.collection()) {
+      auto n = static_cast<uint64_t>(inputs.front());
+      if (!sig.buffers || n > payload.size() || inputs[1] || inputs[2])
+        throw Error("worker", "invalid external buffer descriptor");
+      if (n > sig.buffers->inputs[args.size()])
+        throw Error("capability_limit", "input exceeds the declared external buffer limit");
+      args.emplace_back(decodeBuffer(type, payload.substr(0, n)));
+      payload.remove_prefix(n);
+    } else
+      args.emplace_back(type.expand(inputs.first(type.width())));
     inputs = inputs.subspan(type.width());
   }
+  if (!payload.empty())
+    throw Error("worker", "unused external buffer bytes");
   return args;
-} catch (const Error &) {
+} catch (const Error &e) {
+  if (e.code == "capability_limit")
+    throw;
   throw Error("worker", "invalid external argument slots");
+}
+
+// Compare the typed wire representation, including signed zero and binary
+// payloads. Graph descriptors and native addresses are never replay inputs.
+bool matches(const CallInterface &sig, const Array &expected, const Array &actual) {
+  for (size_t i = 0; i < expected.size(); ++i) {
+    auto &type = sig.parameters[i];
+    if (type.collection()) {
+      auto n = sig.buffers->inputs[i];
+      if (encodeBuffer(type, expected[i], n) != encodeBuffer(type, actual[i], n))
+        return false;
+    } else if (type.flatten(expected[i]) != type.flatten(actual[i]))
+      return false;
+  }
+  return true;
 }
 
 // A provider receives one JSON request on stdin. The graph supplies no
 // executable, environment, flags, files or descriptors. Never forward a
 // provider's stdout/stderr or process diagnostics on an error path.
-std::vector<int64_t> invoke(const CapabilityGrants::Grant &grant, const std::string &name,
-                            const Array &args, Deadline deadline) {
+Value invoke(const CapabilityGrants::Grant &grant, const std::string &name, const Array &args,
+             Deadline deadline) {
   auto request = json(Object{{"name", name}, {"args", args}}) + "\n";
-  if (request.size() > MaxProviderBytes)
-    throw Error("capability_limit", "provider request exceeds 64 KiB");
+  auto limit = grant.interface.buffers ? MaxReplayBytes : MaxProviderBytes;
+  if (request.size() > limit)
+    throw Error("capability_limit", "provider request exceeds its byte budget");
   std::string reply;
   try {
     std::string_view packet[]{request};
-    reply =
-        supervise(ProcessKind::Provider, grant.command, packet,
-                  std::min(deadline, steady_clock::now() + grant.timeout), MaxProviderBytes);
+    reply = supervise(ProcessKind::Provider, grant.command, packet,
+                      std::min(deadline, steady_clock::now() + grant.timeout), limit);
   } catch (const Error &e) {
     if (e.code == "timeout")
       throw Error("capability_timeout", "provider timed out for " + name);
     if (e.code == "capability_response")
-      throw Error("capability_response", "provider exceeded 64 KiB for " + name);
+      throw Error("capability_response", "provider exceeded its response budget for " + name);
     throw Error("capability_failed", "provider failed for " + name);
   }
   try {
     auto response = parseJSON(reply);
-    if (response.object().size() == 1)
-      return grant.interface.result.flatten(response.at("result"));
+    if (response.object().size() == 1) {
+      auto &type = grant.interface.result;
+      auto &result = response.at("result");
+      if (type.collection())
+        return decodeBuffer(type,
+                            encodeBuffer(type, result, grant.interface.buffers->output));
+      return type.expand(type.flatten(result));
+    }
   } catch (const Error &) {
   }
   throw Error("capability_response", "invalid provider result for " + name);
@@ -73,8 +109,9 @@ Broker::Broker(const Capabilities &caps, ExternalCalls calls, size_t cases, Reso
     validateReplay(*calls.replay, caps, cases);
     return;
   }
-  record = Object{
-      {"format", ReplayFormat}, {"capabilities", capabilityTable(caps)}, {"calls", Array{}}};
+  record = Object{{"format", replayFormat(caps)},
+                  {"capabilities", capabilityTable(caps)},
+                  {"calls", Array{}}};
   bytes = json(record).size();
   if (bytes > MaxReplayBytes)
     throw Error("capability_limit", "capability table exceeds recording budget");
@@ -94,9 +131,9 @@ std::optional<std::string> Broker::accept(std::string_view packet, Deadline dead
   if (call.inputs.size() != sig.inputWidth() || call.width != sig.result.width())
     throw Error("worker", "incorrect external call widths");
   lastCase = call.index;
-  auto args = expand(sig, call.inputs);
-  std::vector<int64_t> result;
+  Value result;
   try {
+    auto args = expand(sig, call.inputs, call.payload);
     if (index >= protocol::MaxCalls)
       throw Error("capability_limit", "external calls exceed the batch limit of 256");
     if (calls.replay) {
@@ -104,10 +141,10 @@ std::optional<std::string> Broker::accept(std::string_view packet, Deadline dead
       if (index >= entries.size() ||
           entries[index].at("case").unsignedInteger() != call.index ||
           entries[index].at("name").string() != name ||
-          sig.flatten(entries[index].at("args").array()) != call.inputs)
+          !matches(sig, entries[index].at("args").array(), args))
         throw Error("replay_mismatch", "unexpected call to " + name + " at recording index " +
                                            std::to_string(index));
-      result = sig.result.flatten(entries[index].at("result"));
+      result = entries[index].at("result");
       event("external_replayed");
     } else {
       if (!endpoint.remaining)
@@ -118,17 +155,24 @@ std::optional<std::string> Broker::accept(std::string_view packet, Deadline dead
       Value row = Object{{"case", call.index},
                          {"name", name},
                          {"args", std::move(args)},
-                         {"result", sig.result.expand(result)}};
+                         {"result", result}};
       bytes += json(row).size() + (rows.empty() ? 0 : 1);
       if (bytes > MaxReplayBytes)
         throw Error("capability_limit", "recording exceeds 256 KiB");
       rows.push_back(std::move(row));
     }
   } catch (const Error &error) {
+    if (error.code == "worker")
+      throw;
     throw GuardFailure(error.code, error.what(), call.origin.str(), call.index, call.site);
   }
   ++index;
-  return protocol::resultPacket(result);
+  if (sig.result.collection()) {
+    auto bytes = encodeBuffer(sig.result, result, sig.buffers->output);
+    int64_t length = static_cast<int64_t>(bytes.size());
+    return protocol::resultPacket({&length, 1}, bytes);
+  }
+  return protocol::resultPacket(sig.result.flatten(result));
 }
 
 void Broker::finish(NodeID subject) {

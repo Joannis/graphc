@@ -57,8 +57,10 @@ void boundary(const Value &contract) {
 
 Imports imports(const Value &contract) try {
   require(contract.object().size() == (contract.find("options") ? 7 : 6) &&
-              contract.at("abi") == NativeABI,
-          "expected graphc.native/1, library, version, targets, assumptions and operations");
+              isNativeABI(contract.at("abi")),
+          "expected graphc.native/1 or /2, library, version, targets, assumptions and "
+          "operations");
+  auto v2 = contract.at("abi") == BufferedNativeABI;
   boundary(contract);
   auto &operations = contract.at("operations").object();
   require(!operations.empty() && operations.size() <= MaxCapabilities,
@@ -70,9 +72,9 @@ Imports imports(const Value &contract) try {
             "invalid native operation or fields");
     labels(value.at("effects"), true, validCapability);
     const auto &abi = value.at("interface");
-    auto sig = CallInterface::parse(abi);
-    require(!sig.hasCollections() && sig.value() == abi,
-            "expected a concrete inline native interface");
+    auto sig = CallInterface::external(abi);
+    require((v2 || !sig.buffers) && sig.value() == abi,
+            "expected a concrete interface, with graphc.native/2 for buffer transfers");
     auto &ownership = value.at("ownership");
     Ownership use = Ownership::Value;
     std::string resource;
@@ -97,7 +99,7 @@ Imports imports(const Value &contract) try {
         }
       }
     }
-    result.emplace(name, Import{std::move(sig), use, std::move(resource)});
+    result.emplace(name, Import{std::move(sig), use, std::move(resource), v2});
   }
   for (const auto &[name, op] : result)
     require(op.resource.empty() || created.contains(op.resource),
@@ -340,7 +342,7 @@ void checkProviderExecution(const Snapshot &snapshot, NodeID entry) {
                 "native package needs a linked adapter: " + name);
     }
     boundaries(snapshot, subject, [](const Value &external) {
-      authorize(external.at("abi") != NativeABI, "a native binding requires --native");
+      authorize(!isNativeABI(external.at("abi")), "a native binding requires --native");
     });
     for (auto edge : snapshot.at(subject).dependencies)
       if (edge.kind == DependencyKind::Implementation)
@@ -413,7 +415,7 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
       throw Error("native_contract", "program differs from selected package source",
                   unit.id.str());
     boundaries(program, unit.id, [&](const Value &external) {
-      authorize(external.at("abi") == NativeABI, "provider implementation requires a worker");
+      authorize(isNativeABI(external.at("abi")), "provider implementation requires a worker");
       auto sig = readSignature(program, unit.id);
       for (const auto &[name, _] : sig.capabilities) {
         auto binding = plan.bindings.find(name);

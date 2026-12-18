@@ -9,25 +9,33 @@ namespace graphc::packages {
 namespace {
 using namespace internal;
 
-// Semantics 15 adds only an output operation. Retain the canonical bytes
-// of bundles and receipts whose functions use the original language.
+// Retain the canonical bytes of bundles and receipts whose functions use
+// an earlier language. Buffer bounds are part of the v16 call interface.
 int requiredSemantics(const Node &node) {
   if (node.kind != NodeKind::Function)
     return BaseSemantics;
-  bool text = false;
+  if (auto *caps = node.payload.find("capabilities"))
+    for (const auto &[_, endpoint] : caps->object())
+      if (endpoint.find("buffers"))
+        return 16;
+  int version = BaseSemantics;
   auto visit = [&](auto &self, const Value &expr) -> void {
     auto *args = std::get_if<Array>(&expr.data);
-    if (text || !args || args->empty())
+    if (version == 16 || !args || args->empty())
       return;
+    if (args->front() == "text_literal" || args->front() == "bytes_literal") {
+      version = 16;
+      return;
+    }
     if (args->front() == "emit_text") {
-      text = true;
+      version = 15;
       return;
     }
     detail::eachOperand(
         expr, [&](const Value &child, size_t, std::string_view) { self(self, child); });
   };
   visit(visit, node.payload.at("body"));
-  return text ? 15 : BaseSemantics;
+  return version;
 }
 
 bool serviceBundle(const Manifest &manifest) {
@@ -60,7 +68,7 @@ void checkMember(NodeID id, const Node &node, const Manifest &manifest) {
     if (library::is(node, library::Applicability)) {
       const auto &external = node.payload.at("external");
       if (!external.isNull() &&
-          (!manifest.native.isNull() || external.at("abi") == NativeABI) &&
+          (!manifest.native.isNull() || isNativeABI(external.at("abi"))) &&
           external != manifest.native)
         throw Error("native_contract", "semantic and package trust boundaries differ",
                     id.str());

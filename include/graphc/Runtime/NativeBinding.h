@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 #define GRAPHC_NATIVE_ABI 1
+#define GRAPHC_NATIVE_ABI_V2 2
 
 typedef struct {
   void *data;
@@ -38,6 +39,48 @@ typedef struct {
   const char *version;
   int (*invoke)(GCNativeCall *call);
 } GCNativeProvider;
+
+// graphc.native/2. All sizes and bounds are in bytes. UTF-8 has no implicit
+// terminator. I64 lanes are big-endian two's complement. The host owns the
+// transfer buffers. A provider must never retain any of these pointers.
+enum {
+  GC_NATIVE_INLINE = 0,
+  GC_NATIVE_I64 = 1,
+  GC_NATIVE_UTF8 = 2,
+  GC_NATIVE_BYTES = 3,
+  GC_NATIVE_MAX_BYTES = 65536
+};
+
+typedef struct {
+  const uint8_t *data;
+  uint64_t size;
+  unsigned kind;
+} GCNativeSpan;
+
+typedef struct {
+  uint8_t *data;
+  uint64_t capacity;
+  uint64_t written;
+  unsigned kind;
+} GCNativeBuffer;
+
+typedef struct {
+  // The v1 prefix retains its value and resource conventions. A view has
+  // three zero words here. A buffer result has one reserved zero word.
+  GCNativeCall base;
+  uint64_t count;
+  GCNativeSpan inputs[8]; // indexed by parameter, including inline values
+  GCNativeBuffer output;  // write at most capacity bytes and set written
+} GCNativeCallV2;
+
+// Define graphc_native_2_ID. Keeping distinct symbols prevents accidental
+// linkage of a v1 callback under a v2 contract.
+typedef struct {
+  uint32_t abi;
+  const char *library;
+  const char *version;
+  int (*invoke)(GCNativeCallV2 *call);
+} GCNativeProviderV2;
 
 #ifdef __cplusplus
 }

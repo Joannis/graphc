@@ -79,7 +79,7 @@ void checkImplementation(const Snapshot &snapshot, const Node &impl) {
           "external implementations must describe their trust boundary");
   if (!sig.capabilities.empty()) {
     const auto &external = app.payload.at("external");
-    if (external.at("abi") == packages::NativeABI) {
+    if (packages::isNativeABI(external.at("abi"))) {
       auto &operations = external.at("operations").object();
       for (const auto &[name, abi] : sig.capabilities)
         require(operations.contains(name) &&
@@ -174,7 +174,7 @@ Node record(NodeID id, const Value &data, Value metadata) try {
       require(Type::validLabel(key) && value.string().size() <= 128,
               "invalid resource estimate");
     const auto &external = data.at("external");
-    if (!external.isNull() && external.at("abi") == packages::NativeABI) {
+    if (!external.isNull() && packages::isNativeABI(external.at("abi"))) {
       packages::validateNativeContract(external);
       require(data.at("targets") == external.at("targets"),
               "native target declarations must agree");

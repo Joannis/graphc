@@ -18,7 +18,8 @@ template <class V, class Visitor> void eachOperand(V &source, Visitor visit) {
   if (!args || args->size() < 2)
     return;
   const auto &op = args->front().string();
-  if (op == "literal" || op == "const" || op == "arg" || op == "local" || op == "emit_text")
+  if (op == "literal" || op == "const" || op == "arg" || op == "local" || op == "emit_text" ||
+      op == "text_literal" || op == "bytes_literal")
     return;
   if (op == "record") {
     auto *fields = std::get_if<Object>(&(*args)[1].data);

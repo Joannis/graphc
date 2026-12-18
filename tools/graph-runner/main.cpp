@@ -95,10 +95,14 @@ size_t page(StreamPhase phase, size_t index, GCMemory &m, std::string &data) noe
   return size;
 }
 
-// In addition to guards and the arena bridge, external objects may import
-// this bridge. No system allocation, resolution or provider code after filtering.
-extern "C" void graphc_external(uint64_t hi, uint64_t lo, uint64_t site, uint64_t in,
-                                uint64_t out, int64_t *frame) noexcept {
+extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo,
+                                         uint64_t site) noexcept;
+
+// No allocation, resolution or provider code after filtering. There is one
+// outstanding call per worker. Only value bytes ever leave the invocation.
+uint8_t transfer[MaxExternalBytes];
+void exchange(uint64_t hi, uint64_t lo, uint64_t site, uint64_t in, uint64_t out,
+              int64_t *frame, GCMemory *memory, uint64_t layout, uint64_t kind) noexcept {
   // Send the first over-budget request for a located diagnostic. The
   // supervisor rejects it before dispatching to any provider.
   if (!site || site > MaxExpressionOperations || in > MaxSlots || !out || out > MaxSlots ||
@@ -118,9 +122,31 @@ extern "C" void graphc_external(uint64_t hi, uint64_t lo, uint64_t site, uint64_
     word(header + CallKey + i * 8, frame[i]);
   header[CallInputs] = static_cast<char>(in);
   header[CallOutputs] = static_cast<char>(out);
+  uint64_t used = 0, end = 0;
+  for (; layout; layout >>= 8) {
+    auto parameter = layout & 255;
+    if (!parameter)
+      continue;
+    auto slot = parameter & 63;
+    if (slot < end || slot + 3 > in)
+      std::_Exit(2);
+    auto *descriptor = frame + 4 + slot;
+    uint64_t bytes = 0;
+    if (auto code = graphc_copy_view(memory, parameter >> 6, descriptor, transfer + used,
+                                     sizeof transfer - used, &bytes))
+      graphc_fail(code, hi, lo, site);
+    descriptor[0] = static_cast<int64_t>(bytes);
+    descriptor[1] = descriptor[2] = 0;
+    end = slot + 3;
+    used += bytes;
+  }
+  for (size_t j = 0; j < 4; ++j)
+    header[CallPayload + j] = static_cast<char>(used >> (24 - 8 * j));
   for (size_t i = 0; i < in; ++i)
     word(header + CallHeader + i * 8, frame[4 + i]);
   sendBytes({request, tag + CallHeader + in * 8});
+  if (used)
+    sendBytes({reinterpret_cast<const char *>(transfer), used});
 
   constexpr auto prefix = ResultMagic.size() + 1;
   char reply[prefix + MaxSlots * 8];
@@ -134,6 +160,26 @@ extern "C" void graphc_external(uint64_t hi, uint64_t lo, uint64_t site, uint64_
       bits = (bits << 8) | static_cast<unsigned char>(reply[prefix + i * 8 + j]);
     frame[i] = std::bit_cast<int64_t>(bits);
   }
+  if (kind) {
+    if (out != 1 || uint64_t(frame[0]) > sizeof transfer)
+      std::_Exit(2);
+    readExact(reinterpret_cast<char *>(transfer), frame[0]);
+    if (auto code = graphc_own_buffer(memory, kind, transfer, frame[0], frame))
+      graphc_fail(code, hi, lo, site);
+  }
+}
+
+extern "C" void graphc_external(uint64_t hi, uint64_t lo, uint64_t site, uint64_t in,
+                                uint64_t out, int64_t *frame) noexcept {
+  exchange(hi, lo, site, in, out, frame, nullptr, 0, 0);
+}
+
+extern "C" void graphc_buffered(uint64_t hi, uint64_t lo, uint64_t site, uint64_t in,
+                                uint64_t out, int64_t *frame, GCMemory *memory,
+                                uint64_t layout, uint64_t kind) noexcept {
+  if (!memory || (!layout && !kind))
+    std::_Exit(2);
+  exchange(hi, lo, site, in, out, frame, memory, layout, kind);
 }
 
 extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo,
@@ -291,9 +337,17 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     runtime[jit->mangleAndIntern("graphc_memory")] = llvm::orc::ExecutorSymbolDef(
         llvm::orc::ExecutorAddr::fromPtr(&graphc_memory),
         llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+  if (transfers.active)
+    runtime[jit->mangleAndIntern("graphc_own_buffer")] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr::fromPtr(&graphc_own_buffer),
+        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
   if (external)
     runtime[jit->mangleAndIntern("graphc_external")] = llvm::orc::ExecutorSymbolDef(
         llvm::orc::ExecutorAddr::fromPtr(&graphc_external),
+        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+  if (external && transfers.active)
+    runtime[jit->mangleAndIntern("graphc_buffered")] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr::fromPtr(&graphc_buffered),
         llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
   check(jit->getMainJITDylib().define(llvm::orc::absoluteSymbols(std::move(runtime))));
   size_t remaining = MaxInput;

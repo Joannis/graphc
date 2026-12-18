@@ -16,6 +16,7 @@ inline constexpr std::string_view Service = R"grc(@GRAPHC_NET_C@
 inline constexpr std::string_view Scheduler = R"grc(@GRAPHC_SCHEDULER_C@)grc";
 inline constexpr std::string_view Native = R"grc(@GRAPHC_NATIVE_H@
 @GRAPHC_NATIVE_C@)grc";
+inline constexpr std::string_view NativeRecord = R"grc(@GRAPHC_NATIVE_RECORD_C@)grc";
 inline constexpr std::string_view Options = R"grc(@GRAPHC_NATIVE_OPTIONS_H@
 #ifdef GRAPHC_TRANSPORT
 @GRAPHC_TRANSPORT_H@

@@ -70,7 +70,7 @@ add_dependencies(graphc_compiler GraphCSemIncGen)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   include/graphc/Semantics/Storage.h lib/Runtime/Memory.h lib/Runtime/Memory.c
   lib/Runtime/MemoryCommand.c lib/Runtime/Net.c lib/Runtime/Service.c lib/Runtime/Scheduler.c
-  include/graphc/Runtime/NativeBinding.h lib/Runtime/Native.c
+  include/graphc/Runtime/NativeBinding.h lib/Runtime/Native.c lib/Runtime/NativeRecord.c
   include/graphc/Runtime/NativeOptions.h include/graphc/Runtime/Transport.h lib/Runtime/NativeOptions.c
   lib/Runtime/Guard.c lib/Runtime/Command.c lib/Runtime/Frame.c lib/Runtime/FrameCommand.c)
 file(READ include/graphc/Semantics/Storage.h GRAPHC_STORAGE_H)
@@ -82,6 +82,7 @@ file(READ lib/Runtime/Service.c GRAPHC_SERVICE_C)
 file(READ lib/Runtime/Scheduler.c GRAPHC_SCHEDULER_C)
 file(READ include/graphc/Runtime/NativeBinding.h GRAPHC_NATIVE_H)
 file(READ lib/Runtime/Native.c GRAPHC_NATIVE_C)
+file(READ lib/Runtime/NativeRecord.c GRAPHC_NATIVE_RECORD_C)
 file(READ include/graphc/Runtime/NativeOptions.h GRAPHC_NATIVE_OPTIONS_H)
 file(READ include/graphc/Runtime/Transport.h GRAPHC_TRANSPORT_H)
 file(READ lib/Runtime/NativeOptions.c GRAPHC_NATIVE_OPTIONS_C)

@@ -84,6 +84,11 @@ Value describe(const SessionOptions &options, const Value &args) {
                      {"library_dirs", Array{}}};
     return Object{
         {"abi", packages::NativeABI},
+        {"buffered_abi", packages::BufferedNativeABI},
+        {"buffered_symbol", "graphc_native_2_ID"},
+        {"buffers", "Use graphc.native/2 for bounded transfers. See topic capabilities. "
+                    "Read GCNativeCallV2.inputs by parameter index. Fill output and set "
+                    "written. All transfer pointers expire at callback return."},
         {"package_format", packages::Manifest::NativeFormat},
         {"links_format", packages::NativeLinks},
         {"resolution_format", packages::NativeResolution},
@@ -137,18 +142,20 @@ Value describe(const SessionOptions &options, const Value &args) {
          "a linked call. Inspect graph.packages with verbose=true. Read manifest.native "
          "for operations, ownership, targets, effects and trusted assumptions. "
          "Call the exported functions and propagate their capabilities."},
-        {"ownership", "value uses inline values. create returns a handle. borrow takes "
+        {"ownership", "value passes data. create returns a handle. borrow takes "
                       "one as its first argument. release takes one handle and returns bool. "
                       "The host checks adapter, resource kind and lifetime per invocation."},
         {"execution", "Use graphc build [DB] [--service] --native FILE --exe NEW_FILE. "
                       "The operator pins the package digest, target, adapter object SHA-256, "
                       "allowed system libraries and call limits. Launch with one --grant "
                       "NAME for each required operation. No automatic native grants."},
-        {"trust", "The binding key selects graphc_native_ID. For a local unpackaged call, "
+        {"trust", "The v1 binding key selects graphc_native_ID. For a local unpackaged call, "
                   "replace package and digest with contract. Review adapters and system "
                   "libraries separately. They run with the executable's OS permissions."},
-        {"testing", "Supply graphc.replay/1 to graph.execute and tests. Verification never "
-                    "loads native adapters. Replay tests only establish recorded behavior."}};
+        {"testing", "Use --record NEW_FILE on a linked command, then pass the recording "
+                    "to graph.execute or a test. Use graphc.replay/2 for a capability "
+                    "table containing buffers, graphc.replay/1 otherwise. Verification "
+                    "never loads adapters. Replay only checks recorded behavior."}};
   }
   if (topic == "service") {
     auto signature = serviceSignature();
@@ -362,8 +369,10 @@ Value describe(const SessionOptions &options, const Value &args) {
                      Array{"move", Array{"local", 1}}}}},
         {"allocation",
          Array{Array{"alloc", "type", "reserve"},
-               Array{"try_alloc", "alloc, utf8 or owned record", "success with local 0",
-                     "fallback"},
+               Array{"text_literal", "static UTF-8 string"},
+               Array{"bytes_literal", "static UTF-8 string"},
+               Array{"try_alloc", "alloc, utf8, owned literal or owned record",
+                     "success with local 0", "fallback"},
                Array{"reserve", "mut", "capacity"}, Array{"try_reserve", "mut", "capacity"},
                Array{"try_push", "mut", "item"}}},
         {"iteration", Array{Array{"range", "start", "exclusive end"},
@@ -401,6 +410,18 @@ Value describe(const SessionOptions &options, const Value &args) {
     Object caps{{"sensors.temperature", Object{{"params", Array{"u32"}}, {"result", "f64"}}}};
     return Object{
         {"capabilities", caps},
+        {"buffered_example", Object{{"params", Array{Object{{"view", "bytes"}}, "i64"}},
+                                    {"result", "string"},
+                                    {"buffers", Object{{"lifetime", "call"},
+                                                       {"inputs", Array{4096, 0}},
+                                                       {"result", 8192}}}}},
+        {"buffers", "Declare memory. Borrow immutable views for one call. Return a new "
+                    "owner. Use bytes, string or vector<i64>. Provide byte limits per "
+                    "parameter and result, zero for inline values only. UTF-8 counts "
+                    "bytes. Vector limits are multiples of eight."},
+        {"max_input_bytes", MaxExternalBytes},
+        {"max_result_bytes", MaxExternalBytes},
+        {"buffered_replay_format", BufferedReplayFormat},
         {"expression", Array{"external", "sensors.temperature", Array{"literal", "u32", 42}}},
         {"declare", "Optional function payload field. Declare the same name and resolved "
                     "interface in every caller and export. Use dot-separated labels."},
@@ -652,6 +673,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"forms",
          Array{Array{"arg", 0}, Array{"input_length"}, Array{"byte", "index"},
                Array{"emit", "byte"}, Array{"emit_text", "static UTF-8 string"},
+               Array{"text_literal", "static UTF-8 string"},
+               Array{"bytes_literal", "static UTF-8 string"},
                Array{"if", "condition", "yes", "no"}, Array{"assert", "condition", "value"},
                Array{"let", "initializer", "body"}, Array{"local", 0},
                Array{"fold", "static maximum", "count", "initial", "step"},

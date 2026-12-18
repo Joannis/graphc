@@ -10,6 +10,7 @@ struct Import {
   CallInterface signature;
   Ownership ownership;
   std::string resource;
+  bool version2;
 };
 
 struct Binding {

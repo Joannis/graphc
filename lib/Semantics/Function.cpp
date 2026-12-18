@@ -2,6 +2,7 @@
 #include "Body.h"
 #include "TypeReferences.h"
 #include "graphc/Semantics/Flow.h"
+#include "graphc/Semantics/Storage.h"
 #include <algorithm>
 #include <array>
 #include <set>
@@ -9,30 +10,30 @@
 namespace graphc {
 namespace {
 constexpr auto Ops = std::to_array<std::string_view>(
-    {"integer",     "boolean",     "arg",          "result",
-     "add",         "sub",         "mul",          "div",
-     "rem",         "eq",          "ne",           "lt",
-     "le",          "gt",          "ge",           "and",
-     "or",          "not",         "if",           "call",
-     "assert",      "let",         "local",        "fold",
-     "bit_and",     "bit_or",      "bit_xor",      "shl",
-     "lshr",        "ashr",        "literal",      "array",
-     "record",      "at",          "put",          "length",
-     "field",       "with",        "ok",           "error",
-     "is_ok",       "unwrap",      "unwrap_error", "input_length",
-     "byte",        "emit",        "emit_text",    "output_length",
-     "output_byte", "const",       "proof_index",  "vector",
-     "string",      "capacity",    "append",       "concat",
-     "slice",       "cast",        "external",     "alloc",
-     "try_alloc",   "move",        "drop",         "borrow",
-     "mut",         "input_view",  "range",        "each",
-     "push",        "try_push",    "extend",       "try_extend",
-     "reserve",     "try_reserve", "insert",       "try_insert",
-     "remove",      "contains",    "get",          "get_or",
-     "sort",        "sort_by",     "clear",        "emit_bytes",
-     "put_field",   "utf8",        "memory_limit", "memory_used",
-     "memory_peak"});
-static_assert(Ops.size() == static_cast<size_t>(Op::MemoryPeak) + 1);
+    {"integer",     "boolean",      "arg",          "result",
+     "add",         "sub",          "mul",          "div",
+     "rem",         "eq",           "ne",           "lt",
+     "le",          "gt",           "ge",           "and",
+     "or",          "not",          "if",           "call",
+     "assert",      "let",          "local",        "fold",
+     "bit_and",     "bit_or",       "bit_xor",      "shl",
+     "lshr",        "ashr",         "literal",      "array",
+     "record",      "at",           "put",          "length",
+     "field",       "with",         "ok",           "error",
+     "is_ok",       "unwrap",       "unwrap_error", "input_length",
+     "byte",        "emit",         "emit_text",    "output_length",
+     "output_byte", "const",        "proof_index",  "vector",
+     "string",      "capacity",     "append",       "concat",
+     "slice",       "cast",         "external",     "alloc",
+     "try_alloc",   "move",         "drop",         "borrow",
+     "mut",         "input_view",   "range",        "each",
+     "push",        "try_push",     "extend",       "try_extend",
+     "reserve",     "try_reserve",  "insert",       "try_insert",
+     "remove",      "contains",     "get",          "get_or",
+     "sort",        "sort_by",      "clear",        "emit_bytes",
+     "put_field",   "utf8",         "memory_limit", "memory_used",
+     "memory_peak", "text_literal", "bytes_literal"});
+static_assert(Ops.size() == static_cast<size_t>(Op::BytesLiteral) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);
@@ -342,9 +343,9 @@ Signature Signature::fromPayload(const Value &v, const Type::Resolver &resolve) 
     for (const auto &[name, descriptor] : caps) {
       if (!validCapability(name))
         throw Error("capability", "invalid capability name");
-      auto external = CallInterface::parse(descriptor, resolve);
-      if (external.hasCollections())
-        throw Error("capability", "external calls require inline values");
+      auto external = CallInterface::external(descriptor, resolve);
+      if (external.buffers && !sig.effects.memory)
+        throw Error("effects", "buffered external operations require the memory effect");
       sig.capabilities.emplace(name, std::move(external));
     }
   }
@@ -358,7 +359,13 @@ Value CallInterface::value() const {
   Array params;
   for (const auto &param : parameters)
     params.emplace_back(param.value());
-  return Object{{"params", std::move(params)}, {"result", result.value()}};
+  Object fields{{"params", std::move(params)}, {"result", result.value()}};
+  if (buffers)
+    fields.emplace("buffers",
+                   Object{{"lifetime", "call"},
+                          {"inputs", Array(buffers->inputs.begin(), buffers->inputs.end())},
+                          {"result", buffers->output}});
+  return fields;
 }
 CallInterface CallInterface::parse(const Value &v, const Type::Resolver &resolve) {
   if (v.object().size() != 2 || v.at("params").array().size() > MaxParameters)
@@ -379,6 +386,79 @@ CallInterface CallInterface::parse(const Value &v, const Type::Resolver &resolve
 bool CallInterface::hasCollections() const {
   return result.collection() || std::ranges::any_of(parameters, &Type::collection);
 }
+
+namespace {
+unsigned bufferKind(const Type &type) {
+  if (!type.collection())
+    return 0;
+  const auto &storage = type.storage();
+  using K = Type::Kind;
+  if (storage.kind() == K::Bytes || storage.kind() == K::Text ||
+      (storage.kind() == K::DynamicVector && storage.part(0) == Type::I64))
+    return gc_kind(storage.storageFormat());
+  throw Error("capability", "expected bytes, string or vector<i64> for an external buffer");
+}
+} // namespace
+
+CallInterface CallInterface::external(const Value &v, const Type::Resolver &resolve) {
+  if (!v.find("buffers")) {
+    auto sig = parse(v, resolve);
+    if (sig.hasCollections())
+      throw Error("capability", "external collections require explicit buffer limits");
+    return sig;
+  }
+  auto fields = v.object();
+  fields.erase("buffers");
+  auto sig = parse(fields, resolve);
+  const auto &contract = v.at("buffers");
+  if (!sig.hasCollections() || contract.object().size() != 3 ||
+      contract.at("lifetime") != "call" ||
+      contract.at("inputs").array().size() != sig.parameters.size())
+    throw Error("capability",
+                "expected call-scoped buffers with one byte limit per input and result");
+  auto bound = [](const Type &t, const Value &limit) -> size_t {
+    auto n = limit.unsignedInteger();
+    auto kind = bufferKind(t);
+    if (n > MaxExternalBytes || (!n != !kind) || (kind == GC_VECTOR && n % 8))
+      throw Error(
+          "capability",
+          "expected zero for inline values or 1..65536 bytes aligned to the buffer element");
+    return n;
+  };
+  Buffers limits{{}, bound(sig.result, contract.at("result"))};
+  size_t remaining = MaxExternalBytes;
+  for (size_t i = 0; i < sig.parameters.size(); ++i) {
+    auto &type = sig.parameters[i];
+    if (type.collection() && type.kind() != Type::Kind::View)
+      throw Error("lifetime",
+                  "external collection arguments must be immutable call-scoped views");
+    auto n = bound(type, contract.at("inputs").array()[i]);
+    if (n > remaining)
+      throw Error("capability", "combined external input limits exceed 65536 bytes");
+    remaining -= n;
+    limits.inputs.push_back(n);
+  }
+  sig.buffers = std::move(limits);
+  return sig;
+}
+
+uint64_t CallInterface::bufferLayout() const {
+  // One byte per parameter, zero for inline values. Six bits address a
+  // descriptor in the 64-word frame, two identify the transfer encoding.
+  static_assert(MaxParameters <= 8 && MaxSlots <= 64);
+  if (parameters.size() > MaxParameters || inputWidth() > MaxSlots)
+    throw Error("signature", "external buffer layout exceeds the call frame");
+  uint64_t layout = 0;
+  size_t slot = 0;
+  for (size_t i = 0; i < parameters.size(); ++i) {
+    if (auto kind = bufferKind(parameters[i]))
+      layout |= (uint64_t(kind << 6) | slot) << (8 * i);
+    slot += parameters[i].width();
+  }
+  return layout;
+}
+
+unsigned CallInterface::outputKind() const { return bufferKind(result); }
 void CallInterface::validate(const Array &arguments) const {
   if (arguments.size() != parameters.size())
     throw Error("arity", "wrong number of arguments");
@@ -419,7 +499,7 @@ Value Expr::pack() const {
     out.emplace_back(target.str());
   else if (op == Op::External)
     out.emplace_back(capability);
-  else if (op == Op::EmitText)
+  else if (staticText())
     out.emplace_back(*text);
   else
     out.emplace_back(number);
@@ -436,8 +516,11 @@ Expr Expr::unpack(const Value &value) {
     expr.target = NodeID::parse(v[2].string());
   else if (expr.op == Op::External)
     expr.capability = v[2].string();
-  else if (expr.op == Op::EmitText) {
-    if (v.size() != 3 || expr.type != Type::I64 || v[2].string().size() > MaxStaticTextBytes)
+  else if (expr.staticText()) {
+    auto expected = expr.op == Op::EmitText      ? Type(Type::I64)
+                    : expr.op == Op::TextLiteral ? Type::string()
+                                                 : Type::bytes();
+    if (v.size() != 3 || expr.type != expected || v[2].string().size() > MaxStaticTextBytes)
       throw Error("encoding", "invalid static text expression");
     expr.text = std::make_shared<const std::string>(v[2].string());
   } else
