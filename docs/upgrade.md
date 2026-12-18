@@ -93,9 +93,51 @@ binding in schema 7. A full snapshot includes the installed graph, lock
 and receipts. Keep a portable copy of the lock with `graphc package lock DB
 --out graphc.lock`. To resolve or change dependencies, configure the launcher
 with `--packages FILE` containing independently reviewed source index pins.
-Running an installed graph works offline. An artifact must match the new
-compiler's semantics version. Repack from verified sources on a semantics
-change and review the new digests.
+Running an installed graph works offline. The compiler checks the minimum
+semantics required by the actual package members. Existing semantics 14
+artifacts keep their original bytes and digests. A package that uses
+[static UTF-8 output](rfcs/0056-static-text.md) requires semantics 15.
+A [generic declaration](rfcs/0053-semantic-generics.md) requires
+`graphc.bundle/3` even if its operations still use semantics 14.
+
+## Recheck a pinned program
+
+The package lock pins releases. A [resolution](semantic-library.md#specialize-and-pin-a-program)
+also pins the selected calls and their evidence. A different verifier,
+solver configuration, target or policy can invalidate a resolution even
+when the lock and program body are unchanged. `graphc init` leaves pins
+alone. Inspect the project's paths with `graph-mcp --show-project` before
+opening a working copy.
+
+First try the original launcher settings and `stdlib.specialize` with
+`request.resolution` set to the original `id` and `revision`. For an
+intentional verifier change, follow this procedure on the copy, with
+specification authority. It covers the case where only the evidence
+changes.
+
+1. Read the old environment node with `graph.query`. Keep its revision,
+   `payload.request` and `payload.entry`. Inspect the selected target,
+   policy, assumptions and postcondition.
+2. In a disposable draft remove that environment node with `graph.remove`
+   and `if_revision`. Call `stdlib.compose` in the same draft with the
+   saved request and its original `entry`. Leave the existing body,
+   contracts and tests in place. Abort the draft after saving the proposal.
+3. Check that the plan is compatible with the intended domain and
+   guarantees. Review all obligations. For an evidence-only update, the
+   sole proposed change creates a replacement environment binding with
+   the same UUID and a new revision. If the body or wiring would change,
+   review a new program and its consumers separately.
+4. Preview the removal and replacement together in a fresh transaction.
+   Apply that batch with `if_review` and commit it under the intended
+   policy. Keep both changes in one transaction. Recheck all affected
+   resolutions together when several pins need replacement.
+5. Replay the new pin. Compare the observed behavior and checked
+   selections with a cache-disabled run. Keep the prior snapshot for
+   use with the original toolchain.
+
+The [generic interval test](../tests/Integration/semantic_generics.py)
+exercises this procedure by changing the solver timeout and checking
+that the wrapper body and request keep the same identities.
 
 ## Install matched tools together
 
@@ -105,11 +147,13 @@ Run `graphc version` to see the build's compatibility settings.
 | --- | --- | --- |
 | `llvm`, `mlir` | 22.1.8 | Exact upstream toolchain |
 | `store_schema` | 7 | SQLite schema after migration |
-| `semantics` | 14 | Typed operation and effect semantics |
+| `semantics` | 15 | Typed operation and effect semantics |
 | `object_abi` | 9 | Generated code calling conventions |
 | `worker_protocol` | 11 | Compiler to execution worker messages |
 | `capability_format` | `graphc.capabilities/1` | Trusted provider configuration |
 | `replay_format` | `graphc.replay/1` | Typed external call recording |
+| `package_format` | `graphc.package/1` | Library or application manifest |
+| `lock_format` | `graphc.lock/1` | Pinned dependency graph |
 | `protocol` | 2 | GraphC JSON protocol |
 
 The output also lists the runtime SQLite, libsodium and Z3 versions, native

@@ -67,8 +67,8 @@ A `.gcp` artifact is a canonical GraphC value (`GCV`) with five fields.
 
 | Field | Meaning |
 | --- | --- |
-| `format` | `graphc.bundle/1` |
-| `semantics` | Exact GraphC language semantics version |
+| `format` | `graphc.bundle/1`, [`/2` for semantic records](0051-semantic-library.md) or [`/3` for generic declarations](0053-semantic-generics.md) |
+| `semantics` | [Minimum required semantics](0056-static-text.md#versions-and-validation) derived from member bodies |
 | `manifest` | Library manifest including its module UUID |
 | `header` | `module` export payload, module `metadata` and `imports` |
 | `members` | UUID to `[semanticRecord, bindingData]` for every owned binding |

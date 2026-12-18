@@ -218,6 +218,58 @@ def compose_interval(client):
     return plan, len(cases)
 
 
+def replace_proof_pin(mcp, db, plan):
+    """Review a new proof pin after changing the verifier, keeping the call graph."""
+    pin = {k: plan["resolution"][k] for k in ("id", "revision")}
+    options = (*FLAGS, "--solver-ms", "5000")
+    with Client(mcp, db, *options, "--no-cache") as fresh:
+        refused = fresh.call("stdlib.compose", request={"resolution": pin}, error=True)
+        assert refused["error"] == "stale_resolution"
+    with Client(mcp, db, *options) as client:
+        call = client.call
+        stale = call("stdlib.compose", request={"resolution": pin}, error=True)
+        assert stale["error"] == "stale_resolution", stale
+        # Plan without the old pin on a disposable draft. The original implementation,
+        # theorem and test stay in place. A different body would conflict at this entry.
+        drop = {"op": "graph.remove", "args": {"id": pin["id"], "if_revision": pin["revision"]}}
+        tx = call("begin")["tx"]
+        call("batch", tx=tx, changes=[drop])
+        request = plan["resolution"]["manifest"]["request"] | {"entry": plan["entry"]}
+        revised = compose(client, request, tx=tx)
+        assert revised["status"] == "compatible" and not revised["obligations"], revised
+        assert revised["entry"] == plan["entry"]
+        assert revised["resolution"]["id"] == pin["id"]
+        assert revised["resolution"]["revision"] != pin["revision"]
+        prior, current = (p["resolution"]["manifest"] for p in (plan, revised))
+        assert prior["body"] == current["body"] and prior["request"] == current["request"]
+        assert prior["contract"]["key"] != current["contract"]["key"]
+        assert [c["args"]["kind"] for c in revised["changes"]] == ["environment"]
+        call("abort", tx=tx)
+        # Review and publish the replacement atomically.
+        tx = call("begin")["tx"]
+        batch = {"tx": tx, "changes": [drop, *revised["changes"]]}
+        review = call("preview", **batch)
+        call("batch", **batch, if_review=review["review"])
+        assert call("commit", tx=tx)["ok"]
+    for uncached in (False, True):
+        with Client(mcp, db, *options, *(["--no-cache"] if uncached else [])) as client:
+            replay = client.call(
+                "stdlib.compose", request={"resolution": revised["resolution"]}, verbose=True
+            )
+            assert (
+                replay["replayed"]
+                and replay["entry"] == plan["entry"]
+                and not replay["obligations"]
+            )
+            assert (replay["stats"]["solver_checks"] > 0) == uncached
+            assert (
+                client.call("stdlib.compose", request={"resolution": pin}, error=True)["error"]
+                == "stale_resolution"
+            )
+            actual = client.call("execute", id=plan["entry"], args=[90, 8, 2])
+            assert actual["result"] == 8 and actual["resolutions"] == replay["selections"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, required=True)
@@ -250,6 +302,7 @@ def main():
                 assert (stats["compilation_executions"] > 0) == fresh
                 if fresh:
                     assert stats["query_reused"] == 0
+        replace_proof_pin(mcp, db, plan)
         print(
             json.dumps(
                 {
