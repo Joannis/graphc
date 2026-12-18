@@ -269,6 +269,63 @@ def retained(client):
     reject(client, request, max_allocations=2, auxiliary_memory=297, loop_iterations=23)
 
 
+def growth(client):
+    # The initial reservation is neither a maximum nor the live length.
+    # Switch from single pushes to bulk extensions partway through a loop.
+    count, source, split = (["arg", i] for i in range(3))
+    buf = ["local", 2]
+    append = ["if", ["lt", ["local", 1], split], ["push", buf, 65], ["extend", buf, source]]
+    repeat = ["fold", 16, count, 0, append]
+    prefix = "<div>🌐"
+    payload = {
+        "interface": {"params": ["i64", {"view": "bytes"}, "i64"], "result": "i64"},
+        "effects": ["memory", "output"],
+        "body": [
+            "let",
+            ["alloc", "bytes", 3],
+            [
+                "let",
+                ["mut", ["local", 0], repeat],
+                ["add", ["emit_text", prefix], ["emit_bytes", ["local", 1]]],
+            ],
+        ],
+    }
+    tx = client.call("begin")["tx"]
+    subject = client.call("create", tx=tx, kind="function", payload=payload)["id"]
+    # Two descriptors, input import and capacity of the growing local block.
+    limits = [(0, 0, 99), (1, 0, 99), (2, 1, 100), (2, 2, 104), (7, 3, 139), (16, 9, 391)]
+    cases = 0
+    for n, length, peak in limits:
+        sizes = {"arguments": [n, length, None]}
+        estimate = client.call("stdlib.estimate_resources", id=subject, tx=tx, sizes=sizes)
+        cost = upper(estimate["items"][0])
+        assert cost["auxiliary_memory"] == peak and cost["allocations"] == 2, cost
+        assert cost["loop_iterations"] == n
+        assert cost["output_bytes"] == len(prefix.encode()) + n * max(1, length)
+        if n == 16:
+            assert cost["complexity"] == cost["memory_complexity"] == "quadratic"
+        rows = [
+            [i, {"hex": "61" * k}, at]
+            for i in sorted({0, min(1, n), n})
+            for k in range(length + 1)
+            for at in sorted({0, i // 2, i})
+        ]
+        run = client.call("execute", tx=tx, id=subject, inputs=rows, memory_bytes=peak)
+        cases += len(rows)
+        for args, result, page, observed in zip(
+            rows, run["results"], run["outputs"], run["memory"], strict=True
+        ):
+            i, data, at = args
+            want = prefix.encode() + b"A" * at + bytes.fromhex(data["hex"]) * (i - at)
+            assert result == len(want) <= cost["output_bytes"]
+            if "next" in page:
+                page = client.call("output", digest=page["digest"])
+            assert page["data"].encode() == want
+            assert observed["peak_bytes"] <= peak and observed["allocations"] == 2
+    client.call("abort", tx=tx)
+    return cases
+
+
 def replay(client, plan, baseline, fresh):
     chosen = client.call("stdlib.specialize", request={"resolution": plan["resolution"]})
     assert chosen["replayed"] and not chosen["changes"]
@@ -306,6 +363,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         db = command(binaries / "graphc", "init", work)["database"]
         with Client(mcp, db, *FLAGS) as client:
+            growth_cases = growth(client)
             writer = writers(client)
             heap(client)
             retained(client)
@@ -321,6 +379,7 @@ def main():
                     "two_writes": upper(writer),
                     "shared_vector": upper(scan_plan),
                     "replayed": len(runs),
+                    "growth_cases": growth_cases,
                 }
             )
         )
