@@ -42,6 +42,7 @@ def writers(client):
     request = two_words()
     plan = compose(client, request)
     assert plan["status"] == "compatible" and not plan["obligations"], plan
+    assert plan["domain"] == {"memory_bytes": 50}
     assert [s["strategy"] for s in plan["steps"]] == ["buffered"] * 2
     assert upper(plan) == {
         "allocations": 2,
@@ -69,6 +70,18 @@ def writers(client):
     assert warm["resolution"] == plan["resolution"] and warm["changes"] == plan["changes"]
     for stats in (warm["stats"], warm["plan_stats"]):
         assert stats["solver_checks"] == stats["test_executions"] == 0
+    # A passing integration fixture is not a unit fixture under the tested policy.
+    integration = compose(client, request | {"test": request["test"] | {"suite": "integration"}})
+    assert integration["obligations"] == [{"code": "wrapper_test_required"}], integration
+    tx = client.call("begin")["tx"]
+    client.call("batch", tx=tx, changes=integration["changes"])
+    pin = {k: integration["resolution"][k] for k in ("id", "revision")}
+    replayed = client.call("stdlib.specialize", tx=tx, request={"resolution": pin})
+    assert replayed["obligations"] == integration["obligations"]
+    client.call("add_test", tx=tx, subject=integration["entry"], **request["test"])
+    updated = client.call("stdlib.specialize", tx=tx, request={"resolution": pin})
+    assert updated["resolution"] == pin and not updated["obligations"]
+    client.call("abort", tx=tx)
     reject(
         client,
         request,
@@ -136,6 +149,7 @@ def scan(client):
     }
     plan = compose(client, request)
     assert not plan["obligations"] and len(plan["instantiations"]) == 1, plan
+    assert plan["domain"] == {"memory_bytes": 176, "sizes": {"arguments": [16, None]}}
     assert (
         plan["steps"][0]["checks"]["contract"]["theorem"]
         == plan["steps"][1]["checks"]["contract"]["theorem"]
@@ -329,6 +343,7 @@ def growth(client):
 def replay(client, plan, baseline, fresh):
     chosen = client.call("stdlib.specialize", request={"resolution": plan["resolution"]})
     assert chosen["replayed"] and not chosen["changes"]
+    assert chosen["domain"] == plan["domain"] and not chosen["obligations"]
     seen = client.call("stdlib.estimate_resources", id=plan["entry"], verbose=True)
     assert seen["items"][0]["resources"] == plan["resources"]
     assert seen["items"][0]["resource_evidence"] == plan["resource_evidence"]

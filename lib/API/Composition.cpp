@@ -24,6 +24,65 @@ static std::string_view wrapperScope(const Signature &sig, const Value &request,
   return *post == true ? "safety" : "checked_contract";
 }
 
+// Derive the outstanding obligations from the checked selection, even
+// when the caller supplied only a manifest UUID and revision. A valid pin
+// does not establish a provider's promises or a missing wrapper property.
+static Object wrapperDetails(const Snapshot &view, const Node &manifest, const Signature &sig,
+                             std::string_view scope, const EvidencePolicy &policy,
+                             const Target &target, const Object *bounds) {
+  const auto &data = manifest.payload;
+  const auto &request = data.at("request");
+  auto entry = id(data, "entry");
+  Array obligations;
+  std::set<NodeID> foreign;
+  if (!sig.capabilities.empty() || !target.isNative()) {
+    const auto &steps = data.at("steps").array();
+    for (size_t i = 0; i < steps.size(); ++i) {
+      auto e = Entry::read(view, view.at(id(steps[i], "implementation")));
+      if (!e.sig.capabilities.empty())
+        obligations.emplace_back(Object{
+            {"code", "provider_assumptions"},
+            {"step", i},
+            {"assumptions", e.applicability->payload.at("external").at("assumptions")}});
+      if (e.instance && !target.isNative())
+        foreign.insert(e.subject);
+    }
+  }
+  if (scope != "checked_contract")
+    obligations.emplace_back(Object{{"code", "end_to_end_behavior_unproved"}});
+  auto selected = policy.subjects().find(entry);
+  if (policy.global().contains(Requirement::Unit) ||
+      (selected != policy.subjects().end() && selected->second.contains(Requirement::Unit))) {
+    auto unit = [&](NodeID ref) {
+      const auto &node = view.at(ref);
+      return node.kind == NodeKind::Test && node.payload.at("subject") == entry.str() &&
+             method(node) == "unit";
+    };
+    if (std::ranges::none_of(obligationsFor(view, entry), unit))
+      obligations.emplace_back(Object{{"code", "wrapper_test_required"}});
+  }
+  auto fits = [&](std::string key, uint64_t limit) {
+    auto *upper = bounds ? bounds->at(key).find("upper") : nullptr;
+    return upper && upper->unsignedInteger() <= limit;
+  };
+  auto *budget = request.find("memory_bytes");
+  if (sig.effects.memory && !fits("auxiliary_memory", budget ? budget->unsignedInteger() : 0))
+    obligations.emplace_back(Object{{"code", "shared_arena_budget"}});
+  if (sig.effects.output && !fits("output_bytes", MaxOutputBytes))
+    obligations.emplace_back(Object{{"code", "aggregate_output_capacity"}});
+  for (auto subject : foreign)
+    obligations.emplace_back(
+        Object{{"code", "target_fixture_unverified"}, {"subject", subject.str()}});
+  Object result{{"compatibility_scope", scope}, {"obligations", std::move(obligations)}};
+  Object domain;
+  for (auto key : {"requires", "sizes", "memory_bytes"})
+    if (auto *value = request.find(key); value && *value != true)
+      domain[key] = *value;
+  if (!domain.empty())
+    result["domain"] = std::move(domain);
+  return result;
+}
+
 static Value replay(Catalog &catalog, const Value &request) {
   if (request.object().size() != 1)
     throw Error("field", "a pinned resolution is exclusive with reselection inputs");
@@ -36,18 +95,20 @@ static Value replay(Catalog &catalog, const Value &request) {
     throw Error("stale_resolution", "manifest contents differ");
   auto target = Target::forTriple(text(manifest.payload.at("target"), "triple"),
                                   catalog.options.target.optimization);
-  auto selected =
-      library::checkResolutions(catalog.onTarget(target), catalog.options.policy, entry);
-  auto scope =
-      wrapperScope(readSignature(catalog.engine.view(), entry),
-                   manifest.payload.at("request"), !manifest.payload.at("contract").isNull());
-  return Object{{"status", "compatible"},
-                {"compatibility_scope", scope},
-                {"entry", entry.str()},
-                {"changes", Array{}},
-                {"resolution", ref},
-                {"replayed", true},
-                {"selections", std::move(selected)}};
+  auto &engine = catalog.onTarget(target);
+  auto selected = library::checkResolutions(engine, catalog.options.policy, entry);
+  auto sig = readSignature(engine.view(), entry);
+  const auto &inputs = manifest.payload.at("request");
+  auto scope = wrapperScope(sig, inputs, !manifest.payload.at("contract").isNull());
+  std::optional<library::Analysis> bounds;
+  if (manifest.payload.find("bounds") && (sig.effects.memory || sig.effects.output))
+    bounds = library::analyze(engine, entry, inputs);
+  Object result{{"status", "compatible"}, {"entry", entry.str()},
+                {"changes", Array{}},     {"resolution", ref},
+                {"replayed", true},       {"selections", std::move(selected)}};
+  result.merge(wrapperDetails(engine.view(), manifest, sig, scope, catalog.options.policy,
+                              target, bounds ? &bounds->resources : nullptr));
+  return result;
 }
 
 // Plan the wrapper on a disposable transaction. The caller must still pass
@@ -63,7 +124,7 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   std::vector<NodeID> subjects;
   formal |= std::ranges::any_of(path.calls, &Match::requiresFreshArena);
   std::set<NodeID> premises, expanded;
-  Array steps, changes, obligations, stages;
+  Array steps, changes, stages;
   std::set<std::string> effects;
   for (size_t i = 0; i < path.calls.size(); i++) {
     auto &m = path.calls[i];
@@ -85,11 +146,6 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     stages.emplace_back(m.value());
     for (const auto &effect : m.effects)
       effects.insert(effect.string());
-    if (!e.sig.capabilities.empty())
-      obligations.emplace_back(
-          Object{{"code", "provider_assumptions"},
-                 {"step", i},
-                 {"assumptions", e.applicability->payload.at("external").at("assumptions")}});
   }
   auto normalized = request.object();
   normalized.erase("test");
@@ -126,9 +182,6 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     theorem = claim.id;
     put(claim);
   }
-  if (scope != "checked_contract") {
-    obligations.emplace_back(Object{{"code", "end_to_end_behavior_unproved"}});
-  }
   if (auto *test = request.find("test")) {
     if (target != catalog.options.target || !target.isNative())
       return blocked("target_test_unavailable");
@@ -138,8 +191,7 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     fixture = NodeID::named("library/test/" + entry.str() + "/" +
                             hash("test/1", encode(payload)).hex());
     put(testNode(*fixture, std::move(payload)));
-  } else if (catalog.options.policy.global().contains(Requirement::Unit))
-    obligations.emplace_back(Object{{"code", "wrapper_test_required"}});
+  }
   Engine checked(catalog.store, scratch.preview(), catalog.options.cache);
   (void)packages::installed(checked.view());
   registerVerification(checked, target, catalog.options.runner, catalog.options.solver);
@@ -154,29 +206,14 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     result["resource_evidence"] = analysis.pin;
     return result;
   }
-  auto fits = [&](std::string key, uint64_t limit) {
-    auto *upper = analysis.resources.at(key).find("upper");
-    return upper && upper->unsignedInteger() <= limit;
-  };
-  auto budget =
-      request.find("memory_bytes") ? request.at("memory_bytes").unsignedInteger() : 0;
-  if (sig.effects.memory && (!bounded || !fits("auxiliary_memory", budget)))
-    obligations.emplace_back(Object{{"code", "shared_arena_budget"}});
-  if (sig.effects.output && (!bounded || !fits("output_bytes", MaxOutputBytes)))
-    obligations.emplace_back(Object{{"code", "aggregate_output_capacity"}});
   // A generated fixture must also pass before proposing native changes.
   // Never reuse a host observation as cross-target validation.
   std::set<NodeID> checkedInstances;
   for (const auto &call : path.calls) {
     auto &entry = *call.entry;
-    if (!entry.instance || !checkedInstances.insert(entry.subject).second ||
-        call.checks.contains("unit"))
+    if (!target.isNative() || !entry.instance ||
+        !checkedInstances.insert(entry.subject).second || call.checks.contains("unit"))
       continue;
-    if (!target.isNative()) {
-      obligations.emplace_back(
-          Object{{"code", "target_fixture_unverified"}, {"subject", entry.subject.str()}});
-      continue;
-    }
     for (auto &ref : entry.evidence->payload.at("obligations").array()) {
       auto id = NodeID::parse(ref.string());
       if (method(view.at(id)) != "unit")
@@ -224,28 +261,30 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   auto candidate = scratch.preview();
   (void)packages::installed(candidate);
   library::validate(candidate);
-  return {{"status", "compatible"},
-          {"compatibility_scope", scope},
-          {"entry", entry.str()},
-          {"signature", sig.description()},
-          {"resources", std::move(analysis.resources)},
-          {"resource_evidence", std::move(analysis.pin)},
-          {"effects", Array(effects.begin(), effects.end())},
-          {"resolution", Object{{"id", manifestID.str()},
-                                {"revision", manifest.revision.hex()},
-                                {"manifest", manifest.payload}}},
-          {"strategy", flow                  ? "dataflow"
-                       : subjects.size() > 1 ? "compose"
-                       : path.bindings.empty() && !path.calls.front().entry->instance
-                           ? "direct"
-                           : "instantiate"},
-          {"bindings", path.bindings},
-          {"steps", std::move(stages)},
-          {"connections", path.links},
-          {"changes", std::move(changes)},
-          {"evidence", std::move(evidence)},
-          {"obligations", std::move(obligations)},
-          {"plan_stats", statistics(checked)}};
+  auto details = wrapperDetails(candidate, manifest, sig, scope, catalog.options.policy,
+                                target, bounded ? &analysis.resources : nullptr);
+  Object result{{"status", "compatible"},
+                {"entry", entry.str()},
+                {"signature", sig.description()},
+                {"resources", std::move(analysis.resources)},
+                {"resource_evidence", std::move(analysis.pin)},
+                {"effects", Array(effects.begin(), effects.end())},
+                {"resolution", Object{{"id", manifestID.str()},
+                                      {"revision", manifest.revision.hex()},
+                                      {"manifest", manifest.payload}}},
+                {"strategy", flow                  ? "dataflow"
+                             : subjects.size() > 1 ? "compose"
+                             : path.bindings.empty() && !path.calls.front().entry->instance
+                                 ? "direct"
+                                 : "instantiate"},
+                {"bindings", path.bindings},
+                {"steps", std::move(stages)},
+                {"connections", path.links},
+                {"changes", std::move(changes)},
+                {"evidence", std::move(evidence)},
+                {"plan_stats", statistics(checked)}};
+  result.merge(std::move(details));
+  return result;
 }
 
 Value Catalog::compose(std::string_view op, const Value &request) {

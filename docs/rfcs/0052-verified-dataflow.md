@@ -80,6 +80,22 @@ evidence and theorem and compares their pins. It performs no inventory
 search. Adding an unrelated candidate cannot change a pinned decision.
 Untrusted imports cannot attach a schedule to an old-format manifest.
 
+Plans and replays report `domain` when the effective request restricts
+`requires`, `sizes` or `memory_bytes`. An additional precondition
+accepted in a conditional plan becomes part of that pinned domain.
+Supplying only the manifest UUID and revision must still expose the domain
+and outstanding `obligations`. Reconstruct them from the checked selection,
+its [resource evidence](0055-composable-bounds.md), target and policy.
+Keep provider assumptions, missing end-to-end properties, insufficient
+capacity and unverified foreign fixtures visible.
+
+`wrapper_test_required` indicates the absence of a unit fixture when
+policy requires one. An integration fixture cannot fill that role.
+Adding a unit fixture changes this diagnostic without changing the pin.
+Actual test results are separate evidence. Publication still checks the
+applicable policy and every attached test. These response fields leave
+manifest and query identities unchanged.
+
 ## Validation
 
 [The worker demonstration](../../tests/Integration/verified_composition.py)

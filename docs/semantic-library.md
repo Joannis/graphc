@@ -264,6 +264,13 @@ are safe under the entry assumptions. In both cases the plan leaves
 postcondition you requested. For example, proving a lower bound alone
 still allows many different return values.
 
+Inspect `domain` and `obligations` even when replay returns `compatible`.
+For example, the same approved calls may still depend on a particular
+input size, memory budget or external provider. The response includes
+these restrictions even if you supply only the manifest ID and revision.
+`wrapper_test_required` means the wrapper lacks a unit fixture required
+by policy. Use `stdlib.get_evidence` on the entry to see actual results.
+
 See [RFC 0052](rfcs/0052-verified-dataflow.md) for proof scope and replay.
 
 ## Instantiate a generic operation

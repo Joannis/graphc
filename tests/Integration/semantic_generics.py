@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import platform
 import random
 import sys
 import tempfile
@@ -161,6 +162,37 @@ def induction(client, family):
     client.call("abort", tx=tx)
 
 
+# Cross-compilation can establish object availability. It supplies no worker observations.
+def foreign_instances(client):
+    triple = (
+        "aarch64-unknown-linux-gnu"
+        if platform.machine().lower() in {"x86_64", "amd64"}
+        else "x86_64-pc-linux-gnu"
+    )
+    spec = interval()
+    del spec["test"]
+    spec.update(target=triple, evidence=["formal_proof", "target_validation"])
+    plan = compose(client, spec)
+    assert plan["status"] == "compatible", plan
+    assert len(plan["instantiations"]) == 3
+    assert plan["plan_stats"]["test_executions"] == 0
+    pending = plan["obligations"]
+    assert pending[0] == {"code": "wrapper_test_required"}
+    assert {o["subject"] for o in pending if o["code"] == "target_fixture_unverified"} == {
+        step["subject"] for step in plan["steps"]
+    }
+    tx = client.call("begin")["tx"]
+    client.call("batch", tx=tx, changes=plan["changes"])
+    pin = {k: plan["resolution"][k] for k in ("id", "revision")}
+    replay = client.call("stdlib.specialize", tx=tx, request={"resolution": pin}, verbose=True)
+    assert replay["obligations"] == pending
+    assert replay["stats"]["test_executions"] == 0
+    emitted = client.call("compile", id=plan["entry"], tx=tx, triple=triple, verbose=True)
+    assert emitted["resolutions"] == replay["selections"]
+    assert emitted["stats"]["test_executions"] == 0
+    client.call("abort", tx=tx)
+
+
 def compose_interval(client):
     request = interval()
     plan = compose(client, request)
@@ -200,6 +232,7 @@ def main():
             reject(client, table)
             sorted_cases = ordering(client)
             induction(client, table["collection.first_below"])
+            foreign_instances(client)
             plan, cases = compose_interval(client)
             expected = client.call("compile", id=plan["entry"])
         for fresh in (False, True):
@@ -207,7 +240,7 @@ def main():
                 replay = client.call(
                     "stdlib.specialize", request={"resolution": plan["resolution"]}
                 )
-                assert replay["replayed"] and not replay["changes"]
+                assert replay["replayed"] and not replay["changes"] and not replay["obligations"]
                 built = client.call("compile", id=plan["entry"], verbose=True)
                 assert expected["resolutions"] == built["resolutions"] == replay["selections"]
                 assert expected["items"] == built["items"]

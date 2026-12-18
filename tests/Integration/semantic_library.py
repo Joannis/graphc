@@ -443,6 +443,7 @@ def stream_program(client):
     client.call("batch", tx=tx, changes=plan["changes"])
     replay = request(client, "specialize", {"resolution": plan["resolution"]}, tx=tx)
     assert replay["compatibility_scope"] == "structural"
+    assert replay["obligations"] == plan["obligations"]
     data = "ABCDE"
     result = client.call(
         "execute",
@@ -472,6 +473,7 @@ def file_program(client, path):
         o["requires"] for o in suggestion["obligations"] if o["code"] == "additional_precondition"
     )
     assert needed == suggestion["resolution"]["manifest"]["request"]["requires"]
+    assert suggestion["domain"] == {"requires": needed}
     assert not request(client, "compose", dict(READ, requires=True), tx=tx)["changes"]
     impossible = ["eq", ["arg", 1], 8193]
     assert not request(client, "compose", dict(READ, requires=impossible), tx=tx)["changes"]
@@ -500,6 +502,12 @@ def file_program(client, path):
     assert not call("search", tx=tx, text=plan["entry"])["total"]
     approved = call("preview", tx=tx, changes=plan["changes"])
     call("batch", tx=tx, changes=plan["changes"], if_review=approved["review"])
+    pin = {key: plan["resolution"][key] for key in ("id", "revision")}
+    pinned = request(client, "specialize", {"resolution": pin}, tx=tx)
+    assert (
+        pinned["domain"] == plan["domain"] == {"requires": READ["requires"], "memory_bytes": 2048}
+    )
+    assert pinned["obligations"] == plan["obligations"]
     args = {"id": plan["entry"], "tx": tx, "args": [0, 256]}
     valid = {"name": "🍊🍊🍊🍊🍊🍊", "id": -702}
     path.write_text(json.dumps(valid, ensure_ascii=False))
@@ -1078,6 +1086,7 @@ def proof_pipeline(client):
     call("batch", tx=tx, changes=safe["changes"])
     replay = request(client, "specialize", {"resolution": safe["resolution"]}, tx=tx)
     assert replay["compatibility_scope"] == "safety"
+    assert replay["obligations"] == safe["obligations"]
     plan = request(client, "compose", pipeline, tx=tx)
     assert plan["status"] == "compatible" and plan["strategy"] == "compose", plan
     assert plan["compatibility_scope"] == "checked_contract"
@@ -1088,6 +1097,7 @@ def proof_pipeline(client):
     call("batch", tx=tx, changes=plan["changes"])
     replay = request(client, "specialize", {"resolution": plan["resolution"]}, tx=tx)
     assert replay["compatibility_scope"] == "checked_contract"
+    assert not replay["obligations"]
     assert call("execute", tx=tx, id=plan["entry"], inputs=[[False], [True]])["results"] == [
         True,
         True,

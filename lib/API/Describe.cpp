@@ -107,7 +107,8 @@ Value describe(const SessionOptions &options, const Value &args) {
          "leaves end_to_end_behavior_unproved. Inspect obligations and review changes with "
          "graph.preview before graph.batch or graph.stage_review."},
         {"resolution", "stdlib.specialize accepts a request or a resolution with a pinned id "
-                       "and revision. Compile the returned entry with the selected triple. A "
+                       "and revision. Inspect domain and obligations on replay. "
+                       "Compile the returned entry with the selected triple. A "
                        "changed pin requires explicit reselection."},
         {"promotion", "stdlib.propose requires subject and description {key,description}. "
                       "Supply a contract UUID if ambiguous and replace to require "
