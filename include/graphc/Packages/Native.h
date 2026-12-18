@@ -24,7 +24,7 @@ inline constexpr unsigned MaxNativeOptions = 64;
 Type nativeHandle();
 struct Installation;
 bool checkApplicationResources(const Snapshot &, const Installation &, NodeID entry,
-                               bool service);
+                               bool service, bool requirePinnedSites = false);
 void validateNativeContract(const Value &);
 void validateTransportContract(const Value &);
 

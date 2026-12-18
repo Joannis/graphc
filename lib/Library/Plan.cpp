@@ -1,5 +1,6 @@
 #include "Dataflow.h"
 #include "graphc/Packages/Native.h"
+#include "graphc/Packages/Package.h"
 #include <algorithm>
 
 namespace graphc::library {
@@ -100,13 +101,40 @@ Object connection(Engine &engine, const Entry &from, const Entry &to) {
   return result;
 }
 
-// Ordinary type equality cannot establish the provenance or liveness of a
-// native token. Track direct wrappers in execution order. More complicated
-// protocols need their own verified summary before we can compose them.
-std::optional<Object> nativeOwnership(const Snapshot &view, const Value &request,
-                                      std::span<const Match> calls) {
+bool usesResourceProtocol(const Entry &e) {
+  if (e.sig.capabilities.empty())
+    return false;
+  const auto &external = e.applicability->payload.at("external");
+  if (!packages::isNativeABI(external.at("abi")))
+    return false;
+  return std::ranges::any_of(e.sig.capabilities, [&](const auto &op) {
+    const auto &use = external.at("operations").at(op.first).at("ownership");
+    return use != "value" && use.find("protocol");
+  });
+}
+
+// Inspect the concrete wrapper, including the implementation behind every
+// selected helper. An unpinned native site cannot supply resource evidence.
+// The operator still has to check the real grant set and resource ceiling.
+std::optional<Object> nativeOwnership(const Snapshot &view, NodeID entry,
+                                      const Value &request, std::span<const Match> calls) {
   if (!request.find("external") || request.at("external") != "native")
     return {};
+  if (std::ranges::any_of(calls,
+                          [](const Match &m) { return usesResourceProtocol(*m.entry); })) {
+    auto installation = packages::installed(view);
+    try {
+      if (installation &&
+          packages::checkApplicationResources(view, *installation, entry, false, true))
+        return {};
+      return Object{{"reason", "requires_resource_protocol_check"}};
+    } catch (const Error &error) {
+      if (!error.code.starts_with("resource_") && error.code != "unreleased_resource")
+        throw;
+      return Object{{"reason", error.code}, {"message", error.what()}, {"node", error.node}};
+    }
+  }
+  // Keep the original direct-wrapper rules for contracts without protocols.
   const auto *steps = request.find("steps");
   struct Owner {
     const Entry *creator;
@@ -128,8 +156,6 @@ std::optional<Object> nativeOwnership(const Snapshot &view, const Value &request
       auto issue = [&](std::string reason) {
         return Object{{"step", i}, {"operation", name}, {"reason", std::move(reason)}};
       };
-      if (use.find("protocol"))
-        return issue("requires_resource_protocol_check");
       Array wrapper{"external", name};
       for (size_t j = 0; j < sig.parameters.size(); ++j)
         wrapper.emplace_back(Array{"arg", j});
@@ -299,7 +325,8 @@ void validateSelection(Engine &engine, const Node &manifest) {
     formal |= match.requiresFreshArena();
     matches.emplace_back(std::move(match));
   }
-  require(!nativeOwnership(view, request, matches), "unestablished native resource lifetime");
+  require(!nativeOwnership(view, NodeID::parse(data.at("entry").string()), request, matches),
+          "unestablished native resource lifetime");
   for (size_t i = 0; i < n; ++i) {
     auto &match = matches[i];
     auto &e = entries[i];

@@ -36,6 +36,7 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
   auto entry = id(data, "entry");
   Array obligations;
   std::set<NodeID> foreign;
+  bool checkedResources = false;
   if (!sig.capabilities.empty() || !target.isNative()) {
     const auto &steps = data.at("steps").array();
     for (size_t i = 0; i < steps.size(); ++i) {
@@ -48,6 +49,7 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
                    {"step", i},
                    {"assumptions", external.at("assumptions")}});
         if (native && request.at("external") == "native") {
+          checkedResources |= library::usesResourceProtocol(e);
           Object link{{"code", "operator_link_required"},
                       {"step", i},
                       {"capabilities", capabilityTable(e.sig.capabilities)}};
@@ -86,6 +88,8 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
     obligations.emplace_back(
         Object{{"code", "target_fixture_unverified"}, {"subject", subject.str()}});
   Object result{{"compatibility_scope", scope}, {"obligations", std::move(obligations)}};
+  if (checkedResources)
+    result["package_resources_checked"] = true;
   Object domain;
   for (auto key : {"requires", "sizes", "memory_bytes"})
     if (auto *value = request.find(key); value && *value != true)
@@ -129,8 +133,6 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
                    const Path &path) {
   auto &engine = catalog.onTarget(target);
   auto &view = engine.view();
-  if (auto failure = library::nativeOwnership(view, request, path.calls))
-    return blocked("native_ownership", std::move(*failure));
   auto scratch = catalog.draft->fork();
   bool flow = request.find("steps");
   bool formal =
@@ -210,6 +212,8 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   (void)packages::installed(checked.view());
   registerVerification(checked, target, catalog.options.runner, catalog.options.solver);
   checked.run("type_check", entry);
+  if (auto failure = library::nativeOwnership(checked.view(), entry, request, path.calls))
+    return blocked("native_ownership", std::move(*failure));
   library::checkResolutions(checked, catalog.options.policy, entry);
   auto analysis = library::analyze(checked, entry, request);
   auto failure = analysis.checkPlan(request);

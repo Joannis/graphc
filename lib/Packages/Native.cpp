@@ -398,7 +398,7 @@ void validateNativeContract(const Value &contract) { (void)imports(contract); }
 // Detached source applications can already check every package-owned
 // handle. Direct host calls only acquire their semantics at native link.
 bool checkApplicationResources(const Snapshot &snapshot, const Installation &installation,
-                               NodeID entry, bool service) {
+                               NodeID entry, bool service, bool requirePinnedSites) {
   host::NativePlan plan{};
   plan.maxResources = MaxNativeResources;
   for (auto &[key, sig] : readSignature(snapshot, entry).capabilities)
@@ -416,25 +416,30 @@ bool checkApplicationResources(const Snapshot &snapshot, const Installation &ins
     if (!visited.insert(id).second || readSignature(snapshot, id).capabilities.empty())
       continue;
     auto owner = installation.owners.find(id);
-    if (owner != installation.owners.end()) {
-      auto &contract = installation.lock.packages.at(owner->second).manifest.native;
-      if (!contract.isNull()) {
-        auto declared = imports(contract);
-        eachCall(snapshot.at(id), [&](size_t, const std::string &name) {
-          auto &binding = plan.bindings.at(name);
-          if (!binding.adapter.empty() && binding.adapter != owner->second)
-            throw Error("resource_protocol", "conflicting resource domains for " + name);
-          binding.operation = declared.at(name);
-          binding.adapter = owner->second;
-          if (binding.operation.ownership == Ownership::Value)
-            return;
-          any = true;
-          auto &use = contract.at("operations").at(name).at("ownership");
-          if (auto *p = use.find("protocol"))
-            rules[name] = p->at("rules");
-        });
+    auto *contract = owner == installation.owners.end()
+                         ? nullptr
+                         : &installation.lock.packages.at(owner->second).manifest.native;
+    std::optional<Imports> declared;
+    eachCall(snapshot.at(id), [&](size_t, const std::string &name) {
+      if (!contract || contract->isNull()) {
+        if (requirePinnedSites)
+          throw Error("resource_unknown", "unbound resource site " + name, id.str());
+        return;
       }
-    }
+      if (!declared)
+        declared = imports(*contract);
+      auto &binding = plan.bindings.at(name);
+      if (!binding.adapter.empty() && binding.adapter != owner->second)
+        throw Error("resource_protocol", "conflicting resource domains for " + name);
+      binding.operation = declared->at(name);
+      binding.adapter = owner->second;
+      if (binding.operation.ownership == Ownership::Value)
+        return;
+      any = true;
+      auto &use = contract->at("operations").at(name).at("ownership");
+      if (auto *p = use.find("protocol"))
+        rules[name] = p->at("rules");
+    });
     for (auto edge : snapshot.at(id).dependencies)
       if (edge.kind == DependencyKind::Implementation)
         work.push_back(edge.target);

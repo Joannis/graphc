@@ -361,6 +361,81 @@ def exercise(exe, flags, path):
                 assert drain(client) == expected, (message, expected)
 
 
+def composition(root, tools, workspace, built, samples):
+    """Use the installed protocol while constructing and replaying a schedule."""
+    project = root / "composed.sqlite"
+    access = ["--allow-spec-changes", "--policy", "tested"]
+    run(
+        root,
+        tools / "graphc",
+        "package",
+        "install",
+        project,
+        "--packages",
+        built["sources"],
+        "--locked",
+        workspace / "graphc.workspace.lock",
+        *access,
+    )
+    opened = {"capability": "probe.file.open", "args": [], "output": HANDLE}
+    borrowed = {
+        "capability": "probe.file.read",
+        "args": [["step", 0], ["literal", "i64", 0]],
+        "output": "i64",
+    }
+    closed = {"capability": "probe.file.close", "args": [["step", 0]], "output": "bool"}
+    with Client(tools / "graph-mcp", project, *access, "--structured-only") as client:
+
+        def compose(*steps):
+            return client.call(
+                "stdlib.compose",
+                request={
+                    "external": "native",
+                    "trust_external": True,
+                    "evidence": ["unit"],
+                    "params": [],
+                    "steps": steps,
+                    "output": steps[-1]["output"],
+                },
+            )
+
+        for steps, reason in (
+            ([opened, closed], "resource_state"),
+            ([opened, borrowed], "unreleased_resource"),
+            ([opened, borrowed, borrowed, closed], "resource_state"),
+            ([opened, borrowed, closed, borrowed], "resource_lifetime"),
+            ([opened], "resource_escape"),
+        ):
+            refused = compose(*steps)
+            assert not refused["changes"] and refused["status"] == "unknown", refused
+            issue = refused["obligations"][0]
+            assert issue["code"] == "native_ownership" and issue["detail"]["reason"] == reason, (
+                issue
+            )
+        plan = compose(opened, borrowed, closed)
+        assert plan["status"] == "compatible" and plan["package_resources_checked"], plan
+        assert any(o["code"] == "operator_link_required" for o in plan["obligations"])
+        tx = client.call("begin")["tx"]
+        client.call("batch", tx=tx, changes=plan["changes"])
+        rows = [("test." + label, args, value) for label, _, args, value in samples]
+        replay = kv.recording({k: CAPS[k] for k, _, _ in rows}, rows)
+        client.call(
+            "add_test",
+            tx=tx,
+            subject=plan["entry"],
+            args=[],
+            expected=True,
+            replay=replay,
+        )
+        client.call("commit", tx=tx)
+        pinned = client.call("stdlib.compose", request={"resolution": plan["resolution"]})
+        assert pinned["replayed"] and pinned["package_resources_checked"]
+        assert not pinned["changes"] and pinned["stats"]["test_executions"] == 0
+        ran = client.call("execute", id=plan["entry"], args=[], replay=replay)
+        assert ran["result"] is True and ran["stats"]["external_replayed"] == 3
+        assert ran["stats"]["external_calls"] == 0
+
+
 def application(root, tools, cc):
     """Pinned package contracts are available before linking or granting I/O."""
     cli = tools / "graphc"
@@ -416,6 +491,7 @@ def application(root, tools, cc):
     save(member / "exports.json", {"exports": exports})
     (member / "contracts.json").unlink()
     built = run(workspace, cli, "package", "build")
+    composition(root, tools, workspace, built, samples)
     app = root / "application"
     run(root, cli, "init", app, "--template", "command")
     run(app, cli, "add", "probe.file", "--packages", built["sources"])

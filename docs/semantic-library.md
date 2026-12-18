@@ -266,6 +266,15 @@ of those three calls. Grant exactly the three operations on the new
 entry at link and launch. The [integration test](../tests/Integration/native_bindings.py)
 walks through this process and checks a fresh build against a warm build.
 
+The preceding example uses the legacy link contract. For packages with
+[declared resource protocols](rfcs/0068-resource-lifetimes.md), include
+all cleanup in the schedule or select a helper that owns the complete
+scope. A successful native plan reports `package_resources_checked`.
+Read `native_ownership` obligations for a rejected transition, leaked
+ticket or use after release. GraphC [checks the generated wrapper](rfcs/0070-native-composition-lifetimes.md)
+again on resolution replay and checks the operator's resource ceiling
+at link.
+
 For a native contract that requires host paths, read the labels in
 `checks.external.options` and the `operator_link_required` obligations.
 Only the launcher supplies path values. Discover [transport packages](rfcs/0061-service-transports.md)
