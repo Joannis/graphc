@@ -298,6 +298,17 @@ For a fixed function use its UUID, `["partial","$add",5]` or
 `["lambda",["x"],["add",["ref","x"],5]]`. The [higher-order forms](rfcs/0084-callbacks.md)
 also include `apply`, `reduce`, `reduce_each`, `filter` and `map_into`.
 
+### Instantiate a semantic template
+
+Use `graph.describe` with `{"topic":"generics"}`. Create its operation and a
+binary integer addition function. Pass the operation ID to `graph.instantiate`
+with `bindings` like `{"N":3,"T":"i64","E":[],"F":"<addition UUID>"}`.
+Check `status` and `laws` before previewing the returned changes. The example
+reduces an array and a seed. Try subtraction to get a counterexample.
+Pass the manifest ID to `graph.explain` to inspect its evidence dependencies.
+[Semantic templates](rfcs/0085-semantic-templates.md) support qualified
+ownership, dimensions, precision, effect bounds and callback laws.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

@@ -1,4 +1,5 @@
 #include "../Library/Dataflow.h"
+#include "../Library/Templates.h"
 #include "Application.h"
 #include "Internal.h"
 #include "graphc/API/JSON.h"
@@ -46,10 +47,11 @@ Object taskHelp() {
 } // namespace
 
 Array topics() {
-  return {"overview", "function",     "types",    "expressions", "contract", "test",
-          "policy",   "module",       "example",  "input",       "constant", "batch",
-          "layout",   "capabilities", "refactor", "equivalence", "memory",   "packages",
-          "stdlib",   "service",      "native",   "flow",        "tasks",    "callbacks"};
+  return {"overview",    "function", "types",    "expressions",  "contract",
+          "test",        "policy",   "module",   "example",      "input",
+          "constant",    "batch",    "layout",   "capabilities", "refactor",
+          "equivalence", "memory",   "packages", "stdlib",       "service",
+          "native",      "flow",     "tasks",    "callbacks",    "generics"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -66,6 +68,23 @@ Value describe(const SessionOptions &options, const Value &args) {
                        "are runtime observations. Query fields:[tasks] for the declaration.";
     return help;
   }
+  if (topic == "generics")
+    return Object{
+        {"kind", "operation"},
+        {"payload", library::templateExample()},
+        {"bindings",
+         Object{{"T", "i64"}, {"N", 3}, {"E", Array{}}, {"F", "<binary operation UUID>"}}},
+        {"syntax", "Use {$param: name} in the definition and constraints. A type accepts "
+                   "optional ownership. A dimension has min and max. Precision and ownership "
+                   "have one_of, respectively f32/f64 and copy/owner/view/mut. Use "
+                   "{$qualify: ownershipName, type: storageType}. Effects have allow. "
+                   "Functions require interface, effects and laws."},
+        {"laws", Array{"associative", "commutative", "idempotent"}},
+        {"workflow",
+         "Create the operation and callback. Supply id and bindings to "
+         "graph.instantiate. Preview and stage changes with specification access. "
+         "Commit rechecks the manifest. Law evidence is specific to the callback. "
+         "Use stdlib.get_generics for families supporting theorem transfer."}};
   if (topic == "callbacks") {
     Object sequence{{"array", "i64"}, {"length", 3}};
     return Object{

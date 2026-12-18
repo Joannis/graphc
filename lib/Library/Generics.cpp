@@ -13,7 +13,7 @@ NodeID ref(const Value &payload, std::string_view key) {
 
 // Storage slots erase scalar kinds. Inspect the declared type instead.
 bool exactValue(const Type &type) {
-  if (type.indirect() || type.kind() == Type::Kind::Float)
+  if (type.indirect() || type.kind() == Type::Kind::Float || type.recursive())
     return false;
   if (type.scalar() || type.kind() == Type::Kind::Enum)
     return true;
@@ -150,7 +150,8 @@ Signature Family::signature(const Value &bindings) const {
     require(element.kind() == Type::Kind::Integer, "total_order requires an integer element");
   if (!ordered) {
     // Floating point equality and bit equality need separate laws.
-    require(exactValue(element), "copy excludes floating-point lanes");
+    require(exactValue(element),
+            "copy transfer excludes floating-point lanes and recursive encodings");
   }
   size_t size = 0;
   if (sized) {

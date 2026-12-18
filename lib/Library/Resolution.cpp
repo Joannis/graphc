@@ -86,7 +86,7 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
   const auto &snapshot = engine.view();
   std::vector<NodeID> manifests;
   for (auto id : snapshot.select({NodeKind::Environment}))
-    if (isResolution(snapshot.at(id)))
+    if (isResolution(snapshot.at(id)) || is(snapshot.at(id), Specialization))
       manifests.push_back(id);
   if (manifests.empty())
     return {};
@@ -97,8 +97,20 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
     const auto &node = snapshot.at(manifest);
     const auto &data = node.payload;
     auto entry = ref(data, "entry");
-    if (root && !reachable.contains(entry))
+    if (root && !reachable.contains(entry) && *root != manifest)
       continue;
+    if (is(node, Specialization)) {
+      auto checked = engine.run("specialization", manifest);
+      auto evidence = decode(checked.bytes);
+      if (evidence.at("status") != "checked")
+        throw Error("generic", "required algebraic law is " + evidence.at("status").string(),
+                    manifest.str());
+      results.emplace_back(Object{{"id", manifest.str()},
+                                  {"revision", node.revision.hex()},
+                                  {"entry", entry.str()},
+                                  {"specialization", checked.output.hex()}});
+      continue;
+    }
     if (live && !readSignature(snapshot, entry).capabilities.empty()) {
       auto *mode = data.at("request").find("external");
       if (!mode || *mode != "live")

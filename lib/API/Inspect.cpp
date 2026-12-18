@@ -5,6 +5,7 @@
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
+#include "graphc/Verification/Library.h"
 #include <algorithm>
 #include <deque>
 
@@ -252,15 +253,17 @@ Value exports(Engine &engine, const Value &args) {
 Value explain(Engine &engine, const Value &args) {
   auto target = id(args);
   auto kind = engine.view().at(target).kind;
-  auto defaultQuery = TypeDefinition::accepts(engine.view().at(target)) ? "type_layout"
-                      : Constant::accepts(engine.view().at(target))     ? "constant_value"
-                      : Module::accepts(engine.view().at(target))       ? "check_module"
-                      : isFixture(engine.view().at(target))             ? "fixture"
-                      : kind == NodeKind::Function                      ? "compile"
-                      : kind == NodeKind::Contract                      ? "verify_contract"
-                      : kind == NodeKind::Proof                         ? "verify_proof"
-                      : kind == NodeKind::Test                          ? "run_test"
-                                                                        : "";
+  auto defaultQuery = library::is(engine.view().at(target), library::Specialization)
+                          ? "specialization"
+                      : TypeDefinition::accepts(engine.view().at(target)) ? "type_layout"
+                      : Constant::accepts(engine.view().at(target))       ? "constant_value"
+                      : Module::accepts(engine.view().at(target))         ? "check_module"
+                      : isFixture(engine.view().at(target))               ? "fixture"
+                      : kind == NodeKind::Function                        ? "compile"
+                      : kind == NodeKind::Contract                        ? "verify_contract"
+                      : kind == NodeKind::Proof                           ? "verify_proof"
+                      : kind == NodeKind::Test                            ? "run_test"
+                                                                          : "";
   auto query = text(args, "query", defaultQuery);
   if (query.empty() ||
       (query != defaultQuery && !(kind == NodeKind::Contract && query == "smt") &&

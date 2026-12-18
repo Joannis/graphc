@@ -78,6 +78,10 @@ std::set<NodeID> detail::componentMembers(const Snapshot &source, const Module &
         continue;
       auto kind = source.at(incoming.target).kind;
       const auto &binding = source.at(incoming.target);
+      if (library::is(binding, library::Specialization)) {
+        selected.insert(binding.id);
+        selected.insert(NodeID::parse(binding.payload.at("template").string()));
+      }
       if (library::isResolution(binding) || library::is(binding, library::Generic))
         selected.insert(binding.id);
       if (library::is(binding, library::Implementation)) {

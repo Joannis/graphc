@@ -760,6 +760,11 @@ const std::vector<Method> &methods() {
        "Use verbose to include successful results.",
        {},
        view({"id", "module", "policy", "verbose"}, true)},
+      {"graph.instantiate",
+       "Check a template and concrete semantic bindings. Returns graph changes only when all "
+       "required callback laws are proven. See graph.describe topic generics.",
+       {"id", "bindings"},
+       view({"verbose"})},
       {"graph.equivalence",
        "Compare a function id to target in the selected view. Supply from for a historical "
        "left side. Omit target to compare the same UUID from that commit or the draft base. "

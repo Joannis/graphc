@@ -1,4 +1,5 @@
 #include "../Library/Generics.h"
+#include "../Library/Templates.h"
 #include "Symbolic.h"
 #include <algorithm>
 
@@ -222,6 +223,7 @@ Object verifyInstance(Context &ctx, const SemanticRead &claim, const Function &f
 }
 
 void registerGenericQuery(Engine &engine, SolverOptions options) {
+  registerSpecializations(engine, options);
   engine.define("generic_theorem", GRAPHC_GENERIC_VERSION, detail::solverIdentity(options),
                 theorem);
 }

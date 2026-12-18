@@ -1,3 +1,4 @@
+#include "../Library/Templates.h"
 #include "Internal.h"
 #include "Library.h"
 #include "Structural.h"
@@ -292,6 +293,40 @@ Value Session::call(std::string_view op, const Value &args) {
     return std::move(entries).finish(std::move(header));
   }
   auto snapshot = view(args);
+  if (op == "graph.instantiate") {
+    (void)packages::installed(snapshot);
+    const auto &source = snapshot.at(api::id(args));
+    auto plan = library::specialize(
+        source.id, {source.kind, source.payload, source.dependencies, source.revision},
+        args.at("bindings"));
+    auto staging = store.scratch(snapshot);
+    Array changes;
+    for (auto *node : {&plan.entry, &plan.manifest}) {
+      if (auto *existing = staging.find(node->id)) {
+        if (existing->revision != node->revision)
+          throw Error("conflict", "specialization identity is already in use",
+                      node->id.str());
+        continue;
+      }
+      staging.putExact(*node);
+      changes.emplace_back(api::stdlib::creation(*node));
+    }
+    Engine engine(store, staging.preview(), options.cache);
+    registerVerification(engine, options.target, options.runner, options.solver);
+    auto proof = engine.run("specialization", plan.manifest.id);
+    auto result = decode(proof.bytes).object();
+    // The prospective manifest was just checked. Validate any independently
+    // resolved dependencies without solving the same laws twice in fresh mode.
+    if (result.at("status") == "checked")
+      for (auto edge : plan.entry.dependencies)
+        (void)library::checkResolutions(engine, options.policy, edge.target);
+    result["manifest"] = plan.manifest.id.str();
+    result["artifact"] = proof.output.hex();
+    result["snapshot"] = snapshot.digest().hex();
+    result["changes"] = result.at("status") == "checked" ? std::move(changes) : Array{};
+    result["stats"] = statistics(engine, api::flag(args, "verbose"));
+    return result;
+  }
   if (op == "graph.equivalence") {
     (void)packages::installed(snapshot);
     auto before = snapshot;

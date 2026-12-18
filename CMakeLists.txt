@@ -124,6 +124,7 @@ add_dependencies(graphc_runtime graph-runner)
 
 add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Library/Bounds.cpp lib/Library/Generics.cpp lib/Verification/Parametric.cpp
+  lib/Library/Templates.cpp lib/Verification/Specializations.cpp
   lib/Library/Records.cpp lib/Library/Queries.cpp lib/Library/Resolution.cpp
   lib/Library/Matching.cpp lib/Library/Compatibility.cpp lib/Library/Plan.cpp lib/Library/Dataflow.cpp
   lib/Library/Recovery.cpp
