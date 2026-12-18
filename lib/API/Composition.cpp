@@ -41,14 +41,13 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   bool formal =
       flow ? library::flowRequiresProof(request, path.calls) : proofRequested(request);
   std::vector<NodeID> subjects;
-  std::set<NodeID> premises;
+  formal |= std::ranges::any_of(path.calls, &Match::requiresFreshArena);
+  std::set<NodeID> premises, expanded;
   Array steps, changes, obligations, stages;
   std::set<std::string> effects;
   for (size_t i = 0; i < path.calls.size(); i++) {
     auto &m = path.calls[i];
     auto &e = *m.entry;
-    if (m.requiresFreshArena())
-      return blocked("entry_only_memory_contract", e.subject.str());
     subjects.push_back(e.subject);
     bool needed = formal || m.checks.contains("contract") ||
                   (!flow && i + 1 < path.calls.size() &&
@@ -58,6 +57,8 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
       if (!claim)
         return blocked("missing_callee_contract", e.subject.str());
       premises.insert(*claim);
+      if (m.requiresFreshArena())
+        expanded.insert(*claim);
     }
     steps.emplace_back(library::selectionStep(
         engine, m, flow ? library::stepRequirements(request, i, e) : request, needed));
@@ -75,7 +76,10 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   normalized.erase("entry");
   normalized["target"] = target.triple;
   auto policy = library::policyKey(catalog.options.policy).hex();
-  auto digest = hash(flow ? "library/dataflow/1" : "library/pipeline/1",
+  bool bounded = library::needsBounds(request) || !expanded.empty();
+  auto digest = hash(bounded ? "library/bounded/1"
+                     : flow  ? "library/dataflow/1"
+                             : "library/pipeline/1",
                      encode(Array{normalized, steps, target.identity(), policy}))
                     .hex();
   auto entry =
@@ -90,25 +94,20 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     scratch.putExact(node);
     changes.emplace_back(creation(node));
   };
-  auto fn = flow ? library::dataflow(view, entry, subjects, request)
-                 : library::pipeline(view, entry, subjects);
+  auto fn = library::program(view, entry, subjects, request);
   put(fn);
   std::optional<NodeID> theorem, fixture;
   auto sig = Signature::fromPayload(fn.payload);
   if (formal) {
     if (!postcondition(sig, request))
       return blocked("unmodeled_property", request.at("properties"));
-    auto claim = library::programContract(entry, sig, request, premises);
+    auto claim = library::programContract(entry, sig, request, premises, expanded);
     theorem = claim.id;
     put(claim);
   }
   if (!proofRequested(request)) {
     obligations.emplace_back(Object{{"code", "end_to_end_behavior_unproved"}});
   }
-  if (sig.effects.memory)
-    obligations.emplace_back(Object{{"code", "shared_arena_budget"}});
-  if (sig.effects.output)
-    obligations.emplace_back(Object{{"code", "aggregate_output_capacity"}});
   if (auto *test = request.find("test")) {
     if (target != catalog.options.target || !target.isNative())
       return blocked("target_test_unavailable");
@@ -125,6 +124,25 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   registerVerification(checked, target, catalog.options.runner, catalog.options.solver);
   checked.run("type_check", entry);
   library::checkResolutions(checked, catalog.options.policy, entry);
+  auto analysis = library::analyze(checked, entry, request);
+  auto failure = analysis.checkPlan(request);
+  if (!failure.empty()) {
+    auto result = blocked(failure.at("code").string(), failure.at("detail"),
+                          failure.at("status").string());
+    result["resources"] = analysis.resources;
+    result["resource_evidence"] = analysis.pin;
+    return result;
+  }
+  auto fits = [&](std::string key, uint64_t limit) {
+    auto *upper = analysis.resources.at(key).find("upper");
+    return upper && upper->unsignedInteger() <= limit;
+  };
+  auto budget =
+      request.find("memory_bytes") ? request.at("memory_bytes").unsignedInteger() : 0;
+  if (sig.effects.memory && (!bounded || !fits("auxiliary_memory", budget)))
+    obligations.emplace_back(Object{{"code", "shared_arena_budget"}});
+  if (sig.effects.output && (!bounded || !fits("output_bytes", MaxOutputBytes)))
+    obligations.emplace_back(Object{{"code", "aggregate_output_capacity"}});
   // A generated fixture must also pass before proposing native changes.
   // Never reuse a host observation as cross-target validation.
   std::set<NodeID> checkedInstances;
@@ -163,15 +181,24 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     evidence.emplace_back(verified.value());
   }
   auto manifestID = NodeID::named("library/resolution/" + entry.str());
-  auto manifest = library::record(
-      manifestID, Object{{"format", flow ? library::Dataflow : library::Resolution},
-                         {"entry", entry.str()},
-                         {"target", target.identity()},
-                         {"policy", policy},
-                         {"body", fn.revision.hex()},
-                         {"request", normalized},
-                         {"contract", proof},
-                         {"steps", steps}});
+  Object payload{{"format", bounded ? library::Bounded
+                            : flow  ? library::Dataflow
+                                    : library::Resolution},
+                 {"entry", entry.str()},
+                 {"target", target.identity()},
+                 {"policy", policy},
+                 {"body", fn.revision.hex()},
+                 {"request", normalized},
+                 {"contract", proof},
+                 {"steps", steps}};
+  if (bounded)
+    payload["bounds"] = analysis.pin;
+  if (flow && bounded && analysis.sites.size() == stages.size())
+    for (size_t i = 0; i < stages.size(); ++i)
+      if (library::needsBounds(request.at("steps").array()[i]))
+        std::get<Object>(stages[i].data)["call_resources"] =
+            analysis.sites[i].at("resources");
+  auto manifest = library::record(manifestID, payload);
   put(manifest);
   auto candidate = scratch.preview();
   (void)packages::installed(candidate);
@@ -179,6 +206,8 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   return {{"status", "compatible"},
           {"entry", entry.str()},
           {"signature", sig.description()},
+          {"resources", std::move(analysis.resources)},
+          {"resource_evidence", std::move(analysis.pin)},
           {"effects", Array(effects.begin(), effects.end())},
           {"resolution", Object{{"id", manifestID.str()},
                                 {"revision", manifest.revision.hex()},

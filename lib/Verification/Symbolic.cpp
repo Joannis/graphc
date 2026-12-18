@@ -555,6 +555,17 @@ Term Translation::apply(NodeID id, const Expr &origin, const Terms &actuals, Ter
     covered = covered || applies[i];
   require(live, covered, "callee_precondition", true, origin);
 
+  // The standalone postcondition only holds for a fresh entry. Execute
+  // the checked closed body at this exact call site, retaining the current
+  // arena, output cursor and path guard. Never assume that postcondition
+  // or identify separate invocations by equality of their arguments.
+  if (cases.front().expansion) {
+    application = &origin;
+    auto value = eval(*cases.front().expansion, actuals, nullptr, live);
+    application = nullptr;
+    return value;
+  }
+
   // Only the read-only memory fragment reaches this path. Repeated applications
   // to identical terms use the same immutable arrays, return and output slice.
   CallKey key{id, {}};

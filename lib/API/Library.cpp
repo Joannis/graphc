@@ -1,10 +1,47 @@
 #include "Library.h"
+#include "../Library/Bounds.h"
 #include <algorithm>
 
 namespace graphc::api::stdlib {
 namespace {
 Object reference(const Node &node) {
   return {{"id", node.id.str()}, {"revision", node.revision.hex()}};
+}
+
+Object resourceEvidence(Engine &inspect, Engine &engine, NodeID subject, const Value &request,
+                        bool verbose) {
+  auto *sizes = request.find("sizes");
+  auto info = inspect.explain("library_bounds", subject, sizes ? *sizes : Value{});
+  Object record{{"verifier", "library_bounds"},
+                {"version", info.version},
+                {"query", info.identity.hex()},
+                {"basis", "static_analysis"},
+                {"environment", hash("environment/1", encode(info.environment)).hex()},
+                {"subject", subject.str()},
+                {"status", "not_evaluated"}};
+  if (sizes)
+    record["sizes"] = *sizes;
+  if (verbose)
+    record["environment_details"] = info.environment;
+  try {
+    auto analysis = library::analyze(engine, subject, request);
+    Array missing;
+    for (auto &[key, bound] : analysis.resources)
+      if (!bound.find("upper"))
+        missing.emplace_back(key);
+    record["status"] = analysis.pin.find("unresolved") ? "unknown"
+                       : missing.empty()               ? "derived"
+                                                       : "partial";
+    if (!missing.empty())
+      record["unknown"] = std::move(missing);
+    record.insert(analysis.pin.object().begin(), analysis.pin.object().end());
+    if (verbose)
+      record["resources"] = std::move(analysis.resources);
+  } catch (const Error &error) {
+    if (error.code != "cache_miss")
+      throw;
+  }
+  return record;
 }
 
 Object grantStatus(const SessionOptions &options, const Signature &sig) {
@@ -206,14 +243,10 @@ Engine &Catalog::onTarget(const Target &target) {
   return *slot;
 }
 
-Value Catalog::evidence(const Entry &e, const Value &request, bool verbose) {
-  auto target = targetFor(options.target, request);
-  if (!target)
-    throw Error("target", "unsupported verification environment");
-  Engine inspect(store, engine.view(), CacheMode::Inspect);
-  registerVerification(inspect, *target, options.runner, options.solver);
+static Array evidenceRecords(Engine &inspect, Engine &engine, const Array &obligations,
+                             const Value &request, bool verbose, bool host) {
   Array items;
-  for (const auto &ref : e.evidence->payload.at("obligations").array()) {
+  for (const auto &ref : obligations) {
     const auto &node = engine.view().at(NodeID::parse(ref.string()));
     if (request.find("id") && obligation(engine.view().at(id(request)).kind) &&
         id(request) != node.id)
@@ -222,7 +255,7 @@ Value Catalog::evidence(const Entry &e, const Value &request, bool verbose) {
       continue;
     bool empirical = node.kind == NodeKind::Test;
     auto query = empirical ? "run_test" : "verify_contract";
-    bool canRun = !empirical || (*target == options.target && target->isNative());
+    bool canRun = !empirical || host;
     auto evidence = flag(request, "verify") && canRun
                         ? std::optional(checkObligation(engine, node.id))
                         : cachedEvidence(inspect, node.id);
@@ -250,7 +283,19 @@ Value Catalog::evidence(const Entry &e, const Value &request, bool verbose) {
     }
     items.emplace_back(std::move(row));
   }
-  return Object{
+  return items;
+}
+
+Value Catalog::evidence(const Entry &e, const Value &request, bool verbose) {
+  auto target = targetFor(options.target, request);
+  if (!target)
+    throw Error("target", "unsupported verification environment");
+  Engine inspect(store, engine.view(), CacheMode::Inspect);
+  registerVerification(inspect, *target, options.runner, options.solver);
+  auto items = evidenceRecords(inspect, onTarget(*target),
+                               e.evidence->payload.at("obligations").array(), request,
+                               verbose, *target == options.target && target->isNative());
+  Object result{
       {"id", e.implementation->id.str()},
       {"subject", e.subject.str()},
       {"revision", engine.view().at(e.subject).revision.hex()},
@@ -260,6 +305,11 @@ Value Catalog::evidence(const Entry &e, const Value &request, bool verbose) {
                          ? Value("local")
                          : index->installation->lock.packages.at(e.package).value()},
       {"records", std::move(items)}};
+  if (!request.find("obligation") && (request.find("id") || verbose))
+    result["resource_evidence"] =
+        resourceEvidence(inspect, flag(request, "verify") ? onTarget(*target) : inspect,
+                         e.subject, request, verbose);
+  return result;
 }
 
 Value Catalog::challenges(const Entry &e, const Value &request) {
@@ -364,6 +414,81 @@ Value Catalog::inspect(std::string_view op, const Value &args, const Value &requ
     return compare(*this, request);
   Page page(args);
   Object header;
+  if ((op == "estimate_resources" || op == "get_evidence") && request.find("id") &&
+      !index->byID.contains(id(request))) {
+    // Composed entries and local functions can be inspected without
+    // publishing a capability or exposing private package bindings.
+    auto subject = id(request);
+    auto *node = engine.view().find(subject);
+    if (node && node->kind == NodeKind::Function &&
+        owner(index->installation, subject).empty()) {
+      auto target = targetFor(options.target, request);
+      if (!target)
+        throw Error("target", "unsupported verification environment");
+      auto input = request.object();
+      auto *manifest =
+          engine.view().find(NodeID::named("library/resolution/" + subject.str()));
+      if (manifest && library::isResolution(*manifest))
+        if (auto *limits = manifest->payload.at("request").find("sizes"))
+          input.try_emplace("sizes", *limits);
+      page.append([&]() -> Value {
+        Object row{{"id", subject.str()},
+                   {"subject", subject.str()},
+                   {"revision", node->revision.hex()}};
+        if (input.contains("sizes"))
+          row["sizes"] = input.at("sizes");
+        if (op == "get_evidence") {
+          Engine inspect(store, engine.view(), CacheMode::Inspect);
+          registerVerification(inspect, *target, options.runner, options.solver);
+          Array obligations;
+          auto *filter = request.find("obligation");
+          for (auto ref : obligationsFor(engine.view(), subject)) {
+            const auto &item = engine.view().at(ref);
+            if (item.kind == NodeKind::Proof || (filter && *filter != ref.str()) ||
+                item.payload.at("subject") != subject.str())
+              continue;
+            if (obligations.size() == 256)
+              throw Error("limit", "select an obligation or page with graph.evidence");
+            obligations.emplace_back(ref.str());
+          }
+          auto &checked = onTarget(*target);
+          if (!filter)
+            row["resource_evidence"] =
+                resourceEvidence(inspect, flag(request, "verify") ? checked : inspect,
+                                 subject, input, verbose);
+          row["records"] = evidenceRecords(inspect, checked, obligations, request, verbose,
+                                           *target == options.target && target->isNative());
+        } else {
+          auto analysis = library::analyze(engine, subject, input);
+          auto failure = library::checkBounds(analysis.resources, input);
+          // A local subject has no applicability record. Never silently
+          // satisfy a request for a platform measurement or a formal law.
+          for (auto &[key, value] : input) {
+            if (key == "id" || key == "sizes" || key == "target")
+              continue;
+            if (key == "constraints") {
+              for (auto &[name, bound] : value.object())
+                if (!library::aggregateMetric(name) && failure.empty())
+                  failure = {{"code", "resource_bound_unknown"},
+                             {"detail", name},
+                             {"status", "unknown"}};
+            } else if (key == "evidence") {
+              for (auto &name : value.array())
+                if (!library::boundEvidence(name.string()) && failure.empty())
+                  failure = {
+                      {"code", "missing_evidence"}, {"detail", name}, {"status", "unknown"}};
+            } else
+              throw Error("field", "unsupported local resource requirement: " + key);
+          }
+          row["obligations"] = failure.empty() ? Array{} : Array{failure};
+          row["resources"] = std::move(analysis.resources);
+          row["resource_evidence"] = std::move(analysis.pin);
+        }
+        return row;
+      });
+      return std::move(page).finish();
+    }
+  }
   bool declarationsOnly =
       (op == "search" || op == "get_contract" || op == "get_evidence" ||
        op == "get_counterexamples") &&
@@ -371,7 +496,7 @@ Value Catalog::inspect(std::string_view op, const Value &args, const Value &requ
         auto &k = field.first;
         return k == "text" || k == "capability" || k == "id" ||
                (op == "get_evidence" &&
-                (k == "target" || k == "verify" || k == "obligation")) ||
+                (k == "target" || k == "verify" || k == "obligation" || k == "sizes")) ||
                (op == "get_counterexamples" &&
                 (k == "ensures" || k == "requires" || k == "properties" || k == "retain"));
       });
@@ -446,6 +571,7 @@ Value Catalog::inspect(std::string_view op, const Value &args, const Value &requ
         return Object{
             {"id", e.implementation->id.str()},
             {"resources", candidate.resources},
+            {"resource_evidence", candidate.bounds},
             {"observations", observations(store, options, engine.view(), e, request)},
             {"estimates", e.applicability->payload.at("estimates")},
             {"obligations", candidate.reasons}};

@@ -1246,5 +1246,57 @@ TEST(MemoryEvidence, PropertyReadsTypedCollectionResultsAndTables) {
   ASSERT_TRUE(report.ok()) << json(report.value(engine, true));
   EXPECT_EQ(engine.events("test_case"), 32u);
 }
+
+TEST(MemoryProof, AnExpandedCallSeesTheCallersLiveAllocationAndRechecksItsBody) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  Signature sig{{}, Type::I64, memory};
+  Value allocation = Array{"alloc", "bytes", 1};
+  tx.put(makeFunction(G, sig, Array{"try_alloc", allocation, 1, 0}));
+  tx.put(makeContract(D, G, Array{"ge", limit, 49},
+                      Array{"and", Array{"eq", result, 1}, Array{"eq", peak, 49}}));
+  tx.put(makeFunction(F, sig, Array{"let", allocation, Array{"call", G.str()}}));
+  auto claim = [&](int returned) {
+    auto law = makeContract(C, F, Array{"eq", limit, 49},
+                            Array{"and", Array{"eq", result, returned},
+                                  Array{"and", Array{"eq", used, 0}, Array{"eq", peak, 49}}},
+                            {D});
+    auto data = law.payload.object();
+    data["arena_calls"] = Array{D.str()};
+    return contractNode(C, data);
+  };
+  // Only 49 bytes are available. The caller retains its own descriptor
+  // until the call returns, so this allocation must take the fallback.
+  tx.put(claim(0));
+  auto snapshot = tx.commit();
+  auto check = [&](const Snapshot &view, CacheMode mode, Status status) {
+    Engine engine(store, view, mode);
+    registerVerification(engine, Target::native(), runner);
+    auto law = checkObligation(engine, C);
+    EXPECT_EQ(law.status, status) << json(law.value());
+    EXPECT_EQ(law.details.at("expanded_obligations"), Value(Array{D.str()}));
+    EXPECT_EQ(checkObligation(engine, D).status, Status::Proven);
+    replay(engine, C, status == Status::Proven ? z3::unsat : z3::sat);
+    return law.output;
+  };
+  auto cold = check(snapshot, CacheMode::Persistent, Status::Proven);
+  EXPECT_EQ(cold, check(snapshot, CacheMode::Persistent, Status::Proven));
+  EXPECT_EQ(cold, check(snapshot, CacheMode::Disabled, Status::Proven));
+  auto bad = store.begin();
+  bad.put(claim(1));
+  check(bad.preview(), CacheMode::Persistent, Status::Unknown);
+  // Same standalone theorem, different result when the arena is full.
+  // A stale summary of the original implementation would prove C here.
+  auto edit = store.begin();
+  edit.put(makeFunction(G, sig, Array{"let", allocation, 1}));
+  auto changed = edit.commit();
+  check(changed, CacheMode::Persistent, Status::Unknown);
+  check(changed, CacheMode::Disabled, Status::Unknown);
+  auto data = claim(0).payload.object();
+  for (auto list : {Array{}, Array{C.str()}, Array{D.str(), D.str()}}) {
+    data["arena_calls"] = list;
+    EXPECT_THROW(contractNode(C, data), Error);
+  }
+}
 } // namespace
 } // namespace graphc::test

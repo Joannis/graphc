@@ -53,6 +53,10 @@
   Keep element roles separate from indices and literals. Recheck the
   specialized signature, exact body, formula, invariant and domain.
   A successful example cannot authorize a parameter substitution.
+- Charge argument imports once, keep live owners across calls and check
+  size guards, per-call bounds and aggregate limits on the actual wrapper.
+  Leave unmodeled work and arithmetic overflow unresolved. A static graph
+  step is not a bound on native instructions or elapsed time.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
 - Follow every by-value layout declaration to its leaves. Validate the exact
@@ -94,6 +98,9 @@
   theorem's index and complete unobserved table entries before replay.
   An allocation proof quantifies over the budget of a fresh, empty
   arena. Keep it out of call summaries and equivalence assumptions.
+  For explicit `arena_calls`, evaluate the closed body in the caller's
+  live symbolic arena and output prefix at each reached call. Recheck
+  the body even when its fresh-entry contract stays unchanged.
   Check reservation before multiplication. Preserve guard order, atomic
   failed growth and earlier contents at bulk copies and emissions.
   Reject proof requests outside the modeled operations.

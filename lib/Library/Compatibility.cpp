@@ -1,4 +1,4 @@
-#include "Matching.h"
+#include "Bounds.h"
 #include <algorithm>
 
 namespace graphc::library {
@@ -151,6 +151,8 @@ Object evaluateClaim(Engine &engine, const Entry &e, const Value &request) {
       budget && e.sig.effects.memory && pre == true && terms && terms->size() == 3 &&
       (*terms)[0] == "ge" && (*terms)[1] == Value(Array{"memory_limit"}))
     pre = Array{"ge", Array{"memory_limit"}, *budget};
+  if (auto *sizes = request.find("sizes"))
+    pre = both(std::move(pre), sizeGuard(e.sig, *sizes));
   auto formula = postcondition(e.sig, request);
   if (!formula)
     return unknown("unmodeled_property");

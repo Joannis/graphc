@@ -76,7 +76,8 @@ Value query(const Snapshot &snapshot, const Node &node, const Value &args) {
                key == "subject" || key == "expected" || key == "args" || key == "predicate" ||
                key == "seed" || key == "cases" || key == "input" ||
                key == "expected_output" || key == "replay" || key == "invariant" ||
-               key == "resources" || key == "layout") {
+               key == "resources" || key == "arena_calls" || key == "instance" ||
+               key == "layout") {
       response[key] = node.payload.at(key);
     } else if (key != "id" && key != "name" && key != "kind" && key != "revision") {
       throw Error("field", "unknown selected field '" + key + "'");
@@ -463,6 +464,11 @@ Value diff(Store &store, const SessionOptions &options, const Snapshot &base,
           auto *a = old->payload.find("invariant"), *b = now->payload.find("invariant");
           if ((a && !b) || (!a && b) || (a && b && *a != *b))
             changes.emplace_back("invariant");
+          auto *priorCalls = old->payload.find("arena_calls"),
+               *nextCalls = now->payload.find("arena_calls");
+          if (bool(priorCalls) != bool(nextCalls) ||
+              (priorCalls && *priorCalls != *nextCalls))
+            changes.emplace_back("arena_calls");
           auto *left = old->payload.find("instance"), *right = now->payload.find("instance");
           if ((left && !right) || (!left && right) || (left && right && *left != *right))
             changes.emplace_back("instance");

@@ -9,11 +9,12 @@ static detail::Specification predicates(const Value &contract, const Signature &
           checkPostcondition(contract.at("ensures"), sig), sig.effects.output};
 }
 
-detail::Specification detail::SummaryBudget::read(const Value &contract,
-                                                  const Signature &sig) {
+detail::Specification detail::SummaryBudget::read(const Value &contract, const Signature &sig,
+                                                  std::optional<Expr> expansion) {
   auto checked = predicates(contract, sig);
   auto charge = [&](auto &self, const Expr &expr) -> void {
-    if (expr.op == Op::MemoryLimit || expr.op == Op::MemoryUsed || expr.op == Op::MemoryPeak)
+    if (!expansion && (expr.op == Op::MemoryLimit || expr.op == Op::MemoryUsed ||
+                       expr.op == Op::MemoryPeak))
       throw Error("unsupported", "an entry-only memory contract cannot serve as a summary");
     if (expr.type.width() > remaining)
       throw Error("unsupported", "contract summaries exceed 65536 expression slots");
@@ -23,6 +24,10 @@ detail::Specification detail::SummaryBudget::read(const Value &contract,
   };
   charge(charge, checked.pre);
   charge(charge, checked.post);
+  if (expansion) {
+    charge(charge, *expansion);
+    checked.expansion = std::move(expansion);
+  }
   return checked;
 }
 
@@ -33,15 +38,32 @@ static_assert(MaxCallDepth + 2 <= Engine::MaxActiveQueries);
 std::vector<NodeID> references(const Value &payload) {
   const auto &contract = payload.at("contract");
   if (payload.object().size() != 2u + size_t(payload.find("invariant") != nullptr) +
-                                     size_t(payload.find("instance") != nullptr) ||
+                                     size_t(payload.find("instance") != nullptr) +
+                                     size_t(payload.find("arena_calls") != nullptr) ||
       contract.object().size() != 3)
-    throw Error("contract", "expected subject, contract with requires, ensures and "
-                            "assumptions, and optional invariant or generic derivation");
+    throw Error("contract",
+                "expected subject, contract with requires, ensures and "
+                "assumptions, and optional invariant, generic derivation or arena_calls");
   contract.at("requires");
   contract.at("ensures");
   std::vector<NodeID> assumptions;
   for (const auto &id : contract.at("assumptions").array())
     assumptions.push_back(NodeID::parse(id.string()));
+  if (auto *calls = payload.find("arena_calls")) {
+    if (calls->array().empty() || calls->array().size() > 8 || payload.find("instance") ||
+        payload.find("invariant"))
+      throw Error(
+          "contract",
+          "expected 1..8 explicit arena call obligations without induction or instantiation");
+    std::optional<NodeID> prior;
+    for (auto &ref : calls->array()) {
+      auto id = NodeID::parse(ref.string());
+      if ((prior && *prior >= id) || std::ranges::find(assumptions, id) == assumptions.end())
+        throw Error("contract",
+                    "arena_calls must be a sorted, distinct subset of assumptions");
+      prior = id;
+    }
+  }
   return assumptions;
 }
 std::vector<Dependency> edges(NodeID subject, const std::vector<NodeID> &assumptions,
@@ -77,8 +99,12 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
     throw Error("contract", "contract edges or assumption order mismatch", id.str());
   auto fn = Function::deserialize(ctx.query("type_check", subject));
   auto spec = predicates(node.payload.at("contract"), fn.sig);
+  auto *calls = node.payload.find("arena_calls");
+  if (calls && !fn.sig.effects.memory)
+    throw Error("unsupported", "arena_calls requires the memory effect", id.str());
+  spec.sharedArena = calls != nullptr;
   bool fresh = detail::needsFreshArena(fn, spec);
-  detail::requireModeledMemory(fn, fresh);
+  detail::requireModeledMemory(fn, fresh, spec.sharedArena);
   if (fresh && node.payload.find("invariant"))
     throw Error("unsupported", "inductive checkpoints do not capture mutable storage",
                 subject.str());
@@ -98,14 +124,34 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
     if (callee == subject || !claim.fn.callees.contains(callee))
       throw Error("unsupported",
                   "each assumption must describe a non-recursive direct callee", id.str());
-    // Export has no proof result to inspect. Check the memory fragment
-    // directly. Verification instead depends on the checked scope below,
-    // preserving caller reuse across edits with the same guarantee.
-    if (purpose == Purpose::Export && claim.fn.callees.at(callee).effects.memory &&
-        !claim.callees.contains(callee))
+    bool expand = calls && std::ranges::find(calls->array(), Value(assumed.str())) !=
+                               calls->array().end();
+    auto &cases = claim.callees[callee];
+    if (!cases.empty() && (expand || cases.front().expansion))
+      throw Error("unsupported", "expected exactly one contract for an expanded call",
+                  assumed.str());
+    std::optional<Expr> expansion;
+    if (expand) {
+      // Read the actual checked implementation. A summary's postcondition
+      // alone never justifies a call with an already-populated arena.
+      auto child = Function::deserialize(ctx.query("type_check", callee));
+      if (!child.sig.effects.memory || !child.sig.capabilities.empty() ||
+          !child.callees.empty())
+        throw Error("unsupported", "an expanded call must be a closed memory function",
+                    callee.str());
+      detail::requireModeledMemory(child, true);
+      expansion = std::move(child.body);
+    } else if (purpose == Purpose::Export && claim.fn.callees.at(callee).effects.memory &&
+               cases.empty()) {
+      // Export has no proof result to inspect. Verification instead depends
+      // on the checked scope below for ordinary reusable summaries.
+      if (ctx.read(assumed).payload.find("arena_calls"))
+        throw Error("unsupported", "a shared arena entry cannot serve as a summary",
+                    assumed.str());
       detail::requireModeledMemory(Function::deserialize(ctx.query("type_check", callee)));
-    claim.callees[callee].push_back(
-        budget.read(projection.at("contract"), claim.fn.callees.at(callee)));
+    }
+    cases.push_back(budget.read(projection.at("contract"), claim.fn.callees.at(callee),
+                                std::move(expansion)));
     claim.assumptions.emplace_back(assumed, callee);
   }
   if (claim.callees.size() != claim.fn.callees.size())
@@ -146,7 +192,7 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
             {{"reason", "unestablished assumption"}, {"obligation", assumed.str()}});
       }
       const auto &details = guarantee.at("details");
-      if (details.find("memory_scope"))
+      if (details.find("memory_scope") && !claim.callees.at(callee).front().expansion)
         throw Error("unsupported", "an entry-only memory contract cannot serve as a summary",
                     assumed.str());
       depth = std::max(depth, 1 + details.at("depth_bound").integer());
@@ -159,6 +205,8 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
     result.details.emplace("depth_bound", depth);
     if (detail::needsFreshArena(claim.fn, claim.spec))
       result.details.emplace("memory_scope", "fresh_arena");
+    if (auto *calls = node.payload.find("arena_calls"))
+      result.details.emplace("expanded_obligations", *calls);
     result.details.emplace("statement", detail::statementHash(node.payload).hex());
     return outcome(subject, result.status, std::move(result.details));
   } catch (const Error &error) {
@@ -214,6 +262,12 @@ Node contractNode(NodeID id, Value payload, Value metadata) {
                             contract.at("requires"), contract.at("ensures"),
                             references(payload), std::move(metadata), std::move(invariant));
   auto *instance = payload.find("instance");
+  if (auto *calls = payload.find("arena_calls")) {
+    auto annotated = claim.payload.object();
+    annotated["arena_calls"] = *calls;
+    return Node(id, NodeKind::Contract, std::move(annotated), claim.dependencies,
+                claim.metadata);
+  }
   if (!instance)
     return claim;
   auto subject = NodeID::parse(payload.at("subject").string());

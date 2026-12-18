@@ -75,7 +75,9 @@ def check_document(client):
         "environment",
     ]
     manifest = planned["resolution"]["manifest"]
-    assert manifest["format"] == "graphc.resolution/2"
+    assert manifest["format"] == "graphc.resolution/3"
+    assert manifest["bounds"] == planned["resource_evidence"]
+    assert planned["resources"]["allocations"]["upper"] == 0
     assert manifest["request"]["steps"] == spec["steps"]
     assert manifest["contract"]["artifact"] == planned["evidence"][0]["evidence"]
     assert all(len(s["evidence"]) >= 2 for s in manifest["steps"])

@@ -198,10 +198,13 @@ TEST_F(SemanticLibrary, FreshArenaBoundsAreNeverStageSummaries) {
     for (const auto &request :
          {hard, Object{{"id", allocator.str()}, {"evidence", Array{"memory_analysis"}}}}) {
       auto plan = session.call("stdlib.specialize", request);
-      EXPECT_EQ(plan.at("status"), Value("unknown"));
-      EXPECT_TRUE(plan.at("changes").array().empty());
-      EXPECT_EQ(plan.at("obligations").array().front().at("code"),
-                Value("entry_only_memory_contract"));
+      EXPECT_EQ(plan.at("status"), Value("compatible"));
+      EXPECT_EQ(plan.at("resources").at("auxiliary_memory").at("upper"), Value(49));
+      EXPECT_EQ(plan.at("resource_evidence"),
+                plan.at("resolution").at("manifest").at("bounds"));
+      const auto &proof = plan.at("evidence").array().front();
+      EXPECT_EQ(proof.at("status"), Value("proven"));
+      EXPECT_EQ(proof.at("details").at("expanded_obligations"), Value(Array{bound.id.str()}));
     }
     return answer;
   };
@@ -639,6 +642,39 @@ TEST_F(SemanticLibrary, SizeRestrictionCannotMakeTheDomainVacuous) {
       }
     }
   }
+}
+
+TEST_F(SemanticLibrary, BoundPinsAndTheWholeWrapperBudgetAreRecheckedOnReplay) {
+  auto selected = plan();
+  auto root = NodeID::parse(selected.at("entry").string());
+  auto manifest = NodeID::parse(selected.at("resolution").at("id").string());
+  auto data = store.head().at(manifest).payload.object();
+  ASSERT_EQ(data.at("format"), Value(library::Bounded));
+  EXPECT_EQ(data.at("bounds"), selected.at("resource_evidence"));
+  EXPECT_EQ(selected.at("resources").at("execution_steps").at("upper"), Value(3));
+  auto invalid = [&](Object payload) {
+    auto tx = store.begin();
+    tx.put(library::record(manifest, payload));
+    stale(tx.preview(), root);
+  };
+  for (auto key : {"key", "artifact"}) {
+    auto forged = data;
+    auto pin = forged.at("bounds").object();
+    pin[key] = hash("bogus", "resource").hex();
+    forged["bounds"] = pin;
+    invalid(forged);
+  }
+  auto tooSmall = data;
+  auto request = data.at("request").object();
+  // The chosen identity takes a single step. The wrapper also evaluates
+  // its argument and performs the call.
+  request["constraints"] = Object{{"execution_steps", 1}};
+  tooSmall["request"] = request;
+  invalid(tooSmall);
+  auto old = data;
+  old.erase("bounds");
+  old["format"] = library::Resolution;
+  invalid(old);
 }
 } // namespace
 } // namespace graphc::test

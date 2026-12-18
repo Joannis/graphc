@@ -69,8 +69,10 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"properties",
          Array{"sorted", "permutation", "stable", "length_preserved", "identity",
                "nonnegative", "positive", "total", "modular_sum", "big_endian_u16"}},
-        {"evidence", Array{"type_check", "effect_analysis", "memory_analysis", "formal_proof",
-                           "unit", "property", "fuzz", "integration", "target_validation"}},
+        {"evidence",
+         Array{"type_check", "effect_analysis", "memory_analysis", "execution_analysis",
+               "complexity_analysis", "resource_analysis", "formal_proof", "unit", "property",
+               "fuzz", "integration", "target_validation"}},
         {"targets", Target::triples()},
         {"target_validation",
          "LLVM object emission only. Worker tests require a matching native target."},
@@ -81,6 +83,16 @@ Value describe(const SessionOptions &options, const Value &args) {
          "effects permits operations. [] requires purity. required_effects requires actual "
          "operation sites, which may be conditional. Choose external live or replay and "
          "trust_external for provider assumptions. Only the launcher grants live access."},
+        {"resources",
+         "Use stdlib.estimate_resources by implementation or program id. sizes.arguments "
+         "bounds lengths or nonnegative i64 values. sizes.input_bytes bounds input. "
+         "Constraints include allocations, auxiliary_memory, temporary_memory, "
+         "input_storage, "
+         "output_bytes, "
+         "execution_steps, loop_iterations, calls, call_depth, comparisons, complexity and "
+         "memory_complexity. "
+         "Complexity classes are constant, logarithmic, linear, n_log_n, quadratic or cubic. "
+         "Steps count typed expressions and loop trips, separate from CPU instructions."},
         {"constraints",
          "Resource maxima accept verified upper bounds. Measurements remain observations. "
          "Numeric filters include numeric, precision_bits, width_bits and rounding. Latency "
@@ -579,6 +591,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                       "[\"local\",0] is the accumulator and [\"local\",1] the completed "
                       "iteration count. Prove initiation, preservation and the exit claim. "
                       "SAT may describe an unreachable state and yields unknown."},
+        {"arena_calls", "Sorted subset of 1..8 assumption UUIDs. Check each closed memory "
+                        "body in the caller's arena. Requires inline arguments and results. "
+                        "Its fresh-entry postcondition is never assumed at the call."},
         {"assumptions", "One or more proved contract UUIDs per direct callee. The "
                         "preconditions must cover each reachable call. All applicable "
                         "guarantees hold together. Recursive proofs are unsupported."},

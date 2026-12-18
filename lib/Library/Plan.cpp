@@ -2,15 +2,40 @@
 #include <algorithm>
 
 namespace graphc::library {
+Node program(const Snapshot &snapshot, NodeID entry, std::span<const NodeID> subjects,
+             const Value &request) {
+  auto node = request.find("steps") ? dataflow(snapshot, entry, subjects, request)
+                                    : pipeline(snapshot, entry, subjects);
+  auto *sizes = request.find("sizes");
+  if (!sizes)
+    return node;
+  auto sig = Signature::fromPayload(node.payload);
+  return makeFunction(entry, sig,
+                      Array{"assert", sizeGuard(sig, *sizes), node.payload.at("body")});
+}
+
+// A standalone estimate charges an argument import, misses other live
+// owners and cannot see the sizes passed by preceding calls. Evaluate
+// both whole-plan and individual call limits on the finished wrapper.
+void deferBounds(Object &requirements) {
+  if (auto it = requirements.find("constraints"); it != requirements.end())
+    std::erase_if(std::get<Object>(it->second.data),
+                  [](const auto &item) { return aggregateMetric(item.first); });
+  if (auto it = requirements.find("evidence"); it != requirements.end())
+    std::erase_if(std::get<Array>(it->second.data),
+                  [](const auto &method) { return boundEvidence(method.string()); });
+}
+
 Object stageRequirements(const Value &request) {
   Object common = request.object();
   for (auto key :
        {"params", "output", "requires", "ensures", "properties", "text", "via", "test",
-        "entry", "depth", "required_effects", "steps", "generic", "bindings"})
+        "entry", "depth", "required_effects", "steps", "generic", "bindings", "sizes"})
     common.erase(key);
+  deferBounds(common);
   // Filter out calls lacking a summary before expending a wrapper proof.
   if (proofRequested(request)) {
-    auto evidence = request.find("evidence") ? request.at("evidence").array() : Array{};
+    auto evidence = common.contains("evidence") ? common.at("evidence").array() : Array{};
     if (std::ranges::find(evidence, Value("formal_proof")) == evidence.end())
       evidence.emplace_back("formal_proof");
     common["evidence"] = std::move(evidence);
@@ -75,13 +100,41 @@ Object connection(Engine &engine, const Entry &from, const Entry &to) {
 }
 
 Node programContract(NodeID entry, const Signature &sig, const Value &request,
-                     const std::set<NodeID> &premises) {
+                     const std::set<NodeID> &premises, const std::set<NodeID> &expanded) {
   auto post = postcondition(sig, request);
   if (!post)
     throw Error("library", "unmodeled resolution postcondition", entry.str());
-  return makeContract(NodeID::named("library/contract/" + entry.str()), entry,
-                      request.find("requires") ? request.at("requires") : Value(true), *post,
-                      {premises.begin(), premises.end()});
+  Value pre = request.find("requires") ? request.at("requires") : Value(true);
+  if (auto *sizes = request.find("sizes")) {
+    auto predicate = sizeGuard(sig, *sizes);
+    pre = pre == true ? predicate : Value(Array{"and", pre, predicate});
+  }
+  if (!expanded.empty()) {
+    auto conjunct = [](Value &value, Value condition) {
+      value = value == true ? std::move(condition)
+                            : Value(Array{"and", value, std::move(condition)});
+    };
+    if (auto *budget = request.find("memory_bytes"))
+      conjunct(pre, Array{"ge", Array{"memory_limit"}, *budget});
+    if (auto *limits = request.find("constraints"))
+      for (auto &[key, bound] : limits->object()) {
+        auto name = metric(key);
+        if (name == "auxiliary_memory")
+          conjunct(*post, Array{"le", Array{"memory_peak"}, bound});
+        if (name == "output_bytes" && sig.effects.output)
+          conjunct(*post, Array{"le", Array{"output_length"}, bound});
+      }
+  }
+  auto law = makeContract(NodeID::named("library/contract/" + entry.str()), entry, pre, *post,
+                          {premises.begin(), premises.end()});
+  if (expanded.empty())
+    return law;
+  auto payload = law.payload.object();
+  Array calls;
+  for (auto claim : expanded)
+    calls.emplace_back(claim.str());
+  payload["arena_calls"] = std::move(calls);
+  return contractNode(law.id, payload);
 }
 
 // A resolution can arrive through snapshot import or ordinary graph editing.
@@ -105,7 +158,7 @@ void validateSelection(Engine &engine, const Node &manifest) {
   require(request.at("target") == target.triple, "target does not match request");
   const auto &steps = data.at("steps").array();
   auto n = steps.size();
-  bool flow = is(manifest, Dataflow);
+  bool flow = request.find("steps");
   bool single = n == 1 && !flow;
   bool named = request.find("id") || request.find("capability") || request.find("generic");
   require(single ? (named || request.find("output"))
@@ -134,6 +187,8 @@ void validateSelection(Engine &engine, const Node &manifest) {
       (flow && (request.find("requires") || std::ranges::any_of(entries, [](const auto &e) {
                   return e.specification->payload.at("requires") != true;
                 })));
+  std::vector<Match> matches;
+  std::set<NodeID> expanded;
   Matcher matcher{engine, target, nullptr, MaxMemoryBytes, true};
   for (size_t i = 0; i < n; ++i) {
     const auto &e = entries[i];
@@ -169,7 +224,12 @@ void validateSelection(Engine &engine, const Node &manifest) {
     require(match.accepted(), "implementation does not satisfy selection requirements");
     for (auto &site : match.sites)
       missing.erase(site.string());
-    require(!match.requiresFreshArena(), "entry-only evidence used as a summary");
+    formal |= match.requiresFreshArena();
+    matches.emplace_back(std::move(match));
+  }
+  for (size_t i = 0; i < n; ++i) {
+    auto &match = matches[i];
+    auto &e = entries[i];
     bool needsContract =
         formal || match.checks.contains("contract") ||
         (!flow && i + 1 < n && entries[i + 1].specification->payload.at("requires") != true);
@@ -177,17 +237,27 @@ void validateSelection(Engine &engine, const Node &manifest) {
       auto claim = e.contract(view);
       require(claim.has_value(), "selected call lacks required summary");
       premises.insert(*claim);
+      if (match.requiresFreshArena())
+        expanded.insert(*claim);
     }
-    require(selectionStep(engine, match, flow ? Value(requirements) : request,
+    require(selectionStep(engine, match, flow ? stepRequirements(request, i, e) : request,
                           needsContract) == steps[i],
             "pinned call or evidence differs from the checked selection");
   }
   require(missing.empty(), "missing required operation site");
+  require(is(manifest, Bounded) == (needsBounds(request) || !expanded.empty()),
+          "missing or unexpected resource evidence");
+  if (is(manifest, Bounded)) {
+    auto analysis = analyze(engine, NodeID::parse(data.at("entry").string()), request);
+    require(analysis.pin == data.at("bounds"), "resource analysis has changed");
+    require(analysis.checkPlan(request).empty(), "unsatisfied program resource requirement");
+  }
   const auto &pin = data.at("contract");
   require(pin.isNull() == !formal, "wrong wrapper evidence requirement");
   if (formal) {
     auto entry = NodeID::parse(data.at("entry").string());
-    auto expected = programContract(entry, readSignature(view, entry), request, premises);
+    auto expected =
+        programContract(entry, readSignature(view, entry), request, premises, expanded);
     auto *node = view.find(expected.id);
     require(node && node->revision == expected.revision,
             "wrapper contract differs from the selected requirements");

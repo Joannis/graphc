@@ -376,13 +376,22 @@ def resource_choices(client):
     bound = report["resources"]["auxiliary_memory"]
     assert bound["basis"] == "proven" and bound["upper"] == 50 and bound["scope"] == "fresh_arena"
     assert report["observations"]["allocations"]["max"] == 1
-    assert report["resources"]["allocations"]["basis"] == "unknown"
+    assert report["resources"]["allocations"] == {
+        "basis": "static_analysis",
+        "scope": "invocation",
+        "upper": 1,
+    }
+    assert report["resource_evidence"]["model"] == "graphc.bounds/1"
     repeated = request(client, "check_compatibility", dict(target, constraints={"allocations": 1}))[
         "items"
     ][0]
-    assert repeated["status"] == "unknown" and "resource_bound_unknown" in reasons(repeated)
-    # Entry-only proofs cannot be used to establish a call summary.
-    assert request(client, "specialize", target)["status"] == "unknown"
+    assert repeated["status"] == "compatible"
+    # The wrapper expands the closed body in its own arena. The standalone
+    # peak does not become an assumption at the call site.
+    wrapped = request(client, "specialize", target)
+    assert wrapped["status"] == "compatible", wrapped
+    assert wrapped["evidence"][0]["details"]["expanded_obligations"] == [bound["obligation"]]
+    assert wrapped["resolution"]["manifest"]["bounds"] == wrapped["resource_evidence"]
     outputs = [
         client.call("execute", id=m["subject"], args=[4660], memory_bytes=64)
         for m in (first, second)

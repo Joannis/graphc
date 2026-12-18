@@ -155,6 +155,10 @@ different one. A domain restriction cannot waive an evidence requirement.
 
 ## Effects, resources and trust
 
+[RFC 0055](0055-composable-bounds.md) extends these resource checks to
+whole programs. It also permits explicit expansion of a closed memory
+body in a caller proof while retaining the restriction on summaries.
+
 The typed function closure provides a conservative may-effect set. Track
 actual operation sites separately from the set of allowable effects.
 A site can be conditional. Neither a site nor a permission records a live

@@ -46,7 +46,7 @@ const std::vector<Method> &steps() {
 std::string_view fieldType(std::string_view key) {
   if (key == "payload" || key == "metadata" || key == "refs" || key == "replay" ||
       key == "stream" || key == "manifest" || key == "lock" || key == "request" ||
-      key == "constraints" || key == "bindings")
+      key == "constraints" || key == "bindings" || key == "sizes")
     return "object";
   if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
       key == "fields" || key == "edits" || key == "ids" || key == "roots" ||
@@ -437,7 +437,8 @@ const std::vector<Method> &methods() {
        "capability", "input",          "params",          "output",      "requires",
        "ensures",    "properties",     "effects",         "constraints", "target",
        "features",   "evidence",       "evidence_policy", "objectives",  "required_effects",
-       "external",   "trust_external", "memory_bytes",    "generic",     "bindings"},
+       "external",   "trust_external", "memory_bytes",    "generic",     "bindings",
+       "sizes"},
       true);
   static const std::vector<Method> methods{
       {"stdlib.search",
@@ -876,6 +877,20 @@ static void semanticFields(Object &fields, std::string_view op) {
       Object{{"type", "object"},
              {"maxProperties", 32},
              {"description", "Mandatory bounds and numerical requirements."}};
+  fields["sizes"] = Object{
+      {"type", "object"},
+      {"minProperties", 1},
+      {"additionalProperties", false},
+      {"description", "Invocation domain. Limit input_bytes and argument lengths or "
+                      "nonnegative i64 values. Use null for unconstrained parameters."},
+      {"properties",
+       Object{{"input_bytes",
+               Object{{"type", "integer"}, {"minimum", 0}, {"maximum", MaxInputBytes}}},
+              {"arguments", Object{{"type", "array"},
+                                   {"maxItems", MaxParameters},
+                                   {"items", Object{{"type", Array{"integer", "null"}},
+                                                    {"minimum", 0},
+                                                    {"maximum", MaxIterations}}}}}}}};
   fields["memory_bytes"] = Object{
       {"type", "integer"},
       {"minimum", 0},

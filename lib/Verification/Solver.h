@@ -13,6 +13,8 @@ struct Specification {
   Expr post;
   bool output = false;
   std::optional<Expr> invariant{};
+  bool sharedArena = false;
+  std::optional<Expr> expansion{};
 };
 // Every listed case must be established independently. A call may use all
 // applicable cases, but must be covered by at least one of them.
@@ -20,12 +22,13 @@ using Summaries = std::map<NodeID, std::vector<Specification>>;
 // Bound all retained cases before building a symbolic formula.
 struct SummaryBudget {
   size_t remaining = FormulaSlots;
-  Specification read(const Value &contract, const Signature &sig);
+  Specification read(const Value &contract, const Signature &sig,
+                     std::optional<Expr> expansion = {});
 };
 // A contract over an initially empty arena cannot be used as a summary
 // in an arbitrary caller or as a pure helper in an equivalence comparison.
 bool needsFreshArena(const Function &fn, const Specification &spec);
-void requireModeledMemory(const Function &fn, bool fresh = false);
+void requireModeledMemory(const Function &fn, bool fresh = false, bool shared = false);
 Digest statementHash(const Value &payload);
 struct SolverResult {
   Status status;

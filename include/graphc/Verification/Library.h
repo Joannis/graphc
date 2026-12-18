@@ -12,6 +12,7 @@ inline constexpr std::string_view Applicability = "graphc.applicability/1";
 inline constexpr std::string_view Evidence = "graphc.evidence/1";
 inline constexpr std::string_view Resolution = "graphc.resolution/1";
 inline constexpr std::string_view Dataflow = "graphc.resolution/2";
+inline constexpr std::string_view Bounded = "graphc.resolution/3";
 inline constexpr std::string_view Generic = "graphc.generic/1";
 inline constexpr std::string_view Instance = "graphc.instance/1";
 

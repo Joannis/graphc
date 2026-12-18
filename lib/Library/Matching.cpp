@@ -1,3 +1,4 @@
+#include "Bounds.h"
 #include "Dataflow.h"
 #include <algorithm>
 #include <set>
@@ -33,23 +34,11 @@ std::string propertyName(std::string name) {
   return name;
 }
 
-std::string_view resource(std::string_view key) {
-  if (key.starts_with("maximum_"))
-    key.remove_prefix(8);
-  if (key.starts_with("max_"))
-    key.remove_prefix(4);
-  if (key == "auxiliary_memory_bytes")
-    return "auxiliary_memory";
-  if (key == "stack_bytes")
-    return "stack";
-  if (key == "latency_ns")
-    return "latency";
-  if (key == "energy_nj")
-    return "energy";
-  return key;
-}
-
 void constraints(Match &m, const Value &request) {
+  auto failure = checkBounds(m.resources, request);
+  if (!failure.empty())
+    m.reject(failure.at("code").string(), failure.at("detail"),
+             failure.at("status").string());
   auto *bounds = request.find("constraints");
   if (!bounds)
     return;
@@ -100,7 +89,13 @@ void constraints(Match &m, const Value &request) {
         m.reject("ownership_guarantee_unverified", key, "unknown");
       continue;
     }
-    auto it = m.resources.find(resource(key));
+    if (aggregateMetric(key)) {
+      if (metric(key) == "auxiliary_memory" &&
+          m.resources.at("auxiliary_memory").find("upper"))
+        m.checks["memory_analysis"] = m.resources.at("auxiliary_memory");
+      continue;
+    }
+    auto it = m.resources.find(metric(key));
     if (it == m.resources.end()) {
       m.reject("unknown_constraint", key, "unknown");
       continue;
@@ -113,8 +108,6 @@ void constraints(Match &m, const Value &request) {
     else if (upper->integer() > wanted.integer())
       m.reject("resource_bound_exceeded",
                Object{{"resource", key}, {"upper", *upper}, {"maximum", wanted}});
-    else if (it->first == "auxiliary_memory")
-      m.checks["memory_analysis"] = it->second;
   }
 }
 
@@ -164,12 +157,13 @@ void requireEvidence(Match &m, Engine &engine, const Target &target, const Value
       }
       continue;
     }
-    if (name == "memory_analysis") {
-      auto &bound = m.resources.at("auxiliary_memory");
-      if (!bound.find("upper"))
-        m.reject("missing_memory_bound", name, "unknown");
-      else
-        m.checks[name.string()] = bound;
+    if (boundEvidence(name.string())) {
+      if (name == "memory_analysis")
+        m.checks[name.string()] = m.resources.at("auxiliary_memory");
+      else if (name == "complexity_analysis")
+        m.checks[name.string()] = m.resources.at("complexity");
+      else if (name == "execution_analysis")
+        m.checks[name.string()] = m.resources.at("execution_steps");
       continue;
     }
     if (name == "type_check" || name == "effect_analysis") {
@@ -224,27 +218,17 @@ std::optional<Target> targetFor(const Target &selected, const Value &request) {
 }
 
 Value normalize(const Value &request, std::string_view op) {
-  static const Words common{"text",
-                            "id",
-                            "capability",
-                            "generic",
-                            "bindings",
-                            "params",
-                            "input",
-                            "output",
-                            "requires",
-                            "ensures",
-                            "properties",
-                            "effects",
-                            "evidence",
-                            "evidence_policy",
-                            "target",
-                            "features",
-                            "constraints",
-                            "objectives",
-                            "external",
-                            "trust_external",
-                            "required_effects"};
+  static const Words common{"text",           "id",
+                            "capability",     "generic",
+                            "bindings",       "params",
+                            "input",          "output",
+                            "requires",       "ensures",
+                            "properties",     "effects",
+                            "evidence",       "evidence_policy",
+                            "target",         "features",
+                            "sizes",          "constraints",
+                            "objectives",     "external",
+                            "trust_external", "required_effects"};
   auto fields = request.object();
   for (auto &[key, value] : fields) {
     if (common.contains(key) || key == "memory_bytes")
@@ -285,6 +269,13 @@ Value normalize(const Value &request, std::string_view op) {
   }
   if (auto *params = request.find("params"); params && params->array().size() > MaxParameters)
     throw Error("range", "too many parameters");
+  if (auto *sizes = request.find("sizes")) {
+    validateSizes(*sizes);
+    if (auto *args = sizes->find("arguments");
+        args && fields.contains("params") &&
+        fields.at("params").array().size() != args->array().size())
+      throw Error("sizes", "expected one size or null per parameter");
+  }
   if (text(request, "text").size() > 1024)
     throw Error("limit", "search text exceeds 1024 bytes");
   if (auto *bytes = request.find("memory_bytes");
@@ -482,6 +473,8 @@ Object Match::value(bool verbose) const {
     out["machine"] = machine;
     out["operation_sites"] = sites;
     out["resources"] = resources;
+    if (!bounds.isNull())
+      out["resource_evidence"] = bounds;
   }
   return out;
 }
@@ -529,6 +522,20 @@ Match Matcher::evaluate(const Entry &e, const Value &request) const {
   auto profile = decode(engine.run("library_profile", e.subject).bytes);
   m.machine = profile.at("machine").object();
   m.resources = profile.at("resources").object();
+  if (auto *sizes = request.find("sizes")) {
+    try {
+      m.checks["size_guard"] = sizeGuard(e.sig, *sizes);
+    } catch (const Error &error) {
+      m.reject("inapplicable_size_domain", diagnostic(error));
+      return m;
+    }
+  }
+  auto analysis = analyze(engine, e.subject, request);
+  for (auto &[key, bound] : analysis.resources)
+    m.resources[key] = std::move(bound);
+  m.bounds = std::move(analysis.pin);
+  if (needsBounds(request))
+    m.checks["resource_analysis"] = m.bounds;
   if (e.sig.effects.memory) {
     if (auto *bytes = request.find("memory_bytes");
         bytes && bytes->unsignedInteger() > memoryBytes)
@@ -562,7 +569,7 @@ Match Matcher::evaluate(const Entry &e, const Value &request) const {
       if (!key.starts_with("minimize_"))
         throw Error("field", "objective must start with minimize_");
       key.remove_prefix(9);
-      auto item = m.resources.find(resource(key));
+      auto item = m.resources.find(metric(key));
       if (item == m.resources.end())
         throw Error("field", "unknown optimization objective");
       if (key == "graph_operations" || key == "latency") {
@@ -571,9 +578,9 @@ Match Matcher::evaluate(const Entry &e, const Value &request) const {
         m.score -= n;
       } else {
         costs[obj.string()] = item->second;
-        if (auto *bound = item->second.find("upper"))
+        if (item->second.find("upper"))
           m.score += 1 + int64_t(MaxMemoryBytes) -
-                     std::min<int64_t>(MaxMemoryBytes, bound->integer());
+                     std::min<int64_t>(MaxMemoryBytes, costRank(item->second));
       }
     }
     m.checks["objectives"] = std::move(costs);

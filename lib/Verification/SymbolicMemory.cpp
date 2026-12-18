@@ -6,7 +6,7 @@ namespace graphc::detail {
 bool needsFreshArena(const Function &fn, const Specification &spec) {
   if (!fn.sig.effects.memory)
     return false;
-  bool needed = false;
+  bool needed = spec.sharedArena;
   auto visit = [&](const Expr &expr) {
     needed |= expr.op == Op::Allocate || expr.op == Op::MemoryLimit ||
               expr.op == Op::MemoryUsed || expr.op == Op::MemoryPeak;
@@ -17,7 +17,7 @@ bool needsFreshArena(const Function &fn, const Specification &spec) {
   return needed;
 }
 
-void requireModeledMemory(const Function &fn, bool fresh) {
+void requireModeledMemory(const Function &fn, bool fresh, bool shared) {
   if (!fn.sig.effects.memory)
     return;
   auto reject = [&](std::string reason) {
@@ -28,8 +28,14 @@ void requireModeledMemory(const Function &fn, bool fresh) {
       reject("nested storage is outside the collection proof model");
   if (fn.sig.result.collection())
     reject("a returned allocation is outside the collection proof model");
-  if (fresh && (fn.sig.hasCollections() || !fn.callees.empty()))
-    reject("a local allocation proof needs an entry with inline arguments and no calls");
+  if (fresh && (fn.sig.hasCollections() || (!shared && !fn.callees.empty())))
+    reject("a local allocation proof needs inline arguments and explicit call expansion");
+  // A read-only summary keyed by a descriptor could otherwise be reused
+  // after writes to the very same block.
+  if (shared)
+    for (auto &[id, sig] : fn.callees)
+      if (sig.hasCollections())
+        reject("a shared arena proof cannot pass storage to a summary");
   eachExpression(fn.body, [&](const Expr &expr) {
     if (expr.type.nested())
       reject("nested storage is outside the collection proof model");

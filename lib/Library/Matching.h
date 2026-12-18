@@ -24,6 +24,7 @@ struct Match {
   Array reasons{};
   Object substitutions{}, resources{}, checks{}, machine{};
   Array effects{}, sites{};
+  Value bounds{};
   int64_t score = 0;
   bool typeMatches = true;
   bool accepted() const { return status == "compatible"; }

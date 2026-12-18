@@ -11,7 +11,7 @@ using K = NodeKind;
 constexpr std::pair<std::string_view, K> formats[] = {
     {Capability, K::Interface}, {Specification, K::Interface}, {Implementation, K::Operation},
     {Applicability, K::Effect}, {Evidence, K::Environment},    {Resolution, K::Environment},
-    {Dataflow, K::Environment}, {Generic, K::Operation}};
+    {Dataflow, K::Environment}, {Bounded, K::Environment},     {Generic, K::Operation}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -113,7 +113,9 @@ bool is(const Node &node, std::string_view tag) {
   return std::ranges::find(formats, std::pair{tag, node.kind}) != std::end(formats);
 }
 
-bool isResolution(const Node &node) { return is(node, Resolution) || is(node, Dataflow); }
+bool isResolution(const Node &node) {
+  return is(node, Resolution) || is(node, Dataflow) || is(node, Bounded);
+}
 
 Node record(NodeID id, const Value &data, Value metadata) try {
   auto tag = format(data);
@@ -186,12 +188,28 @@ Node record(NodeID id, const Value &data, Value metadata) try {
              {ref(data, "implementation"), D::Interface},
              {ref(data, "contract"), D::Contract}};
     (void)Family(data);
-  } else if (tag == Resolution || tag == Dataflow) {
-    fields(data,
-           {"format", "entry", "target", "request", "steps", "policy", "body", "contract"});
+  } else if (tag == Resolution || tag == Dataflow || tag == Bounded) {
+    if (tag == Bounded) {
+      fields(data, {"format", "entry", "target", "request", "steps", "policy", "body",
+                    "contract", "bounds"});
+      auto &bounds = data.at("bounds");
+      if (auto *why = bounds.find("unresolved")) {
+        fields(bounds, {"model", "subject", "key", "artifact", "unresolved"});
+        why->string();
+      } else {
+        fields(bounds, {"model", "subject", "key", "artifact"});
+      }
+      require(bounds.at("model") == BoundModel && bounds.at("subject") == data.at("entry"),
+              "invalid invocation evidence");
+      Digest::parse(bounds.at("key").string());
+      Digest::parse(bounds.at("artifact").string());
+    } else {
+      fields(data,
+             {"format", "entry", "target", "request", "steps", "policy", "body", "contract"});
+    }
     edges.push_back({ref(data, "entry"), D::Implementation});
     data.at("target").object();
-    require(bool(data.at("request").find("steps")) == (tag == Dataflow),
+    require(tag == Bounded || bool(data.at("request").find("steps")) == (tag == Dataflow),
             "resolution format does not match the call wiring");
     Digest::parse(data.at("policy").string());
     Digest::parse(data.at("body").string());
@@ -207,7 +225,7 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     }
     const auto &steps = data.at("steps").array();
     require(!steps.empty() && steps.size() <= 8, "expected 1..8 resolution steps");
-    if (tag == Dataflow)
+    if (data.at("request").find("steps"))
       require(steps.size() == data.at("request").at("steps").array().size(),
               "expected one wiring description per step");
     for (const auto &step : steps) {
@@ -297,9 +315,7 @@ void validate(const Snapshot &snapshot) {
                             pin.at("revision").string(),
                     "unrelated or changed resolution evidence");
         }
-        auto expected = is(node, Dataflow)
-                            ? dataflow(snapshot, entry, subjects, data.at("request"))
-                            : pipeline(snapshot, entry, subjects);
+        auto expected = program(snapshot, entry, subjects, data.at("request"));
         require(expected.revision == snapshot.at(entry).revision &&
                     data.at("body").string() == snapshot.at(entry).revision.hex(),
                 "entry does not match resolution steps");

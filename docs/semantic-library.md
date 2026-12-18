@@ -293,6 +293,55 @@ a `declaration` containing `version`, `parameters`, `interface` and
 `example` to `stdlib.generalize`. See [RFC 0053](rfcs/0053-semantic-generics.md)
 for supported operations, proof transfer and publication requirements.
 
+## Check a program's resource bounds
+
+The [two-word example](../examples/stdlib/bounds.py) requires a buffered
+big-endian writer at each of two call sites. Its theorem checks all four
+output bytes, a peak of 50 arena bytes and no retained storage when the
+entry returns. The calls use the same arena sequentially. The graph
+allocates twice. Both the theorem and the static analysis are pinned.
+
+```sh
+python3 examples/stdlib/bounds.py | "$cli" call "$db" stdlib.compose \
+  --policy tested > "$work/words.json"
+jq -e 'select(.status=="compatible" and .obligations==[]) |
+  {entry,resources,proof:.evidence[0].status,pin:.resolution.manifest.bounds}' "$work/words.json"
+"$cli" call "$db" stdlib.select_implementation --args '{
+  "input":{"vector":"i64"},"output":{"vector":"i64"},
+  "sizes":{"arguments":[20]},"memory_bytes":208,
+  "constraints":{"complexity":"n_log_n","comparisons":240,
+                 "allocations":1,"maximum_auxiliary_memory":208},
+  "evidence":["memory_analysis","complexity_analysis"]
+}' | jq -e '.selected | select(.!=null) | {id,strategy,resources}'
+```
+
+The second request admits vectors of up to 20 elements. Heapsort needs
+one 48-byte descriptor and at most 160 bytes of slots at argument import.
+Its comparison bound is 240. A specialized entry that checks the input
+length needs one more comparison. Allow 241 for that wrapper.
+
+`sizes.arguments` uses `null` for unrestricted positions, an inclusive
+length for a flat collection or an upper bound on a nonnegative `i64`.
+Use `sizes.input_bytes` for an immutable input snapshot. The generated
+entry checks these limits after import. A bound applies only to admitted
+inputs. Use `memory_bytes` to describe the available arena and
+`constraints.auxiliary_memory` to cap consumption. When executing a
+reviewed plan through `graph.execute`, set `memory_bytes` on that call
+to exercise its budget without changing the verifier's other fixtures.
+
+`stdlib.estimate_resources` accepts the UUID of an implementation or local
+entry. Use `stdlib.get_evidence` with the same `id` and `sizes` for the
+query record. A committed wrapper defaults to its pinned sizes.
+Step constraints on `request.steps[i]` cover that callee body with the
+actual argument bounds, including any nested calls. Inspect
+`steps[i].call_resources`. Top-level limits cover the whole wrapper,
+including argument import, guards and storage still held from earlier
+calls. Unsatisfied limits block the plan even if its fixture passes.
+
+The counts describe the GraphC work model. An upper bound on graph
+steps does not establish a deadline. See [RFC 0055](rfcs/0055-composable-bounds.md)
+for the model, unknowns, proof scope and replay.
+
 ## Query reference
 
 Use `graphc tools stdlib.find` for the top-level schema. Place
@@ -349,10 +398,15 @@ the outcome, so a later implementation can invalidate the counterexample.
   Use `required_effects` to require operation sites in the typed closure.
   `external` and `trust_external` do not grant permissions.
 - Request `evidence` by method. Supported checks include `formal_proof`,
-  `unit`, `property`, `type_check`, `effect_analysis`, `memory_analysis` and
-  `target_validation`. Unsupported evidence cannot satisfy a requirement.
+  `unit`, `property`, `type_check`, `effect_analysis`, `memory_analysis`,
+  `complexity_analysis`, `execution_analysis` and `target_validation`.
+  Use `resource_analysis` to require all modeled bounds.
 - Hard `constraints` include `allocations`, `maximum_auxiliary_memory`
-  (bytes), `numeric`, `width_bits`, `precision_bits` and `rounding`.
+  (bytes), `temporary_memory`, `input_storage`, `comparisons`, `output_bytes`,
+  `execution_steps`, `loop_iterations`, `calls`, `call_depth`, `complexity`,
+  `memory_complexity`, `numeric`, `width_bits`, `precision_bits` and `rounding`.
+  Use `constant`, `logarithmic`, `linear`, `n_log_n`, `quadratic`, `cubic` or
+  `{"degree":2,"log_power":1}` for complexity limits.
   A `memory_bytes` assumption applies to a fresh entry only. Floating-point
   width does not imply an error bound. Unknown limits cannot be satisfied by
   measured samples. `objectives` such as `minimize_auxiliary_memory` and

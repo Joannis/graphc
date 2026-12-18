@@ -11,6 +11,12 @@ function in the 2.x packages has separate capability, specification,
 implementation, evidence and applicability records. Only proved predicates
 establish formal laws.
 
+Use [invocation bounds](semantic-library.md#check-a-programs-resource-bounds)
+to select an implementation under size, memory or work constraints.
+The [two-word writer](../examples/stdlib/bounds.py) composes two calls
+to the buffered big-endian writer and proves their output and shared peak
+storage under one budget.
+
 ## Build and inspect
 
 For a new project, `graphc init` builds the local catalog and installs all

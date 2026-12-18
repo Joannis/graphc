@@ -114,6 +114,7 @@ Value stepRequirements(const Value &request, size_t index, const Entry &entry) {
       common[key] = value;
     }
   }
+  deferBounds(common);
   return common;
 }
 

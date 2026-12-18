@@ -117,10 +117,13 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
                 "runtime memory is below the selection assumption");
     auto selected = decode(engine.run("library_resolution", manifest).bytes);
     validateSelection(engine, node);
-    results.emplace_back(Object{{"id", manifest.str()},
-                                {"revision", node.revision.hex()},
-                                {"entry", entry.str()},
-                                {"steps", std::move(selected)}});
+    Object result{{"id", manifest.str()},
+                  {"revision", node.revision.hex()},
+                  {"entry", entry.str()},
+                  {"steps", std::move(selected)}};
+    if (auto *bounds = data.find("bounds"))
+      result["bounds"] = *bounds;
+    results.emplace_back(std::move(result));
   }
   return results;
 }
