@@ -433,6 +433,7 @@ def stream_program(client):
     """Keep provenance through the worker's separate streaming entry point."""
     plan = request(client, "specialize", {"capability": "io.copy_stream"})
     assert plan["status"] == "compatible"
+    assert plan["compatibility_scope"] == "structural"
     assert {obligation["code"] for obligation in plan["obligations"]} == {
         "end_to_end_behavior_unproved",
         "shared_arena_budget",
@@ -440,6 +441,8 @@ def stream_program(client):
     }
     tx = client.call("begin")["tx"]
     client.call("batch", tx=tx, changes=plan["changes"])
+    replay = request(client, "specialize", {"resolution": plan["resolution"]}, tx=tx)
+    assert replay["compatibility_scope"] == "structural"
     data = "ABCDE"
     result = client.call(
         "execute",
@@ -1056,13 +1059,35 @@ def proof_pipeline(client):
         "ensures": ["eq", OUT, True],
         "test": {"args": [True], "expected": True},
     }
+    # Proof evidence for every stage plus a proven call domain does not
+    # specify what the whole program should return.
+    safety = {
+        "input": "bool",
+        "output": "bool",
+        "steps": [
+            {"capability": "examples.encode", "args": [["arg", 0]]},
+            {"capability": "examples.check", "args": [["step", 0]]},
+        ],
+        "evidence": ["formal_proof"],
+        "test": pipeline["test"],
+    }
+    safe = request(client, "compose", safety, tx=tx)
+    assert safe["status"] == "compatible" and safe["compatibility_scope"] == "safety", safe
+    assert safe["evidence"][0]["status"] == "proven"
+    assert safe["obligations"] == [{"code": "end_to_end_behavior_unproved"}]
+    call("batch", tx=tx, changes=safe["changes"])
+    replay = request(client, "specialize", {"resolution": safe["resolution"]}, tx=tx)
+    assert replay["compatibility_scope"] == "safety"
     plan = request(client, "compose", pipeline, tx=tx)
     assert plan["status"] == "compatible" and plan["strategy"] == "compose", plan
+    assert plan["compatibility_scope"] == "checked_contract"
     assert {e["status"] for e in plan["evidence"]} == {"passed", "proven"}
     link = plan["connections"][0]
     assert link["reason"] == "contract_implication" and link["obligation"] == uid("encode/contract")
     assert len(plan["changes"]) == 4 and not plan["obligations"]
     call("batch", tx=tx, changes=plan["changes"])
+    replay = request(client, "specialize", {"resolution": plan["resolution"]}, tx=tx)
+    assert replay["compatibility_scope"] == "checked_contract"
     assert call("execute", tx=tx, id=plan["entry"], inputs=[[False], [True]])["results"] == [
         True,
         True,

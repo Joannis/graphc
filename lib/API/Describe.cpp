@@ -102,7 +102,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "steps with args from [arg,i], [step,i], [literal,type,value] or "
          "[field,source,key]. "
          "Use when and otherwise for a conditional call. Use via for pipeline intermediates "
-         "and test for a wrapper test. Inspect obligations and review changes with "
+         "and test for a wrapper test. Plans and replay report compatibility_scope. "
+         "Request ensures or a named law for a checked_contract. A safety proof alone "
+         "leaves end_to_end_behavior_unproved. Inspect obligations and review changes with "
          "graph.preview before graph.batch or graph.stage_review."},
         {"resolution", "stdlib.specialize accepts a request or a resolution with a pinned id "
                        "and revision. Compile the returned entry with the selected triple. A "

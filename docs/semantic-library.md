@@ -7,19 +7,22 @@ discovery or the numerical example.
 
 ## Install into an empty graph
 
+For a new project, run `graphc init` once at its root. Start the registered
+`graph-mcp` server from the project or a subdirectory. It discovers the graph
+and local package catalog together. See [project discovery](agents.md#project-discovery).
+The following CLI walkthrough uses a temporary project so it leaves your
+application untouched.
+
 ```sh
 cli=build/dev/graphc
 work=$(mktemp -d)
-db="$work/app.sqlite"
-"$cli" stdlib build "$work/catalog" --config "$work/sources.json" --jobs 3 > "$work/catalog.json"
-"$cli" package install "$db" --allow-spec-changes --policy tested --jobs 3 \
-  --packages "$work/sources.json" --manifest examples/stdlib/all.json \
-  | jq -e '.verification | {ok,obligations}'
+"$cli" init "$work" --jobs 3 | jq -e '.verification | {ok,obligations}'
+db="$work/.graphc/graph.sqlite"
 "$cli" call "$db" graph.describe --args '{"topic":"stdlib"}' | jq .example
 ```
 
-The [example manifest](../examples/stdlib/all.json) imports every package
-directly. A production manifest can restrict this set. Only public functions
+Initialization imports every standard package directly. For a smaller set
+use a [custom manifest](stdlib.md#build-and-inspect). Only public functions
 in direct dependencies and locally registered functions can be selected.
 A release lock determines what is installed. A resolution determines which
 specific implementations and evidence a program uses.
@@ -253,6 +256,13 @@ result type to guard a call. The verifier checks each reached call in
 the context of the whole graph. You can also omit the wiring and use an
 equality with a binary expression in `ensures`. The planner tries to
 resolve its subexpressions to proved capabilities.
+
+Check `compatibility_scope` on the plan or its pinned replay. `structural`
+means the wrapper has no theorem. `safety` proves the calls and guards
+are safe under the entry assumptions. In both cases the plan leaves
+`end_to_end_behavior_unproved`. For `checked_contract`, inspect the exact
+postcondition you requested. For example, proving a lower bound alone
+still allows many different return values.
 
 See [RFC 0052](rfcs/0052-verified-dataflow.md) for proof scope and replay.
 

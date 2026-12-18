@@ -11,6 +11,19 @@ Object blocked(std::string code, Value detail, std::string status) {
            Array{Object{{"code", std::move(code)}, {"detail", std::move(detail)}}}}};
 }
 
+// A caller may require proof evidence without specifying any result law.
+// The wrapper can then prove safety, but its stages' postconditions are
+// not themselves an end-to-end guarantee. Use the same rule on replay.
+static std::string_view wrapperScope(const Signature &sig, const Value &request,
+                                     bool hasTheorem) {
+  if (!hasTheorem)
+    return "structural";
+  auto post = postcondition(sig, request);
+  if (!post)
+    return "unknown";
+  return *post == true ? "safety" : "checked_contract";
+}
+
 static Value replay(Catalog &catalog, const Value &request) {
   if (request.object().size() != 1)
     throw Error("field", "a pinned resolution is exclusive with reselection inputs");
@@ -25,9 +38,16 @@ static Value replay(Catalog &catalog, const Value &request) {
                                   catalog.options.target.optimization);
   auto selected =
       library::checkResolutions(catalog.onTarget(target), catalog.options.policy, entry);
-  return Object{{"status", "compatible"}, {"entry", entry.str()},
-                {"changes", Array{}},     {"resolution", ref},
-                {"replayed", true},       {"selections", std::move(selected)}};
+  auto scope =
+      wrapperScope(readSignature(catalog.engine.view(), entry),
+                   manifest.payload.at("request"), !manifest.payload.at("contract").isNull());
+  return Object{{"status", "compatible"},
+                {"compatibility_scope", scope},
+                {"entry", entry.str()},
+                {"changes", Array{}},
+                {"resolution", ref},
+                {"replayed", true},
+                {"selections", std::move(selected)}};
 }
 
 // Plan the wrapper on a disposable transaction. The caller must still pass
@@ -98,14 +118,15 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   put(fn);
   std::optional<NodeID> theorem, fixture;
   auto sig = Signature::fromPayload(fn.payload);
+  auto scope = wrapperScope(sig, request, formal);
   if (formal) {
-    if (!postcondition(sig, request))
+    if (scope == "unknown")
       return blocked("unmodeled_property", request.at("properties"));
     auto claim = library::programContract(entry, sig, request, premises, expanded);
     theorem = claim.id;
     put(claim);
   }
-  if (!proofRequested(request)) {
+  if (scope != "checked_contract") {
     obligations.emplace_back(Object{{"code", "end_to_end_behavior_unproved"}});
   }
   if (auto *test = request.find("test")) {
@@ -204,6 +225,7 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   (void)packages::installed(candidate);
   library::validate(candidate);
   return {{"status", "compatible"},
+          {"compatibility_scope", scope},
           {"entry", entry.str()},
           {"signature", sig.description()},
           {"resources", std::move(analysis.resources)},

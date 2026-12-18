@@ -63,6 +63,18 @@ the caller supplied no functional law. A structural program with no requested
 law and unconditional stages can still carry outstanding obligations.
 An abstract countermodel cannot be reported as a concrete failure.
 
+Both proposed plans and pinned replays expose `compatibility_scope` for
+the whole program. `structural` means there is no wrapper theorem.
+`safety` means that the requested postcondition translates to `true`.
+For example, `formal_proof` alone requires the verifier to establish
+guard safety, including every reached call's domain. It supplies no rule
+for what the program must return. In both cases the proposal retains
+`end_to_end_behavior_unproved`. `checked_contract` refers to a proved
+wrapper postcondition supplied by the request. The scope describes the
+requested formula, without judging whether it completely characterizes
+the result. This field is derived from the validated selection. No new
+pin, proof or change of manifest identity is needed.
+
 Replay reconstructs the schedule, wrapper, per-site requirements, selected
 evidence and theorem and compares their pins. It performs no inventory
 search. Adding an unrelated candidate cannot change a pinned decision.
