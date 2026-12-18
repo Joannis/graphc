@@ -195,7 +195,15 @@ def run_checks(root, tools, cc):
         inspected = run(project, cli, "obligations", *args)
         assert inspected["semantic_obligations"]["policy"] == report["policy"]
         assert inspected["resolutions"][0]["semantic_obligations"] == report
-        assert run(project, cli, "test", *args)["ok"]
+        tested = run(project, cli, "test", *args)
+        assert tested["ok"]
+        assert tested["semantic_obligations"] == inspected["semantic_obligations"]
+        stats = tested["stats"]
+        if flags:
+            assert stats["obligation_walks"] and not stats.get("obligation_summary_reused")
+        else:
+            assert stats["obligation_summary_reused"] > 1, stats
+            assert not stats["obligation_summary_executions"], stats
         wrong = subprocess.run(
             [cli, "obligations", "--locked", *flags],
             cwd=project,

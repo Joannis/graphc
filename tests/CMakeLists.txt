@@ -1,7 +1,7 @@
 include(GoogleTest)
 add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/ExpressionsTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/SearchTest.cpp Unit/CompilerTest.cpp Unit/LibraryTest.cpp Unit/ComponentTest.cpp Unit/ModuleTest.cpp Unit/SessionTest.cpp Unit/ReplyTest.cpp
   Invalidation/Catalog.cpp Invalidation/Constants.cpp Invalidation/Functions.cpp Invalidation/Layouts.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
-  Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
+  Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/ObligationSummary.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
 target_sources(graphc_tests PRIVATE Unit/ServiceTest.cpp Unit/NativeTest.cpp)

@@ -256,6 +256,12 @@ semantic diagnostic. On success check `semantic_obligations.enabled`,
 `peak_live`, `reserved_ms` and `max_calls`. Use `graph.app_test` and
 `graph.app_build` for the full verification and native-link gates.
 
+Inspect `stats.obligation_summary_executions` and
+`stats.obligation_summary_reused` for [per-function analysis](rfcs/0080-obligation-summaries.md).
+A cache hit still charges the caller for time, calls and live resources.
+Use `graphc obligations --no-cache` to compare with a direct walk.
+The optional `stats.obligation_walks` also counts diagnostic replays.
+
 - Branch on fallible statuses. Handle Result with `try` or `match`, or
   return it. In `each` over a collection of Results, handle the element
   and the accumulator independently. For deliberate exceptions use

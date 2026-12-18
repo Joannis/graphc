@@ -82,6 +82,10 @@
   size guards, per-call bounds and aggregate limits on the actual wrapper.
   Leave unmodeled work and arithmetic overflow unresolved. A static graph
   step is not a bound on native instructions or elapsed time.
+- Rebind [obligation summaries](rfcs/0080-obligation-summaries.md) to
+  the actual aliases and shared state at each call. Charge every use,
+  preserve exclusive loans and recheck whole-program budgets even when
+  dependent summaries stay unchanged.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
 - Follow every by-value layout declaration to its leaves. Validate the exact

@@ -83,3 +83,6 @@ graphc_query_version(graphc_verification TEST 11 ${sites} ${graph} ${types} ${ab
   include/graphc/API/JSON.h lib/API/Parse.cpp lib/API/JSON.cpp
   lib/Runtime/HostObject.h lib/Runtime/Reply.h lib/Runtime/Reply.cpp
   lib/Verification/Sampling.h lib/Verification/Sampling.cpp)
+graphc_query_version(graphc_verification OBLIGATION_SUMMARY 1 ${graph} ${types} ${sites}
+  include/graphc/Packages/Native.h include/graphc/Runtime/Protocol.h
+  lib/Packages/Obligations.cpp lib/Packages/ObligationSummary.h lib/Packages/ObligationSummary.cpp)

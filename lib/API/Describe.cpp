@@ -365,7 +365,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                  "timeout_ms, params and result with unit and labels. For a bounded "
                  "sequence of writes on a borrowed native resource, graphc.operation/2 "
                  "declares protocol_write, use and max_calls. A supplemental package rule "
-                 "requires separate operator approval of the merged policy."},
+                 "requires separate operator approval of the merged policy. "
+                 "Inspect stats.obligation_summary_executions and obligation_summary_reused. "
+                 "A reused summary still counts against all path budgets."},
                 {"manifest", "graphc.app.json"},
                 {"lock", "graphc.lock"},
                 {"templates", Array{"command", "service"}},

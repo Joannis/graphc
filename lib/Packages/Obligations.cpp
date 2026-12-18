@@ -1,4 +1,5 @@
 #include "../Semantics/Sites.h"
+#include "ObligationSummary.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
@@ -6,8 +7,7 @@
 
 namespace graphc::packages {
 namespace {
-using Labels = std::set<std::string>;
-using Id = unsigned;
+using namespace obligations;
 void require(bool ok, const std::string &message) {
   if (!ok)
     throw Error("obligation_policy", message);
@@ -44,10 +44,6 @@ Labels labels(const Value &v, std::string_view key) {
 void include(Labels &target, const Labels &source) {
   target.insert(source.begin(), source.end());
 }
-struct Mark {
-  std::string unit;
-  Labels tags;
-};
 Mark mark(const Value &v, const Type &type) {
   fields(v, {"unit", "labels"});
   auto unit = label(v, "unit");
@@ -107,7 +103,7 @@ Rule parse(const Value &v, const CallInterface &sig) {
             "retry key must identify an integer argument");
     r.key = key;
   }
-  r.timeout = bound(v, "timeout_ms", 3600000);
+  r.timeout = bound(v, "timeout_ms", MaxDeadline);
   if (auto *check = v.find("must_check")) {
     require(check->boolean() && sig.result == Type::Bool,
             "must_check requires a Boolean status");
@@ -160,18 +156,6 @@ Rule parse(const Value &v, const CallInterface &sig) {
   }
   return r;
 }
-// Preserve identities through lexical aliases and helper calls. A ticket
-// grants exclusive authority. A status points to a pending outcome, which
-// may itself guard a transition on a different ticket.
-struct Fact : Mark {
-  Id identity = 0, ticket = 0, status = 0;
-  bool test = false, inverted = false;
-};
-struct Live {
-  std::string kind, role, state, lock, origin;
-  Id pending = 0, parent = 0;
-  bool operator==(const Live &) const = default;
-};
 // A role limits which operations may consume its ticket, even if a
 // provider supplies a syntactically valid but inappropriate finish action.
 Array finishes(const std::string &role) {
@@ -187,37 +171,27 @@ bool accepts(const std::string &role, const std::string &action) {
   auto allowed = finishes(role);
   return allowed.empty() || std::ranges::find(allowed, Value(action)) != allowed.end();
 }
-struct Pending {
-  std::string origin;
-  Id ticket = 0;
-  std::string success, failure;
-  bool operator==(const Pending &) const = default;
-};
-struct Usage {
-  unsigned count = 0;
-  Id key = 0;
-  bool operator==(const Usage &) const = default;
-};
-struct State {
-  std::map<Id, Live> live;
-  std::map<Id, Pending> pending;
-  std::map<std::string, Usage> usage;
-  unsigned elapsed = 0, calls = 0;
-};
 struct Frame {
   const Function &fn;
   std::vector<Fact> args, locals;
 };
-struct Analysis {
-  Engine &engine;
+struct Analysis : Flow {
+  // A tracked query sees only its checked body and the summaries it calls.
+  // The direct walk is retained for precise errors and cache-disabled runs.
+  Engine *driver = nullptr;
+  Context *context = nullptr;
+  const Object &operations;
+  const bool direct;
+  size_t edgeBytes = 0;
   std::map<std::string, Rule> rules;
   std::map<NodeID, Function> functions;
   std::set<NodeID> active;
-  State state;
   std::optional<State> thenFailure;
-  Labels pc, input;
-  unsigned visits = 0, next = 0, limit = 0, peak = 0, created = 0;
-  explicit Analysis(Engine &e) : engine(e) {}
+  unsigned visits = 0;
+  Analysis(Engine &e, const Value &policy, bool direct)
+      : driver(&e), operations(policy.at("operations").object()), direct(direct) {}
+  Analysis(Context &ctx, const Value &params)
+      : context(&ctx), operations(params.at("operations").object()), direct(false) {}
   [[noreturn]] void reject(std::string code, std::string why) const {
     throw Error(std::move(code), std::move(why));
   }
@@ -358,13 +332,25 @@ struct Analysis {
       pending(out, {name, 0, {}, {}});
     return out;
   }
-  Fact call(NodeID id, std::vector<Fact> args, unsigned depth) {
+  Fact call(NodeID id, const Signature &sig, std::vector<Fact> args, unsigned depth) {
     for (auto &arg : args)
       valid(arg);
+    if (!direct) {
+      Boundary boundary;
+      auto request = boundary.request(*this, operations, sig, args);
+      // Keep parameterized traces small. A wide call sequence can always be
+      // checked directly instead of materializing a very large cache record.
+      edgeBytes += encode(request).size();
+      if (edgeBytes > 1024 * 1024)
+        throw Error("obligation_width", "obligation trace exceeds the summary budget");
+      auto bytes = context ? context->query("obligation_summary", id, request)
+                           : driver->run("obligation_summary", id, request).bytes;
+      return boundary.resume(*this, decode(bytes));
+    }
     if (!active.insert(id).second)
       reject("obligation_unknown", "recursive obligation flow needs a summary");
     if (!functions.contains(id))
-      functions.emplace(id, Function::deserialize(engine.run("type_check", id).bytes));
+      functions.emplace(id, Function::deserialize(driver->run("type_check", id).bytes));
     Frame scope{functions.at(id), std::move(args), {}};
     auto result = eval(scope.fn.body, scope, depth + 1);
     active.erase(id);
@@ -428,7 +414,7 @@ struct Analysis {
   }
 
   Fact eval(const Expr &expr, Frame &scope, unsigned depth) try {
-    if (++visits > 100000 || depth > 192)
+    if (++visits > MaxVisits || depth > MaxDepth)
       reject("obligation_unknown", "analysis budget exceeded");
     auto child = [&](size_t i) { return eval(expr.inputs.at(i), scope, depth + 1); };
     auto op = expr.op;
@@ -542,7 +528,7 @@ struct Analysis {
       if (op == Op::External)
         f = invoke(expr, args);
       else if (op == Op::Call)
-        f = call(expr.target, std::move(args), depth);
+        f = call(expr.target, scope.fn.callees.at(expr.target), std::move(args), depth);
       else if (op == Op::Mut) {
         ordinary(args.front());
         if (!args.front().tags.empty() || !pc.empty())
@@ -597,11 +583,11 @@ struct Analysis {
     valid(f);
     return f;
   } catch (const Error &e) {
-    if (!e.node.empty())
+    if (!direct || !e.node.empty())
       throw;
     auto id = scope.fn.id;
     auto error = e.atNode(id.str());
-    error.location = detail::sourceLocation("body", engine.view().at(id).payload.at("body"),
+    error.location = detail::sourceLocation("body", driver->view().at(id).payload.at("body"),
                                             detail::expressionSite(scope.fn.body, expr));
     throw error;
   }
@@ -651,14 +637,26 @@ struct Analysis {
     appendOutstanding(list, state, thenFailure ? "else" : "");
     return list;
   }
+  std::string summarize(NodeID id, const Value &params) {
+    auto fn = Function::deserialize(context->query("type_check", id));
+    Boundary boundary;
+    Frame frame{fn, boundary.enter(*this, params), {}};
+    require(frame.args.size() == fn.sig.parameters.size() &&
+                operations.size() == fn.sig.capabilities.size(),
+            "incompatible summary inputs");
+    for (auto &[key, abi] : fn.sig.capabilities)
+      rules.emplace(key, parse(params.at("operations").at(key), abi));
+    auto result = eval(fn.body, frame, 1);
+    return boundary.finish(*this, result);
+  }
+
   Object run(NodeID entry, const Value &v) {
     fields(v, {"format", "params", "result", "operations", "deadline_ms", "input_labels"});
     require(v.at("format") == Obligations, "expected graphc.obligations/1");
-    auto sig = readSignature(engine.view(), entry);
+    auto sig = readSignature(driver->view(), entry);
     auto marks = signature(v, sig);
-    limit = bound(v, "deadline_ms", 3600000);
+    limit = bound(v, "deadline_ms", MaxDeadline);
     input = labels(v, "input_labels");
-    auto &operations = v.at("operations").object();
     require(operations.size() == sig.capabilities.size(),
             "supply exactly the entry operations");
     require(!limit || !operations.empty(), "native deadline requires native operations");
@@ -684,7 +682,11 @@ struct Analysis {
         pending(f, {"argument", 0, {}, {}});
       args.push_back(std::move(f));
     }
-    auto result = call(entry, std::move(args), 0);
+    if (!direct)
+      driver->run("obligation_shape", entry);
+    else
+      driver->event("obligation_walk");
+    auto result = call(entry, sig, std::move(args), 0);
     compatible(result, marks.result, "entry result");
     if (result.status && !result.test && state.pending.contains(result.status) &&
         !state.pending.at(result.status).ticket)
@@ -709,19 +711,73 @@ struct Analysis {
             {"max_calls", std::move(counts)}};
   }
 };
+
+// Check the original expanded work and depth limits separately. A bigger
+// body with identical flow can invalidate size checks without invalidating
+// its callers' summaries. The unparameterized DAG also catches recursion
+// before a recursive call could create unbounded distinct flow contexts.
+std::string shape(Context &ctx, NodeID id, const Value &) {
+  auto fn = Function::deserialize(ctx.query("type_check", id));
+  uint64_t visits = 0, height = 0;
+  std::vector<std::pair<const Expr *, uint64_t>> todo{{&fn.body, 1}};
+  while (!todo.empty()) {
+    auto [expr, depth] = todo.back();
+    todo.pop_back();
+    height = std::max(height, depth);
+    ++visits;
+    if (expr->op == Op::Call) {
+      auto child = decode(ctx.query("obligation_shape", expr->target));
+      visits += child.at("visits").unsignedInteger();
+      height = std::max(height, depth + child.at("height").unsignedInteger());
+    }
+    if (visits > MaxVisits || height > MaxDepth)
+      throw Error("obligation_unknown", "analysis budget exceeded");
+    if (!expr->literal())
+      for (auto &input : expr->inputs)
+        todo.emplace_back(&input, depth + 1);
+  }
+  return encode(Object{{"visits", visits}, {"height", height}});
+}
 } // namespace
+
+void obligations::registerQueries(Engine &engine) {
+  engine.define("obligation_shape", GRAPHC_OBLIGATION_SUMMARY_VERSION, {}, shape);
+  engine.define("obligation_summary", GRAPHC_OBLIGATION_SUMMARY_VERSION,
+                Object{{"handle", nativeHandle().value()}},
+                [](Context &ctx, NodeID id, const Value &params) {
+                  return Analysis(ctx, params).summarize(id, params);
+                });
+}
+
 Digest obligationDigest(const Value &policy) { return hash("obligations/1", encode(policy)); }
 void validateOperation(const Value &rule, const CallInterface &sig) {
   (void)parse(rule, sig);
 }
 Object checkObligations(Engine &engine, NodeID entry, const Value &policy,
                         Array &outstanding) {
-  Analysis analysis(engine);
+  auto walk = [&] {
+    Analysis analysis(engine, policy, true);
+    try {
+      return analysis.run(entry, policy);
+    } catch (const Error &e) {
+      outstanding = analysis.outstanding();
+      throw e.atNode(entry.str());
+    }
+  };
+  if (engine.cacheMode() == CacheMode::Disabled)
+    return walk();
   try {
-    return analysis.run(entry, policy);
-  } catch (const Error &e) {
-    outstanding = analysis.outstanding();
-    throw e.atNode(entry.str());
+    return Analysis(engine, policy, false).run(entry, policy);
+  } catch (const Error &error) {
+    if (error.code == "corrupt" || error.code == "database" || error.code == "missing_blob" ||
+        error.code == "nondeterminism" || error.code == "cache_miss")
+      throw;
+    // Replay the complete path without renaming to recover original
+    // locations, live tickets and discharge actions on both failing arms.
+    auto result = walk();
+    if (error.code != "obligation_width")
+      throw;
+    return result;
   }
 }
 } // namespace graphc::packages

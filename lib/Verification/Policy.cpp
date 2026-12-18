@@ -89,7 +89,8 @@ Value statistics(const Engine &engine, bool verbose) {
     if (name == "type_check" || name == "type_layout" || name == "constant_value" ||
         name == "check_module" || name == "verify_contract" || name == "verify_proof" ||
         name == "generic_theorem" || name == "resource_summary" || name == "library_bounds" ||
-        name == "equivalence" || name == "reproduce")
+        name == "obligation_summary" || name == "obligation_shape" || name == "equivalence" ||
+        name == "reproduce")
       checks += s.executions;
     if (verbose) {
       Array nodes;
@@ -119,11 +120,18 @@ Value statistics(const Engine &engine, bool verbose) {
       {"compilation_executions", compilations + engine.events("reproduction_compile")},
       {"test_executions", engine.events("test_execution")},
       {"test_cases", engine.events("test_case")},
-      {"verification_executions", checks},
+      {"verification_executions", checks + engine.events("obligation_walk")},
       {"query_executions", executed},
       {"query_reused", reused},
       {"cache_validations", validations},
       {"memory_hits", hits}};
+  if (auto it = engine.statistics().find("obligation_summary");
+      it != engine.statistics().end() && (it->second.executions || it->second.reused)) {
+    result["obligation_summary_executions"] = it->second.executions;
+    result["obligation_summary_reused"] = it->second.reused;
+  }
+  if (engine.events("obligation_walk"))
+    result["obligation_walks"] = engine.events("obligation_walk");
   if (verbose)
     result["queries"] = std::move(queries);
   if (verbose && engine.events("cache_reader"))

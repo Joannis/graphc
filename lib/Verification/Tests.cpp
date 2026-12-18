@@ -1,3 +1,4 @@
+#include "../Packages/ObligationSummary.h"
 #include "../Semantics/Sites.h"
 #include "Sampling.h"
 #include "Solver.h"
@@ -408,6 +409,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   registerCompiler(engine, target);
   registerFixtures(engine);
   detail::registerContracts(engine, solver);
+  packages::obligations::registerQueries(engine);
   library::registerQueries(engine, target, solver);
   engine.define("run_test", GRAPHC_TEST_VERSION,
                 Object{{"target", target.identity()},
