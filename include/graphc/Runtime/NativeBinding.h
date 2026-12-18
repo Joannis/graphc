@@ -16,6 +16,14 @@ typedef struct {
   void (*destroy)(void *);
 } GCNativeResource;
 
+// Only available to a service linked with an explicit lease protocol.
+// During a lease creator callback, take the worker's idle descriptor or
+// receive -1. In the destructor, offer a reset descriptor for reuse. Return
+// value 1 transfers ownership to the host. Otherwise the adapter must close
+// it. Discard, trap and automatic teardown always refuse the transfer.
+int graphc_lease_take(void);
+int graphc_lease_offer(int descriptor);
+
 typedef struct {
   const char *name;
   // Canonical inline frame words in declared parameter order. A borrowed

@@ -12,3 +12,15 @@
   schema in docs/rfcs. Update format and query versions when compatibility changes.
 - Keep generated files, build directories, SQLite stores and private keys out of Git.
   Do not publish packages or change repository visibility.
+
+## Native resources
+
+- Declare create, borrow and release in the native contract. Pin state transitions
+  and shared or pooled ownership with `graphc.resource/1`.
+- Scope each owner and each explicit retain with `using`. Use `lease` for pooled
+  connections and discard on uncertain health, incomplete reset or pending work.
+  Never persist a handle, project its fields or treat an alias as a new owner.
+- Check every exit, including early failure. Test stale aliases, invalid states,
+  rejected builds and worker failure. Exercise live adapters in standalone children.
+  Replay does not establish that a descriptor was closed or reset.
+- Follow docs/rfcs/0068-resource-lifetimes.md for protocol and trust boundaries.

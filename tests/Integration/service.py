@@ -224,7 +224,7 @@ def build(root, tools):
     cli = tools / "graphc"
     first = run(root, cli, "init")
     db = Path(first["database"])
-    assert first["installed"] == 10
+    assert first["installed"] == 11
     inner = root / "nested"
     inner.mkdir()
     authored = run(inner, sys.executable, EXAMPLES / "web_server.py", "--bin", tools)

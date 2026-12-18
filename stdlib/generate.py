@@ -15,6 +15,7 @@ from .numeric import math_package, time_package
 from .services import io_package, testing_package
 from .specializations import numeric, sorting
 from .strings import string_package
+from .resources import resource_package
 
 
 def packages(*, historical=False):
@@ -76,6 +77,7 @@ def releases():
 
     yield net_package()
     yield http_package()
+    yield resource_package()
 
 
 def main(output):

@@ -287,7 +287,7 @@ def discovery(client):
 def published_guarantees(client):
     """Prove a contract through a dependency using only a pinned public premise."""
     catalog = {row["name"]: row for row in client.call("packages", verbose=True)["items"]}
-    assert len(catalog) == 10 and all(row["direct"] for row in catalog.values())
+    assert len(catalog) == 11 and all(row["direct"] for row in catalog.values())
 
     def claim(key):
         response = request(

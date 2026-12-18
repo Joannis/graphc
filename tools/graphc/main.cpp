@@ -243,6 +243,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"typed_options_package_format", packages::Manifest::TypedOptionsFormat},
                   {"forwarding_package_format", packages::Manifest::ForwardingFormat},
                   {"typed_options_resolution", packages::TypedOptionsResolution},
+                  {"resource_links_format", packages::ResourceLinks},
+                  {"resource_resolution_format", packages::ResourceResolution},
                   {"native_abi", packages::NativeABI},
                   {"buffered_native_abi", packages::BufferedNativeABI},
                   {"native_link_format", packages::NativeLinks},

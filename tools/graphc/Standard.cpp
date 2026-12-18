@@ -49,6 +49,11 @@ Value bootstrap(Project project, SessionOptions options) {
   // catalog index. Adding service packages is a deliberate dependency edit.
   auto selectRoot = [&](const Lockfile &lock) {
     auto previous = root;
+    previous.dependencies.erase("std.resource");
+    if (lock.root.value() == previous.value()) {
+      root = std::move(previous);
+      return;
+    }
     previous.dependencies.erase("std.net");
     previous.dependencies.erase("std.http");
     if (lock.root.value() == previous.value())

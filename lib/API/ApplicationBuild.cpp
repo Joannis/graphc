@@ -83,7 +83,7 @@ Object build(Engine &engine, const SessionOptions &options, const packages::Lock
     if (!links.isNull()) {
       auto linked =
           packages::linkNative(engine.view(), engine.view(), entry, units, options.target,
-                               links, destination, service, options.runner.memoryBytes);
+                               links, destination, service, options.runner.memoryBytes, true);
       executable = linked.executable;
       result["native"] = std::move(linked.resolution);
       auto document = dir / "links.json";

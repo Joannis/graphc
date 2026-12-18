@@ -46,7 +46,7 @@ struct Scope {
       return value;
     }
     throw Error("flow", raw      ? "local index outside source scope"
-                        : output ? "outcome outside a transaction predicate"
+                        : output ? "outcome outside a transaction or lease"
                                  : "unknown binding " + a[1].string());
   }
 };
@@ -236,6 +236,17 @@ struct Expander {
       auto step = expr(1);
       scope.add(Slot::Hidden);
       return Array{"let", std::move(step), tail()};
+    }
+    if (op == "lease") {
+      arity(5);
+      auto acquire = expr(2);
+      scope.add(Slot::Named, binding(a[1]));
+      auto body = tail();
+      scope.add(Slot::Outcome);
+      auto dispose = Array{"if", expr(3), expr(4), expr(5)};
+      return Array{
+          "let", std::move(acquire),
+          Array{"let", std::move(body), Array{"let", std::move(dispose), take(1, transfer)}}};
     }
     if (op == "bind" || op == "using") {
       if (op == "bind")

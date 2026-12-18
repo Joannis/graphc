@@ -2,6 +2,7 @@
 #include "../Verification/Assertions.h"
 #include "Internal.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
 
@@ -264,6 +265,7 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   auto selected = library::checkResolutions(engine, options.policy, entry, false,
                                             options.runner.memoryBytes);
   auto sig = readSignature(graph, entry);
+  bool tracked = checkApplicationResources(graph, *dependencies, entry, source.service);
   Object result{{"ok", true},
                 {"entry", entry.str()},
                 {"kind", source.service ? "service" : "command"},
@@ -276,6 +278,7 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                 {"changes", delta(pins ? &*pins : nullptr, lock, false)},
                 {"trust", trust(lock)},
                 {"operations", capabilityTable(sig.capabilities)},
+                {"package_resources_checked", tracked},
                 {"database", host.database.string()},
                 {"unchanged", changes.empty()},
                 {"written", publish}};

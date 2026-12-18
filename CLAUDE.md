@@ -14,3 +14,7 @@ requests, CLI tests and tasks without an MCP equivalent such as `graphc init`
 or linking an executable. If the server is unavailable, explain why before
 falling back. Report a project mismatch or permission denial instead of
 working around it.
+
+Read [resource lifetime guidance](docs/agents.md#manage-native-resources)
+before wiring native handles. Use scoped cleanup and check the locked
+application with its operator-approved links before relying on a lifetime.

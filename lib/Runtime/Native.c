@@ -3,7 +3,15 @@
 #include <sys/random.h>
 #include <unistd.h>
 
-enum native_mode { NATIVE_VALUE, NATIVE_CREATE, NATIVE_BORROW, NATIVE_RELEASE };
+enum native_mode {
+  NATIVE_VALUE,
+  NATIVE_CREATE,
+  NATIVE_BORROW,
+  NATIVE_RELEASE,
+  NATIVE_RETAIN,
+  NATIVE_LEASE,
+  NATIVE_DISCARD
+};
 struct native_operation {
   const GCNativeProvider *provider;
   const GCNativeProviderV2 *provider2;
@@ -84,8 +92,12 @@ denied:
   return 0;
 }
 
-struct native_handle {
+struct native_owner {
   GCNativeResource object;
+  unsigned references;
+};
+struct native_handle {
+  struct native_owner *owner;
   const struct native_operation *creator;
   int64_t nonce;
 };
@@ -93,20 +105,39 @@ struct native_handle {
 // Never recycle a generation in this activation. A separate nonce also
 // prevents a saved token from addressing a later service step's object.
 static struct native_handle native_handles[GRAPHC_NATIVE_CALLS];
+static struct native_owner native_owners[GRAPHC_NATIVE_CALLS];
 static unsigned native_issued, native_live;
 
+#ifdef GRAPHC_LEASE_POOL
+static int idle_fd = -1, taking_lease, returning_lease;
+int graphc_lease_take(void) {
+  if (!taking_lease)
+    return -1;
+  int fd = idle_fd;
+  idle_fd = -1;
+  return fd;
+}
+int graphc_lease_offer(int fd) {
+  if (!returning_lease || idle_fd >= 0 || fd < 3)
+    return 0;
+  idle_fd = fd;
+  return 1;
+}
+#endif
+
 static void native_drop(struct native_handle *handle) {
-  GCNativeResource object = handle->object;
+  struct native_owner *owner = handle->owner;
   *handle = (struct native_handle){0};
   --native_live;
-  object.destroy(object.data);
+  if (!--owner->references)
+    owner->object.destroy(owner->object.data);
 }
 
 static void native_finish(void) {
   native_active = 0;
   while (native_issued) {
     struct native_handle *h = &native_handles[--native_issued];
-    if (h->object.data)
+    if (h->owner)
       native_drop(h);
   }
 }
@@ -128,7 +159,7 @@ static struct native_handle *native_lookup(const struct native_operation *op,
                                            const int64_t *args, uint64_t site) {
   if (args[0] > 0 && (uint64_t)args[0] <= native_issued) {
     struct native_handle *handle = &native_handles[args[0] - 1];
-    if (handle->object.data && handle->nonce == args[1] &&
+    if (handle->owner && handle->nonce == args[1] &&
         handle->creator->provider == op->provider &&
         handle->creator->provider2 == op->provider2 &&
         !strcmp(handle->creator->resource, op->resource))
@@ -208,8 +239,15 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
   record_args(op, &call);
 #endif
 
-  if (op->mode == NATIVE_RELEASE) {
-    native_drop(native_lookup(op, args, site));
+  if (op->mode == NATIVE_RELEASE || op->mode == NATIVE_DISCARD) {
+    struct native_handle *handle = native_lookup(op, args, site);
+#ifdef GRAPHC_LEASE_POOL
+    returning_lease = op->mode == NATIVE_RELEASE && handle->creator->mode == NATIVE_LEASE;
+#endif
+    native_drop(handle);
+#ifdef GRAPHC_LEASE_POOL
+    returning_lease = 0;
+#endif
     frame[0] = 1;
 #ifdef GRAPHC_NATIVE_RECORD
     record_result(op, frame, NULL);
@@ -217,26 +255,47 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
     return;
   }
   if (op->mode == NATIVE_BORROW)
-    call.base.resource = native_lookup(op, args, site)->object.data;
+    call.base.resource = native_lookup(op, args, site)->owner->object.data;
   int64_t nonce = 0;
-  if (op->mode == NATIVE_CREATE) {
+  int creating = op->mode == NATIVE_CREATE || op->mode == NATIVE_LEASE;
+  if (creating || op->mode == NATIVE_RETAIN) {
     if (native_live >= GRAPHC_NATIVE_RESOURCES)
       native_error("native_resource_limit", op->name, site);
     if (getentropy(&nonce, sizeof nonce))
       native_error("native_resource", op->name, site);
   }
+  if (op->mode == NATIVE_RETAIN) {
+    struct native_handle *source = native_lookup(op, args, site);
+    ++source->owner->references;
+    native_handles[native_issued++] =
+        (struct native_handle){source->owner, source->creator, nonce};
+    ++native_live;
+    frame[0] = native_issued;
+    frame[1] = nonce;
+#ifdef GRAPHC_NATIVE_RECORD
+    record_result(op, frame, NULL);
+#endif
+    return;
+  }
+#ifdef GRAPHC_LEASE_POOL
+  taking_lease = op->mode == NATIVE_LEASE;
+#endif
   int status =
       op->provider2 ? op->provider2->invoke(&call) : op->provider->invoke(&call.base);
+#ifdef GRAPHC_LEASE_POOL
+  taking_lease = 0;
+#endif
   GCNativeResource object = call.base.created;
   int created = object.data && object.destroy;
-  if (status || (op->mode == NATIVE_CREATE ? !created
-                                           : object.data != NULL || object.destroy != NULL)) {
+  if (status || (creating ? !created : object.data != NULL || object.destroy != NULL)) {
     if (created)
       object.destroy(object.data);
     native_error("capability_failed", op->name, site);
   }
   if (created) {
-    native_handles[native_issued++] = (struct native_handle){object, op, nonce};
+    struct native_owner *owner = &native_owners[native_issued];
+    *owner = (struct native_owner){object, 1};
+    native_handles[native_issued++] = (struct native_handle){owner, op, nonce};
     ++native_live;
     result[0] = native_issued;
     result[1] = nonce;

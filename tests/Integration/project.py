@@ -121,7 +121,7 @@ def discovery(base):
 def bootstrap(base, root, inner):
     first = json.loads(run(inner, cli, "init", "--jobs", "4"))
     assert first["ok"] and not first["unchanged"] and first["catalog_built"]
-    assert first["installed"] == 10 and first["releases"] >= 26
+    assert first["installed"] == 11 and first["releases"] >= 27
     assert first["verification"]["ok"] and first["verification"]["policy"] == "tested"
     assert first["verification"]["stats"]["test_executions"] > 0
     assert first["verification"]["stats"]["external_calls"] == 0
@@ -153,7 +153,7 @@ def bootstrap(base, root, inner):
         ("stdlib.find", {"request": query}),
         ("graph.package_install", {"lock": json.loads(pins)}),
     )
-    assert installed["total"] == 10 and installed["lock_digest"] == first["lock_digest"]
+    assert installed["total"] == 11 and installed["lock_digest"] == first["lock_digest"]
     assert available["total"] == first["releases"]
     assert "math.min" in [item["key"] for item in found["items"]]
     assert refusal["error"] == "protected"
@@ -172,6 +172,13 @@ def bootstrap(base, root, inner):
     legacy = base / "previous bootstrap"
     (legacy / ".graphc").mkdir(parents=True)
     old = json.loads(pins)
+    del old["root"]["dependencies"]["std.resource"]
+    del old["packages"]["std.resource"]
+    previous = base / "before resource library"
+    (previous / ".graphc").mkdir(parents=True)
+    (previous / ".graphc" / lock.name).write_text(json.dumps(old))
+    restored = json.loads(run(previous, cli, "init"))
+    assert restored["installed"] == 10 and restored["releases"] == 26
     for package in ("std.net", "std.http"):
         del old["root"]["dependencies"][package]
         del old["packages"][package]
@@ -213,7 +220,8 @@ def adopt_services(root, config, lock, existing, current):
     review = json.loads(run(root, cli, *args, "--preview"))
     assert review["ok"] and not review["staged"] and not review["compatibility"]["affected"]
     assert review["changes"] == [
-        {"from": None, "name": name, "to": "2.0.0"} for name in ("std.http", "std.net")
+        {"from": None, "name": name, "to": "2.0.0"}
+        for name in ("std.http", "std.net", "std.resource")
     ]
     for metric in ("compilation_executions", "test_executions"):
         before, after = [item["verification"]["stats"][metric] for item in (existing, current)]
@@ -226,7 +234,7 @@ def adopt_services(root, config, lock, existing, current):
     shutil.copyfile(config, meta / config.name)
     shutil.copyfile(lock, meta / lock.name)
     restored = json.loads(run(root, cli, "init"))
-    assert restored["unchanged"] and restored["installed"] == 10 and not restored["catalog_built"]
+    assert restored["unchanged"] and restored["installed"] == 11 and not restored["catalog_built"]
 
 
 def overrides(base, config):

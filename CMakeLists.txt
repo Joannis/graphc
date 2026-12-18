@@ -123,7 +123,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Library/Records.cpp lib/Library/Queries.cpp lib/Library/Resolution.cpp
   lib/Library/Matching.cpp lib/Library/Compatibility.cpp lib/Library/Plan.cpp lib/Library/Dataflow.cpp
   lib/Packages/Manifest.cpp lib/Packages/Resolve.cpp lib/Packages/Package.cpp
-  lib/Packages/Upgrade.cpp lib/Packages/Native.cpp
+  lib/Packages/Upgrade.cpp lib/Packages/Native.cpp lib/Packages/Lifetimes.cpp
   lib/Verification/Policy.cpp lib/Verification/Requirements.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
@@ -159,6 +159,7 @@ add_custom_command(OUTPUT "${graphc_standard}"
   COMMAND "${Python3_EXECUTABLE}" -B -m stdlib.generate "${graphc_standard}"
   DEPENDS stdlib/__init__.py stdlib/generate.py stdlib/graph.py stdlib/numeric.py stdlib/collections.py
           stdlib/encoding.py stdlib/strings.py stdlib/services.py stdlib/json.py stdlib/net.py
+          stdlib/resources.py
           stdlib/http.py stdlib/http_head.py stdlib/http_syntax.py stdlib/http_body.py stdlib/http_response.py
           stdlib/json_lines.py stdlib/specializations.py stdlib/composition.py stdlib/generics.py
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

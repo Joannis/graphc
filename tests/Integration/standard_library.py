@@ -23,6 +23,7 @@ NAMES = {
         "json",
         "math",
         "net",
+        "resource",
         "string",
         "testing",
         "time",
@@ -30,6 +31,7 @@ NAMES = {
 }
 # Public package identities from the pre-semantic library (7898823).
 ORIGINAL = {
+    "std.resource@2.0.0": "ef139bbc3cd2af652645949e7fb55d75a9c3a311da72dce530680fe1bfc39b41",
     "std.math@1.0.0": "b7ddd0d1a62ceb965ea8abf58665df1c4cb3e90126c126390877d3efc6e59337",
     "std.time@1.0.0": "3fde724d8f4b392ff130cfd5a7713af8d1f6f5aec608e2d16a7c9850f186378e",
     "std.collections@1.0.0": "c56ceef46bc5f0778f6e767bef7d7a8360ff811c91493baa76c67b827f2e726a",

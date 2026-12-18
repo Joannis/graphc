@@ -54,11 +54,16 @@ Value describe(const SessionOptions &options, const Value &args) {
          Array{"[bind, name, value]", "[do, value]", "[require, test, failure]",
                "[return_if, test, value]", "[try, name, result, failure?]",
                "[using, name, acquire, cleanup, cleanupFailure?]", "[defer, cleanup]",
+               "[lease, name, acquire, reusable, release, discard]",
                "[transaction, beginOK, commitOK, rollback, failure, successTest?]"}},
         {"scope", "Bindings are lexical. try propagates the error or evaluates failure with "
                   "the error bound. Cleanups run in reverse order on normal and early exits. "
                   "An optional cleanupFailure requires boolean cleanup. A trap or forced "
                   "cancellation cannot guarantee graph cleanup."},
+        {"lease", "Use [outcome] in reusable to decide whether to release or discard after "
+                  "each checked exit. Both finalizers must have the same type. Applications "
+                  "require checked native lifetimes. For standalone DB builds use "
+                  "graphc.resource-links/1 to check ownership at native build time."},
         {"transaction", "Evaluate the continuation once after a successful begin. By default "
                         "commit an ok result. A custom successTest can inspect [outcome]. "
                         "Rollback on a failed body or failed commit. Begin and commit errors "
@@ -97,6 +102,12 @@ Value describe(const SessionOptions &options, const Value &args) {
          "A graph-only package may declare one direct native_dependency. "
          "The launcher links that provider. Local external sites are forbidden."},
         {"typed_options_resolution", packages::TypedOptionsResolution},
+        {"resource_links", packages::ResourceLinks},
+        {"resource_policy",
+         "Use protocols keyed by operation. Creators declare lifetime "
+         "owned, shared or lease and optional initial state to. Borrow and release "
+         "can require from. Borrow may transition to. Use retain:true for a shared "
+         "reference and discard:true for a failed lease."},
         {"links_format", packages::NativeLinks},
         {"resolution_format", packages::NativeResolution},
         {"handle", packages::nativeHandle().value()},

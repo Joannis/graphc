@@ -1,5 +1,6 @@
 // graphc.service/1 standalone supervisor. This follows the typed frame adapter
 // and TCP transport in the generated driver. The parent never enters graph code.
+#include <limits.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -75,7 +76,62 @@ struct worker {
   int64_t until;
   pid_t pid;
   int done;
+#ifdef GRAPHC_LEASE_POOL
+  int idle_plus_one;
+#endif
 };
+
+#ifdef GRAPHC_LEASE_POOL
+// Fork transfers the idle descriptor to one worker. The child can send a
+// clean descriptor back over its private completion channel. Closing the
+// channel without receiving disposes of any queued rights in the kernel.
+static void discard_idle(struct worker *w) {
+  if (w->idle_plus_one)
+    close(w->idle_plus_one - 1);
+  w->idle_plus_one = 0;
+}
+
+static void exchange_lease(struct worker *w, int channel, int send_fd) {
+  union {
+    struct cmsghdr align;
+    unsigned char bytes[CMSG_SPACE(sizeof(int))];
+  } control;
+  memset(&control, 0, sizeof control);
+  char byte = 1;
+  struct iovec part = {&byte, 1};
+  struct msghdr msg = {0};
+  msg.msg_iov = &part;
+  msg.msg_iovlen = 1;
+  msg.msg_control = control.bytes;
+  msg.msg_controllen = sizeof control.bytes;
+  if (send_fd >= 0) {
+    struct cmsghdr *header = CMSG_FIRSTHDR(&msg);
+    header->cmsg_level = SOL_SOCKET;
+    header->cmsg_type = SCM_RIGHTS;
+    header->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(header), &send_fd, sizeof send_fd);
+    (void)sendmsg(channel, &msg, MSG_DONTWAIT);
+    return;
+  }
+  if (recvmsg(channel, &msg, MSG_DONTWAIT) != 1)
+    return;
+  for (struct cmsghdr *h = CMSG_FIRSTHDR(&msg); h; h = CMSG_NXTHDR(&msg, h)) {
+    if (h->cmsg_level != SOL_SOCKET || h->cmsg_type != SCM_RIGHTS ||
+        h->cmsg_len < CMSG_LEN(sizeof(int)))
+      continue;
+    size_t count = (h->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+    for (size_t i = 0; i < count; ++i) {
+      int fd;
+      memcpy(&fd, (unsigned char *)CMSG_DATA(h) + i * sizeof(int), sizeof fd);
+      if (count != 1 || w->idle_plus_one || (msg.msg_flags & MSG_CTRUNC) || fd < 3 ||
+          fd == INT_MAX || fcntl(fd, F_SETFD, FD_CLOEXEC))
+        close(fd);
+      else
+        w->idle_plus_one = fd + 1;
+    }
+  }
+}
+#endif
 struct service {
   struct endpoint grant;
   unsigned step_ms, connection_ms, maximum, shutdown_ms;
@@ -220,6 +276,9 @@ static _Noreturn void execute_step(struct service *s, struct worker *w) {
   for (unsigned i = 0; i < s->workers; ++i) {
     struct worker *other = &s->pool[i];
     if (other != w) {
+#ifdef GRAPHC_LEASE_POOL
+      discard_idle(other);
+#endif
       if (other->task)
         close(other->done);
       munmap(other->reply, sizeof *other->reply);
@@ -242,6 +301,9 @@ static _Noreturn void execute_step(struct service *s, struct worker *w) {
   memcpy(args + EVENT_WORDS, state->words, state_type->width * sizeof *args);
 #endif
 #ifdef GRAPHC_NATIVE_COUNT
+#ifdef GRAPHC_LEASE_POOL
+  idle_fd = w->idle_plus_one - 1;
+#endif
   if (!native_begin())
     _exit(3);
 #endif
@@ -276,13 +338,22 @@ static _Noreturn void execute_step(struct service *s, struct worker *w) {
     _exit(3);
 #endif
   r->complete = 1;
+#ifdef GRAPHC_LEASE_POOL
+  if (idle_fd >= 0)
+    exchange_lease(w, w->done, idle_fd);
+#endif
   _exit(0);
 }
 
 static int launch(struct service *s, struct task *t, struct worker *w) {
   int completion[2];
+#ifdef GRAPHC_LEASE_POOL
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, completion))
+    return fail("lease_channel");
+#else
   if (pipe(completion))
     return fail("pipe");
+#endif
   w->task = t;
   w->until = now_ms() + s->step_ms;
   if (t->peer.fd >= 0)
@@ -293,6 +364,7 @@ static int launch(struct service *s, struct task *t, struct worker *w) {
   w->pid = fork();
   if (w->pid == 0) {
     close(completion[0]);
+    w->done = completion[1];
     execute_step(s, w);
   }
   close(completion[1]);
@@ -302,6 +374,9 @@ static int launch(struct service *s, struct task *t, struct worker *w) {
     return fail("fork");
   }
   w->done = completion[0];
+#ifdef GRAPHC_LEASE_POOL
+  discard_idle(w);
+#endif
   t->phase = RUNNING;
   if (++s->running > s->peak_workers)
     s->peak_workers = s->running;
@@ -316,6 +391,10 @@ static int reap(struct service *s, struct worker *w, int cancel) {
   do {
     pid = waitpid(w->pid, &code, 0);
   } while (pid < 0 && errno == EINTR);
+#ifdef GRAPHC_LEASE_POOL
+  if (!cancel && pid == w->pid && WIFEXITED(code) && !WEXITSTATUS(code))
+    exchange_lease(w, w->done, -1);
+#endif
   close(w->done);
   w->task = NULL;
   --s->running;

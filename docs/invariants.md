@@ -211,3 +211,16 @@
   Keep launch paths out of graph state, receipts and replay data.
 - Treat graph payloads and serialized inputs as untrusted. Keep native execution out of
   privileged authoring processes. Document the limits of any execution isolation.
+
+## Native resource lifetimes
+
+- Check the reachable program against the selected ownership domains and
+  protocol rules even when all compiled units are reused. Pin the effective
+  rules and resource limit in the resolution receipt.
+- Only a successful creation or explicit retain issues an independent ticket.
+  Release consumes one ticket. The last ticket destroys its owner once.
+  No ticket outlives its invocation.
+- Transfer an idle service descriptor exclusively to one worker step.
+  Accept returns only after normal completion and successful reply validation.
+  Drop on timeout, cancellation, discard or failed commit. Never cache a
+  descriptor or infer adapter behavior from transcript replay.
