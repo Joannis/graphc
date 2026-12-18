@@ -1,6 +1,135 @@
 # GraphC validation record
 
-## Standard packages and semantic discovery
+## Milestones 9–11, project discovery and static text
+
+The [semantic library walkthrough](semantic-library.md) starts with
+`graphc init`. The following commands repeat the focused checks after a
+[development build](../README.md). Run the extended stream check with a
+release build.
+
+```sh
+ctest --preset dev -R 'SemanticLibrary|ResourceBounds|Equivalence[.]|Output[.]|api[.](project|output)|acceptance[.](standard_library|semantic_library|verified_composition|semantic_generics|resource_bounds)'
+python3 tests/Integration/group_jsonl_test.py --bin build/release --extended
+```
+
+### Reuse and proof scope
+
+The [catalog test](../tests/Integration/standard_library.py) checks all 24
+release digests, including the 2.3 generic declarations. A second build
+disables caching and verifies that the complete index is identical. The
+eight direct dependencies expose 109 public functions. Installation checks
+123 functions with 223 test obligations and 36 contracts. Seven generic
+declarations have separate proofs. On macOS, repeated offline verification
+executed zero tests, solver checks or compilations. A cache-disabled run
+executed 223 tests, 64 solver checks and 412 compilations. All 259 result
+records matched the warm run, including keys, artifact digests and details.
+
+| Check | Result |
+| --- | --- |
+| [Multi-input composition](../tests/Integration/verified_composition.py) | The four-call wrapper proves the closed ID schema over the immutable input snapshot and two bounds. The worker checked 16 file cases and 128 arithmetic inputs. Shared arithmetic subexpressions become a single call. |
+| [Generics](../tests/Integration/semantic_generics.py) | The same theorem supports 375 triples across `i8`, `u8` and `u64`. Tests also cover 131 interval cases, inline record selection and a 2,002-element `i16` scan. Invalid parameter roles, empty domains and unsupported types are rejected. |
+| [Proof scope](../tests/Integration/semantic_library.py) | Proposals and pinned replay distinguish structural compatibility, guard safety and a checked postcondition. Requests with no result law keep the behavior obligation. Compact pins preserve size, memory and provider assumptions. A passing integration test leaves a missing unit fixture visible under the tested policy. |
+| [Invalidation](../tests/Invalidation/SemanticLibrary.cpp) | A change to selected evidence, wiring, proof premises or the specialized body cannot pass as the old resolution. Unrelated alternatives leave the selected program unchanged. |
+| [Bounds](../tests/Invalidation/Bounds.cpp) | Changes to a used size or a callee invalidate the affected analysis. Recursion, expansion limits and integer overflow cannot satisfy a numeric constraint. |
+
+The semantic demonstration gave all 12 expected decisions, including
+eight deliberate rejections. Its pinned numerical program had 100% warm
+compilation and verification reuse. Cache-disabled replay regenerated the
+same objects and evidence. These rates describe the demonstration inputs.
+
+The walkthrough's `numeric.sum` and ID reader manifests were replayed
+with the development and release CLIs against the same temporary store.
+Both returned identical selections with and without caching. Each warm
+replay executed zero queries, tests and solver checks. With caching
+disabled, the sum used 4 solver checks and 2 test executions. The ID
+reader used 13 solver checks and 28 test executions.
+
+The [replacement check](../tests/Integration/semantic_generics.py)
+changes the solver timeout and confirms that the previous proof pin
+is stale. The [reviewed update](upgrade.md#recheck-a-pinned-program)
+changes only the environment binding. Replaying the new pin succeeds
+with both cache modes and preserves the interval result.
+
+### Resource checks
+
+The [resource suite](../tests/Integration/resource_bounds.py) checks the
+following per-invocation upper bounds. The worker runs the examples
+separately. A graph step counts typed operations and iterations. These
+counts give no guarantee about native instruction count or elapsed time.
+
+| Program | Arena bytes | Allocations | Graph steps | Additional checks |
+| --- | ---: | ---: | ---: | --- |
+| Two buffered `u16` writers | 50 | 2 | 47 | The wrapper proves the four output bytes, peak and cleanup. All 49 worker cases reached the proved peak. A 49-byte budget was refused. |
+| Two scans of a shared `i16` vector and a subtraction | 176 | 1 | 453 | One import, at most 32 iterations and 67 comparisons. Limiting only the second scan to 15 iterations failed at that call. |
+
+A heapsort of up to 20 integers has a static upper bound of 240 comparator
+calls. The wrapper's size check adds one comparison. For a UTF-8 round
+trip, the 298-byte bound includes the input and both retained buffers.
+Both examples keep the missing end-to-end law explicit. A growing byte
+buffer with a static UTF-8 prefix stayed within its conditional memory
+and output bounds on 118 worker inputs.
+
+### Verification budget
+
+A [nested-loop equivalence check](../tests/Verification/Equivalence.cpp)
+exceeded its 90-second limit on Ubuntu while expanding a formula that
+could never fit. The translator now checks a [lower bound on expansion](rfcs/0015-local-values-and-folds.md#verification)
+before building the repeated terms. A request with three nested 64-step
+folds returned `unsupported` with zero solver checks in both builds. A
+repeat measurement on the same host took 33.2 seconds before the change
+and 0.006 seconds after it. These are elapsed times for that request.
+Tests accept a formula charging exactly 65,536 slots, reject one extra
+slot, and check that a zero-limit fold still evaluates its initializer.
+
+### Launchers, portability and full suites
+
+[Project tests](../tests/Integration/project.py) exercise simultaneous
+startup, zero-argument MCP discovery, no writes during handshake or tool
+listing, initialization, repeat initialization and restoration from a
+portable lock. [Output tests](../tests/Verification/Output.cpp) cover a
+1 MiB literal, embedded zeros, byte-level edits and overflow. The
+[HTML example](../examples/html.json) emits two 141-byte pages. Tests
+compare each page in full. Its contract checks length, return value and
+a distinguishing byte. The [MCP test](../tests/Integration/output.py)
+registers the local writer, discovers it by these properties, and proves
+the positions of both status marks after two calls. It checks all four
+page pairs in the worker and rejects a 281-byte limit on the combined
+282-byte output. Pinned replay needs no new solver checks or test runs.
+In a separate fresh project the no-argument MCP server and CLI
+rendered identical 128,988-byte HTML, including after a server restart.
+Static analysis reported zero arena allocations. Foreign-target checks
+emit objects only. For the interval example, replay still reports
+all three unverified target fixtures.
+
+Both hosts used ARM64 and the standalone LLVM and MLIR 22.1.8 packages.
+Sanitizer builds enabled ASan and UBSan.
+
+| Host | C++ compiler | Preset | Tests passed |
+| --- | --- | --- | ---: |
+| macOS | Apple Clang 21 | dev | 444 |
+| macOS | Apple Clang 21 | release | 444 |
+| macOS | Apple Clang 21 | sanitize | 443 |
+| Ubuntu 24.04 | GCC 13.3 | release | 446 |
+| Ubuntu 24.04 | Clang 22.1.8 | sanitize | 445 |
+
+The installed release tools ran outside the checkout with `PATH` set to
+a nonexistent directory. Both machines produced byte-identical artifacts
+for all 24 releases and index
+`2e24aafa2e8b83d92ffbf59118f600492e24a6415fd3c53480c05208afda5965`.
+Each discovered the nested project, selected a stable sort by contract,
+replayed the two-writer program and rendered both HTML branches.
+
+An external C++ consumer linked against the installed macOS SDK and
+returned `42` twice. The first run compiled and tested the function and
+checked equivalence. The second reused all three results.
+
+The 100 MiB JSON Lines workload processed 819,200 records in 50 chunks
+and 512 drain calls. Both releases produced 7,844,608 bytes with digest
+`f9339197f1f9b14ff89c742dda5c44ed8fa083617f43b87e1de8d6cef67edec2`.
+The observed peak was 8,640,376 bytes within the 9 MiB arena. This is
+a measured workload, separate from the per-invocation static bounds.
+
+## Initial semantic library (18 releases)
 
 Run the public CLI and MCP checks with a local catalog and no remote
 registry. The larger JSON Lines run is separate from the CTest suite.
