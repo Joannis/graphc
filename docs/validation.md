@@ -1,5 +1,85 @@
 # GraphC validation record
 
+## Milestones 12–14, TCP services and HTTP
+
+The [service example](../README.md#build-a-standalone-http-server)
+authors a graph through MCP. To repeat the focused tests on a
+development build, run the following command.
+
+```sh
+ctest --preset dev -R '^Service[.]|api[.]project|acceptance[.](service|http|standard_library)'
+```
+
+The [catalog](../tests/Integration/standard_library.py) now contains
+26 releases. All 24 earlier package digests are unchanged. The ten
+default packages expose 133 implementations. The tested policy checks
+154 functions with 328 worker test obligations and 46 contracts.
+Seven generic declarations retain their separate proofs. Restoring
+the previous bootstrap lock preserves the eight-package selection.
+The [reviewed upgrade](upgrade.md#add-tcp-and-http-to-an-existing-project)
+compiled 31 added functions and executed 105 new tests in preview.
+Applying the same plan reused the results.
+
+The [frame tests](../tests/Unit/ServiceTest.cpp) check the event and
+action tags, record offsets, a full-width unsigned token and the limit
+on inline state. The [service suite](../tests/Integration/service.py)
+checks the following behaviors in separate processes.
+
+| Check | Observation |
+| --- | --- |
+| Discovery | A type and result predicate for a send record at 5,000 ms selected a single implementation. Zero and 60,001 ms selected none. |
+| Authority | Missing, duplicate and malformed grants failed. A stale handle, a modified nonce and a listener substituted for a peer could not dispatch a send. |
+| Persistence | Inline and nested owned state survived connections. A guard after emitting, an invalid action and an overlong step each discarded the tentative update and bytes. |
+| TCP | Fragmented input, a half-close, an idle peer, a stalled reader and shutdown during an 8 MiB send exercised partial I/O and deadlines. A 1 MiB upload to a 64 KiB route received 413. |
+| Resource assumptions | A service calling the [two-word writer](../examples/stdlib/bounds.py) sent `12 34 ab cd` with a 50-byte arena. Both executable modes refused 49 bytes with caching enabled and disabled. |
+| Invalidation | A same-length HTML change recompiled the entry and executed its six tests with zero solver checks. Both versions matched their own uncached object sets. The original executable still served its original HTML after removal of the project. |
+
+The [HTTP fixtures](../tests/Integration/http_protocol.py) compare 96
+seeded binary messages against independently computed offsets, paths,
+headers, queries and bodies. Every shorter prefix of one fixed-length
+and one chunked request was incomplete. Tests cover size boundaries,
+ambiguous framing, all 256 octet values through percent decoding, field
+validation and byte-exact response lengths. These are empirical checks.
+The [HTTP RFC](rfcs/0058-http.md) lists the supported subset and the
+three proved local properties.
+
+On macOS and Ubuntu ARM64, the installed release executables initialized
+fresh projects and authored the example from a subdirectory with `PATH`
+set to a nonexistent directory. All 26 package files, the index, source
+configuration and lock matched byte for byte between the two systems.
+The catalog index was
+`2a693f671a1ba5a4087b5873a639ecca47ffeba9509164cd080afd7f86f218ea`.
+
+On each system the tested `-O2` build and its uncached repeat produced
+the same 33 graph objects. The cache-disabled run performed 334 test
+executions and 78 solver checks. Another warm build executed zero tests,
+solver checks and compilations. Every build ran the linker once. All
+three binaries matched byte for byte **within each system** and served
+the UTF-8 page, a counter, a decoded query and a binary echo with an
+empty environment. The macOS executable linked to `libSystem`. The Linux
+executable needed only `libc` and the system loader.
+
+A separate loopback run used one supervisor for 257 connections,
+alternating count, URL echo, binary POST and HEAD. The last response
+reported 256 previous successful sends. The supervisor held one TCP
+descriptor both at startup and after the first 256 peers closed.
+An external C++20 program linked with the installed `GraphC::Runtime`
+target and checked both service signatures.
+
+Both ARM64 hosts used LLVM and MLIR 22.1.8. The sanitizer builds
+instrumented the service's C host at link time. On both hosts the
+`-O2` service referenced ASan and UBSan runtime symbols and passed
+the live HTTP checks. Neither full sanitizer log contained an ASan
+or UBSan diagnostic.
+
+| Host | C++ compiler | Preset | Tests passed |
+| --- | --- | --- | ---: |
+| macOS | Apple Clang 21 | dev | 448 |
+| macOS | Apple Clang 21 | release | 448 |
+| macOS | Apple Clang 21 | sanitize | 447 |
+| Ubuntu 24.04 | GCC 13.3 | release | 450 |
+| Ubuntu 24.04 | Clang 22.1.8 | sanitize | 449 |
+
 ## Milestones 9–11, project discovery and static text
 
 The [semantic library walkthrough](semantic-library.md) starts with
@@ -14,10 +94,11 @@ python3 tests/Integration/group_jsonl_test.py --bin build/release --extended
 
 ### Reuse and proof scope
 
-The [catalog test](../tests/Integration/standard_library.py) checks all 24
-release digests, including the 2.3 generic declarations. A second build
-disables caching and verifies that the complete index is identical. The
-eight direct dependencies expose 109 public functions. Installation checks
+At this milestone the [catalog test](../tests/Integration/standard_library.py)
+checked all 24 release digests, including the 2.3 generic declarations.
+A second build disabled caching and verified that the complete index
+was identical. The eight direct dependencies exposed 109 public
+functions. Installation checked
 123 functions with 223 test obligations and 36 contracts. Seven generic
 declarations have separate proofs. On macOS, repeated offline verification
 executed zero tests, solver checks or compilations. A cache-disabled run

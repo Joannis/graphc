@@ -1,6 +1,6 @@
 # GraphC standard library
 
-The standard library consists of eight independently versioned packages.
+The standard library consists of ten independently versioned packages.
 Applications can lock a subset, verify it locally and run it offline. A
 standard library call has the same typed arguments, effects and stable
 UUID as a call to any other installed function.
@@ -20,7 +20,7 @@ storage under one budget.
 ## Build and inspect
 
 For a new project, `graphc init` builds the local catalog and installs all
-eight packages at reviewed versions. Start [`graph-mcp`](agents.md#project-discovery)
+ten packages at reviewed versions. Start [`graph-mcp`](agents.md#project-discovery)
 in that project. Use the individual commands below for a custom selection.
 
 ```sh
@@ -71,6 +71,8 @@ the `std.encoding` 2.0.0 to 2.1.0 upgrade preserves every descriptor.
 | `std.io` | Page size, input snapshots, staged output, streaming copy, and bounded file reads and writes through explicit capabilities. |
 | `std.time` | Checked nanosecond durations, Unix seconds plus nonnegative fractional nanoseconds, timestamp arithmetic and an external clock. |
 | `std.testing` | Assertions for scalar, text, byte and sorted values, repeatable integer samples and first failing case lookup. |
+| `std.net` | Typed TCP listener and peer actions and a serial service lifecycle. |
+| `std.http` | HTTP/1.1 request framing, header lookup, routing, URL decoding, binary bodies and response writers. |
 
 Collection arguments use [ownership and loans](rfcs/0047-owned-collections.md).
 For example, `filter_range` borrows its source and returns a fresh vector.
@@ -136,6 +138,31 @@ The JSON Lines API accepts a specific two-member record schema. With
 `--stream --lines`, pass each page to `ingest_groups` with an exclusive
 group map. During draining, sort the map once, then sort and emit each
 group. The entire input need never reside in the graph arena.
+
+## TCP and HTTP
+
+[`std.net`](../stdlib/net.py) returns typed actions. The
+[standalone service](rfcs/0057-tcp-services.md) validates and executes
+them against one listener grant. The seven action constructors have
+contracts on the returned fields. `net.advance` handles default event
+transitions so a service can focus on the request. Graph tests run the
+same handler on a supplied event and input without opening sockets.
+See the [upgrade instructions](upgrade.md#add-tcp-and-http-to-an-existing-project)
+to add the packages to an older project.
+
+[`std.http`](rfcs/0058-http.md) also works independently on byte views.
+`http.parse` accepts one message with a decoded body limit from zero
+through 1 MiB. `http.read_request` uses the input snapshot. A result
+status of 0 requests more bytes, 200 gives offsets into the original
+bytes and other statuses describe an HTTP error. Use `http.header`,
+`http.route`, `http.path`, `http.query` and `http.body` with that
+snapshot. Routes compare the raw path before percent decoding.
+
+`http.respond` serializes a body with its byte length and supports
+HEAD. Use `http.response_head` for a static template, or
+`http.begin_response`, `http.write_header` and `http.finish_headers`
+for custom fields. The [example server](../examples/web_server.py)
+combines these packages with `std.string` for a decimal counter.
 
 ## Files and time
 

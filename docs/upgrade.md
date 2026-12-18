@@ -100,6 +100,45 @@ artifacts keep their original bytes and digests. A package that uses
 A [generic declaration](rfcs/0053-semantic-generics.md) requires
 `graphc.bundle/3` even if its operations still use semantics 14.
 
+## Add TCP and HTTP to an existing project
+
+`graphc init` preserves an existing eight-package lock, including
+on a fresh checkout. For a default `local.app` project, make a
+backup and start in a working copy with no other writers. Generate
+the new sources and lock in a separate directory and preview the
+dependency change against your project's graph.
+
+```sh
+next=$(mktemp -d)
+graphc init "$next"
+new="$next/.graphc"
+db=.graphc/graph.sqlite
+graphc package update "$db" --packages "$new/sources.json" --locked "$new/graphc.lock" \
+  --allow-spec-changes --policy tested --preview > "$next/preview.json"
+jq '{ok,changes,compatibility,review}' "$next/preview.json"
+```
+
+Review the changes before continuing. Expect only `std.net` and
+`std.http` additions, successful verification and no affected
+consumers. Custom manifests need a separately resolved lock including
+their own dependencies. Apply the reviewed plan, confirm that the
+result matches the proposed lock and copy the matching local catalog.
+
+```sh
+review=$(jq -er 'select(.ok) | .review' "$next/preview.json")
+graphc package update "$db" --packages "$new/sources.json" --locked "$new/graphc.lock" \
+  --allow-spec-changes --policy tested --if-review "$review" &&
+  graphc package lock "$db" --out "$next/installed.lock" &&
+  cmp "$next/installed.lock" "$new/graphc.lock" &&
+  cp "$new/catalog/"* .graphc/catalog/ &&
+  cp "$new/sources.json" "$new/graphc.lock" .graphc/ &&
+  graphc init
+```
+
+The final initialization should report `unchanged` and ten installed
+packages. Keep the updated portable lock and restart MCP. The service
+packages grant no live I/O. See [the launch protocol](rfcs/0057-tcp-services.md).
+
 ## Recheck a pinned program
 
 The package lock pins releases. A [resolution](semantic-library.md#specialize-and-pin-a-program)
@@ -150,6 +189,7 @@ Run `graphc version` to see the build's compatibility settings.
 | `semantics` | 15 | Typed operation and effect semantics |
 | `object_abi` | 9 | Generated code calling conventions |
 | `worker_protocol` | 11 | Compiler to execution worker messages |
+| `service_format` | `graphc.service/1` | Native TCP event and action interface |
 | `capability_format` | `graphc.capabilities/1` | Trusted provider configuration |
 | `replay_format` | `graphc.replay/1` | Typed external call recording |
 | `package_format` | `graphc.package/1` | Library or application manifest |

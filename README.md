@@ -270,6 +270,42 @@ Boolean argument. Its two unit tests check the complete pages. The
 contract checks the output length, return value and distinguishing byte
 of the status mark. See [static text and output](docs/agents.md#input-and-output-bytes).
 
+## Build a standalone HTTP server
+
+The [authoring example](examples/web_server.py) uses MCP to discover
+library implementations, stage a reviewed graph and verify six handler
+tests. The resulting executable serves the page itself. It runs without
+Python, GraphC tools, a database or a package directory.
+
+```sh
+bin="$PWD/build/dev"
+app=$(mktemp -d)
+"$bin/graphc" init "$app"
+python3 examples/web_server.py --bin "$bin" --project "$app"
+(cd "$app" && "$bin/graphc" build --service --policy tested --exe server)
+"$app/server" --listen 127.0.0.1:8080
+```
+
+Wait for the `listening` event. In another terminal, try the HTML page,
+the number of previous successful sends and both echo routes. The page
+returns the optional request ID as a header. GET on `/echo` decodes the
+query as one URI component. POST echoes the binary body.
+
+```sh
+curl -i -H 'X-Request-ID: first' http://127.0.0.1:8080/
+curl -i http://127.0.0.1:8080/count
+curl -i 'http://127.0.0.1:8080/echo?hello%20world'
+curl -i --data-binary 'hello' http://127.0.0.1:8080/echo
+```
+
+Press Ctrl-C to stop. Use `--listen 127.0.0.1:0` for an OS-assigned
+port or `--max-connections 4` for a finite run. A service requires an
+explicit listen address. Only launch trusted builds. This example handles
+one connection at a time, closes after each response and limits the
+decoded body to 64 KiB. It uses a [subset of HTTP/1.1](docs/rfcs/0058-http.md)
+without TLS. See [authoring a service](docs/agents.md#author-a-service)
+for the handler interface, state, deadlines and shutdown.
+
 ## Build a binary filter
 
 The [Base64 agent](examples/base64_filter.py) creates three functions, ten
@@ -584,10 +620,10 @@ region fills.
 
 ## Use the standard library
 
-The [eight standard packages](docs/stdlib.md) provide collection algorithms,
-Unicode strings, binary codecs, JSON, arithmetic and statistics, I/O, time
-and test helpers. Each package ships as ordinary graph functions, tests
-and a versioned export module. The installed CLI builds a verified local
+The [ten standard packages](docs/stdlib.md) provide collection algorithms,
+Unicode strings, binary codecs, JSON, arithmetic and statistics, I/O, time,
+test helpers, TCP actions and HTTP messages. Each package ships as ordinary
+graph functions, tests and a versioned export module. The installed CLI builds a verified local
 catalog offline. It needs the matching worker, with no Python dependency
 at run time.
 

@@ -162,5 +162,10 @@
   it in the test identity and reject a mismatch without calling a provider.
   Never cache a live response or publish partial results after an error.
   A provider may already have performed irreversible work.
+- Socket actions are inert data until a [standalone service](rfcs/0057-tcp-services.md)
+  checks the launch grant, action, handle lifetime and deadline. Keep
+  descriptors out of graph steps. Discard failed steps' state and output.
+  Never retry a transmitted prefix on a different peer. Preserve only
+  checked state values between invocations, never loans or arena tickets.
 - Treat graph payloads and serialized inputs as untrusted. Keep native execution out of
   privileged authoring processes. Document the limits of any execution isolation.

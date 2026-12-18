@@ -1,6 +1,7 @@
 #include "Hosts.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Executable.h"
+#include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Module.h"
 #include <set>
 
@@ -541,6 +542,70 @@ std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBy
                 parameters + "\"\n#define GRAPHC_RETURNS_BOOL " +
                 (signature.result == Type::Bool ? "1\n" : "0\n");
   return prefix.append(Guard).append(Command);
+}
+
+Signature serviceSignature(const Type &state, bool memory) {
+  auto handle = Type::record({{"generation", Type::U64}, {"nonce", Type::U64}});
+  auto events =
+      Type::enumeration({"start", "bound", "listening", "accepted", "received", "eof", "sent",
+                         "closed", "timeout", "disconnected", "shutdown"});
+  auto operations =
+      Type::enumeration({"bind", "listen", "accept", "receive", "send", "close", "stop"});
+  auto event = Type::record({{"kind", events},
+                             {"listener", handle},
+                             {"peer", handle},
+                             {"port", Type::I64},
+                             {"size", Type::I64}});
+  auto action = Type::record({{"handle", handle},
+                              {"kind", operations},
+                              {"limit", Type::I64},
+                              {"timeout_ms", Type::I64}});
+  if (state.kind() == Kind::Mut && memory)
+    return {{event, state}, action, {.input = true, .output = true, .memory = true}};
+  if (state.indirect() || state.width() > MaxSlots - event.width() ||
+      state.depth() >= MaxTypeDepth)
+    throw Error("service", "use inline service state or mut<State> with the memory effect");
+  return {{event, state},
+          Type::record({{"action", action}, {"state", state}}),
+          {.input = true, .output = true, .memory = memory}};
+}
+
+std::string host::serviceAdapter(NodeID id, const Signature &signature, size_t memoryBytes) {
+  if (signature.parameters.size() != 2 ||
+      signature != serviceSignature(signature.parameters[1], signature.effects.memory))
+    throw Error(
+        "service",
+        "expected (event, state) -> {action, state} or (event, mut<State>) -> action "
+        "with input and output and no external calls. See graph.describe topic service",
+        id.str());
+  Descriptors types;
+  auto state = types.add(signature.parameters[1].storage());
+  auto result = types.add(signature.result);
+  std::string source = "#define _DEFAULT_SOURCE 1\n#define _DARWIN_C_SOURCE 1\n#define "
+                       "_POSIX_C_SOURCE 200809L\n"
+                       "#define GRAPHC_ENTRY " +
+                       hostSymbol(id, true, signature.effects) +
+                       "\n#define GRAPHC_MAX_INPUT " + std::to_string(MaxInputBytes) +
+                       "\n#define GRAPHC_MAX_OUTPUT " + std::to_string(MaxOutputBytes) + "\n";
+  auto define = [&](std::string name, int value) {
+    source += "#define " + name + " " + std::to_string(value) + "\n";
+  };
+  define("DEFAULT_STEP_MS", DefaultStepMs);
+  define("DEFAULT_CONNECTION_MS", DefaultConnectionMs);
+  define("MAX_SERVICE_TIMEOUT_MS", MaxServiceTimeoutMs);
+  define("MAX_PEER_STEPS", MaxConnectionSteps);
+  define("MAX_CONNECTIONS", MaxServiceConnections);
+  define("MAX_BACKLOG", MaxServiceBacklog);
+  if (signature.parameters[1].borrowed())
+    source += "#define GRAPHC_STATE_BYTES " + std::to_string(MaxCollectionBytes) + "\n";
+  if (signature.effects.memory)
+    source += "#define GRAPHC_MEMORY_BYTES " + std::to_string(memoryBytes) + "\n";
+  source.append(Guard).append(Frame).append(types.source);
+  source += "static const struct spec *const state_type = " + state +
+            ", *const reply_type = " + result + ";\n";
+  if (signature.effects.memory)
+    source.append(cMemoryRuntime()).append(MemoryCommand);
+  return source.append(Service);
 }
 
 std::string cFunction(NodeID id) { return "call_" + symbol(id); }

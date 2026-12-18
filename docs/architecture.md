@@ -25,6 +25,10 @@ The following boundaries describe the design. The README tracks implemented feat
    A supervisor validates external calls against the linked graph and
    explicit launcher grants or a test recording. Only the supervisor can
    start a configured provider. A provider receives one typed JSON request.
+   A standalone TCP service has its own supervisor. It holds the granted
+   sockets, bounds each graph step in a separate process and validates
+   the result before committing state or dispatching a network action.
+   The application and HTTP protocol are graph functions.
 7. **API** provides structured operations shared by a native library, CLI and stdio MCP.
    A transaction can be inspected and checked before it moves a branch head.
 8. **Artifact exchange** requires explicit worker trust and compatible inputs. The local
@@ -82,3 +86,11 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0048 — Nested storage and streamed execution](rfcs/0048-nested-storage.md)
 - [0049 — Versioned graph packages](rfcs/0049-versioned-packages.md)
 - [0050 — Standard packages and equivalence through storage](rfcs/0050-standard-library.md)
+- [0051 — Semantic library discovery and pinned composition](rfcs/0051-semantic-library.md)
+- [0052 — Verified dataflow composition](rfcs/0052-verified-dataflow.md)
+- [0053 — Semantic generics and proof transfer](rfcs/0053-semantic-generics.md)
+- [0054 — Project discovery and local initialization](rfcs/0054-project-discovery.md)
+- [0055 — Invocation bounds and shared arena proofs](rfcs/0055-composable-bounds.md)
+- [0056 — Static UTF-8 output](rfcs/0056-static-text.md)
+- [0057 — TCP grants and persistent GraphC services](rfcs/0057-tcp-services.md)
+- [0058 — Bounded HTTP/1.1 messages in GraphC](rfcs/0058-http.md)

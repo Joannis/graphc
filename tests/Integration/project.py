@@ -121,7 +121,7 @@ def discovery(base):
 def bootstrap(base, root, inner):
     first = json.loads(run(inner, cli, "init", "--jobs", "4"))
     assert first["ok"] and not first["unchanged"] and first["catalog_built"]
-    assert first["installed"] == 8 and first["releases"] >= 24
+    assert first["installed"] == 10 and first["releases"] >= 26
     assert first["verification"]["ok"] and first["verification"]["policy"] == "tested"
     assert first["verification"]["stats"]["test_executions"] > 0
     assert first["verification"]["stats"]["external_calls"] == 0
@@ -153,7 +153,7 @@ def bootstrap(base, root, inner):
         ("stdlib.find", {"request": query}),
         ("graph.package_install", {"lock": json.loads(pins)}),
     )
-    assert installed["total"] == 8 and installed["lock_digest"] == first["lock_digest"]
+    assert installed["total"] == 10 and installed["lock_digest"] == first["lock_digest"]
     assert available["total"] == first["releases"]
     assert "math.min" in [item["key"] for item in found["items"]]
     assert refusal["error"] == "protected"
@@ -167,6 +167,25 @@ def bootstrap(base, root, inner):
     assert restored["verification"]["snapshot"] == first["verification"]["snapshot"]
     assert copy.read_bytes() == pins
     assert talk(base, ("graph.packages", {}), flags=("--project", clone))[0] == installed
+    # A previous eight-package bootstrap lock must still reproduce its
+    # original catalog. Reinitialization never silently adds service packages.
+    legacy = base / "previous bootstrap"
+    (legacy / ".graphc").mkdir(parents=True)
+    old = json.loads(pins)
+    for package in ("std.net", "std.http"):
+        del old["root"]["dependencies"][package]
+        del old["packages"][package]
+    original = legacy / ".graphc" / lock.name
+    original.write_text(json.dumps(old))
+    restored = json.loads(run(legacy, cli, "init"))
+    assert restored["installed"] == 8 and restored["releases"] == 24
+    assert (
+        restored["lock_digest"]
+        == "b51d8428e91d27573dd3b6341f63aca456e109c63046a8807edb2756e0c8674d"
+    )
+    assert json.loads(run(legacy, cli, "init"))["unchanged"]
+    assert json.loads(original.read_text()) == old
+    adopt_services(legacy, config, lock, restored, first)
     corrupt = json.loads(pins)
     corrupt["root"]["name"] = "different.app"
     copy.write_text(json.dumps(corrupt))
@@ -174,6 +193,40 @@ def bootstrap(base, root, inner):
     assert json.loads(copy.read_text()) == corrupt
     assert talk(clone, ("graph.packages", {}))[0] == installed
     return config
+
+
+def adopt_services(root, config, lock, existing, current):
+    """Upgrade an eight-package project only after an explicit review."""
+    meta = root / ".graphc"
+    args = [
+        "package",
+        "update",
+        meta / "graph.sqlite",
+        "--packages",
+        config,
+        "--locked",
+        lock,
+        "--allow-spec-changes",
+        "--policy",
+        "tested",
+    ]
+    review = json.loads(run(root, cli, *args, "--preview"))
+    assert review["ok"] and not review["staged"] and not review["compatibility"]["affected"]
+    assert review["changes"] == [
+        {"from": None, "name": name, "to": "2.0.0"} for name in ("std.http", "std.net")
+    ]
+    for metric in ("compilation_executions", "test_executions"):
+        before, after = [item["verification"]["stats"][metric] for item in (existing, current)]
+        assert review["verification"]["stats"][metric] == after - before > 0
+    assert json.loads(run(root, cli, "init"))["lock_digest"] == existing["lock_digest"]
+    applied = json.loads(run(root, cli, *args, "--if-review", review["review"]))
+    assert applied["ok"] and applied["lock_digest"] == current["lock_digest"]
+    assert not applied["verification"]["stats"]["test_executions"]
+    shutil.copytree(config.parent / "catalog", meta / "catalog", dirs_exist_ok=True)
+    shutil.copyfile(config, meta / config.name)
+    shutil.copyfile(lock, meta / lock.name)
+    restored = json.loads(run(root, cli, "init"))
+    assert restored["unchanged"] and restored["installed"] == 10 and not restored["catalog_built"]
 
 
 def overrides(base, config):
@@ -193,7 +246,7 @@ def overrides(base, config):
         == "package_source"
     )
     assert (
-        talk(other, ("graph.package_catalog", {}), flags=("--packages", source))[0]["total"] >= 24
+        talk(other, ("graph.package_catalog", {}), flags=("--packages", source))[0]["total"] >= 26
     )
     assert project(other, explicit, "--packages", source)["packages"] == str(source)
     source.write_text("invalid")

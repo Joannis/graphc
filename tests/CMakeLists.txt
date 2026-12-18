@@ -4,6 +4,7 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
+target_sources(graphc_tests PRIVATE Unit/ServiceTest.cpp)
 target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
 target_sources(graphc_tests PRIVATE Unit/PackageTest.cpp)
 target_sources(graphc_tests PRIVATE Invalidation/SemanticLibrary.cpp Invalidation/Bounds.cpp)
@@ -73,6 +74,12 @@ set_tests_properties(api.protocol PROPERTIES TIMEOUT 120)
 add_test(NAME api.project COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/project.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.project PROPERTIES TIMEOUT 420)
+add_test(NAME acceptance.service COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/service.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.service PROPERTIES TIMEOUT 420)
+add_test(NAME acceptance.http COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/http_protocol.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.http PROPERTIES TIMEOUT 420)
 add_test(NAME api.preview COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/preview.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
@@ -123,8 +130,8 @@ add_test(NAME acceptance.packages COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(acceptance.packages PROPERTIES TIMEOUT 240)
 add_test(NAME acceptance.standard_library COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/standard_library.py --bin $<TARGET_FILE_DIR:graphc>)
-# Builds all 24 releases twice (including a serial uncached verification),
-# then installs eight packages and exercises them through the public CLI.
+# Builds the catalog twice (including a serial uncached verification),
+# then installs all packages and exercises them through the public CLI.
 set_tests_properties(acceptance.standard_library PROPERTIES TIMEOUT 600)
 add_test(NAME acceptance.semantic_library COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/semantic_library.py --bin $<TARGET_FILE_DIR:graphc>)

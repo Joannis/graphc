@@ -1,0 +1,23 @@
+#pragma once
+
+#include "graphc/Runtime/Executable.h"
+#include "graphc/Semantics/Function.h"
+
+namespace graphc {
+inline constexpr std::string_view ServiceFormat = "graphc.service/1";
+inline constexpr int DefaultStepMs = 1000;
+inline constexpr int DefaultConnectionMs = 10000;
+inline constexpr int MaxServiceTimeoutMs = 60000;
+inline constexpr int MaxConnectionSteps = 4096;
+inline constexpr int MaxServiceConnections = 1000000000;
+inline constexpr int MaxServiceBacklog = 1024;
+
+// An ordinary deterministic graph step. Only a separately launched service
+// interprets its returned action and holds live sockets. State is either
+// inline (returned alongside the action) or a mutable collection parameter.
+Signature serviceSignature(const Type &state = Type::I64, bool memory = true);
+NativeExecutable linkService(const Snapshot &, NodeID entry,
+                             std::span<const CompiledUnit> units,
+                             const std::filesystem::path &destination,
+                             size_t memoryBytes = DefaultMemoryBytes);
+} // namespace graphc

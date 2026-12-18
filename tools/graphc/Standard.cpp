@@ -1,6 +1,7 @@
 #include "../Project.h"
 #include "Build.h"
 #include "graphc/Verification/Library.h"
+#include <initializer_list>
 #include <string_view>
 
 namespace graphc {
@@ -11,9 +12,19 @@ using namespace std::string_view_literals;
 // Only the authoring input is embedded. The worker, package reader and
 // verifier see the same graph as they would for any other local library.
 // The sv literals supply their lengths without a constexpr scan of the catalog.
-constexpr std::string_view recipes[] = {
+using Recipe = std::initializer_list<std::string_view>;
+constexpr Recipe recipes[] = {
 #include "Standard.inc"
 };
+
+Value readRecipe(Recipe recipe) {
+  if (recipe.size() == 1)
+    return parseJSON(*recipe.begin());
+  std::string source;
+  for (auto part : recipe)
+    source.append(part);
+  return parseJSON(source);
+}
 
 [[noreturn]] void usage() {
   throw Error("usage", "invalid stdlib command or options, see graphc stdlib --help");
@@ -101,7 +112,7 @@ struct LibrarySource {
 Value listLibraries(std::string_view selected) {
   Array releases;
   for (auto recipe : recipes) {
-    auto source = parseJSON(recipe);
+    auto source = readRecipe(recipe);
     if (!selected.empty() && source.at("manifest").at("name").string() != selected)
       continue;
     LibrarySource library(source);
@@ -113,8 +124,8 @@ Value listLibraries(std::string_view selected) {
   return Object{{"releases", std::move(releases)}};
 }
 
-Value buildLibraries(const SessionOptions &options, const char *directory,
-                     const char *config) {
+Value buildLibraries(const SessionOptions &options, const char *directory, const char *config,
+                     const Manifest *project = nullptr) {
   Store store(":memory:");
   Array reports;
   std::vector<Artifact> artifacts;
@@ -126,7 +137,10 @@ Value buildLibraries(const SessionOptions &options, const char *directory,
     throw Error("package", "missing standard library dependency");
   };
   for (auto recipe : recipes) {
-    LibrarySource library(parseJSON(recipe));
+    auto source = readRecipe(recipe);
+    if (project && !project->dependencies.contains(source.at("manifest").at("name").string()))
+      continue;
+    LibrarySource library(source);
     auto draft = std::make_unique<Transaction>(store.begin());
     Object entry{{"manifest", library.manifest.value()}};
     if (!library.manifest.dependencies.empty()) {
@@ -172,7 +186,7 @@ namespace fs = std::filesystem;
 Manifest application() {
   Manifest root{"local.app", Version::parse("1.0.0"), {}, {}};
   for (auto recipe : recipes) {
-    auto manifest = Manifest::parse(parseJSON(recipe).at("manifest"));
+    auto manifest = Manifest::parse(readRecipe(recipe).at("manifest"));
     root.dependencies.try_emplace(manifest.name, Range::parse("^2.0.0"));
   }
   return root;
@@ -192,9 +206,19 @@ Value bootstrap(Project project, SessionOptions options) {
     throw Error("project", "custom project already present, use graphc package install");
 
   auto root = application();
+  // Restore exactly the previous bootstrap manifest, including its original
+  // catalog index. Adding service packages is a deliberate dependency edit.
+  auto selectRoot = [&](const Lockfile &lock) {
+    auto previous = root;
+    previous.dependencies.erase("std.net");
+    previous.dependencies.erase("std.http");
+    if (lock.root.value() == previous.value())
+      root = std::move(previous);
+  };
   std::optional<Lockfile> pins;
   if (Project::localFile(lockfile)) {
     pins = Lockfile::parse(optionDocument(lockfile.c_str(), "lockfile"));
+    selectRoot(*pins);
     if (pins->root.value() != root.value())
       throw Error("lockfile", "existing lock belongs to a different project");
   }
@@ -212,6 +236,8 @@ Value bootstrap(Project project, SessionOptions options) {
   auto base = store->head();
   auto state = installed(base);
   if (state) {
+    if (!pins)
+      selectRoot(state->lock);
     if (state->lock.root.value() != root.value() ||
         (pins && pins->digest() != state->lock.digest()))
       throw Error("lockfile", "installed packages differ, use graphc package update");
@@ -241,7 +267,7 @@ Value bootstrap(Project project, SessionOptions options) {
   if (project.existing)
     project.ignoreLocalFiles();
   if (rebuild) {
-    auto built = buildLibraries(options, catalog.c_str(), nullptr);
+    auto built = buildLibraries(options, catalog.c_str(), nullptr, &root);
     if (!built.at("ok").boolean())
       return built;
     auto generated = localCatalog(built.at("index"));

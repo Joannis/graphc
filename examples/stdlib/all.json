@@ -5,9 +5,11 @@
   "dependencies": {
     "std.collections": "^2.0.0",
     "std.encoding": "^2.0.0",
+    "std.http": "^2.0.0",
     "std.io": "^2.0.0",
     "std.json": "^2.0.0",
     "std.math": "^2.0.0",
+    "std.net": "^2.0.0",
     "std.string": "^2.0.0",
     "std.testing": "^2.0.0",
     "std.time": "^2.0.0"

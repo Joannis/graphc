@@ -1,10 +1,12 @@
 #include "Build.h"
+#include "../Project.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Library.h"
 #include "graphc/Runtime/Output.h"
+#include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
@@ -186,7 +188,12 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   }
   ReadOptions read;
   BuildSelection build;
-  auto options = read.parse(argc, argv, 3, &build);
+  bool project = !run && argv[2][0] == '-';
+  auto options = read.parse(argc, argv, project ? 2 : 3, &build);
+  if (build.service && (run || !build.executable))
+    throw Error("usage", "--service requires build --exe NEW_FILE");
+  if (project && !build.service)
+    throw Error("usage", "specify a graph database or use build --service --exe NEW_FILE");
   if (!run && (build.standardInput || build.standardOutput || build.replay))
     throw Error("usage", "--stdin, --stdout and --replay require run");
   if ((build.lines || build.chunkBytes) && !build.streaming)
@@ -205,9 +212,11 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if ((run || build.executable) && !options.target.isNative())
     throw Error("target", "run and --exe require the native target, use build --out or "
                           "--library to cross-compile");
-  if (!std::filesystem::is_regular_file(argv[2]))
+  auto database =
+      project ? Project::discover({}).database : std::filesystem::path(pathArgument(argv[2]));
+  if (!std::filesystem::is_regular_file(database))
     throw Error("database", "building requires an existing store");
-  Store store(argv[2]);
+  Store store(database);
   auto source = read.view.select(store);
   // Full verification and module projection have their own integrity gates.
   if (!read.requirePolicy && !read.view.module)
@@ -237,9 +246,13 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       checked.emplace(NodeID::parse(entry.at("subject").string()),
                       Digest::parse(entry.at("object").string()));
   }
+  // Both standalone adapters bake the arena budget into the executable.
+  // Graph-only exports defer that choice to the eventual caller.
+  std::optional<uint64_t> runtimeMemory;
+  if (run || build.executable)
+    runtimeMemory = options.runner.memoryBytes;
   auto resolutions = library::checkResolutions(
-      engine, options.policy, build.root, run && options.grants.has_value(),
-      run ? std::optional<uint64_t>(options.runner.memoryBytes) : std::nullopt);
+      engine, options.policy, build.root, run && options.grants.has_value(), runtimeMemory);
   if (run) {
     auto sig = readSignature(engine.view(), *build.root);
     if (sig.effects.input != build.standardInput)
@@ -378,8 +391,11 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (!resolutions.empty())
     result["resolutions"] = std::move(resolutions);
   if (build.executable) {
-    auto executable = linkExecutable(engine.view(), *build.root, units, *build.executable,
-                                     options.runner.memoryBytes);
+    auto link = build.service ? linkService : linkExecutable;
+    auto executable = link(engine.view(), *build.root, units, *build.executable,
+                           options.runner.memoryBytes);
+    if (build.service)
+      result["service"] = ServiceFormat;
     if (readSignature(engine.view(), *build.root).effects.memory)
       result["memory_bytes"] = options.runner.memoryBytes;
     result["executable"] = executable.digest.hex();

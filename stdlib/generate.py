@@ -8,7 +8,9 @@ from .collections import collections_package
 from .composition import verified_operations
 from .encoding import encoding_package
 from .generics import generalize
+from .http import http_package
 from .json import json_package
+from .net import net_package
 from .numeric import math_package, time_package
 from .services import io_package, testing_package
 from .specializations import numeric, sorting
@@ -72,6 +74,9 @@ def releases():
         p.manifest["version"] = "2.3.0"
         yield p
 
+    yield net_package()
+    yield http_package()
+
 
 def main(output):
     sources = []
@@ -79,7 +84,10 @@ def main(output):
         data = json.dumps(package.source(), sort_keys=True, separators=(",", ":"), allow_nan=False)
         if ')GCSTD"' in data:
             raise ValueError("invalid graph source delimiter")
-        sources.append(f'R"GCSTD({data})GCSTD"sv,\n')
+        # Adjacent C++ literals still form one overlong token. Keep the
+        # pieces separate and join a single recipe on demand at runtime.
+        pieces = [f'R"GCSTD({data[i : i + 32768]})GCSTD"sv' for i in range(0, len(data), 32768)]
+        sources.append("{" + ",\n".join(pieces) + "},\n")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("".join(sources), encoding="ascii")
 

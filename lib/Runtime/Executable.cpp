@@ -1,6 +1,7 @@
 #include "graphc/Runtime/Executable.h"
 #include "HostObject.h"
 #include "Hosts.h"
+#include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Module.h"
 #include <cerrno>
 #include <chrono>
@@ -69,7 +70,7 @@ struct Attributes {
 
 // Run a fixed host tool with a private working directory. Every argument and
 // every filename in the response file is generated here. No shell is involved.
-void link(const Workspace &work) {
+void link(const Workspace &work, [[maybe_unused]] bool service) {
   Actions actions;
   Attributes attributes;
   auto *files = &actions.files;
@@ -93,6 +94,14 @@ void link(const Workspace &work) {
                                          O_WRONLY | O_CREAT | O_EXCL, 0600));
   std::vector<std::string> arguments{"/usr/bin/cc", "-std=c11",   "-O2", "-g0",
                                      "driver.c",    "@units.rsp", "-o",  "program"};
+#ifdef GRAPHC_SANITIZED
+  // The TCP transport and event supervisor are compiled at link time.
+  // Instrument that C translation unit in sanitizer builds as well.
+  if (service) {
+    arguments.emplace_back("-fsanitize=address,undefined");
+    arguments.emplace_back("-fno-sanitize-recover=all");
+  }
+#endif
 #ifdef __APPLE__
   arguments.emplace_back("-mmacosx-version-min=14.0");
 #endif
@@ -152,9 +161,10 @@ NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
   return matches.ids.front();
 }
 
-NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
-                                std::span<const CompiledUnit> units, const Path &destination,
-                                size_t memoryBytes) {
+static NativeExecutable
+linkProgram(const Snapshot &snapshot, NodeID entry, std::span<const CompiledUnit> units,
+            const Path &destination, size_t memoryBytes,
+            std::string (*adapter)(NodeID, const Signature &, size_t)) {
   if (memoryBytes > MaxMemoryBytes)
     throw Error("limit", "memory budget exceeds 128 MiB");
   if (destination.empty() || destination.string().find('\0') != std::string::npos)
@@ -163,7 +173,7 @@ NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
   if (std::filesystem::symlink_status(output).type() != std::filesystem::file_type::not_found)
     throw Error("file", "output path already exists");
   Workspace work(output.parent_path());
-  work.write("driver.c", host::adapter(entry, readSignature(snapshot, entry), memoryBytes));
+  work.write("driver.c", adapter(entry, readSignature(snapshot, entry), memoryBytes));
   std::string list;
   for (auto &unit : units) {
     if (unit.object.empty() || unit.object.size() != unit.size ||
@@ -175,7 +185,7 @@ NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
     list += filename + "\n";
   }
   work.write("units.rsp", list);
-  link(work);
+  link(work, adapter == host::serviceAdapter);
   auto program = work.directory / "program";
   auto file = llvm::MemoryBuffer::getFile(program.string(), false, false);
   if (!file)
@@ -186,6 +196,18 @@ NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
   if (ec)
     throw Error("file", "cannot publish new executable: " + ec.message());
   return {digest, (*file)->getBufferSize()};
+}
+
+NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
+                                std::span<const CompiledUnit> units, const Path &destination,
+                                size_t memoryBytes) {
+  return linkProgram(snapshot, entry, units, destination, memoryBytes, host::adapter);
+}
+
+NativeExecutable linkService(const Snapshot &snapshot, NodeID entry,
+                             std::span<const CompiledUnit> units, const Path &destination,
+                             size_t memoryBytes) {
+  return linkProgram(snapshot, entry, units, destination, memoryBytes, host::serviceAdapter);
 }
 
 } // namespace graphc

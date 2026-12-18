@@ -10,8 +10,9 @@ from pathlib import Path
 
 class Client:
     def __init__(self, binary, database, *options, tokenizer=None):
+        source = [] if database is None else ["--db", database]
         self.process = subprocess.Popen(
-            [binary, "--db", database, *options], text=True,
+            [binary, *source, *options], text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.sequence = 0
         self.structured_only = "--structured-only" in options

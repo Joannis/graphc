@@ -61,6 +61,7 @@ struct ExportSelection : Selection {
 };
 
 struct BuildSelection {
+  bool service = false;
   bool standardInput = false;
   bool streaming = false;
   bool lines = false;
@@ -92,7 +93,9 @@ struct ReadOptions {
         if (triple || i + 1 == argc || !*argv[i + 1] || *argv[i + 1] == '-')
           throw Error("usage", "expected one --target TRIPLE");
         triple = argv[++i];
-      } else if (build && flag == "--stdin" && !build->standardInput)
+      } else if (build && flag == "--service" && !build->service)
+        build->service = true;
+      else if (build && flag == "--stdin" && !build->standardInput)
         build->standardInput = true;
       else if (build && flag == "--stream" && !build->streaming)
         build->streaming = true;

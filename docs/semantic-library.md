@@ -27,8 +27,8 @@ in direct dependencies and locally registered functions can be selected.
 A release lock determines what is installed. A resolution determines which
 specific implementations and evidence a program uses.
 
-The eight selected 2.x releases expose 109 implementations. Their 259
-obligations comprise 223 worker tests and 36 formal contracts. GraphC also
+The ten selected 2.x releases expose 133 implementations. Their 374
+obligations comprise 328 worker tests and 46 formal contracts. GraphC also
 checks seven generic declarations. Every package exports a
 proved law. For example, `std.time.after` depends on the public
 `std.math.checked_add` theorem. Its time-domain contract and proof inputs
@@ -66,6 +66,15 @@ or `unknown`. Only the first is selectable. A compatibility judgment covers
 the requirements actually supplied. Provide `ensures` or `properties` to
 require functional correctness. A typed connection alone says nothing
 about the intended value. A test pass covers its fixture only.
+
+For a network example, the [server author](../examples/web_server.py)
+reads the service entry type and requests a pure function from a handle
+and timeout to an exact send record. The result must preserve the handle,
+set the send tag, carry the specified timeout and set the unused limit
+to zero. Only `net.send` satisfies that request for 5,000 ms. Changing
+the requested timeout to zero excludes it. This proof covers the
+constructor. The [supervisor](rfcs/0057-tcp-services.md) checks the
+handle and launcher grant when dispatching the action.
 
 `compatibility_scope: "structural"` covers the interface and requested
 constraints. `checks.domain` can establish an input restriction even when

@@ -15,7 +15,18 @@ from pathlib import Path
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "stdlib"
 NAMES = {
     "std." + name
-    for name in ("collections", "encoding", "io", "json", "math", "string", "testing", "time")
+    for name in (
+        "collections",
+        "encoding",
+        "http",
+        "io",
+        "json",
+        "math",
+        "net",
+        "string",
+        "testing",
+        "time",
+    )
 }
 # Public package identities from the pre-semantic library (7898823).
 ORIGINAL = {
@@ -46,6 +57,9 @@ ORIGINAL = {
     # Generic declarations and representative proofs from 60e3c47.
     "std.collections@2.3.0": "1484adfcb0cdabdb53e47c8de12a66798d5b5d9dac9732ea785eb9ca7216004c",
     "std.math@2.3.0": "fcca272e802e931993072a8beb34e18ddbeabaad5b47ef0ccff89438b4a2707a",
+    # Service actions and HTTP/1.1 wire functions.
+    "std.net@2.0.0": "9c3da82a339347b7284176584178ee254b0f118d1b6c43ac214fd275d4f1f448",
+    "std.http@2.0.0": "bd8199d43d0c5a8f0425857758b45f7b4e881b42b76b799043814d6f841e8563",
 }
 MIN, MAX = -(2**63), 2**63 - 1
 FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]

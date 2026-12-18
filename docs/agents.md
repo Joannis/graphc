@@ -378,6 +378,42 @@ tests, even for an empty byte string. Properties and postconditions can
 check `["output_length"]` and `["output_byte",i]`. Read the
 [output semantics](rfcs/0023-output.md) before relying on call contracts.
 
+### Author a service
+
+Ask `graph.describe` for `{"topic":"service"}`. Copy `entry` for
+inline state or `collection_entry` for mutable storage. The response
+includes the typed event, action, state and effects. New projects
+include [`std.net` and `std.http`](stdlib.md#tcp-and-http). Run
+`graphc init` before starting MCP. A project with the older lock keeps
+its selected packages until an [explicit update](upgrade.md#add-tcp-and-http-to-an-existing-project).
+
+1. Select the operations with `stdlib.find`. Require only evidence
+   the selected function carries. For example, `net.send` has a proved
+   record construction contract when its timeout is in range. The
+   [example](../examples/web_server.py) uses unit evidence for the
+   HTTP parser and checks the actual response bytes in a handler test.
+2. Delegate ordinary events to `net.advance(event)`. On `received`,
+   call `http.read_request(max_body)`. If the status is zero request
+   more bytes. On 200 route the complete request with `http.route` and
+   the same `["input_view"]`. Serialize a response or an error and
+   return `net.send(event.peer, 5000)`. Count successful sends on `sent`.
+3. Use `graph.execute` or `graph.add_test` with `args: [event,state]`,
+   `input` and, for tests, `expected` and `expected_output`. The
+   `start` event and synthetic handles work offline. Preview the changes,
+   stage the review, verify and commit. Creating tests requires
+   specification authority.
+4. [Build the standalone executable](../README.md#build-a-standalone-http-server)
+   and launch it with `--listen 127.0.0.1:0`. Read the actual port from
+   the `listening` event. No MCP call grants network access.
+
+The service preserves state for the lifetime of the process. Supply
+`--state JSON` for nonzero initial state or any collection. Use
+`--step-ms` and `--connection-ms` to bound computation and each peer's
+whole lifetime. A failed step rolls back changes and staged output.
+A successful step commits before the requested I/O. Stop with `SIGINT`,
+`SIGTERM`, `net.stop()` or a connection limit. See the [service
+protocol](rfcs/0057-tcp-services.md) for all transitions and limits.
+
 ### Use an external capability
 
 Ask `graph.describe` for `{"topic":"capabilities"}` to see granted

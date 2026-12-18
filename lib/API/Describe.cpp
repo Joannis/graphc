@@ -2,6 +2,7 @@
 #include "graphc/API/JSON.h"
 #include "graphc/Packages/Sources.h"
 #include "graphc/Runtime/Protocol.h"
+#include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Semantics/Storage.h"
 #include "graphc/Verification/Library.h"
@@ -28,11 +29,63 @@ Array topics() {
   return {"overview",    "function", "types",    "expressions",  "contract",
           "test",        "policy",   "module",   "example",      "input",
           "constant",    "batch",    "layout",   "capabilities", "refactor",
-          "equivalence", "memory",   "packages", "stdlib"};
+          "equivalence", "memory",   "packages", "stdlib",       "service"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "service") {
+    auto signature = serviceSignature();
+    Object empty{{"generation", 0}, {"nonce", 0}};
+    return Object{
+        {"format", ServiceFormat},
+        {"entry", signature.description()},
+        {"collection_entry", serviceSignature(Type::mut(Type::bytes())).description()},
+        {"start", Object{{"kind", "start"},
+                         {"listener", empty},
+                         {"peer", empty},
+                         {"port", 0},
+                         {"size", 0}}},
+        {"state", "Replace both i64 state positions with the same inline type of at most "
+                  "57 slots. Zero initially or pass --state JSON. Only state and buffered "
+                  "input survive a step. Omit memory if unused."},
+        {"collection_state", "For mut<State> supply --state JSON. The handler mutates "
+                             "the collection and returns only the action. Each validated "
+                             "step saves checked contents. Capacity resets on import."},
+        {"limits",
+         Object{{"max_input_bytes", MaxInputBytes},
+                {"max_output_bytes", MaxOutputBytes},
+                {"max_state_bytes", MaxCollectionBytes},
+                {"max_inline_state_slots", MaxSlots - signature.parameters[0].width()},
+                {"max_connection_steps", MaxConnectionSteps},
+                {"max_backlog", MaxServiceBacklog},
+                {"max_timeout_ms", MaxServiceTimeoutMs},
+                {"max_connections", MaxServiceConnections},
+                {"default_step_ms", DefaultStepMs},
+                {"default_connection_ms", DefaultConnectionMs}}},
+        {"http", "Use http.read_request(max_body_bytes). Status 0 needs more input, "
+                 "200 can be routed with http.route, otherwise emit the error status. "
+                 "http.respond writes a binary body and handles HEAD."},
+        {"steps",
+         "Find net.advance for default transitions. On received, inspect input "
+         "and return net.receive for more bytes or emit the response and return "
+         "net.send. Both use the event peer. Copy handles intact. Stop on shutdown."},
+        {"runtime", "One listener and one active peer. Receive appends to input until send "
+                    "or close. Only send accepts output and requires nonempty bytes. "
+                    "Size counts bytes in the last operation. Timeout and disconnected "
+                    "retire the peer. State commits before I/O. Count sends on sent."},
+        {"supervisor_effects", Array{"network.bind", "network.listen", "network.accept",
+                                     "network.receive", "network.transmit", "network.close"}},
+        {"grant", "Require one --listen IPv4:PORT or [IPv6]:PORT at launch. Port 0 selects "
+                  "a free port. Read the listening event on stdout. No outbound connect."},
+        {"shutdown", "Use SIGINT, SIGTERM, --max-connections N or net.stop. Bound steps with "
+                     "--step-ms and the entire peer lifetime with --connection-ms."},
+        {"testing", "Use graph.execute with args [event,state] and input bytes to test a "
+                    "single step without I/O. Unit tests require expected_output. No "
+                    "external calls or network grants in a graph step."},
+        {"build", "graphc build --service --entry main --policy tested --exe server"},
+        {"launch", "./server --listen 127.0.0.1:0"}};
+  }
   if (topic == "stdlib") {
     Array tools;
     for (auto &tool : methods())

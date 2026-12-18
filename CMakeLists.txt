@@ -68,12 +68,14 @@ add_dependencies(graphc_compiler GraphCSemIncGen)
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   include/graphc/Semantics/Storage.h lib/Runtime/Memory.h lib/Runtime/Memory.c
-  lib/Runtime/MemoryCommand.c
+  lib/Runtime/MemoryCommand.c lib/Runtime/Net.c lib/Runtime/Service.c
   lib/Runtime/Guard.c lib/Runtime/Command.c lib/Runtime/Frame.c lib/Runtime/FrameCommand.c)
 file(READ include/graphc/Semantics/Storage.h GRAPHC_STORAGE_H)
 file(READ lib/Runtime/Memory.h GRAPHC_MEMORY_H)
 file(READ lib/Runtime/Memory.c GRAPHC_MEMORY_C)
 file(READ lib/Runtime/MemoryCommand.c GRAPHC_MEMORY_COMMAND_C)
+file(READ lib/Runtime/Net.c GRAPHC_NET_C)
+file(READ lib/Runtime/Service.c GRAPHC_SERVICE_C)
 file(READ lib/Runtime/Guard.c GRAPHC_GUARD_C)
 file(READ lib/Runtime/Command.c GRAPHC_COMMAND_C)
 file(READ lib/Runtime/Frame.c GRAPHC_FRAME_C)
@@ -145,7 +147,8 @@ set(graphc_standard "${PROJECT_BINARY_DIR}/generated/Standard.inc")
 add_custom_command(OUTPUT "${graphc_standard}"
   COMMAND "${Python3_EXECUTABLE}" -B -m stdlib.generate "${graphc_standard}"
   DEPENDS stdlib/__init__.py stdlib/generate.py stdlib/graph.py stdlib/numeric.py stdlib/collections.py
-          stdlib/encoding.py stdlib/strings.py stdlib/services.py stdlib/json.py
+          stdlib/encoding.py stdlib/strings.py stdlib/services.py stdlib/json.py stdlib/net.py
+          stdlib/http.py stdlib/http_head.py stdlib/http_syntax.py stdlib/http_body.py stdlib/http_response.py
           stdlib/json_lines.py stdlib/specializations.py stdlib/composition.py stdlib/generics.py
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
   VERBATIM)
