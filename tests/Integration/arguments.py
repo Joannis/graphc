@@ -35,6 +35,11 @@ with tempfile.TemporaryDirectory() as work:
     assert version["llvm"] == version["mlir"] == "22.1.8"
     assert version["semantics"] == 16 and version["object_abi"] == 10
     assert version["store_schema"] == 7 and version["worker_protocol"] == 12
+    assert version["flow_format"] == "graphc.flow/1"
+    assert version["workspace_format"] == "graphc.workspace/1"
+    assert version["adapter_format"] == "graphc.adapter/1"
+    assert version["buffered_native_abi"] == "graphc.native/2"
+    assert version["buffered_replay_format"] == "graphc.replay/2"
     assert version["z3"] and version["libsodium"] and version["sqlite"]
     assert "--structured-only" in run(mcp, "--help")["options"]
     assert any(flag.startswith("--tools ") for flag in run(mcp, "--help")["options"])

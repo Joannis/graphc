@@ -2,6 +2,7 @@
 
 #include "graphc/Runtime/Output.h"
 #include "graphc/Verification/Verification.h"
+#include <filesystem>
 #include <set>
 
 namespace graphc {
@@ -26,6 +27,14 @@ private:
   std::set<std::string, std::less<>> names;
 };
 
+// The launcher supplies both paths. No tool argument or package can redirect
+// workspace reads or writes outside these directories.
+struct PackageWorkspace {
+  static constexpr std::string_view Format = "graphc.workspace/1";
+  static constexpr std::string_view AdapterFormat = "graphc.adapter/1";
+  std::filesystem::path root, output;
+};
+
 struct SessionOptions {
   Runner runner;
   Target target = Target::native();
@@ -37,6 +46,7 @@ struct SessionOptions {
   ToolSelection tools{};
   std::optional<CapabilityGrants> grants{};
   std::shared_ptr<const packages::Sources> sources{};
+  std::optional<PackageWorkspace> workspace{};
 };
 
 // Handles are private to a Session. Closing it discards all open transactions.
@@ -48,6 +58,7 @@ public:
   const ToolSelection &selection() const { return options.tools; }
   static Array tools();
   static bool supports(std::string_view operation);
+  static bool workspaceOperation(std::string_view operation);
 
 private:
   Store &store;

@@ -5,6 +5,7 @@
 #include "graphc/Packages/Native.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Runtime/Service.h"
+#include "graphc/Semantics/Flow.h"
 #include "graphc/Verification/Verification.h"
 #include <llvm/Support/raw_ostream.h>
 #include <sodium.h>
@@ -49,7 +50,20 @@ Value help(std::string_view command = {}) {
        Array{"graphc stdlib list [PACKAGE]",
              "graphc stdlib build DIR [--config NEW_FILE] [--jobs 1..16] [--no-cache]"}},
       {"package",
-       Array{"graphc package pack DB --manifest FILE --store DIR [view] [options]",
+       Array{"graphc package init NAME [--version VERSION] [--workspace DIR]",
+             "graphc package build [--locked] [--if-review DIGEST] [workspace options]",
+             "graphc package test|preview [MEMBER] [workspace options]",
+             "graphc package add NAME[@RANGE] [--to MEMBER] [--if-review DIGEST] [workspace "
+             "options]",
+             "graphc package upgrade [NAME[@RANGE] [--to MEMBER]] [--if-review DIGEST] "
+             "[workspace options]",
+             "graphc package audit [workspace options]",
+             "graphc package adapter NAME --out NEW_OBJECT [--workspace DIR] "
+             "[--if-source SHA256] [--include DIR] [--library-dir DIR]",
+             "Workspace options include --workspace DIR --build-dir DIR --packages FILE "
+             "--include-lock --verbose --no-cache --jobs N. Add and upgrade preview unless "
+             "--if-review is supplied.",
+             "graphc package pack DB --manifest FILE --store DIR [view] [options]",
              "graphc package index DIR [--config NEW_FILE]",
              "graphc package fetch DIR_OR_HTTPS --index DIGEST --store DIR [--config "
              "NEW_FILE] [--allow-loopback]",
@@ -204,6 +218,9 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"worker_protocol", protocol::Version},
                   {"service_format", ServiceFormat},
                   {"package_format", packages::Manifest::Format},
+                  {"flow_format", FlowFormat},
+                  {"workspace_format", PackageWorkspace::Format},
+                  {"adapter_format", PackageWorkspace::AdapterFormat},
                   {"native_package_format", packages::Manifest::NativeFormat},
                   {"native_abi", packages::NativeABI},
                   {"buffered_native_abi", packages::BufferedNativeABI},

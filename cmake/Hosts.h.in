@@ -3,6 +3,9 @@
 #include <string_view>
 
 namespace graphc::host {
+inline constexpr std::string_view NativeHeader = R"grc(@GRAPHC_NATIVE_H@)grc";
+inline constexpr std::string_view OptionsHeader = R"grc(@GRAPHC_NATIVE_OPTIONS_H@)grc";
+inline constexpr std::string_view TransportHeader = R"grc(@GRAPHC_TRANSPORT_H@)grc";
 inline constexpr std::string_view Guard = R"grc(@GRAPHC_GUARD_C@)grc";
 inline constexpr std::string_view Command = R"grc(@GRAPHC_COMMAND_C@)grc";
 inline constexpr std::string_view Frame = R"grc(@GRAPHC_FRAME_C@)grc";

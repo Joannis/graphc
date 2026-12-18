@@ -21,4 +21,7 @@ struct Bundle {
 void checkNativeMembers(const Snapshot &, const Manifest &, const Library &);
 Node receipt(const Installation &, int semantics);
 void claim(Installation &, std::string_view name, NodeID id);
+// Assemble a new source graph for verification. Never update a selection
+// or commit this scratch transaction through the package upgrade path.
+void linkSource(Transaction &, const Lockfile &, const ReadArtifact &);
 } // namespace graphc::packages::internal

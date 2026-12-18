@@ -227,6 +227,32 @@ void validateStaged(Store &store, const SessionOptions &options, const Snapshot 
 }
 } // namespace
 
+std::vector<NodeID> api::stageSources(Transaction &source, const Value &batch) {
+  if (!source.branchName().empty())
+    throw Error("package_transaction", "expected a detached source graph");
+  auto refs = api::bindReferences(batch);
+  if (refs != batch.at("refs").object())
+    throw Error("reference", "workspace sources must pin all declared aliases");
+  std::vector<NodeID> nodes;
+  for (const auto &change : batch.at("changes").array()) {
+    const auto &action = change.at("op").string();
+    if (change.object().size() != 2 ||
+        (action != "graph.create" && action != "graph.add_test"))
+      throw Error("operation", "package sources accept only graph.create and graph.add_test");
+    auto fields = change.at("args").object();
+    if (!fields.contains("id") || !fields.emplace("tx", "").second)
+      throw Error("field", "expected a stable source id and no transaction");
+    Value values = std::move(fields);
+    api::validate(action, values);
+    api::resolveReferences(refs, source, action, values);
+    nodes.push_back(applyOne(source, action, values));
+  }
+  auto inferred = inferDeclarations(source.preview(), {nodes.begin(), nodes.end()});
+  for (const auto &node : inferred)
+    source.putExact(node);
+  return nodes;
+}
+
 Value Session::stageReview(const Value &args) {
   auto &token = args.at("tx").string();
   auto pin = Digest::parse(args.at("review").string());

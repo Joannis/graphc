@@ -16,6 +16,10 @@ Array topics();
 Value describe(const SessionOptions &options, const Value &args);
 void validate(std::string_view op, const Value &args);
 void validateStep(const Value &step);
+// The same create-only authoring schema used for package sources. Only
+// accept stable identities and a detached graph. Callers must still verify.
+std::vector<NodeID> stageSources(Transaction &, const Value &batch);
+Value workspace(std::string_view operation, const SessionOptions &, const Value &args);
 
 inline NodeID id(const Value &args, std::string_view field = "id") {
   return NodeID::parse(args.at(field).string());

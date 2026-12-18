@@ -4,6 +4,7 @@
 #include "graphc/Packages/Sources.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Runtime/Service.h"
+#include "graphc/Semantics/Flow.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Semantics/Storage.h"
 #include "graphc/Verification/Library.h"
@@ -38,7 +39,7 @@ Value describe(const SessionOptions &options, const Value &args) {
   if (topic == "flow") {
     Object result{{"ok", "i64"}, {"error", "bool"}};
     return Object{
-        {"format", "graphc.flow/1"},
+        {"format", FlowFormat},
         {"payload",
          Object{{"interface", Object{{"params", Array{result}}, {"result", result}}},
                 {"effects", "infer"},
@@ -318,6 +319,25 @@ Value describe(const SessionOptions &options, const Value &args) {
                             {"version", "1.0.0"},
                             {"dependencies", Object{{"demo.math", "^1.0.0"}}}}},
         {"lock_format", packages::Lockfile::Format},
+        {"workspace",
+         Object{{"enabled", options.workspace.has_value()},
+                {"write",
+                 options.workspace.has_value() && options.access == Access::Specification},
+                {"format", PackageWorkspace::Format},
+                {"manifest", "graphc.workspace.json"},
+                {"lock", "graphc.workspace.lock"},
+                {"adapter", PackageWorkspace::AdapterFormat},
+                {"author",
+                 "Use graph.package_init with name to scaffold a tested member. "
+                 "Edit graph.json, tests.json, optional contracts.json and exports.json."},
+                {"build",
+                 "Use graph.package_test or graph.package_preview with optional member. "
+                 "Use a full review with graph.package_build if_review. "
+                 "Use locked=true for reproducibility. Check graph.package_audit."},
+                {"edit",
+                 "Preview graph.package_add or graph.package_upgrade. Supply dependency, "
+                 "optional range and consuming member. Repeat with if_review to apply. "
+                 "A local catalog does not change installed packages."}}},
         {"native",
          "graphc.package/2 declares typed native imports. graphc.package/3 declares a "
          "supervisor transport. See topic native."},

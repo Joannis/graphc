@@ -1,3 +1,4 @@
+#include "Bindings.h"
 #include "Dataflow.h"
 #include "Generics.h"
 #include "graphc/Packages/Native.h"
@@ -343,6 +344,12 @@ void validate(const Snapshot &snapshot) {
 
 std::vector<Node> bindings(NodeID subject, const Signature &sig, const Value &description,
                            std::span<const NodeID> tests, const Node *contract) {
+  return makeBindings(subject, sig, description, tests, contract, nullptr);
+}
+
+std::vector<Node> makeBindings(NodeID subject, const Signature &sig, const Value &description,
+                               std::span<const NodeID> tests, const Node *contract,
+                               const BindingIDs *identities) {
   static const std::set<std::string_view> supported{"key",
                                                     "description",
                                                     "terms",
@@ -378,6 +385,13 @@ std::vector<Node> bindings(NodeID subject, const Signature &sig, const Value &de
   auto app = NodeID::named("library/applicability/" + subject.str());
   auto evidence = NodeID::named("library/evidence/" + subject.str());
   auto impl = NodeID::named("library/implementation/" + subject.str());
+  if (identities) {
+    cap = identities->capability;
+    spec = identities->specification;
+    app = identities->applicability;
+    evidence = identities->evidence;
+    impl = identities->implementation;
+  }
   Array claims;
   for (auto id : tests)
     claims.emplace_back(id.str());

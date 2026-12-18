@@ -1,5 +1,117 @@
 # GraphC validation record
 
+## Phase A, milestones 20, 21 and 26
+
+Run the [structured graph](rfcs/0062-structured-flow.md),
+[external buffer](rfcs/0063-bounded-native-transfers.md) and
+[workspace](rfcs/0064-package-workspaces.md) tests after building the
+corresponding preset.
+
+```sh
+ctest --preset dev -R '^api[.](flow|buffers|workspace)$'
+ctest --preset sanitize -R '^api[.](flow|buffers|workspace)$'
+cd ../graphpkg/packages
+../../graphc/build/dev/graphc package build --locked
+../../graphc/build/dev/graphc package audit
+./test.sh
+SANITIZE=1 ./test.sh
+```
+
+The eight local packages provide 122 public operations, 605 local tests
+and nine proved scalar contracts. Rally imports 102 local exports and
+adds 35 tests and one proved contract. Verification uses recorded calls.
+The separate live checks rely on the operator's grants, adapters,
+OpenSSL 3 and SQLite 3.37 or newer.
+
+The workspace builder reproduced all eight artifact digests obtained
+with the previous build scripts after the SQLite 2.0 migration. The
+locked workspace checked 333 functions and 988 obligations in the
+combined graph. Totals below include building dependencies and checking
+members independently. Even a clean workspace can reuse results produced
+earlier in the same build.
+
+| macOS development run | Reused queries | Compilation executions | Test executions | Solver checks | Replayed calls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty workspace cache, locked build | 12,159 | 334 | 938 | 76 | 230 |
+| Audit of the same workspace | 14,526 | 0 | 0 | 0 | 0 |
+| Rally stylesheet edit | 2,255 | 1 | 13 | 0 | 16 |
+| Warm build of edited Rally | 2,271 | 0 | 0 | 0 | 0 |
+| Edited Rally with `--no-cache` | 0 | 6,090 | 929 | 70 | 318 |
+
+The edited application's artifact, native receipt and live output
+agreed across warm and uncached builds. All rows recorded zero live
+external calls during verification. The database checks separately
+transferred a 16 KiB BLOB and 10 KiB of UTF-8 through the v2 adapter.
+A linked command recorded seven native calls. Replaying them with no
+SQLite adapter reproduced the owned result after closing the database.
+On a copy of the previous GraphC installation, `package update --preview`
+rejected the change to the SQLite 2.0 native trust boundary with
+`package_interface`. The installed snapshot and receipt stayed unchanged.
+These observations do not establish correctness of the external libraries.
+
+The workspace regression also changes only a reviewed adapter source
+and its pin. The stale build review fails. A warm audit of the same
+graph runs no tests. Fresh verification replays the test once per
+member and once for the combined graph. Both runs produce identical
+locks and snapshots. Rebuilding the CLI with the adapter symbol check
+preserved all 14,526 reusable queries in the previous workspace cache.
+
+Rally uses named blocks for migration, score changes and queries.
+Together the three compact JSON payloads fell from 5,655 bytes to 2,713
+bytes. The live checks exercised concurrent updates, restart, transaction
+failure, a busy writer and migration drift. With JavaScript disabled,
+Chromium exercised both forms, refresh and JSON at widths of 1280, 390
+and 320 pixels. The loopback client held 1,000 established TLS sessions
+and verified 1,000 responses with no timeouts or transport errors.
+
+On macOS a separate, temporary SDK installation built a source-only
+copy of the workspace. All 18 package objects matched the development
+catalog byte for byte. The two adapter objects, GraphC artifact, native
+resolution and 2,327-node Rally snapshot matched the development build.
+Changing directories from `/tmp` to `/private/tmp` kept the same catalog
+and all 14,526 query hits. A scoped SQLite preview reported just the
+two local database packages and no removals.
+
+In another empty directory, the installed MCP server applied a local
+dependency edit reviewed in the CLI. The CLI then applied an MCP review
+adding `html` from the eight-member workspace catalog. A warm audit
+checked the resulting three-package lock with 260 reused queries and
+zero test executions. No application database was created.
+
+With the installed release, `graphc package test --no-cache` produced
+the same eight member digests and snapshots, combined graph and 18-package
+lock as the warm audit. It reused zero queries and executed 14,872
+compilations, 5,118 tests and 764 solver checks. It replayed 469 external
+calls without invoking a live provider. These counts include repeated
+work across the independently checked dependency closures.
+
+Independent macOS and Ubuntu ARM64 builds exported byte-identical
+Rally archives. Each host imported the other archive, ran 929 tests,
+replayed 318 calls and rejected the foreign target before writing an
+executable. Relinking with local adapter objects reused 2,271 queries
+and ran the live service checks successfully. Repeat this exchange
+with `tests/portable.sh OTHER_ARCHIVE OTHER_LINKS` in the package workspace.
+
+The sanitizer builds of both the toolchain and the two local adapters
+also passed the live package, load and incremental checks on both ARM64
+hosts. The package logs contained no ASan or UBSan findings.
+
+### Phase A test suites
+
+Both ARM64 hosts used LLVM and MLIR 22.1.8. The full sanitizer logs
+also contained no ASan or UBSan findings. An earlier concurrent macOS
+development run hit solver timeouts under load and ran a new workspace
+assertion against an older binary. The final suites used rebuilt tools
+and limited concurrency with the original verification budgets.
+
+| Host | C++ compiler | Preset | Tests passed |
+| --- | --- | --- | ---: |
+| macOS | Apple Clang 21 | dev | 462 |
+| macOS | Apple Clang 21 | release | 462 |
+| macOS | Apple Clang 21 | sanitize | 461 |
+| Ubuntu 24.04 | GCC 13.3 | release | 464 |
+| Ubuntu 24.04 | Clang 22.1.8 | sanitize | 463 |
+
 ## Milestones 17–19, HTTPS, web handlers and SQLite
 
 The [transport tests](../tests/Integration/transport.py) use a small

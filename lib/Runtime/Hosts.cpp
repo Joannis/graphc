@@ -137,7 +137,7 @@ std::string nativeBridge(const host::NativePlan *plan, Descriptors &types) {
     indices.emplace(name, indices.size());
     const auto &op = binding.operation;
     const auto &sig = op.signature;
-    auto symbol = (op.version2 ? "graphc_native_2_" : "graphc_native_") + binding.adapter;
+    auto symbol = host::providerSymbol(op.version2, binding.adapter);
     if (providers.insert(symbol).second)
       source += std::string("extern const GCNativeProvider") + (op.version2 ? "V2 " : " ") +
                 symbol + ";\n";

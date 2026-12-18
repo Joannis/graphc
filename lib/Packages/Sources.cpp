@@ -1,5 +1,6 @@
 #include "graphc/Packages/Sources.h"
 #include "../Runtime/Process.h"
+#include "Files.h"
 #include "graphc/API/JSON.h"
 #include <algorithm>
 #include <cerrno>
@@ -68,7 +69,8 @@ void prepare(const fs::path &directory) {
 
 // Link a complete temporary file without replacing an existing object.
 // Concurrent writers can race only to install identical bytes.
-void persist(const fs::path &path, std::string_view bytes) {
+void persist(const fs::path &path, std::string_view bytes,
+             const std::optional<std::string> *previous = nullptr) {
   std::string temp = (path.parent_path() / ".graphc-object-XXXXXX").string();
   File output(mkstemp(temp.data()));
   if (output.fd < 0)
@@ -88,10 +90,19 @@ void persist(const fs::path &path, std::string_view bytes) {
   }
   if (fsync(output.fd) || close(std::exchange(output.fd, -1)))
     throw Error("package_file", "cannot flush package object");
-  if (link(temp.c_str(), path.c_str()) == 0)
+  if (previous && *previous) {
+    if (existing(path, (*previous)->size()) != *previous)
+      throw Error("conflict", "workspace file changed: " + path.filename().string());
+    if (::rename(temp.c_str(), path.c_str()))
+      throw Error("package_file", "cannot replace workspace file");
+    return;
+  }
+  if (::link(temp.c_str(), path.c_str()) == 0)
     return;
   if (errno != EEXIST)
     throw Error("package_file", "cannot install package object");
+  if (previous)
+    throw Error("conflict", "workspace file already exists: " + path.filename().string());
   if (load(path, bytes.size()) != bytes)
     throw Error("package_digest", "existing content-addressed file differs");
 }
@@ -196,6 +207,15 @@ std::string download(const std::string &base, const std::string &file, size_t li
   return result;
 }
 } // namespace
+
+std::optional<std::string> internal::readFile(const fs::path &path, size_t limit) {
+  return existing(path, limit);
+}
+
+void internal::replaceFile(const fs::path &path, const std::optional<std::string> &previous,
+                           std::string_view contents) {
+  persist(path, contents, &previous);
+}
 
 Sources Sources::open(const Value &config, const fs::path &base) {
   const auto &sources = config.at("sources").array();

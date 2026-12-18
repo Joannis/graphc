@@ -117,6 +117,12 @@ fs::path packagesAt(const fs::path &root) {
                                  ", select one with --packages");
     match = file;
   }
+  if (match.empty() && Project::localFile(root / "graphc.workspace.json") &&
+      directory(root / ".graphc" / "workspace")) {
+    auto selection = root / ".graphc" / "workspace" / "sources.json";
+    if (Project::localFile(selection))
+      match = selection;
+  }
   return match;
 }
 
@@ -196,7 +202,7 @@ Project Project::discover(const ProjectOptions &config) {
   for (auto dir = start;; dir = dir.parent_path()) {
     if (dir != start && boundary(dir))
       break;
-    bool marker = directory(dir / ".graphc");
+    bool marker = directory(dir / ".graphc") || localFile(dir / "graphc.workspace.json");
     auto database = databaseAt(dir);
     auto sources = config.packages.empty() ? packagesAt(dir) : fs::path{};
     if (marker || !database.empty() || !sources.empty() || present(dir / ".git") || pinned) {

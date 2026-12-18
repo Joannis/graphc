@@ -290,6 +290,46 @@ have [bounded models](rfcs/0048-nested-storage.md). Use tests for
 nested storage, larger sorts and owned returns. See the
 [proof example](rfcs/0047-owned-collections.md#local-allocation-proofs).
 
+### Develop workspace packages
+
+Start `graph-mcp` in the working directory or select `--project DIR`.
+Workspace methods operate on the nearest `graphc.workspace.json` and the
+launcher's generated directory. The explicit `--db` mode has no workspace
+access. MCP writes to sources, pins and catalog selections require
+`--allow-spec-changes`. No method invokes package scripts, loads adapters,
+installs a release into your project or supplies an execution grant.
+
+| Method | Use |
+| --- | --- |
+| `graph.package_init` | Create a member with `name` and optional `version`. |
+| `graph.package_test` | Check all sources, or just `member` and its dependencies. |
+| `graph.package_preview` | Inspect release digests, changes, trust and adapter pins. Use `verbose` for public interfaces. |
+| `graph.package_build` | Verify and select a local catalog. Pass `locked:true` for exact reproduction or `if_review` from a full preview. |
+| `graph.package_add` | Propose `dependency` with optional `range` and consuming `member`. Omit member to add a root dependency. |
+| `graph.package_upgrade` | Review one direct dependency or refresh all external pins when no dependency is specified. |
+| `graph.package_audit` | Recheck exact pins, all selected artifacts, graph evidence and declared native source digests. |
+
+For example, after scaffolding `demo.base` and `demo.web`, send
+`{"dependency":"demo.base","member":"demo.web","range":"^0.1.0"}`
+to `graph.package_add`. Inspect the returned `changes` and `trust`.
+Repeat with `if_review` set to the returned `review`. The same two-step
+protocol applies to upgrades. You can preview in the CLI and apply in
+MCP or vice versa when the source inputs, tools, catalog selections
+and policies agree. Pass the digest with `--if-review` on the CLI.
+Write access is still required. The server checks that the proposal is
+current. Failed verification leaves the previous selection usable.
+Read `stats.test_executions`, `stats.solver_checks` and `stats.query_reused`
+separately. Set `include_lock:true` for the portable lock.
+
+Author `graph.json`, `tests.json`, optional `contracts.json` and
+`exports.json` in each member. The [workspace RFC](rfcs/0064-package-workspaces.md)
+describes their schemas. When the operator is ready to consume the
+result, restart MCP to discover the local catalog or select the generated
+`sources.json` explicitly. Review installation using the ordinary
+package methods below. A native adapter also requires the explicit CLI
+action `graphc package adapter NAME --out NEW_OBJECT` and a separate
+operator-reviewed link and launch.
+
 ### Use graph packages
 
 For a custom selection of the [standard library](stdlib.md), have the launcher run

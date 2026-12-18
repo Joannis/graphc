@@ -83,9 +83,18 @@ Lockfile select(const Sources &sources, const Value &args, const Installation *e
 }
 } // namespace
 
+bool Session::workspaceOperation(std::string_view op) {
+  return op == "graph.package_init" || op == "graph.package_build" ||
+         op == "graph.package_test" || op == "graph.package_preview" ||
+         op == "graph.package_add" || op == "graph.package_upgrade" ||
+         op == "graph.package_audit";
+}
+
 Value Session::package(std::string_view op, const Value &args) {
   if (op == "graph.packages")
     return listInstalled(view(args), args);
+  if (workspaceOperation(op))
+    return api::workspace(op, options, args);
   if (!options.sources)
     throw Error("package_source", "no trusted package sources configured by the launcher");
   const auto &sources = *options.sources;

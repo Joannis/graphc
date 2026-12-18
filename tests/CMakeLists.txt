@@ -169,6 +169,9 @@ set_tests_properties(api.exports PROPERTIES TIMEOUT 180)
 add_test(NAME api.flow COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/flow.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.flow PROPERTIES TIMEOUT 180)
+add_test(NAME api.workspace COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/workspace.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.workspace PROPERTIES TIMEOUT 240)
 add_test(NAME api.input COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/input_bytes.py $<TARGET_FILE:graphc> $<TARGET_FILE:graph-mcp>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER})

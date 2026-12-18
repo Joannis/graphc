@@ -116,6 +116,15 @@ Array changes(const Installation *old, const Lockfile &lock) {
 }
 } // namespace
 
+void internal::linkSource(Transaction &source, const Lockfile &lock,
+                          const ReadArtifact &read) {
+  lock.validate();
+  auto empty = source.preview();
+  if (empty.size() || !source.branchName().empty())
+    throw Error("package_transaction", "expected an empty scratch source graph");
+  link(source, empty, nullptr, lock, read);
+}
+
 Plan plan(Store &store, const Transaction &current, const Lockfile &lock,
           const ReadArtifact &read, const UpgradeOptions &options) {
   if (options.access != Access::Specification)

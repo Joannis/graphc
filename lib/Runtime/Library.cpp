@@ -1,4 +1,5 @@
 #include "graphc/Runtime/Library.h"
+#include "ObjectExport.h"
 #include <algorithm>
 #include <llvm/Object/ArchiveWriter.h>
 #include <llvm/Object/ObjectFile.h>
@@ -7,36 +8,35 @@
 #include <llvm/TargetParser/Triple.h>
 
 namespace graphc {
-namespace {
 // This checks for mixed platforms and accidentally substituted units. Trust
 // in the compiler and any cache publisher is established before packaging.
-void validateMember(const llvm::Triple &triple, llvm::MemoryBufferRef bytes, NodeID id) {
+void host::requireExport(const llvm::Triple &triple, llvm::MemoryBufferRef bytes,
+                         const std::string &symbol, const std::string &node) {
   auto parsed = llvm::object::ObjectFile::createObjectFile(bytes);
   if (!parsed)
-    throw Error("object", llvm::toString(parsed.takeError()), id.str());
+    throw Error("object", llvm::toString(parsed.takeError()), node);
   const auto &object = **parsed;
   bool format = triple.isOSDarwin() ? object.isMachO() : object.isELF();
   if (!format || !object.isRelocatableObject() || !object.isLittleEndian() ||
       object.getBytesInAddress() != 8 || object.getArch() != triple.getArch())
-    throw Error("target", "archive member does not match the target", id.str());
+    throw Error("target", "object does not match the target", node);
 
-  auto expected = (object.isMachO() ? "_" : "") + symbol(id);
+  auto expected = (object.isMachO() ? "_" : "") + symbol;
   for (auto sym : object.symbols()) {
     auto name = sym.getName();
     if (!name)
-      throw Error("object", llvm::toString(name.takeError()), id.str());
+      throw Error("object", llvm::toString(name.takeError()), node);
     if (*name != expected)
       continue;
     auto flags = sym.getFlags();
     if (!flags)
-      throw Error("object", llvm::toString(flags.takeError()), id.str());
+      throw Error("object", llvm::toString(flags.takeError()), node);
     using llvm::object::SymbolRef;
     if ((*flags & SymbolRef::SF_Global) && !(*flags & SymbolRef::SF_Undefined))
       return;
   }
-  throw Error("object", "missing definition of the graph function", id.str());
+  throw Error("object", "missing exported definition of " + symbol, node);
 }
-} // namespace
 
 std::string objectFilename(NodeID id) { return id.str() + ".o"; }
 
@@ -67,7 +67,8 @@ std::string staticLibrary(const Target &target, std::span<const CompiledUnit> un
     member.Buf = llvm::MemoryBuffer::getMemBuffer(unit->object, objectFilename(unit->id),
                                                   /*RequiresNullTerminator=*/false);
     member.MemberName = member.Buf->getBufferIdentifier();
-    validateMember(triple, member.Buf->getMemBufferRef(), unit->id);
+    host::requireExport(triple, member.Buf->getMemBufferRef(), symbol(unit->id),
+                        unit->id.str());
   }
 
   using llvm::object::Archive;

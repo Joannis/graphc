@@ -4,6 +4,8 @@
 #include <set>
 
 namespace graphc {
+inline constexpr std::string_view FlowFormat = "graphc.flow/1";
+
 // Structured authoring forms are elaborated before the canonical graph is
 // sealed. Stored bodies use the same expression grammar as hand-written code.
 bool structuredBody(const Value &body);

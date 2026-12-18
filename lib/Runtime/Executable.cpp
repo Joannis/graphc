@@ -2,6 +2,7 @@
 #include "HostObject.h"
 #include "Hosts.h"
 #include "Native.h"
+#include "ObjectExport.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Module.h"
 #include <cerrno>
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/SHA256.h>
+#include <llvm/TargetParser/Triple.h>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/stat.h>
@@ -71,10 +73,10 @@ struct Attributes {
   ~Attributes() { posix_spawnattr_destroy(&options); }
 };
 
-// Run a fixed host tool with a private working directory. Only validated
-// system library names from the operator may extend the fixed link flags.
-void link(const Workspace &work, [[maybe_unused]] bool service,
-          const host::NativePlan *plan) {
+// Run a fixed host tool with a private working directory. No shell, user
+// scripts or flags from a graph, manifest or adapter declaration.
+void driver(const Workspace &work, std::vector<std::string> arguments,
+            [[maybe_unused]] bool instrument) {
   Actions actions;
   Attributes attributes;
   auto *files = &actions.files;
@@ -96,19 +98,11 @@ void link(const Workspace &work, [[maybe_unused]] bool service,
   check(posix_spawn_file_actions_addopen(files, STDOUT_FILENO, "/dev/null", O_WRONLY, 0));
   check(posix_spawn_file_actions_addopen(files, STDERR_FILENO, "diagnostics",
                                          O_WRONLY | O_CREAT | O_EXCL, 0600));
-  std::vector<std::string> arguments{"/usr/bin/cc", "-std=c11",   "-O2", "-g0",
-                                     "driver.c",    "@units.rsp", "-o",  "program"};
-  if (plan) {
-    for (const auto &directory : plan->libraryDirectories)
-      arguments.push_back("-L" + directory);
-    for (const auto &name : plan->libraries)
-      arguments.push_back("-l" + name);
-  }
 #ifdef GRAPHC_SANITIZED
-  // The supervisor and native bridge are compiled at link time.
-  if (service || plan) {
+  if (instrument) {
     arguments.emplace_back("-fsanitize=address,undefined");
     arguments.emplace_back("-fno-sanitize-recover=all");
+    arguments.emplace_back("-fno-omit-frame-pointer");
   }
 #endif
 #ifdef __APPLE__
@@ -143,7 +137,52 @@ void link(const Workspace &work, [[maybe_unused]] bool service,
     throw Error("link", work.diagnostics());
 }
 
+void link(const Workspace &work, bool service, const host::NativePlan *plan) {
+  std::vector<std::string> arguments{"/usr/bin/cc", "-std=c11",   "-O2", "-g0",
+                                     "driver.c",    "@units.rsp", "-o",  "program"};
+  if (plan) {
+    for (const auto &directory : plan->libraryDirectories)
+      arguments.push_back("-L" + directory);
+    for (const auto &name : plan->libraries)
+      arguments.push_back("-l" + name);
+  }
+  driver(work, std::move(arguments), service || plan);
+}
+
 } // namespace
+
+Digest host::compileAdapter(std::string_view source, const Path &destination,
+                            std::span<const std::string> includes,
+                            const std::string &symbol) {
+  auto output = std::filesystem::absolute(destination);
+  if (std::filesystem::exists(std::filesystem::symlink_status(output)))
+    throw Error("file", "adapter destination already exists");
+  Workspace work(output.parent_path());
+  std::filesystem::create_directories(work.directory / "graphc" / "Runtime");
+  work.write("graphc/Runtime/NativeBinding.h", NativeHeader);
+  work.write("graphc/Runtime/NativeOptions.h", OptionsHeader);
+  work.write("graphc/Runtime/Transport.h", TransportHeader);
+  work.write("adapter.c", source);
+  std::vector<std::string> args{"/usr/bin/cc", "-std=c11", "-O2",      "-g0", "-Wall",
+                                "-Wextra",     "-Werror",  "-fPIC",    "-I.", "-c",
+                                "adapter.c",   "-o",       "adapter.o"};
+  for (const auto &path : includes)
+    args.push_back("-I" + path);
+  driver(work, std::move(args), true);
+  auto obj = work.directory / "adapter.o";
+  auto file = llvm::MemoryBuffer::getFile(obj.string(), false, false);
+  if (!file || (*file)->getBufferSize() > 16 * 1024 * 1024)
+    throw Error("file", "invalid adapter object or larger than 16 MiB");
+  auto data = (*file)->getBuffer();
+  requireExport(llvm::Triple{Target::native().triple}, (*file)->getMemBufferRef(), symbol);
+  Digest digest{
+      llvm::SHA256::hash({reinterpret_cast<const uint8_t *>(data.data()), data.size()})};
+  std::error_code ec;
+  std::filesystem::create_hard_link(obj, output, ec);
+  if (ec)
+    throw Error("file", "cannot create new adapter object: " + ec.message());
+  return digest;
+}
 
 NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
                    std::optional<std::string_view> requested) {

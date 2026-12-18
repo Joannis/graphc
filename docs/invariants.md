@@ -36,6 +36,12 @@
   Keep the lock and all its bindings in one graph transaction. Recheck
   application policy and prove equivalence of affected existing exports
   across both complete dependency graphs before permitting an upgrade.
+- Build [workspace members](rfcs/0064-package-workspaces.md) on detached
+  graphs. Check each release and the combined dependency closure before
+  selecting a catalog. Bind a source review to the actual input bytes,
+  launch policy and proposed solution. Preserve the selected catalog
+  after failed checks. Keep adapter compilation an explicit host action.
+  Workspace edits never bypass installation or upgrade gates.
 - A package cannot choose a registry or grant itself host services. Source
   trust belongs to the launcher. Keep remote fetch separate from sessions,
   verification and graph execution.

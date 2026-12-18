@@ -75,7 +75,9 @@ public:
            "when registered as graphc. Use graph.describe for syntax and examples, "
            "graph.search to find nodes, graph.query to inspect them and graph.find "
            "for typed patterns. "
-           "Use stdlib.find for installed capabilities. Compare functions with "
+           "Use stdlib.find for installed capabilities. See graph.describe topic packages "
+           "for graph.package_test, graph.package_preview and local builds. Compare "
+           "functions with "
            "graph.equivalence or require equivalence=true in graph.refactor. "
            "Keep the tx from graph.begin on this connection for graph.batch, graph.verify, "
            "graph.execute and graph.commit. Use dotted operation names inside batches. "
@@ -162,7 +164,7 @@ public:
         }
         if (++calls > 256)
           throw Error("rate_limit", "retry after one second");
-        auto result = session().call(name, args);
+        auto result = invoke(name, args);
         bool failed = result.find("ok") && !result.at("ok").boolean();
         return success(toolResult(std::move(result), failed, compact), modern);
       } catch (const Error &e) {
@@ -176,6 +178,16 @@ public:
   }
 
 private:
+  Value invoke(std::string_view name, const Value &args) {
+    if (Session::workspaceOperation(name)) {
+      // Scaffolding and local verification do not open, migrate or create
+      // the application database, even in a newly discovered project.
+      Store memory(":memory:");
+      return Session(memory, options).call(name, args);
+    }
+    return session().call(name, args);
+  }
+
   Session &session() {
     if (!active) {
       store = project.open();
@@ -228,6 +240,9 @@ int main(int argc, char **argv) {
       settings.database = pathArgument(argv[first++]);
     auto options = launchOptions(argc, argv, first, nullptr, &settings);
     auto project = Project::discover(settings);
+    if (project.inferred)
+      options.workspace =
+          PackageWorkspace{project.root, project.root / ".graphc" / "workspace"};
     if (!options.sources && !project.packages.empty())
       options.sources = project.sources();
     if (settings.showProject) {

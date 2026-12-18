@@ -389,6 +389,39 @@ preview membership with `graph.component`, then use `--module UUID` with
 as a trusted editor to stage and verify an additive import into an existing
 store. UUID conflicts stop the import.
 
+## Develop local packages
+
+Start a workspace, verify a local dependency and build a catalog. Run
+the commands below from the GraphC checkout. Each scaffold has a typed
+function, a unit test, a formal contract and an export map.
+Use `graphc version` to check `flow_format`, `workspace_format`,
+`adapter_format` and `buffered_native_abi` before writing source files.
+
+```sh
+cli="$PWD/build/dev/graphc"
+workspace=$(mktemp -d)
+cd "$workspace"
+"$cli" package init demo.base
+"$cli" package init demo.web
+"$cli" package add demo.base@^0.1.0 --to demo.web
+# Review the dependency change, then repeat the command with its digest.
+"$cli" package add demo.base@^0.1.0 --to demo.web --if-review DIGEST
+"$cli" package test demo.web
+"$cli" package preview --verbose
+"$cli" package build --locked
+"$cli" package audit
+cd -
+```
+
+`add` and `upgrade` preview by default. Applying a reviewed edit writes
+the exact `graphc.workspace.lock` and local catalog. After editing a
+source file, use `package build` without `--locked` to select its new
+development revision. Keep the sources and lock in version control.
+`package test --no-cache` rechecks from scratch. Use the same operations
+through [MCP](docs/agents.md#develop-workspace-packages). See the
+[workspace format](docs/rfcs/0064-package-workspaces.md) for native
+adapter declarations, trust boundaries and incremental verification.
+
 ## Install a versioned graph package
 
 The [math manifest](examples/packages/math.json) selects one export

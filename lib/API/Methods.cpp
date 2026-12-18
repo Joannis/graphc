@@ -61,7 +61,7 @@ std::string_view fieldType(std::string_view key) {
       key == "min_count" || key == "expect" || key == "memory_bytes")
     return "integer";
   if (key == "verbose" || key == "preview" || key == "summary_only" || key == "live" ||
-      key == "verify" || key == "include_lock" || key == "trust_external")
+      key == "verify" || key == "include_lock" || key == "trust_external" || key == "locked")
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
       key == "expected_output" || key == "data" || key == "type" || key == "pattern" ||
@@ -552,6 +552,41 @@ const std::vector<Method> &methods() {
        "Page through releases trusted by the launcher. Filter by package name.",
        {},
        {"name", "limit", "offset"}},
+      {"graph.package_init",
+       "Scaffold a new member with a tested function and contract in the launcher workspace. "
+       "Requires specification access. Existing files are preserved.",
+       {"name"},
+       {"version"}},
+      {"graph.package_preview",
+       "Verify local packages and preview a build without selecting a release. Omit member "
+       "to obtain the review for graph.package_build.",
+       {},
+       {"member", "include_lock", "verbose"}},
+      {"graph.package_build",
+       "Verify workspace members and produce a local catalog and portable lock. "
+       "Use locked for exact reproduction or if_review for a full preview digest. "
+       "Requires specification access. Does not install or publish.",
+       {},
+       {"if_review", "locked", "include_lock", "verbose"}},
+      {"graph.package_test",
+       "Verify the workspace or one member and its dependency closure. No catalog changes.",
+       {},
+       {"member", "include_lock", "verbose"}},
+      {"graph.package_add",
+       "Preview adding a dependency to a member or the workspace root. Range defaults to *. "
+       "Repeat with if_review and specification access to apply.",
+       {"dependency"},
+       {"member", "range", "if_review", "include_lock", "verbose"}},
+      {"graph.package_upgrade",
+       "Preview updated workspace pins from the launcher's local catalog. Optionally edit "
+       "a dependency range. Repeat with if_review and specification access to apply.",
+       {},
+       {"dependency", "member", "range", "if_review", "include_lock", "verbose"}},
+      {"graph.package_audit",
+       "Reverify source, lock, adapter pins and selected catalog. Inspect declared trust "
+       "boundaries without running adapters.",
+       {},
+       {"include_lock", "verbose"}},
       {"graph.package_resolve",
        "Resolve a manifest against trusted releases, or validate an exact lock.",
        {},
