@@ -1,6 +1,8 @@
 #include "Hosts.h"
+#include "Native.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Executable.h"
+#include "graphc/Runtime/Protocol.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Module.h"
 #include <set>
@@ -86,6 +88,63 @@ struct Descriptors {
     return "&" + spec;
   }
 };
+
+constexpr std::string_view Platform =
+    "#define _DEFAULT_SOURCE 1\n#define _DARWIN_C_SOURCE 1\n"
+    "#define _POSIX_C_SOURCE 200809L\n";
+
+std::string nativeBridge(const host::NativePlan *plan, Descriptors &types) {
+  if (!plan)
+    return {};
+  std::string source;
+  auto define = [&](std::string name, size_t value) {
+    source += "#define " + name + " " + std::to_string(value) + "\n";
+  };
+  define("GRAPHC_NATIVE_COUNT", plan->bindings.size());
+  define("GRAPHC_NATIVE_SITES", plan->sites.size());
+  define("GRAPHC_NATIVE_RESOURCES", plan->maxResources);
+  define("GRAPHC_NATIVE_CALLS", protocol::MaxCalls);
+  source.append(host::Native);
+  auto word = [](const auto &id, size_t offset) {
+    uint64_t bits = 0;
+    for (size_t i = 0; i < 8; ++i)
+      bits = (bits << 8) | id.bytes[offset + i];
+    return "UINT64_C(" + std::to_string(bits) + "),";
+  };
+  std::map<std::string, size_t> indices;
+  std::set<std::string> providers;
+  std::string table = "static const struct native_operation "
+                      "native_operations[GRAPHC_NATIVE_COUNT] = {\n";
+  for (const auto &[name, binding] : plan->bindings) {
+    indices.emplace(name, indices.size());
+    const auto &op = binding.operation;
+    const auto &sig = op.signature;
+    auto symbol = "graphc_native_" + binding.adapter;
+    if (providers.insert(symbol).second)
+      source += "extern const GCNativeProvider " + symbol + ";\n";
+    // Only validated ASCII names and a restricted ABI version reach C source.
+    const char *mode = op.ownership == host::Ownership::Create    ? "NATIVE_CREATE"
+                       : op.ownership == host::Ownership::Borrow  ? "NATIVE_BORROW"
+                       : op.ownership == host::Ownership::Release ? "NATIVE_RELEASE"
+                                                                  : "NATIVE_VALUE";
+    table += "{&" + symbol + ",\"" + binding.library + "\",\"" + binding.version + "\",\"" +
+             name + "\",\"" + op.resource + "\"," + mode + "," +
+             std::to_string(binding.maxCalls) + "," + std::to_string(sig.inputWidth()) + "," +
+             std::to_string(sig.parameters.size()) + "," + types.add(sig.result) + ",{";
+    if (sig.parameters.empty())
+      table += "NULL";
+    for (const auto &p : sig.parameters)
+      table += types.add(p) + ",";
+    auto key = capabilityKey(name, sig);
+    table += "},{" + word(key, 0) + word(key, 8) + word(key, 16) + word(key, 24) + "}},\n";
+  }
+  source += table + "};\nstatic const struct native_site "
+                    "native_sites[GRAPHC_NATIVE_SITES+1] = {\n";
+  for (auto &row : plan->sites)
+    source += "{" + word(row.origin, 0) + word(row.origin, 8) + std::to_string(row.site) +
+              "," + std::to_string(indices.at(row.operation)) + "},\n";
+  return source + "{0}};\n";
+}
 
 struct Header {
   std::string out;
@@ -503,9 +562,11 @@ struct Header {
 };
 } // namespace
 
-std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBytes) {
-  if (!signature.capabilities.empty())
-    throw Error("capability", "external calls require the execution worker", id.str());
+std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBytes,
+                          const NativePlan *bindings) {
+  if (!signature.capabilities.empty() && !bindings)
+    throw Error("capability", "external calls require the execution worker or --native",
+                id.str());
   if (signature.framed()) {
     Descriptors types;
     std::string table = "static const struct spec *const signature[] = {";
@@ -529,7 +590,10 @@ std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBy
       prefix += "#define GRAPHC_MAX_OUTPUT " + std::to_string(MaxOutputBytes) + "\n";
     if (signature.effects.memory)
       prefix += "#define GRAPHC_MEMORY_BYTES " + std::to_string(memoryBytes) + "\n";
-    prefix.append(Guard).append(Frame).append(types.source).append(table);
+    auto bridge = nativeBridge(bindings, types);
+    if (bindings)
+      prefix.insert(0, Platform);
+    prefix.append(Guard).append(Frame).append(types.source).append(table).append(bridge);
     if (signature.effects.memory) {
       prefix.append(cMemoryRuntime()).append(MemoryCommand).append(layouts);
     }
@@ -570,20 +634,22 @@ Signature serviceSignature(const Type &state, bool memory) {
           {.input = true, .output = true, .memory = memory}};
 }
 
-std::string host::serviceAdapter(NodeID id, const Signature &signature, size_t memoryBytes) {
-  if (signature.parameters.size() != 2 ||
-      signature != serviceSignature(signature.parameters[1], signature.effects.memory))
-    throw Error(
-        "service",
-        "expected (event, state) -> {action, state} or (event, mut<State>) -> action "
-        "with input and output and no external calls. See graph.describe topic service",
-        id.str());
+std::string host::serviceAdapter(NodeID id, const Signature &signature, size_t memoryBytes,
+                                 const NativePlan *bindings) {
+  auto shape = signature;
+  if (bindings)
+    shape.capabilities.clear();
+  if (shape.parameters.size() != 2 ||
+      shape != serviceSignature(shape.parameters[1], shape.effects.memory))
+    throw Error("service",
+                "expected (event, state) -> {action, state} or (event, mut<State>) -> action "
+                "with input and output. External calls need --native. See graph.describe "
+                "topic service",
+                id.str());
   Descriptors types;
   auto state = types.add(signature.parameters[1].storage());
   auto result = types.add(signature.result);
-  std::string source = "#define _DEFAULT_SOURCE 1\n#define _DARWIN_C_SOURCE 1\n#define "
-                       "_POSIX_C_SOURCE 200809L\n"
-                       "#define GRAPHC_ENTRY " +
+  std::string source = std::string(Platform) + "#define GRAPHC_ENTRY " +
                        hostSymbol(id, true, signature.effects) +
                        "\n#define GRAPHC_MAX_INPUT " + std::to_string(MaxInputBytes) +
                        "\n#define GRAPHC_MAX_OUTPUT " + std::to_string(MaxOutputBytes) + "\n";
@@ -605,7 +671,8 @@ std::string host::serviceAdapter(NodeID id, const Signature &signature, size_t m
     source += "#define GRAPHC_STATE_BYTES " + std::to_string(MaxCollectionBytes) + "\n";
   if (signature.effects.memory)
     source += "#define GRAPHC_MEMORY_BYTES " + std::to_string(memoryBytes) + "\n";
-  source.append(Guard).append(Frame).append(types.source);
+  auto bridge = nativeBridge(bindings, types);
+  source.append(Guard).append(Frame).append(types.source).append(bridge);
   source += "static const struct spec *const state_type = " + state +
             ", *const reply_type = " + result + ";\n";
   if (signature.effects.memory)

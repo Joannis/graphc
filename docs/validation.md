@@ -1,5 +1,95 @@
 # GraphC validation record
 
+## Milestones 15–16, concurrent services and native packages
+
+Run the focused checks after building either the `dev` or `sanitize` preset.
+
+```sh
+ctest --preset dev -R '^(NativePackage|Service)[.]|^acceptance[.](service|native_bindings)$'
+```
+
+The [load driver](../examples/service_load.py) connected 1,000 loopback
+clients before sending their distinct requests to the
+[HTTP server](../README.md#build-a-standalone-http-server). Both macOS
+and Linux ARM64 sanitizer runs recorded 1,000 simultaneously open sockets,
+four active workers at peak, 1,000 matching responses, zero timeouts and
+zero buffer overloads. This measures a particular workload. It gives no
+latency or throughput guarantee.
+
+A second macOS run sent 40 groups of 32 fragmented requests through the
+same supervisor. All 1,280 echoes matched. The peak retained payload was
+1,739 bytes against an 8,192-byte limit. Sampling TCP descriptors at
+startup and after 32, 320, 640, 960 and 1,248 responses found only the
+listener between groups.
+
+The [scheduler tests](../tests/Integration/service.py) also checked that
+32 concurrent requests produced 32 distinct increments with shared state.
+With private state, a second handler finished while the first exhausted
+its compute deadline. Two peers could not use each other's live tokens.
+Exceeding the output budget discarded both the result and the tentative
+state change. Terminating a service with one busy and one idle peer
+closed both sockets within the test's three-second limit.
+
+### Transfer a native package across hosts
+
+On macOS ARM64 and Ubuntu ARM64, independently build the
+[SQLite example](../README.md#link-a-native-package) and export its
+application with `graphc snapshot export "$work/sql/app.sqlite" "$work/app.gcs"`.
+Copy the other host's archive to `"$work/other.gcs"`. Use the local
+operator configuration and adapter for the imported application.
+
+```sh
+cmp "$work/app.gcs" "$work/other.gcs"
+cli=build/dev/graphc
+"$cli" snapshot import "$work/import.sqlite" "$work/other.gcs" --allow-spec-changes
+"$cli" build "$work/import.sqlite" --policy tested --native "$work/sql/links.json" --exe "$work/linked"
+"$cli" build "$work/import.sqlite" --policy tested --native "$work/sql/links.json" --exe "$work/fresh" --no-cache
+"$work/linked" --grant sqlite.open --grant sqlite.put --grant sqlite.get --grant sqlite.close 42
+```
+
+The 28-node archives matched byte for byte. Both hosts selected release
+`611c3d23a625c9aa4e6dc79caea928fb398ae1bdfa2736c280e79a5634420d8c`.
+Each rejected the other host's link configuration with `target` before
+creating an executable. The adapter hashes, native receipts and graph
+object sets differed between platforms.
+
+| Stage on each receiving host | Compilation executions | Test executions | Replayed calls |
+| --- | ---: | ---: | ---: |
+| Import into an empty store | 5 | 5 | 8 |
+| First build after import | 0 | 0 | 0 |
+| Second build | 0 | 0 | 0 |
+| Build with `--no-cache` | 14 | 5 | 8 |
+
+Within each host the three builds agreed on the snapshot, graph artifact
+and native receipt. Each build linked once. The resulting programs ran
+as separate processes against local SQLite 3 and returned `42` and both
+signed 64-bit endpoints. No live call ran during verification. The
+[binding tests](../tests/Integration/native_bindings.py) also exercised
+concurrent SQLite service steps, automatic cleanup, expired handles,
+changed objects, missing grants and package upgrades. These checks cover
+the examples and recordings. The [adapter and its dependencies](rfcs/0060-native-package-bindings.md#trust-and-verification)
+remain trusted.
+
+On both platforms a C++20 adapter compiled against the installed
+`NativeBinding.h` and linked to the [sensor graph](../examples/sensor.json).
+Using `c++` on macOS and `stdc++` on Linux, both executables converted an
+adapter reading of 20 °C to 68 °F and 100 °C to 212 °F.
+
+### Full suites
+
+Both ARM64 hosts used upstream LLVM and MLIR 22.1.8. The sanitizer logs
+contained no ASan or UBSan diagnostics. Earlier simultaneous runs under
+heavy CPU load timed out while checking package proofs. The following
+runs used one suite at a time with unchanged solver limits.
+
+| Host | C++ compiler | Preset | Tests passed |
+| --- | --- | --- | ---: |
+| macOS | Apple Clang 21 | dev | 455 |
+| macOS | Apple Clang 21 | release | 455 |
+| macOS | Apple Clang 21 | sanitize | 454 |
+| Ubuntu 24.04 | GCC 13.3 | release | 457 |
+| Ubuntu 24.04 | Clang 22.1.8 | sanitize | 456 |
+
 ## Milestones 12–14, TCP services and HTTP
 
 The [service example](../README.md#build-a-standalone-http-server)

@@ -53,6 +53,10 @@ extern void GRAPHC_ENTRY(const int64_t *, int64_t *);
 #endif
 
 int main(int argc, char **argv) {
+#ifdef GRAPHC_NATIVE_COUNT
+  if (!authorize_native(&argc, argv) || !native_begin())
+    return 1;
+#endif
   if (argc != GRAPHC_COUNT + 1) {
     fprintf(stderr, "{\"error\":\"arity\",\"expected\":%d}\n", GRAPHC_COUNT);
     return 1;
@@ -109,6 +113,9 @@ int main(int argc, char **argv) {
 #endif
   GRAPHC_ENTRY(inputs, outputs, arena.input, arena.length, arena.sink, arena.capacity,
                &written, &arena);
+#ifdef GRAPHC_NATIVE_COUNT
+  native_finish();
+#endif
 #ifdef GRAPHC_MAX_INPUT
   free(data);
 #endif
@@ -156,6 +163,9 @@ int main(int argc, char **argv) {
 #endif
 #endif
   const struct spec *result = signature[GRAPHC_COUNT];
+#ifdef GRAPHC_NATIVE_COUNT
+  native_finish();
+#endif
 #endif
   if (!valid_item(result, outputs))
     return 3;

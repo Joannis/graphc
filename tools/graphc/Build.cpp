@@ -2,6 +2,7 @@
 #include "../Project.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Library.h"
@@ -192,8 +193,10 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   auto options = read.parse(argc, argv, project ? 2 : 3, &build);
   if (build.service && (run || !build.executable))
     throw Error("usage", "--service requires build --exe NEW_FILE");
-  if (project && !build.service)
-    throw Error("usage", "specify a graph database or use build --service --exe NEW_FILE");
+  if (build.native && (run || !build.executable))
+    throw Error("usage", "--native requires build --exe NEW_FILE");
+  if (project && !build.service && !build.native)
+    throw Error("usage", "specify a graph database or use --service or --native with --exe");
   if (!run && (build.standardInput || build.standardOutput || build.replay))
     throw Error("usage", "--stdin, --stdout and --replay require run");
   if ((build.lines || build.chunkBytes) && !build.streaming)
@@ -219,7 +222,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   Store store(database);
   auto source = read.view.select(store);
   // Full verification and module projection have their own integrity gates.
-  if (!read.requirePolicy && !read.view.module)
+  if (!read.requirePolicy && !read.view.module && !(run && options.grants))
     (void)packages::installed(source);
   Engine engine(store, read.view.project(source), options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
@@ -254,6 +257,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   auto resolutions = library::checkResolutions(
       engine, options.policy, build.root, run && options.grants.has_value(), runtimeMemory);
   if (run) {
+    if (options.grants)
+      packages::checkProviderExecution(source, *build.root);
     auto sig = readSignature(engine.view(), *build.root);
     if (sig.effects.input != build.standardInput)
       throw Error("effects",
@@ -391,9 +396,19 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (!resolutions.empty())
     result["resolutions"] = std::move(resolutions);
   if (build.executable) {
-    auto link = build.service ? linkService : linkExecutable;
-    auto executable = link(engine.view(), *build.root, units, *build.executable,
-                           options.runner.memoryBytes);
+    NativeExecutable executable{};
+    if (build.native) {
+      auto linked =
+          packages::linkNative(source, engine.view(), *build.root, units, options.target,
+                               optionDocument(build.native, "native_links"),
+                               *build.executable, build.service, options.runner.memoryBytes);
+      executable = linked.executable;
+      result["native"] = std::move(linked.resolution);
+    } else {
+      auto link = build.service ? linkService : linkExecutable;
+      executable = link(engine.view(), *build.root, units, *build.executable,
+                        options.runner.memoryBytes);
+    }
     if (build.service)
       result["service"] = ServiceFormat;
     if (readSignature(engine.view(), *build.root).effects.memory)

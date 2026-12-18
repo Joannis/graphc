@@ -1,11 +1,21 @@
 #include "../Verification/Symbolic.h"
 #include "Bounds.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Verification/Library.h"
 #include <set>
 
 namespace graphc::library {
 namespace {
 using namespace detail::symbolic;
+
+// A single typed function can be profiled for different trust boundaries.
+// Only native profiles need an applicability dependency. Keep the original
+// key and output bytes for worker and pure functions.
+Value profileParameters(NodeID id, const Value &app) {
+  const auto &external = app.at("external");
+  return !external.isNull() && external.at("abi") == packages::NativeABI ? Value(id.str())
+                                                                         : Value{};
+}
 
 // Count distinct static operations, not loop iterations or CPU instructions.
 // Only the absence of an operation in the whole closure proves a zero bound.
@@ -17,6 +27,7 @@ struct Profile {
   size_t operations = 0;
   bool external = false;
   bool importsStorage = false;
+  const Value *native = nullptr;
 
   void inspect(const Expr &e) {
     if (++operations > 262144)
@@ -32,7 +43,8 @@ struct Profile {
       sites.insert("memory.read");
     switch (e.op) {
     case Op::External:
-      sites.insert("process.spawn");
+      if (!native)
+        sites.insert("process.spawn");
       sites.insert(externalEffect(e.capability));
       break;
     case Op::InputLength:
@@ -99,6 +111,33 @@ struct Profile {
     return "external." + name;
   }
 
+  void permission(const std::string &name) {
+    external = true;
+    effects.insert(externalEffect(name));
+    if (!native) {
+      effects.insert("process.spawn");
+      return;
+    }
+    // The adapter's declared effects are permissions, never operation
+    // sites. Include automatic cleanup even if release is not granted.
+    auto include = [&](const Value &op) {
+      for (auto &effect : op.at("effects").array())
+        effects.insert(effect.string());
+    };
+    const auto &op = native->at(name);
+    include(op);
+    const auto &use = op.at("ownership");
+    if (use == "value" || use.at("mode") != "create")
+      return;
+    effects.insert("random.read");
+    for (auto &[key, other] : native->object()) {
+      const auto &cleanup = other.at("ownership");
+      if (cleanup != "value" && cleanup.at("mode") == "release" &&
+          cleanup.at("resource") == use.at("resource"))
+        include(other);
+    }
+  }
+
   void read(Context &ctx, NodeID root) {
     std::vector<NodeID> work{root};
     while (!work.empty()) {
@@ -118,11 +157,8 @@ struct Profile {
         effects.insert("input.read");
       if (fn.sig.effects.output)
         effects.insert("output.write");
-      for (auto &[name, abi] : fn.sig.capabilities) {
-        external = true;
-        effects.insert("process.spawn");
-        effects.insert(externalEffect(name));
-      }
+      for (auto &[name, abi] : fn.sig.capabilities)
+        permission(name);
       inspect(fn.body);
       for (auto &[callee, sig] : fn.callees)
         work.push_back(callee);
@@ -351,6 +387,11 @@ Object subsumption(Context &ctx, const Value &spec, const Value &request,
 }
 } // namespace
 
+QueryResult Entry::profile(Engine &engine) const {
+  return engine.run("library_profile", subject,
+                    profileParameters(applicability->id, applicability->payload));
+}
+
 void registerQueries(Engine &engine, const Target &target, SolverOptions options) {
   registerBounds(engine);
   engine.define("library_resource", GRAPHC_LIBRARY_RESOURCE_VERSION,
@@ -369,11 +410,14 @@ void registerQueries(Engine &engine, const Target &target, SolverOptions options
         };
         auto subject = ref("subject");
         auto cap = ctx.read(ref("capability"));
+        auto appID = ref("applicability");
+        auto app = ctx.read(appID);
+        auto profile =
+            ctx.query("library_profile", subject, profileParameters(appID, app.payload));
         return encode(Array{1, node.revision.hex(), cap.payload.at("key"),
                             cap.payload.at("version"), ctx.resolved(subject).hex(),
-                            ctx.read(ref("specification")).revision.hex(),
-                            ctx.read(ref("applicability")).revision.hex(),
-                            hash("profile/1", ctx.query("library_profile", subject)).hex()});
+                            ctx.read(ref("specification")).revision.hex(), app.revision.hex(),
+                            hash("profile/1", profile).hex()});
       });
   engine.define(
       "library_resolution", GRAPHC_LIBRARY_RESOLUTION_VERSION,
@@ -414,8 +458,17 @@ void registerQueries(Engine &engine, const Target &target, SolverOptions options
       });
   engine.define("library_profile", GRAPHC_LIBRARY_PROFILE_VERSION,
                 Object{{"semantics", SemanticsVersion}},
-                [](Context &ctx, NodeID id, const Value &) {
+                [](Context &ctx, NodeID id, const Value &boundary) {
                   Profile profile;
+                  if (!boundary.isNull()) {
+                    auto ref = NodeID::parse(boundary.string());
+                    auto app = ctx.read(ref);
+                    if (app.kind != NodeKind::Effect ||
+                        app.payload.at("format") != Applicability ||
+                        profileParameters(ref, app.payload) != boundary)
+                      throw Error("library", "expected native applicability", id.str());
+                    profile.native = &app.payload.at("external").at("operations");
+                  }
                   profile.read(ctx, id);
                   return encode(profile.describe());
                 });

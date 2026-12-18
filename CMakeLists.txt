@@ -69,6 +69,7 @@ add_dependencies(graphc_compiler GraphCSemIncGen)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   include/graphc/Semantics/Storage.h lib/Runtime/Memory.h lib/Runtime/Memory.c
   lib/Runtime/MemoryCommand.c lib/Runtime/Net.c lib/Runtime/Service.c lib/Runtime/Scheduler.c
+  include/graphc/Runtime/NativeBinding.h lib/Runtime/Native.c
   lib/Runtime/Guard.c lib/Runtime/Command.c lib/Runtime/Frame.c lib/Runtime/FrameCommand.c)
 file(READ include/graphc/Semantics/Storage.h GRAPHC_STORAGE_H)
 file(READ lib/Runtime/Memory.h GRAPHC_MEMORY_H)
@@ -77,6 +78,8 @@ file(READ lib/Runtime/MemoryCommand.c GRAPHC_MEMORY_COMMAND_C)
 file(READ lib/Runtime/Net.c GRAPHC_NET_C)
 file(READ lib/Runtime/Service.c GRAPHC_SERVICE_C)
 file(READ lib/Runtime/Scheduler.c GRAPHC_SCHEDULER_C)
+file(READ include/graphc/Runtime/NativeBinding.h GRAPHC_NATIVE_H)
+file(READ lib/Runtime/Native.c GRAPHC_NATIVE_C)
 file(READ lib/Runtime/Guard.c GRAPHC_GUARD_C)
 file(READ lib/Runtime/Command.c GRAPHC_COMMAND_C)
 file(READ lib/Runtime/Frame.c GRAPHC_FRAME_C)
@@ -114,7 +117,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Library/Records.cpp lib/Library/Queries.cpp lib/Library/Resolution.cpp
   lib/Library/Matching.cpp lib/Library/Compatibility.cpp lib/Library/Plan.cpp lib/Library/Dataflow.cpp
   lib/Packages/Manifest.cpp lib/Packages/Resolve.cpp lib/Packages/Package.cpp
-  lib/Packages/Upgrade.cpp
+  lib/Packages/Upgrade.cpp lib/Packages/Native.cpp
   lib/Verification/Policy.cpp lib/Verification/Requirements.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp

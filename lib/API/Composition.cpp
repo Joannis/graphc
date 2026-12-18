@@ -1,4 +1,5 @@
 #include "Composition.h"
+#include "graphc/Packages/Native.h"
 #include <algorithm>
 #include <set>
 
@@ -39,11 +40,19 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
     const auto &steps = data.at("steps").array();
     for (size_t i = 0; i < steps.size(); ++i) {
       auto e = Entry::read(view, view.at(id(steps[i], "implementation")));
-      if (!e.sig.capabilities.empty())
-        obligations.emplace_back(Object{
-            {"code", "provider_assumptions"},
-            {"step", i},
-            {"assumptions", e.applicability->payload.at("external").at("assumptions")}});
+      if (!e.sig.capabilities.empty()) {
+        auto &external = e.applicability->payload.at("external");
+        bool native = external.at("abi") == packages::NativeABI;
+        obligations.emplace_back(
+            Object{{"code", native ? "native_assumptions" : "provider_assumptions"},
+                   {"step", i},
+                   {"assumptions", external.at("assumptions")}});
+        if (native && request.at("external") == "native")
+          obligations.emplace_back(
+              Object{{"code", "operator_link_required"},
+                     {"step", i},
+                     {"capabilities", capabilityTable(e.sig.capabilities)}});
+      }
       if (e.instance && !target.isNative())
         foreign.insert(e.subject);
     }
@@ -117,6 +126,8 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
                    const Path &path) {
   auto &engine = catalog.onTarget(target);
   auto &view = engine.view();
+  if (auto failure = library::nativeOwnership(view, request, path.calls))
+    return blocked("native_ownership", std::move(*failure));
   auto scratch = catalog.draft->fork();
   bool flow = request.find("steps");
   bool formal =
@@ -393,7 +404,7 @@ Value Catalog::compose(std::string_view op, const Value &request) {
   if (!paths.front().missing.empty())
     for (auto &e : index->entries)
       if (e.direct && e.sig.parameters.size() == 1) {
-        auto profile = decode(engine.run("library_profile", e.subject).bytes);
+        auto profile = decode(e.profile(engine).bytes);
         for (auto &site : profile.at("sites").array())
           later.insert(site.string());
       }

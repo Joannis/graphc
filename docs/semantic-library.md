@@ -229,6 +229,49 @@ connection and a proved overall result.
 python3 tests/Integration/semantic_library.py --bin build/dev
 ```
 
+## Compose a native package
+
+The [SQLite example](../README.md#link-a-native-package) includes four
+discoverable operations with replay tests. Find an operation with no inputs
+that returns a resource. Then wire the same handle into a write and a read.
+The following queries need no package, operation or implementation names.
+
+```sh
+work=$(mktemp -d)
+python3 examples/native_sqlite/build.py --bin build/dev "$work/sql"
+db="$work/sql/app.sqlite"
+build/dev/graphc call "$db" stdlib.find <<'JSON'
+{"params":[],"output":{"record":{"generation":"u64","nonce":"u64"}},
+ "external":"native","trust_external":true,"evidence":["unit"]}
+JSON
+build/dev/graphc call "$db" stdlib.compose --policy tested <<'JSON'
+{"request":{
+  "params":["i64"],"output":{"ok":"i64","error":{"enum":["missing"]}},
+  "external":"native","trust_external":true,"evidence":["unit"],
+  "steps":[
+    {"args":[],"output":{"record":{"generation":"u64","nonce":"u64"}}},
+    {"args":[["step",0],["literal","i64",7],["arg",0]],"output":"bool"},
+    {"args":[["step",0],["literal","i64",7]]}
+  ]
+}}
+JSON
+```
+
+Read `steps`, `resolution.manifest.steps` and `obligations`. Each step
+pins unit evidence. The plan checks handle provenance and liveness but
+leaves the live behavior and operator link explicit. The bridge cleans
+up the handle when the command returns. To build this plan under the
+tested policy, stage its `changes` with a wrapper test and a recording
+of those three calls. Grant exactly the three operations on the new
+entry at link and launch. The [integration test](../tests/Integration/native_bindings.py)
+walks through this process and checks a fresh build against a warm build.
+
+`trust_external` acknowledges assumptions during planning. Only the
+operator can pin an adapter object, and the launcher must separately
+grant the calls. `external:"replay"` lets agents check a recording
+without granting any live execution. A replay-only resolution cannot
+be linked as native. See [RFC 0060](rfcs/0060-native-package-bindings.md).
+
 ## Prove a multi-input program
 
 The [ID file example](../examples/stdlib/verified.py) specifies four calls

@@ -206,6 +206,10 @@ static _Noreturn void execute_step(struct service *s, struct worker *w) {
 #ifndef GRAPHC_STATE_BYTES
   memcpy(args + EVENT_WORDS, state->words, state_type->width * sizeof *args);
 #endif
+#ifdef GRAPHC_NATIVE_COUNT
+  if (!native_begin())
+    _exit(3);
+#endif
   struct reply *r = w->reply;
   const uint8_t *input = t->io.data ? t->io.data : (const uint8_t *)"";
 #ifdef GRAPHC_MEMORY_BYTES
@@ -222,14 +226,19 @@ static _Noreturn void execute_step(struct service *s, struct worker *w) {
 #endif
   GRAPHC_ENTRY(args, r->words, input, t->io.size, r->bytes, sizeof r->bytes, &r->written,
                &arena);
+#else
+  GRAPHC_ENTRY(args, r->words, input, t->io.size, r->bytes, sizeof r->bytes, &r->written);
+#endif
+#ifdef GRAPHC_NATIVE_COUNT
+  native_finish();
+#endif
+#ifdef GRAPHC_MEMORY_BYTES
 #ifdef GRAPHC_STATE_BYTES
   if (!save_state(owner, r->packed, &r->state_bytes))
     _exit(3);
 #endif
   if (arena.live)
     _exit(3);
-#else
-  GRAPHC_ENTRY(args, r->words, input, t->io.size, r->bytes, sizeof r->bytes, &r->written);
 #endif
   r->complete = 1;
   _exit(0);

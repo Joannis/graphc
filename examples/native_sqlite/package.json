@@ -1,0 +1,52 @@
+{
+  "format": "graphc.package/2",
+  "name": "example.sqlite",
+  "version": "1.0.0",
+  "module": "73000000-0000-4000-8000-000000000001",
+  "dependencies": {},
+  "native": {
+    "abi": "graphc.native/1",
+    "library": "sqlite3",
+    "version": "3",
+    "targets": ["aarch64-unknown-linux-gnu", "arm64-apple-macosx14.0.0", "x86_64-pc-linux-gnu"],
+    "assumptions": [
+      "Trust the operator-selected adapter and system SQLite 3 implementation.",
+      "Each open creates an independent in-memory database with fixed statements.",
+      "Native allocations are outside the GraphC arena budget."
+    ],
+    "operations": {
+      "sqlite.open": {
+        "interface": {
+          "params": [],
+          "result": {"record": {"generation": "u64", "nonce": "u64"}}
+        },
+        "ownership": {"mode": "create", "resource": "database"},
+        "effects": ["heap.allocate", "memory.write", "random.read"]
+      },
+      "sqlite.put": {
+        "interface": {
+          "params": [{"record": {"generation": "u64", "nonce": "u64"}}, "i64", "i64"],
+          "result": "bool"
+        },
+        "ownership": {"mode": "borrow", "resource": "database"},
+        "effects": ["heap.allocate", "memory.write"]
+      },
+      "sqlite.get": {
+        "interface": {
+          "params": [{"record": {"generation": "u64", "nonce": "u64"}}, "i64"],
+          "result": {"ok": "i64", "error": {"enum": ["missing"]}}
+        },
+        "ownership": {"mode": "borrow", "resource": "database"},
+        "effects": ["heap.allocate", "memory.read"]
+      },
+      "sqlite.close": {
+        "interface": {
+          "params": [{"record": {"generation": "u64", "nonce": "u64"}}],
+          "result": "bool"
+        },
+        "ownership": {"mode": "release", "resource": "database"},
+        "effects": ["memory.write"]
+      }
+    }
+  }
+}

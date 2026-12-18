@@ -38,6 +38,9 @@ with tempfile.TemporaryDirectory() as tmp:
     run(sdk / "bin/graphc", "build", root / "demo.sqlite", "--exe", app)
     assert native(app, 21) == "42"
     assert (sdk / "include/graphc/Runtime/Library.h").is_file()
+    assert (sdk / "include/graphc/Packages/Native.h").is_file()
+    subprocess.run([compiler, "-std=c11", "-I", sdk / "include", "-fsyntax-only",
+                    Path(__file__).with_name("native_probe.c")], check=True)
     library = root / "pkg"
     packaged = run(sdk / "bin/graphc", "build", root / "demo.sqlite", "--library", library)
     assert packaged["stats"]["query_executions"] == 0

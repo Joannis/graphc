@@ -42,9 +42,10 @@ the [frame ABI](0016-structural-values.md) with the following alternatives.
   reserved capacity cannot escape to the next step.
 
 Both forms require `input` and `output`. The collection form also
-requires `memory`, which is optional in the inline form. No external
-call effects are permitted. Invoke a step in the worker with two
-ordinary arguments, explicit input and, in tests, expected output.
+requires `memory`, which is optional in the inline form. External
+calls require [native bindings](0060-native-package-bindings.md)
+at link time. Invoke a step in the worker with two ordinary arguments,
+explicit input, a recording for external calls and, in tests, expected output.
 
 An event has `kind`, `listener`, `peer`, `port` and `size`. The first
 event is `start` with no handles, port zero and size zero. While bound,

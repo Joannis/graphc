@@ -1,4 +1,5 @@
 #include "graphc/Packages/Manifest.h"
+#include "graphc/Packages/Native.h"
 #include <algorithm>
 #include <charconv>
 #include <set>
@@ -176,7 +177,8 @@ bool Range::matches(const Version &candidate) const {
 }
 
 Manifest Manifest::parse(const Value &input) {
-  if (input.at("format").string() != Format)
+  auto &format = input.at("format").string();
+  if (format != Format && format != NativeFormat)
     throw Error("manifest", "unsupported package manifest");
   Manifest manifest;
   manifest.name = input.at("name").string();
@@ -184,6 +186,12 @@ Manifest Manifest::parse(const Value &input) {
   manifest.version = Version::parse(input.at("version").string());
   if (const auto *module = input.find("module"))
     manifest.module = NodeID::parse(module->string());
+  if (format == NativeFormat) {
+    if (!manifest.module)
+      throw Error("manifest", "a native package needs an export module");
+    manifest.native = input.at("native");
+    validateNativeContract(manifest.native);
+  }
   const auto &deps = input.at("dependencies").object();
   if (deps.size() > 64)
     throw Error("manifest", "at most 64 direct package dependencies");
@@ -208,6 +216,10 @@ Value Manifest::value() const {
                 {"dependencies", std::move(deps)}};
   if (module)
     result["module"] = module->str();
+  if (!native.isNull()) {
+    result["format"] = NativeFormat;
+    result["native"] = native;
+  }
   return result;
 }
 

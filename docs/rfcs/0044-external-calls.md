@@ -258,6 +258,9 @@ become linker symbols. A graph may be compiled without grants. Standalone
 executable, C header, object-directory and static-library generation refuse
 a selected implementation closure containing external requirements. Such
 exports report `requires_worker` in place of a C wrapper name.
+[RFC 0060](0060-native-package-bindings.md) extends standalone commands
+and services with an explicitly linked adapter. The worker and C library
+export rules remain unchanged.
 
 The bridge takes five 64-bit words (UUID halves, one-based source site,
 input width and output width) and a pointer to a compiler-owned frame of

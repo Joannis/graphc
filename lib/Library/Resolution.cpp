@@ -102,7 +102,7 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
     if (live && !readSignature(snapshot, entry).capabilities.empty()) {
       auto *mode = data.at("request").find("external");
       if (!mode || *mode != "live")
-        throw Error("capability_denied", "this resolution only admits recorded calls",
+        throw Error("capability_denied", "resolution does not admit a live process provider",
                     manifest.str());
     }
     auto require = [&](bool ok, std::string why) {

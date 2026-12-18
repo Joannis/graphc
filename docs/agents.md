@@ -459,6 +459,25 @@ the test's recording. Formal proofs of functions with external requirements
 are unsupported. See [the full protocol](rfcs/0044-external-calls.md)
 for limits, failures and the CLI example in the [README](../README.md#call-a-host-service-and-replay-its-result).
 
+### Use a native package
+
+Ask `graph.describe` for `{"topic":"native"}` to get a typed
+`contract_example` and an operator `links_template`. Find a compatible operation
+with `stdlib.find` using `external:"native"` and `trust_external:true`.
+Inspect `checks.external` for the library, version, assumptions and
+ownership modes. With `graph.packages`, set `name` to the returned
+package and `verbose:true` to retrieve its complete `manifest.native`.
+Call the exported GraphC functions. Keep the matching capabilities on
+every caller. A handle must come from a live creator in the same command
+or service step. A release consumes it, including any copies.
+
+Use `graph.execute` with a typed recording for offline checks. The MCP
+server cannot load adapters. A native plan still needs a reviewed
+`graphc build [DB] [--service] --native FILE --exe NEW_FILE` and one
+`--grant NAME` per operation at launch. A worker provider grant cannot
+replace a native binding. See the [SQLite example](../README.md#link-a-native-package)
+and [ABI and trust model](rfcs/0060-native-package-bindings.md).
+
 ### Select a view
 
 Omit a selector to read the main branch. Otherwise choose **one** of `tx` (draft),
@@ -477,7 +496,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.package_resolve | Resolve a `manifest` or check an exact `lock` against the catalog. Returns the lock and its digest. |
 | graph.package_install, graph.package_update | Preview linking a `manifest` or `lock` under the launch policy. Installation preserves pins. An update checks affected public functions for equivalence. With specification access, stage using `tx`, `preview: false` and optional `if_review` or use `graph.stage_review`. |
 | graph.search | Optional `text` matches a case-sensitive display name substring or canonical UUID prefix. Set `match` to `name` for exact display names or `id` for UUID prefixes only. Filter by `kind`. Returns stable IDs and local revisions. |
-| graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects, capabilities and pinned contract revisions. External entries have `requires_worker`. |
+| graph.exports | Discover protected public names, module UUIDs, target IDs and the default entry. Filter by exact `name` or `module`. `verbose` adds signatures, effects, capabilities and pinned contract revisions. External entries have `requires_worker` for ordinary exports. Standalone execution requires a native binding. |
 | graph.component | Preview the bindings of one `module` by UUID. Use `kind` to filter the listing. The `counts` and `component` digest always cover the whole library. |
 | graph.query | `id`, optional `fields`. Defaults to payload and attached obligations. Select `metadata`, `body`, `interface`, `resolved_interface`, `layout`, `effects`, `capabilities`, `resolved_capabilities`, `contract`, `invariant`, `input`, `expected_output`, `replay`, `resources`, `dependencies` or `fingerprints` as needed. |
 | graph.expressions | Page through the typed expressions of function `id`. Select by `expression_id`, `path` or `site` with relative `depth`. Filter on `operation` or a call or constant `target`. Set `verbose` for the selected body, scope and full type. |

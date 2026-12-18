@@ -2,6 +2,7 @@
 #include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Verification/Verification.h"
@@ -31,7 +32,7 @@ Value help(std::string_view command = {}) {
       {"tools", "graphc tools [graph.METHOD|stdlib.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build DB [--target TRIPLE] [--root UUID | --entry NAME] [--out "
-                "NEW_DIR | --library NEW_DIR | [--service] --exe "
+                "NEW_DIR | --library NEW_DIR | [--service] [--native FILE] --exe "
                 "NEW_FILE] [--expect-interface DIGEST] [--module UUID] [view] [options]"},
       {"run", "graphc run DB [--root UUID | --entry NAME] [--expect-interface DIGEST] "
               "[--module UUID] [view] "
@@ -88,6 +89,9 @@ Value help(std::string_view command = {}) {
     result["service"] = "Use graphc build [DB] --service --exe NEW_FILE for a TCP event "
                         "handler. DB defaults to the current project in this mode. "
                         "The executable needs an explicit --listen IP:PORT grant.";
+  if (command == "build")
+    result["native"] = "Use --native FILE to link explicitly pinned adapters into a command "
+                       "or service. At launch supply --grant NAME for each operation.";
   if (command == "preview" || command == "apply")
     result["input"] = "Read a graph.preview changes batch or a graph.refactor steps plan. "
                       "Set equivalence to true on a plan to require a proof. "
@@ -199,6 +203,9 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"worker_protocol", protocol::Version},
                   {"service_format", ServiceFormat},
                   {"package_format", packages::Manifest::Format},
+                  {"native_package_format", packages::Manifest::NativeFormat},
+                  {"native_abi", packages::NativeABI},
+                  {"native_link_format", packages::NativeLinks},
                   {"lock_format", packages::Lockfile::Format},
                   {"capability_format", CapabilityGrants::Format},
                   {"replay_format", ReplayFormat},

@@ -158,6 +158,12 @@
   the launcher supplies live grants. Validate the call site, signature and
   arguments before dispatch. Keep provider commands and credentials out of
   graph payloads, artifacts and worker messages.
+- A [native package](rfcs/0060-native-package-bindings.md) can declare
+  requirements but cannot select an object, linker argument or grant.
+  Bind each external site to its package owner. Recheck release pins,
+  adapter bytes, target and operation limits on every link. Never load
+  adapters in authoring or verification. Validate tokens against the live
+  invocation, provider and resource kind before dereferencing an object.
 - A verification query can only replay a complete typed recording. Include
   it in the test identity and reject a mismatch without calling a provider.
   Never cache a live response or publish partial results after an error.

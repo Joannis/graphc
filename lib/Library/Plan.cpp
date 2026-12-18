@@ -1,4 +1,5 @@
 #include "Dataflow.h"
+#include "graphc/Packages/Native.h"
 #include <algorithm>
 
 namespace graphc::library {
@@ -97,6 +98,75 @@ Object connection(Engine &engine, const Entry &from, const Entry &to) {
     result.merge(claim);
   }
   return result;
+}
+
+// Ordinary type equality cannot establish the provenance or liveness of a
+// native token. Track direct wrappers in execution order. More complicated
+// protocols need their own verified summary before we can compose them.
+std::optional<Object> nativeOwnership(const Snapshot &view, const Value &request,
+                                      std::span<const Match> calls) {
+  if (!request.find("external") || request.at("external") != "native")
+    return {};
+  const auto *steps = request.find("steps");
+  struct Owner {
+    const Entry *creator;
+    std::string kind;
+  };
+  std::map<size_t, Owner> live;
+  for (size_t i = 0; i < calls.size(); ++i) {
+    const auto &e = *calls[i].entry;
+    if (e.sig.capabilities.empty())
+      continue;
+    const auto &external = e.applicability->payload.at("external");
+    if (external.at("abi") != packages::NativeABI)
+      continue;
+    const Value *step = steps ? &steps->array().at(i) : nullptr;
+    for (const auto &[name, sig] : e.sig.capabilities) {
+      const auto &use = external.at("operations").at(name).at("ownership");
+      if (use == "value")
+        continue;
+      auto issue = [&](std::string reason) {
+        return Object{{"step", i}, {"operation", name}, {"reason", std::move(reason)}};
+      };
+      Array wrapper{"external", name};
+      for (size_t j = 0; j < sig.parameters.size(); ++j)
+        wrapper.emplace_back(Array{"arg", j});
+      if (e.sig.capabilities.size() != 1 || view.at(e.subject).payload.at("body") != wrapper)
+        return issue("unmodeled_resource_protocol");
+      const auto &kind = use.at("resource").string();
+      if (use.at("mode") == "create") {
+        if (step && step->find("when"))
+          return issue("conditional_creator");
+        if (i + 1 == calls.size())
+          return issue("handle_expires_at_return");
+        live.emplace(i, Owner{&e, kind});
+        continue;
+      }
+      if (!i)
+        return issue("missing_creator");
+      size_t source = i - 1;
+      if (step) {
+        auto &args = step->at("args").array();
+        if (args.empty() || args.front().array().front() != "step")
+          return issue("expected_created_handle");
+        source = args.front().array().at(1).unsignedInteger();
+      }
+      auto found = live.find(source);
+      if (found == live.end())
+        return issue("handle_not_live");
+      // Separate applicability records can restrict individual operations
+      // while sharing the same native contract. The linker additionally
+      // enforces a single provider, including for projected snapshots.
+      const auto &creator = *found->second.creator;
+      if (creator.package != e.package || found->second.kind != kind ||
+          creator.applicability->payload.at("external") != external)
+        return issue("different_resource_domain");
+      // Even a conditional release ends the known lifetime on this path.
+      if (use.at("mode") == "release")
+        live.erase(found);
+    }
+  }
+  return {};
 }
 
 Node programContract(NodeID entry, const Signature &sig, const Value &request,
@@ -227,6 +297,7 @@ void validateSelection(Engine &engine, const Node &manifest) {
     formal |= match.requiresFreshArena();
     matches.emplace_back(std::move(match));
   }
+  require(!nativeOwnership(view, request, matches), "unestablished native resource lifetime");
   for (size_t i = 0; i < n; ++i) {
     auto &match = matches[i];
     auto &e = entries[i];

@@ -1,5 +1,6 @@
 #include "../TestStore.h"
 #include "graphc/API/Session.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Component.h"
 #include "graphc/Verification/Library.h"
@@ -14,6 +15,81 @@ const Runner runner{GRAPHC_RUNNER};
 const auto subject = NodeID::named("library identity");
 const auto law = NodeID::named("library identity law");
 const auto fixture = NodeID::named("library identity example");
+
+TEST(NativePackage, EffectProfileTracksNativeCleanupAndReusesReplay) {
+  Store store(":memory:");
+  auto handle = packages::nativeHandle();
+  Signature sig{{}, handle, {}, {{"db.open", {{}, handle}}}};
+  Value token = Object{{"generation", 1}, {"nonce", 2}};
+  Object row{{"case", 0}, {"name", "db.open"}, {"args", Array{}}, {"result", token}};
+  Value replay = Object{{"format", ReplayFormat},
+                        {"capabilities", capabilityTable(sig.capabilities)},
+                        {"calls", Array{row}}};
+  auto tx = store.begin();
+  tx.put(makeFunction(subject, sig, Array{"external", "db.open"}));
+  tx.put(makeTest(fixture, subject, {}, token, Object{}, TestSuite::Unit, nullptr, nullptr,
+                  &replay));
+  auto records = [&](std::string cleanup) {
+    Object open{{"interface", sig.value()},
+                {"effects", Array{}},
+                {"ownership", Object{{"mode", "create"}, {"resource", "db"}}}};
+    Object close{{"interface", CallInterface{{handle}, Type::Bool}.value()},
+                 {"effects", Array{std::move(cleanup)}},
+                 {"ownership", Object{{"mode", "release"}, {"resource", "db"}}}};
+    Object native{{"abi", packages::NativeABI},
+                  {"library", "db"},
+                  {"version", "1"},
+                  {"assumptions", Array{"Trust the adapter."}},
+                  {"targets", Target::triples()},
+                  {"operations", Object{{"db.open", open}, {"db.close", close}}}};
+    return library::bindings(subject, sig,
+                             Object{{"key", "db.open"},
+                                    {"description", "Open a database."},
+                                    {"targets", Target::triples()},
+                                    {"external", native}},
+                             std::array{fixture}, nullptr);
+  };
+  auto nodes = records("memory.write");
+  auto app = nodes[2].id;
+  auto impl = nodes.back().id;
+  for (auto &node : nodes)
+    tx.put(node);
+  auto before = tx.commit();
+  Engine cold(store, before);
+  registerVerification(cold, Target::native(), runner);
+  ASSERT_TRUE(verify(cold).ok());
+  auto binding = cold.run("library_binding", impl);
+  auto native = cold.run("library_profile", subject, app.str());
+  auto worker = cold.run("library_profile", subject);
+  EXPECT_NE(native.identity, worker.identity);
+  EXPECT_EQ(decode(native.bytes).at("effects"),
+            Value(Array{"external.db.open", "memory.write", "random.read"}));
+  EXPECT_EQ(decode(native.bytes).at("sites"), Value(Array{"external.db.open"}));
+  EXPECT_EQ(decode(worker.bytes).at("sites"),
+            Value(Array{"external.db.open", "process.spawn"}));
+  auto edit = store.begin();
+  edit.put(records("filesystem.write")[2]);
+  auto after = edit.commit();
+  Engine warm(store, after), fresh(store, after, CacheMode::Disabled);
+  for (auto *engine : {&warm, &fresh}) {
+    registerVerification(*engine, Target::native(), runner);
+    auto changed = engine->run("library_profile", subject, app.str());
+    EXPECT_EQ(changed.identity, native.identity);
+    EXPECT_NE(changed.output, native.output);
+    EXPECT_EQ(decode(changed.bytes).at("effects"),
+              Value(Array{"external.db.open", "filesystem.write", "random.read"}));
+    EXPECT_EQ(engine->run("library_profile", subject).output, worker.output);
+    EXPECT_NE(engine->run("library_binding", impl).output, binding.output);
+    ASSERT_TRUE(verify(*engine).ok());
+    EXPECT_EQ(engine->events("external_call"), 0u);
+  }
+  EXPECT_EQ(warm.stats("library_profile").executions, 1u);
+  EXPECT_EQ(warm.stats("type_check").executions, 0u);
+  EXPECT_EQ(warm.events("external_replayed"), 0u);
+  EXPECT_EQ(fresh.events("external_replayed"), 1u);
+  EXPECT_EQ(warm.run("library_binding", impl).bytes,
+            fresh.run("library_binding", impl).bytes);
+}
 
 struct SemanticLibrary : ::testing::Test {
   TemporaryStore tmp;

@@ -175,6 +175,11 @@ declared effects and explicit assumptions. The host-selected provider can
 wrap code from another language or a platform service. Verifying replay
 checks only deterministic graph behavior for the recording.
 
+[RFC 0060](0060-native-package-bindings.md) adds the `native` execution
+mode and `graphc.native/1` as a second trust boundary. It extends effect
+profiles, resource lifetime checks and binding fingerprints. Native
+selection leaves the operator's link step as an explicit obligation.
+
 A static zero arena bound requires the absence of allocations and growth
 throughout the closure, no external service and no imported collection
 storage. Exclude worker process startup, LLVM and supervisor allocations.

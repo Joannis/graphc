@@ -31,13 +31,13 @@ struct Version {
     const auto &spec = other.entry.specification->payload;
     if (spec.at("ensures").isNull())
       return {{"status", "unknown"}, {"reason", "no_reference_postcondition"}};
-    auto profile =
-        decode(other.catalog.engine.run("library_profile", other.entry.subject).bytes);
+    auto profile = decode(other.entry.profile(other.catalog.engine).bytes);
     auto effects = profile.at("effects").array();
     const auto &boundary = other.entry.applicability->payload.at("external");
     if (!boundary.isNull()) {
-      for (auto &effect : boundary.at("effects").array())
-        effects.emplace_back(effect);
+      if (auto *declared = boundary.find("effects"))
+        for (auto &effect : declared->array())
+          effects.emplace_back(effect);
       if (entry.applicability->payload.at("external") != boundary)
         return {{"status", "conditional"}, {"reason", "changed_provider_assumptions"}};
     }

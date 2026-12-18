@@ -68,6 +68,7 @@ struct BuildSelection {
   std::optional<size_t> chunkBytes;
   bool standardOutput = false;
   bool library = false;
+  const char *native = nullptr;
   const char *replay = nullptr;
   const char *record = nullptr;
   std::optional<NodeID> root;
@@ -95,6 +96,8 @@ struct ReadOptions {
         triple = argv[++i];
       } else if (build && flag == "--service" && !build->service)
         build->service = true;
+      else if (build && flag == "--native" && i + 1 < argc && !build->native)
+        build->native = pathArgument(argv[++i]);
       else if (build && flag == "--stdin" && !build->standardInput)
         build->standardInput = true;
       else if (build && flag == "--stream" && !build->streaming)

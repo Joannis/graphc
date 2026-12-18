@@ -1,5 +1,6 @@
 #include "Bounds.h"
 #include "Dataflow.h"
+#include "graphc/Packages/Native.h"
 #include <algorithm>
 #include <set>
 
@@ -115,12 +116,16 @@ void permissions(Match &m, const Matcher &matcher, const Value &request) {
   if (m.entry->sig.capabilities.empty())
     return;
   auto mode = text(request, "external");
-  if (mode != "live" && mode != "replay") {
+  if (mode != "live" && mode != "replay" && mode != "native") {
     m.reject("external_permission_required", capabilityTable(m.entry->sig.capabilities),
              "conditional");
     return;
   }
-  if (mode == "live" && !matcher.replay) {
+  const auto &external = m.entry->applicability->payload.at("external");
+  bool native = external.at("abi") == packages::NativeABI;
+  if (mode != "replay" && (mode == "native") != native)
+    m.reject("external_abi_mismatch", external.at("abi"));
+  if (mode == "live" && !native && !matcher.replay) {
     for (auto &[name, abi] : m.entry->sig.capabilities) {
       try {
         if (!matcher.grants)
@@ -131,11 +136,19 @@ void permissions(Match &m, const Matcher &matcher, const Value &request) {
       }
     }
   }
-  const auto &external = m.entry->applicability->payload.at("external");
-  m.checks["external"] = Object{{"mode", mode},
-                                {"assumptions", external.at("assumptions")},
-                                {"abi", external.at("abi")},
-                                {"version", external.at("version")}};
+  Object check{{"mode", mode},
+               {"assumptions", external.at("assumptions")},
+               {"abi", external.at("abi")},
+               {"version", external.at("version")}};
+  if (native) {
+    check["library"] = external.at("library");
+    check["operator_link_required"] = mode == "native";
+    Object ownership;
+    for (const auto &[name, _] : m.entry->sig.capabilities)
+      ownership[name] = external.at("operations").at(name).at("ownership");
+    check["ownership"] = std::move(ownership);
+  }
+  m.checks["external"] = std::move(check);
   if (!flag(request, "trust_external"))
     m.reject("external_assumptions", external.at("assumptions"), "conditional");
 }
@@ -167,10 +180,9 @@ void requireEvidence(Match &m, Engine &engine, const Target &target, const Value
       continue;
     }
     if (name == "type_check" || name == "effect_analysis") {
-      m.checks[name.string()] =
-          engine
-              .run(name == "type_check" ? "type_check" : "library_profile", m.entry->subject)
-              .output.hex();
+      auto check = name == "type_check" ? engine.run("type_check", m.entry->subject)
+                                        : m.entry->profile(engine);
+      m.checks[name.string()] = check.output.hex();
       continue;
     }
     if (!target.isNative()) {
@@ -298,8 +310,9 @@ Value normalize(const Value &request, std::string_view op) {
         effect.string();
     }
   }
-  if (auto *mode = request.find("external"); mode && *mode != "live" && *mode != "replay")
-    throw Error("field", "external must be live or replay");
+  if (auto *mode = request.find("external");
+      mode && *mode != "live" && *mode != "replay" && *mode != "native")
+    throw Error("field", "external must be live, native or replay");
   Array properties, methods;
   if (auto *names = request.find("properties"))
     for (auto &item : names->array())
@@ -519,7 +532,7 @@ Match Matcher::evaluate(const Entry &e, const Value &request) const {
     else // Lowering currently exposes only baseline target machines.
       m.reject("unverified_target_feature", feature, "unknown");
   }
-  auto profile = decode(engine.run("library_profile", e.subject).bytes);
+  auto profile = decode(e.profile(engine).bytes);
   m.machine = profile.at("machine").object();
   m.resources = profile.at("resources").object();
   if (auto *sizes = request.find("sizes")) {
@@ -548,14 +561,14 @@ Match Matcher::evaluate(const Entry &e, const Value &request) const {
   }
   m.effects = profile.at("effects").array();
   m.sites = profile.at("sites").array();
-  if (auto *required = request.find("required_effects"))
-    for (auto &site : required->array())
-      if (!includes(profile.at("sites"), site))
-        m.reject("missing_operation", site);
   const auto &external = app.at("external");
-  if (!external.isNull())
+  if (!external.isNull() && external.at("abi") != packages::NativeABI)
     for (auto &effect : external.at("effects").array())
       addUnique(m.effects, effect);
+  if (auto *required = request.find("required_effects"))
+    for (auto &site : required->array())
+      if (std::ranges::find(m.sites, site) == m.sites.end())
+        m.reject("missing_operation", site);
   if (auto *allowed = request.find("effects"))
     for (auto &effect : m.effects)
       if (!includes(*allowed, effect))

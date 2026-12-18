@@ -1,5 +1,6 @@
 #include "Dataflow.h"
 #include "Generics.h"
+#include "graphc/Packages/Native.h"
 #include <algorithm>
 #include <set>
 
@@ -76,9 +77,19 @@ void checkImplementation(const Snapshot &snapshot, const Node &impl) {
           "inconsistent implementation binding");
   require(sig.capabilities.empty() == app.payload.at("external").isNull(),
           "external implementations must describe their trust boundary");
-  if (!sig.capabilities.empty())
-    require(app.payload.at("external").at("permissions") == capabilityTable(sig.capabilities),
-            "external permissions do not match function requirements");
+  if (!sig.capabilities.empty()) {
+    const auto &external = app.payload.at("external");
+    if (external.at("abi") == packages::NativeABI) {
+      auto &operations = external.at("operations").object();
+      for (const auto &[name, abi] : sig.capabilities)
+        require(operations.contains(name) &&
+                    operations.at(name).at("interface") == abi.value(),
+                "native operation does not match implementation: " + name);
+    } else {
+      require(external.at("permissions") == capabilityTable(sig.capabilities),
+              "external permissions do not match function requirements");
+    }
+  }
 
   bool hasTest = false, hasClaim = false;
   for (auto &value : evidence.payload.at("obligations").array()) {
@@ -163,7 +174,11 @@ Node record(NodeID id, const Value &data, Value metadata) try {
       require(Type::validLabel(key) && value.string().size() <= 128,
               "invalid resource estimate");
     const auto &external = data.at("external");
-    if (!external.isNull()) {
+    if (!external.isNull() && external.at("abi") == packages::NativeABI) {
+      packages::validateNativeContract(external);
+      require(data.at("targets") == external.at("targets"),
+              "native target declarations must agree");
+    } else if (!external.isNull()) {
       fields(external,
              {"abi", "version", "ownership", "permissions", "assumptions", "effects"});
       require(external.at("abi").string() == "graphc.provider/1" &&

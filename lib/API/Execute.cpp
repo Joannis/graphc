@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Runtime/Protocol.h"
@@ -16,9 +17,12 @@ Value Session::execute(const Value &args) {
     runner.memoryBytes = amount;
   }
   Engine engine(store, view(args), options.cache);
-  (void)packages::installed(engine.view());
+  if (!api::flag(args, "live"))
+    (void)packages::installed(engine.view());
   registerVerification(engine, options.target, runner, options.solver);
   auto subject = api::selectedFunction(engine, args);
+  if (api::flag(args, "live"))
+    packages::checkProviderExecution(engine.view(), subject);
   auto *inputs = args.find("inputs");
   if (bool(args.find("args")) == bool(inputs))
     throw Error("arguments", "supply exactly one of args or inputs", subject.str());

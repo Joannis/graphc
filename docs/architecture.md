@@ -25,6 +25,10 @@ The following boundaries describe the design. The README tracks implemented feat
    A supervisor validates external calls against the linked graph and
    explicit launcher grants or a test recording. Only the supervisor can
    start a configured provider. A provider receives one typed JSON request.
+   For standalone execution an operator can link an explicitly pinned
+   native adapter. The executable checks grants and call sites and owns
+   native resources for one command or service step. Verification uses
+   recordings without loading adapters.
    A standalone TCP service has its own supervisor. It holds the granted
    sockets, bounds each graph step in a separate process and validates
    the result before committing state or dispatching a network action.
@@ -97,3 +101,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0057 — TCP grants and persistent GraphC services](rfcs/0057-tcp-services.md)
 - [0058 — Bounded HTTP/1.1 messages in GraphC](rfcs/0058-http.md)
 - [0059 — Bounded asynchronous service tasks](rfcs/0059-service-scheduling.md)
+- [0060 — Native bindings for versioned graph packages](rfcs/0060-native-package-bindings.md)

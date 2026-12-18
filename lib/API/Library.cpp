@@ -1,5 +1,6 @@
 #include "Library.h"
 #include "../Library/Bounds.h"
+#include "graphc/Packages/Native.h"
 #include <algorithm>
 
 namespace graphc::api::stdlib {
@@ -44,10 +45,12 @@ Object resourceEvidence(Engine &inspect, Engine &engine, NodeID subject, const V
   return record;
 }
 
-Object grantStatus(const SessionOptions &options, const Signature &sig) {
+Object grantStatus(const SessionOptions &options, const Entry &entry) {
   Object permissions;
-  for (auto &[name, abi] : sig.capabilities) {
-    bool granted = options.grants.has_value();
+  const auto &external = entry.applicability->payload.at("external");
+  bool native = !external.isNull() && external.at("abi") == packages::NativeABI;
+  for (auto &[name, abi] : entry.sig.capabilities) {
+    bool granted = !native && options.grants.has_value();
     if (granted) {
       try {
         options.grants->require(name, abi);
@@ -558,7 +561,7 @@ Value Catalog::inspect(std::string_view op, const Value &args, const Value &requ
         return Object{{"id", e.implementation->id.str()},
                       {"requires", e.specification->payload.at("requires")},
                       {"applicability", e.applicability->payload},
-                      {"permissions", grantStatus(options, e.sig)},
+                      {"permissions", grantStatus(options, e)},
                       {"operation_sites", candidate.sites},
                       {"machine", candidate.machine},
                       {"effects", candidate.effects},

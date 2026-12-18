@@ -35,10 +35,13 @@ private:
 
 struct Manifest {
   static constexpr std::string_view Format = "graphc.package/1";
+  static constexpr std::string_view NativeFormat = "graphc.package/2";
   std::string name;
   Version version;
   std::optional<NodeID> module;
   std::map<std::string, Range, std::less<>> dependencies;
+  // A portable contract contains no adapter paths or grants.
+  Value native{};
   static Manifest parse(const Value &);
   Value value() const;
 };

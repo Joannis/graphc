@@ -130,7 +130,8 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["required"] = Array{"format", "name", "version", "dependencies"};
     result["additionalProperties"] = false;
     result["properties"] = Object{
-        {"format", Object{{"const", "graphc.package/1"}}},
+        {"format", Object{{"enum", Array{"graphc.package/1", "graphc.package/2"}}}},
+        {"native", Object{{"type", "object"}}},
         {"name", Object{{"type", "string"}, {"maxLength", 96}}},
         {"version", Object{{"type", "string"}, {"maxLength", 128}}},
         {"module", property("module", selection)},
@@ -850,7 +851,10 @@ static void semanticFields(Object &fields, std::string_view op) {
   sites["description"] =
       "Require these operation sites in the typed closure. Execution may be conditional.";
   fields["required_effects"] = std::move(sites);
-  fields["external"] = Object{{"enum", Array{"live", "replay"}}};
+  fields["external"] =
+      Object{{"enum", Array{"live", "native", "replay"}},
+             {"description", "Choose a granted worker provider, a standalone native binding "
+                             "or a deterministic recording."}};
   fields["generic"] = uuid;
   fields["bindings"] =
       Object{{"type", "object"},

@@ -4,7 +4,7 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
-target_sources(graphc_tests PRIVATE Unit/ServiceTest.cpp)
+target_sources(graphc_tests PRIVATE Unit/ServiceTest.cpp Unit/NativeTest.cpp)
 target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
 target_sources(graphc_tests PRIVATE Unit/PackageTest.cpp)
 target_sources(graphc_tests PRIVATE Invalidation/SemanticLibrary.cpp Invalidation/Bounds.cpp)
@@ -77,6 +77,10 @@ set_tests_properties(api.project PROPERTIES TIMEOUT 420)
 add_test(NAME acceptance.service COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/service.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.service PROPERTIES TIMEOUT 420)
+add_test(NAME acceptance.native_bindings COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/native_bindings.py --bin $<TARGET_FILE_DIR:graphc>
+  --cc ${CMAKE_C_COMPILER})
+set_tests_properties(acceptance.native_bindings PROPERTIES TIMEOUT 240)
 add_test(NAME acceptance.http COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/http_protocol.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.http PROPERTIES TIMEOUT 420)

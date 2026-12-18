@@ -15,6 +15,7 @@ struct Entry {
   bool refersTo(NodeID id) const;
   std::string key() const { return capability->payload.at("key").string(); }
   Object summary() const;
+  QueryResult profile(Engine &) const;
   std::optional<NodeID> contract(const Snapshot &) const;
 };
 

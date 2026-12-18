@@ -4,6 +4,8 @@ A package distributes the semantic bindings of a verified export module.
 A dependency graph selects one release per name. Call sites still identify
 functions by UUID, so compiling, verifying and executing an installed graph
 requires no registry, filesystem lookup or package-specific call operation.
+[RFC 0060](0060-native-package-bindings.md) adds an optional native ABI
+declaration and a separate operator-controlled link step for those packages.
 
 ## Manifest and selection
 

@@ -1,6 +1,7 @@
 #include "../Graph/Operands.h"
 #include "../Verification/Component.h"
 #include "Internal.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
 
@@ -51,6 +52,14 @@ void checkMember(NodeID id, const Node &node, const Manifest &manifest) {
   if (id == lockID() || id == manifest.module)
     throw Error("package_collision", "reserved package UUID", id.str());
   if (library::reserved(node.payload)) {
+    if (library::is(node, library::Applicability)) {
+      const auto &external = node.payload.at("external");
+      if (!external.isNull() &&
+          (!manifest.native.isNull() || external.at("abi") == NativeABI) &&
+          external != manifest.native)
+        throw Error("native_contract", "semantic and package trust boundaries differ",
+                    id.str());
+    }
     if (!library::isResolution(node) &&
         library::record(id, node.payload).revision == node.revision)
       return;
@@ -75,6 +84,8 @@ std::string artifact(const Manifest &manifest, const Library &library,
                      const Snapshot &snapshot) {
   if (library.members.empty() || library.members.size() > MaxMembers)
     throw Error("limit", "expected 1..65536 library members");
+  if (!manifest.native.isNull())
+    checkNativeMembers(snapshot, manifest, library);
   size_t remaining = MaxArtifactBytes;
   Object records;
   int version = BaseSemantics;
@@ -90,9 +101,10 @@ std::string artifact(const Manifest &manifest, const Library &library,
     remaining -= node.encodedBytes();
     records.emplace(id.str(), Array{decode(node.canonical()), node.bindingData()});
   }
-  return encode(Object{{"format", generic    ? GenericArtifactFormat
-                                  : semantic ? SemanticArtifactFormat
-                                             : ArtifactFormat},
+  return encode(Object{{"format", !manifest.native.isNull() ? NativeArtifactFormat
+                                  : generic                 ? GenericArtifactFormat
+                                  : semantic                ? SemanticArtifactFormat
+                                                            : ArtifactFormat},
                        {"semantics", version},
                        {"manifest", manifest.value()},
                        {"header", header(library)},
@@ -246,11 +258,12 @@ NodeID lockID() {
 
 internal::Bundle internal::Bundle::read(std::string_view bytes) {
   auto data = decode(bytes);
+  bool native = data.at("format").string() == NativeArtifactFormat;
   bool generic = data.at("format").string() == GenericArtifactFormat;
   bool semantic = generic || data.at("format").string() == SemanticArtifactFormat;
   auto version = data.at("semantics").integer();
   if (data.object().size() != 5 ||
-      (!semantic && data.at("format").string() != ArtifactFormat) ||
+      (!native && !semantic && data.at("format").string() != ArtifactFormat) ||
       version < BaseSemantics || version > SemanticsVersion)
     throw Error("package_format", "unsupported package format or language semantics");
   auto manifest = Manifest::parse(data.at("manifest"));
@@ -279,7 +292,8 @@ internal::Bundle internal::Bundle::read(std::string_view bytes) {
   }
   Exports exports;
   addExports(exports, library);
-  if (generic != families || semantic != records || required != version ||
+  if (native != !manifest.native.isNull() ||
+      (!native && (generic != families || semantic != records)) || required != version ||
       encode(data) != bytes)
     throw Error("package_format", "noncanonical package encoding");
   return {

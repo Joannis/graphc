@@ -1,6 +1,7 @@
 #include "graphc/Runtime/Executable.h"
 #include "HostObject.h"
 #include "Hosts.h"
+#include "Native.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Module.h"
 #include <cerrno>
@@ -10,8 +11,10 @@
 #include <fcntl.h>
 #include <fstream>
 #include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/SHA256.h>
 #include <poll.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -68,9 +71,10 @@ struct Attributes {
   ~Attributes() { posix_spawnattr_destroy(&options); }
 };
 
-// Run a fixed host tool with a private working directory. Every argument and
-// every filename in the response file is generated here. No shell is involved.
-void link(const Workspace &work, [[maybe_unused]] bool service) {
+// Run a fixed host tool with a private working directory. Only validated
+// system library names from the operator may extend the fixed link flags.
+void link(const Workspace &work, [[maybe_unused]] bool service,
+          const host::NativePlan *plan) {
   Actions actions;
   Attributes attributes;
   auto *files = &actions.files;
@@ -94,10 +98,12 @@ void link(const Workspace &work, [[maybe_unused]] bool service) {
                                          O_WRONLY | O_CREAT | O_EXCL, 0600));
   std::vector<std::string> arguments{"/usr/bin/cc", "-std=c11",   "-O2", "-g0",
                                      "driver.c",    "@units.rsp", "-o",  "program"};
+  if (plan)
+    for (const auto &name : plan->libraries)
+      arguments.push_back("-l" + name);
 #ifdef GRAPHC_SANITIZED
-  // The TCP transport and event supervisor are compiled at link time.
-  // Instrument that C translation unit in sanitizer builds as well.
-  if (service) {
+  // The supervisor and native bridge are compiled at link time.
+  if (service || plan) {
     arguments.emplace_back("-fsanitize=address,undefined");
     arguments.emplace_back("-fno-sanitize-recover=all");
   }
@@ -161,10 +167,42 @@ NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
   return matches.ids.front();
 }
 
-static NativeExecutable
-linkProgram(const Snapshot &snapshot, NodeID entry, std::span<const CompiledUnit> units,
-            const Path &destination, size_t memoryBytes,
-            std::string (*adapter)(NodeID, const Signature &, size_t)) {
+// Read only the operator-selected file and stage these exact bytes after
+// checking the pin. The linker never reopens the original path.
+std::string host::readAdapter(const std::string &path, Digest expected) {
+  if (!path.starts_with('/') || path.find('\0') != std::string::npos || path.size() > 4096)
+    throw Error("native_links", "expected an absolute adapter object path");
+  struct File {
+    int fd;
+    ~File() {
+      if (fd >= 0)
+        close(fd);
+    }
+  } file{open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC)};
+  struct stat info{};
+  if (file.fd < 0 || fstat(file.fd, &info) || !S_ISREG(info.st_mode) || info.st_size < 1 ||
+      info.st_size > 16 * 1024 * 1024)
+    throw Error("native_links", "expected a regular adapter object of at most 16 MiB");
+  std::string bytes(static_cast<size_t>(info.st_size), '\0');
+  for (size_t readBytes = 0; readBytes < bytes.size();) {
+    auto n = read(file.fd, bytes.data() + readBytes, bytes.size() - readBytes);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      throw Error("native_links", "cannot read adapter object");
+    readBytes += static_cast<size_t>(n);
+  }
+  if (llvm::SHA256::hash({reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()}) !=
+      expected.bytes)
+    throw Error("native_digest", "native adapter SHA-256 does not match");
+  requireNative(bytes, {});
+  return bytes;
+}
+
+static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
+                                    std::span<const CompiledUnit> units,
+                                    const Path &destination, size_t memoryBytes, bool service,
+                                    const host::NativePlan *plan = nullptr) {
   if (memoryBytes > MaxMemoryBytes)
     throw Error("limit", "memory budget exceeds 128 MiB");
   if (destination.empty() || destination.string().find('\0') != std::string::npos)
@@ -173,7 +211,8 @@ linkProgram(const Snapshot &snapshot, NodeID entry, std::span<const CompiledUnit
   if (std::filesystem::symlink_status(output).type() != std::filesystem::file_type::not_found)
     throw Error("file", "output path already exists");
   Workspace work(output.parent_path());
-  work.write("driver.c", adapter(entry, readSignature(snapshot, entry), memoryBytes));
+  auto adapter = service ? host::serviceAdapter : host::adapter;
+  work.write("driver.c", adapter(entry, readSignature(snapshot, entry), memoryBytes, plan));
   std::string list;
   for (auto &unit : units) {
     if (unit.object.empty() || unit.object.size() != unit.size ||
@@ -184,8 +223,14 @@ linkProgram(const Snapshot &snapshot, NodeID entry, std::span<const CompiledUnit
     work.write(filename, unit.object);
     list += filename + "\n";
   }
+  if (plan)
+    for (size_t i = 0; i < plan->objects.size(); ++i) {
+      auto name = "adapter_" + std::to_string(i) + ".o";
+      work.write(name, plan->objects[i]);
+      list += name + "\n";
+    }
   work.write("units.rsp", list);
-  link(work, adapter == host::serviceAdapter);
+  link(work, service, plan);
   auto program = work.directory / "program";
   auto file = llvm::MemoryBuffer::getFile(program.string(), false, false);
   if (!file)
@@ -201,13 +246,19 @@ linkProgram(const Snapshot &snapshot, NodeID entry, std::span<const CompiledUnit
 NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
                                 std::span<const CompiledUnit> units, const Path &destination,
                                 size_t memoryBytes) {
-  return linkProgram(snapshot, entry, units, destination, memoryBytes, host::adapter);
+  return linkProgram(snapshot, entry, units, destination, memoryBytes, false);
 }
 
 NativeExecutable linkService(const Snapshot &snapshot, NodeID entry,
                              std::span<const CompiledUnit> units, const Path &destination,
                              size_t memoryBytes) {
-  return linkProgram(snapshot, entry, units, destination, memoryBytes, host::serviceAdapter);
+  return linkProgram(snapshot, entry, units, destination, memoryBytes, true);
+}
+
+NativeExecutable host::linkBound(const Snapshot &snapshot, NodeID entry,
+                                 std::span<const CompiledUnit> units, const NativePlan &plan,
+                                 const Path &destination, bool service, size_t memoryBytes) {
+  return linkProgram(snapshot, entry, units, destination, memoryBytes, service, &plan);
 }
 
 } // namespace graphc

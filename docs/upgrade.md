@@ -99,6 +99,12 @@ artifacts keep their original bytes and digests. A package that uses
 [static UTF-8 output](rfcs/0056-static-text.md) requires semantics 15.
 A [generic declaration](rfcs/0053-semantic-generics.md) requires
 `graphc.bundle/3` even if its operations still use semantics 14.
+[Native package bindings](rfcs/0060-native-package-bindings.md) use
+`graphc.package/2` and `graphc.bundle/4`. Existing releases and lockfiles
+remain valid. Review any change in native assumptions as a new trust
+decision. An ordinary package update rejects a changed native contract.
+To relink a new compatible release, update the operator file's package
+digest. It is separate from the graph lock and stays out of snapshots.
 
 ## Add TCP and HTTP to an existing project
 
@@ -196,6 +202,9 @@ Run `graphc version` to see the build's compatibility settings.
 | `capability_format` | `graphc.capabilities/1` | Trusted provider configuration |
 | `replay_format` | `graphc.replay/1` | Typed external call recording |
 | `package_format` | `graphc.package/1` | Library or application manifest |
+| `native_package_format` | `graphc.package/2` | Library manifest declaring a native contract |
+| `native_abi` | `graphc.native/1` | Standalone adapter ABI |
+| `native_link_format` | `graphc.native-links/1` | Operator-supplied native links |
 | `lock_format` | `graphc.lock/1` | Pinned dependency graph |
 | `protocol` | 2 | GraphC JSON protocol |
 

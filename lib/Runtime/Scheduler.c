@@ -454,6 +454,10 @@ static int start_service(struct service *s) {
 }
 
 int main(int argc, char **argv) {
+#ifdef GRAPHC_NATIVE_COUNT
+  if (!authorize_native(&argc, argv))
+    return 1;
+#endif
   struct service s = {.listener.fd = -1};
   if (!options(&s, argc, argv)) {
     fputs("{\"error\":\"usage\",\"required\":\"--listen IPv4:PORT or [IPv6]:PORT\","

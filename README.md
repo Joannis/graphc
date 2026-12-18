@@ -733,9 +733,44 @@ Running the graph without grants or a recording fails with `capability_denied`.
 arguments, a typed interface, a call budget and a timeout. It gives the
 graph permission to request real I/O. A provider write may persist even if
 a later call fails. See [external calls](docs/rfcs/0044-external-calls.md)
-for the protocol, trust assumptions and limits. Functions using external
-calls require the execution worker. Standalone hosts and formal proofs
-do not support those functions.
+for the protocol, trust assumptions and limits. Process providers require
+the execution worker. GraphC cannot formally prove external behavior.
+
+## Link a native package
+
+The [SQLite example](examples/native_sqlite/build.py) builds a local
+versioned GraphC package, installs it from an exact lock and links a
+standalone command against system SQLite 3. It needs a C compiler and
+SQLite development headers. These commands create everything in a
+temporary directory.
+
+```sh
+work=$(mktemp -d)
+python3 examples/native_sqlite/build.py --bin build/dev "$work/sql"
+"$work/sql/lookup" --grant sqlite.open --grant sqlite.put --grant sqlite.get --grant sqlite.close 42
+```
+
+The command opens a private in-memory database, writes and reads an
+integer, closes the database and prints `42`. Try removing a grant to
+see `capability_denied`. Inspect `links.json` for operator choices and
+`resolution.json` for the resulting pins. To relink the same graph,
+provide the reviewed link file again.
+
+```sh
+build/dev/graphc build "$work/sql/app.sqlite" --policy tested \
+  --native "$work/sql/links.json" --exe "$work/sql/another"
+```
+
+Add `--service` for a TCP handler that calls a native package.
+
+**Review every adapter before linking.** The [package](examples/native_sqlite/package.json)
+declares types, effects, ownership, targets and assumptions. The operator
+selects the [trusted C object](examples/native_sqlite/adapter.c) by SHA-256
+and chooses the system libraries. A linked adapter runs with the program's
+OS permissions. Tests use typed recordings, so they do not establish the
+live library's behavior. Handles last for one command or service step.
+See [agent discovery](docs/semantic-library.md#compose-a-native-package)
+and the [binding ABI](docs/rfcs/0060-native-package-bindings.md).
 
 ## Scope
 

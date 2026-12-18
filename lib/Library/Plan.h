@@ -10,6 +10,8 @@ Node program(const Snapshot &, NodeID entry, std::span<const NodeID> subjects,
 Object stageRequirements(const Value &request);
 void deferBounds(Object &requirements);
 Object connection(Engine &, const Entry &from, const Entry &to);
+std::optional<Object> nativeOwnership(const Snapshot &, const Value &request,
+                                      std::span<const Match> calls);
 Value evidencePin(const Snapshot &, const graphc::Evidence &);
 Value selectionStep(Engine &, const Match &, const Value &request, bool needsContract);
 Node programContract(NodeID entry, const Signature &, const Value &request,

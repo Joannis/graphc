@@ -14,6 +14,11 @@ inline constexpr std::string_view MemoryCommand = R"grc(@GRAPHC_MEMORY_COMMAND_C
 inline constexpr std::string_view Service = R"grc(@GRAPHC_NET_C@
 @GRAPHC_SERVICE_C@)grc";
 inline constexpr std::string_view Scheduler = R"grc(@GRAPHC_SCHEDULER_C@)grc";
-std::string adapter(NodeID id, const Signature &signature, size_t memoryBytes);
-std::string serviceAdapter(NodeID id, const Signature &signature, size_t memoryBytes);
+inline constexpr std::string_view Native = R"grc(@GRAPHC_NATIVE_H@
+@GRAPHC_NATIVE_C@)grc";
+struct NativePlan;
+std::string adapter(NodeID id, const Signature &signature, size_t memoryBytes,
+                    const NativePlan *bindings);
+std::string serviceAdapter(NodeID id, const Signature &signature, size_t memoryBytes,
+                           const NativePlan *bindings);
 } // namespace graphc::host

@@ -1,5 +1,6 @@
 #include "Internal.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Packages/Sources.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Runtime/Service.h"
@@ -26,14 +27,63 @@ Value create(const Node &node, std::string label) {
 } // namespace
 
 Array topics() {
-  return {"overview",    "function", "types",    "expressions",  "contract",
-          "test",        "policy",   "module",   "example",      "input",
-          "constant",    "batch",    "layout",   "capabilities", "refactor",
-          "equivalence", "memory",   "packages", "stdlib",       "service"};
+  return {"overview", "function",     "types",    "expressions", "contract", "test",
+          "policy",   "module",       "example",  "input",       "constant", "batch",
+          "layout",   "capabilities", "refactor", "equivalence", "memory",   "packages",
+          "stdlib",   "service",      "native"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "native") {
+    Object operation{{"interface", CallInterface{{Type::U32}, Type::F64}.value()},
+                     {"effects", Array{"device.read"}},
+                     {"ownership", "value"}};
+    Object binding{{"package", "example.sensor"},
+                   {"digest", "<installed release digest>"},
+                   {"object", "<absolute path to adapter.o>"},
+                   {"sha256", "<adapter SHA-256>"},
+                   {"libraries", Array{}},
+                   {"grants", Object{{"sensors.temperature", 1}}}};
+    return Object{
+        {"abi", packages::NativeABI},
+        {"package_format", packages::Manifest::NativeFormat},
+        {"links_format", packages::NativeLinks},
+        {"resolution_format", packages::NativeResolution},
+        {"handle", packages::nativeHandle().value()},
+        {"targets", Target::triples()},
+        {"max_resources", packages::MaxNativeResources},
+        {"max_calls", protocol::MaxCalls},
+        {"header", "graphc/Runtime/NativeBinding.h"},
+        {"contract_example",
+         Object{{"abi", packages::NativeABI},
+                {"library", "probe"},
+                {"version", "1"},
+                {"targets", Target::triples()},
+                {"assumptions", Array{"Trust the adapter to return Celsius."}},
+                {"operations", Object{{"sensors.temperature", std::move(operation)}}}}},
+        {"links_template", Object{{"format", packages::NativeLinks},
+                                  {"target", Target::native().triple},
+                                  {"max_resources", 0},
+                                  {"bindings", Object{{"probe", std::move(binding)}}}}},
+        {"discovery",
+         "Use stdlib.find with external=native and trust_external=true to plan "
+         "a linked call. Inspect graph.packages with verbose=true. Read manifest.native "
+         "for operations, ownership, targets, effects and trusted assumptions. "
+         "Call the exported functions and propagate their capabilities."},
+        {"ownership", "value uses inline values. create returns a handle. borrow takes "
+                      "one as its first argument. release takes one handle and returns bool. "
+                      "The host checks adapter, resource kind and lifetime per invocation."},
+        {"execution", "Use graphc build [DB] [--service] --native FILE --exe NEW_FILE. "
+                      "The operator pins the package digest, target, adapter object SHA-256, "
+                      "allowed system libraries and call limits. Launch with one --grant "
+                      "NAME for each required operation. No automatic native grants."},
+        {"trust", "The binding key selects graphc_native_ID. For a local unpackaged call, "
+                  "replace package and digest with contract. Review adapters and system "
+                  "libraries separately. They run with the executable's OS permissions."},
+        {"testing", "Supply graphc.replay/1 to graph.execute and tests. Verification never "
+                    "loads native adapters. Replay tests only establish recorded behavior."}};
+  }
   if (topic == "service") {
     auto signature = serviceSignature();
     Object empty{{"generation", 0}, {"nonce", 0}};
@@ -94,8 +144,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"shutdown", "Use SIGINT, SIGTERM, --max-connections N or net.stop. Bound steps with "
                      "--step-ms and the entire peer lifetime with --connection-ms."},
         {"testing", "Use graph.execute with args [event,state] and input bytes to test a "
-                    "single step without I/O. Unit tests require expected_output. No "
-                    "external calls or network grants in a graph step."},
+                    "single step without I/O. Unit tests require expected_output and replay "
+                    "for external calls. See topic native for standalone bindings."},
         {"build", "graphc build --service --entry main --policy tested --exe server"},
         {"launch", "./server --listen 127.0.0.1:0"}};
   }
@@ -147,8 +197,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                             "Apply its changes with specification authority."},
         {"effects",
          "effects permits operations. [] requires purity. required_effects requires actual "
-         "operation sites, which may be conditional. Choose external live or replay and "
-         "trust_external for provider assumptions. Only the launcher grants live access."},
+         "operation sites, which may be conditional. Choose external live, native or replay "
+         "and trust_external for declared assumptions. Native plans need a separate "
+         "operator link. Only the launcher grants live access."},
         {"resources",
          "Use stdlib.estimate_resources by implementation or program id. sizes.arguments "
          "bounds lengths or nonnegative i64 values. sizes.input_bytes bounds input. "
@@ -187,6 +238,8 @@ Value describe(const SessionOptions &options, const Value &args) {
                             {"version", "1.0.0"},
                             {"dependencies", Object{{"demo.math", "^1.0.0"}}}}},
         {"lock_format", packages::Lockfile::Format},
+        {"native",
+         "Optional graphc.package/2 declares typed native imports. See topic native."},
         {"trusted_releases", options.sources ? options.sources->catalog().size() : 0},
         {"standard_library",
          "Use graphc stdlib list for public symbols and graphc stdlib "
@@ -278,6 +331,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"declare", "Optional function payload field. Declare the same name and resolved "
                     "interface in every caller and export. Use dot-separated labels."},
         {"grants", options.grants ? options.grants->describe() : Object{}},
+        {"standalone", "See topic native for operator-selected, linked adapters."},
         {"live", "Only graph.execute with live=true and matching host grants can perform "
                  "real I/O. Calls may have lasting effects even if a later call fails."},
         {"testing", "Supply the replay field returned by live execution to graph.execute "
