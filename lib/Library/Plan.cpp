@@ -32,7 +32,7 @@ Object stageRequirements(const Value &request) {
   Object common = request.object();
   for (auto key : {"params", "output", "requires", "ensures", "properties", "text", "via",
                    "test", "entry", "depth", "required_effects", "steps", "result_step",
-                   "generic", "bindings", "sizes"})
+                   "generic", "bindings", "sizes", "recovery"})
     common.erase(key);
   deferBounds(common);
   // Filter out calls lacking a summary before expending a wrapper proof.
@@ -255,7 +255,8 @@ Node programContract(NodeID entry, const Signature &sig, const Value &request,
 // A matching fingerprint alone only identifies code. Recheck the actual
 // selection against the requested requirements and regenerate all the pins.
 // The inventory and unselected alternatives never participate in replay.
-void validateSelection(Engine &engine, const Node &manifest) {
+Object validateSelection(Engine &engine, const Node &manifest) {
+  Object report;
   const auto &data = manifest.payload;
   const auto &request = data.at("request");
   const auto &view = engine.view();
@@ -341,8 +342,14 @@ void validateSelection(Engine &engine, const Node &manifest) {
     formal |= match.requiresFreshArena();
     matches.emplace_back(std::move(match));
   }
-  require(!nativeOwnership(view, NodeID::parse(data.at("entry").string()), request, matches),
-          "unestablished native resource lifetime");
+  auto selectedEntry = NodeID::parse(data.at("entry").string());
+  if (auto *policy = request.find("recovery")) {
+    require(recoveryPolicy(matches, *policy) == *policy, "missing operation pins");
+    Array outstanding;
+    report = checkRecovery(engine, selectedEntry, request, outstanding);
+  } else
+    require(!nativeOwnership(view, selectedEntry, request, matches),
+            "unestablished native resource lifetime");
   for (size_t i = 0; i < n; ++i) {
     auto &match = matches[i];
     auto &e = entries[i];
@@ -381,5 +388,6 @@ void validateSelection(Engine &engine, const Node &manifest) {
     require(evidence.status == Status::Proven && pin == evidencePin(view, evidence),
             "wrapper proof does not match the resolution");
   }
+  return report;
 }
 } // namespace graphc::library

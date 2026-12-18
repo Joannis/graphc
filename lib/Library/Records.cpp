@@ -15,7 +15,8 @@ constexpr std::pair<std::string_view, K> formats[] = {
     {Implementation, K::Operation}, {Applicability, K::Effect},
     {Evidence, K::Environment},     {Resolution, K::Environment},
     {Dataflow, K::Environment},     {Bounded, K::Environment},
-    {Generic, K::Operation},        {SelectedResult, K::Environment}};
+    {Generic, K::Operation},        {SelectedResult, K::Environment},
+    {CheckedFlow, K::Environment}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -207,7 +208,8 @@ Node record(NodeID id, const Value &data, Value metadata) try {
              {ref(data, "contract"), D::Contract}};
     (void)Family(data);
   } else if (resolutionFormat(tag)) {
-    if (tag == Bounded || (tag == SelectedResult && data.find("bounds"))) {
+    if (tag == Bounded ||
+        ((tag == SelectedResult || tag == CheckedFlow) && data.find("bounds"))) {
       fields(data, {"format", "entry", "target", "request", "steps", "policy", "body",
                     "contract", "bounds"});
       auto &bounds = data.at("bounds");
@@ -228,10 +230,14 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     edges.push_back({ref(data, "entry"), D::Implementation});
     data.at("target").object();
     auto &request = data.at("request");
-    require(bool(request.find("result_step")) == (tag == SelectedResult),
+    require(bool(request.find("recovery")) == (tag == CheckedFlow),
+            "resolution format does not match the recovery policy");
+    require(tag == CheckedFlow ||
+                bool(request.find("result_step")) == (tag == SelectedResult),
             "resolution format does not match the result selection");
     require(tag == Bounded ||
-                bool(request.find("steps")) == (tag == Dataflow || tag == SelectedResult),
+                bool(request.find("steps")) ==
+                    (tag == Dataflow || tag == SelectedResult || tag == CheckedFlow),
             "resolution format does not match the call wiring");
     Digest::parse(data.at("policy").string());
     Digest::parse(data.at("body").string());
@@ -247,7 +253,7 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     }
     const auto &steps = data.at("steps").array();
     require(!steps.empty() && steps.size() <= 8, "expected 1..8 resolution steps");
-    if (tag == SelectedResult)
+    if (tag == SelectedResult || (tag == CheckedFlow && request.find("result_step")))
       require(request.at("result_step").unsignedInteger() < steps.size() - 1,
               "selected result must precede the end of the schedule");
     if (data.at("request").find("steps"))

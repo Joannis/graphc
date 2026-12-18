@@ -580,6 +580,11 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
         !readSignature(program, wrapper).capabilities.empty()) {
       auto *mode = node.payload.at("request").find("external");
       authorize(mode && *mode == "native", "resolution does not admit native execution");
+      if (auto *recovery = node.payload.at("request").find("recovery"))
+        if (!policy || *policy != *recovery || entry != wrapper)
+          throw Error("obligation_policy",
+                      "checked composition requires its approved entry and policy",
+                      wrapper.str());
     }
   }
   auto selection =

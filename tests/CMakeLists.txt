@@ -81,6 +81,10 @@ add_test(NAME acceptance.native_bindings COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/native_bindings.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})
 set_tests_properties(acceptance.native_bindings PROPERTIES TIMEOUT 240)
+add_test(NAME acceptance.checked_composition COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/checked_composition.py --bin $<TARGET_FILE_DIR:graphc>
+  --cc ${CMAKE_C_COMPILER})
+set_tests_properties(acceptance.checked_composition PROPERTIES TIMEOUT 180)
 add_test(NAME acceptance.resource_lifetimes COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/resource_lifetimes.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})

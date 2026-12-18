@@ -249,7 +249,7 @@ Value normalize(const Value &request, std::string_view op) {
       continue;
     if (op == "generalize" && key == "declaration")
       continue;
-    if (op == "compose" && (key == "steps" || key == "result_step"))
+    if (op == "compose" && (key == "steps" || key == "result_step" || key == "recovery"))
       continue;
     if ((op == "compose" || op == "specialize") &&
         (key == "depth" || key == "resolution" || key == "test" || key == "via" ||
@@ -365,6 +365,8 @@ Value normalize(const Value &request, std::string_view op) {
     fields.erase("properties");
   if (!methods.empty())
     fields["evidence"] = std::move(methods);
+  if (request.find("recovery"))
+    expandRecovery(fields);
   if (request.find("steps")) {
     fields["steps"] = normalizeSteps(fields);
     if (auto *selected = request.find("result_step");

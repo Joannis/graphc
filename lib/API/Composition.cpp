@@ -25,29 +25,6 @@ static std::string_view wrapperScope(const Signature &sig, const Value &request,
   return *post == true ? "safety" : "checked_contract";
 }
 
-// A release can end a lifetime even if its status is ignored. Report
-// external results with no consumer. A wire alone does not establish
-// correct error handling, which requires an application outcome policy.
-static std::set<size_t> consumedResults(const Value &request) {
-  std::set<size_t> used{request.at("result_step").unsignedInteger()};
-  auto visit = [&](const Value &ref) {
-    auto *source = &ref;
-    while (source->array().front() == "field")
-      source = &source->array()[1];
-    if (source->array().front() == "step")
-      used.insert(source->array()[1].unsignedInteger());
-  };
-  for (const auto &step : request.at("steps").array()) {
-    for (const auto &arg : step.at("args").array())
-      visit(arg);
-    if (auto *when = step.find("when")) {
-      visit(*when);
-      visit(step.at("otherwise"));
-    }
-  }
-  return used;
-}
-
 // Derive the outstanding obligations from the checked selection, even
 // when the caller supplied only a manifest UUID and revision. A valid pin
 // does not establish a provider's promises or a missing wrapper property.
@@ -61,7 +38,11 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
   std::set<NodeID> foreign;
   bool checkedResources = false;
   if (!sig.capabilities.empty() || !target.isNative()) {
-    auto used = request.find("result_step") ? consumedResults(request) : std::set<size_t>{};
+    bool inspectUnused = request.find("result_step") && !request.find("recovery");
+    auto used =
+        inspectUnused
+            ? library::consumedResults(request, request.at("result_step").unsignedInteger())
+            : std::set<size_t>{};
     const auto &steps = data.at("steps").array();
     for (size_t i = 0; i < steps.size(); ++i) {
       auto e = Entry::read(view, view.at(id(steps[i], "implementation")));
@@ -72,7 +53,7 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
             Object{{"code", native ? "native_assumptions" : "provider_assumptions"},
                    {"step", i},
                    {"assumptions", external.at("assumptions")}});
-        if (request.find("result_step") && !used.contains(i))
+        if (inspectUnused && !used.contains(i))
           obligations.emplace_back(Object{{"code", "unused_external_result"}, {"step", i}});
         if (native && (request.at("external") == "native" || request.find("result_step")))
           checkedResources |= library::requiresLifetimeCheck(e, request);
@@ -153,6 +134,10 @@ static Value replay(Catalog &catalog, const Value &request) {
                 {"replayed", true},       {"selections", std::move(selected)}};
   result.merge(wrapperDetails(engine.view(), manifest, sig, scope, catalog.options.policy,
                               target, bounds ? &bounds->resources : nullptr));
+  if (inputs.find("recovery"))
+    for (auto &item : result.at("selections").array())
+      if (item.at("id") == manifest.id.str())
+        result["semantic_obligations"] = item.at("semantic_obligations");
   return result;
 }
 
@@ -199,10 +184,19 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   auto policy = library::policyKey(catalog.options.policy).hex();
   bool bounded = library::needsBounds(request) || !expanded.empty();
   bool selected = request.find("result_step");
-  auto digest = hash(selected  ? "library/selected-result/1"
-                     : bounded ? "library/bounded/1"
-                     : flow    ? "library/dataflow/1"
-                               : "library/pipeline/1",
+  auto *recovery = request.find("recovery");
+  if (recovery) {
+    try {
+      normalized["recovery"] = library::recoveryPolicy(path.calls, *recovery);
+    } catch (const Error &error) {
+      return blocked("semantic_obligations", diagnostic(error));
+    }
+  }
+  auto digest = hash(recovery   ? "library/checked-flow/1"
+                     : selected ? "library/selected-result/1"
+                     : bounded  ? "library/bounded/1"
+                     : flow     ? "library/dataflow/1"
+                                : "library/pipeline/1",
                      encode(Array{normalized, steps, target.identity(), policy}))
                     .hex();
   auto entry =
@@ -243,7 +237,18 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   (void)packages::installed(checked.view());
   registerVerification(checked, target, catalog.options.runner, catalog.options.solver);
   checked.run("type_check", entry);
-  if (auto failure = library::nativeOwnership(checked.view(), entry, request, path.calls))
+  Object analysisReport;
+  if (recovery) {
+    Array outstanding;
+    try {
+      analysisReport = library::checkRecovery(checked, entry, normalized, outstanding);
+    } catch (const Error &error) {
+      auto report = diagnostic(error).object();
+      report["outstanding"] = std::move(outstanding);
+      return blocked("semantic_obligations", std::move(report));
+    }
+  } else if (auto failure =
+                 library::nativeOwnership(checked.view(), entry, request, path.calls))
     return blocked("native_ownership", std::move(*failure));
   library::checkResolutions(checked, catalog.options.policy, entry);
   auto analysis = library::analyze(checked, entry, request);
@@ -288,10 +293,11 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     evidence.emplace_back(verified.value());
   }
   auto manifestID = NodeID::named("library/resolution/" + entry.str());
-  Object payload{{"format", selected  ? library::SelectedResult
-                            : bounded ? library::Bounded
-                            : flow    ? library::Dataflow
-                                      : library::Resolution},
+  Object payload{{"format", recovery   ? library::CheckedFlow
+                            : selected ? library::SelectedResult
+                            : bounded  ? library::Bounded
+                            : flow     ? library::Dataflow
+                                       : library::Resolution},
                  {"entry", entry.str()},
                  {"target", target.identity()},
                  {"policy", policy},
@@ -334,6 +340,8 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
                 {"evidence", std::move(evidence)},
                 {"plan_stats", statistics(checked)}};
   result.merge(std::move(details));
+  if (recovery)
+    result["semantic_obligations"] = std::move(analysisReport);
   return result;
 }
 

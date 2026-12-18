@@ -291,6 +291,27 @@ grant the calls. `external:"replay"` lets agents check a recording
 without granting any live execution. A replay-only resolution cannot
 be linked as native. See [RFC 0060](rfcs/0060-native-package-bindings.md).
 
+### Generate error handling and cleanup
+
+For a Result-valued plan, supply the application obligation document as
+`request.recovery`. Select a cleanup operation with `defer` on its
+acquisition. Declare the success value for an integer status with
+`expect` or map a Boolean failure with `error`. Result steps expose the
+checked success payload to later calls. The planner propagates the
+first failure and attempts each registered cleanup once on normal exits.
+Inspect `semantic_obligations` and the separate trust, proof and link
+requirements. See [RFC 0078](rfcs/0078-checked-composition.md).
+
+With the sibling GraphPkg workspace built, run the [Rally query](../examples/rally_query.py)
+in a temporary checked project. It uses the service's SQLite policy and
+seven replay cases. The second command also trusts the local adapter
+approved for Rally and runs a standalone binary against a private database.
+
+```sh
+python3 examples/rally_query.py
+python3 examples/rally_query.py --live
+```
+
 ## Prove a multi-input program
 
 The [ID file example](../examples/stdlib/verified.py) specifies four calls

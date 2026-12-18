@@ -263,7 +263,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"records", Array{library::Capability, library::Specification,
                           library::Implementation, library::Evidence, library::Applicability,
                           library::Resolution, library::Dataflow, library::Bounded,
-                          library::SelectedResult, library::Generic}},
+                          library::SelectedResult, library::CheckedFlow, library::Generic}},
         {"catalog", "Install a launcher-selected package set. Only direct exports and local "
                     "bindings are selectable."},
         {"discovery", "Use stdlib.search for lexical hints. stdlib.find checks typed "
@@ -323,7 +323,10 @@ Value describe(const SessionOptions &options, const Value &args) {
          "steps with args from [arg,i], [step,i], [literal,type,value] or "
          "[field,source,key]. "
          "Use when and otherwise for a conditional call. Set result_step to return an "
-         "earlier value after all calls, including cleanup. Use via for pipeline "
+         "earlier value after all calls, including cleanup. For a Result output set "
+         "recovery to graphc.obligations/1. Steps accept expect for integer success, "
+         "error for the failure value and defer for a cleanup step. Result sources "
+         "supply their checked success values. Use via for pipeline "
          "intermediates "
          "and test for a wrapper test. Plans and replay report compatibility_scope. "
          "Request ensures or a named law for a checked_contract. A safety proof alone "

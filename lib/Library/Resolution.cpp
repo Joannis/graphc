@@ -116,11 +116,13 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
         require(*runtimeMemory >= budget->unsignedInteger(),
                 "runtime memory is below the selection assumption");
     auto selected = decode(engine.run("library_resolution", manifest).bytes);
-    validateSelection(engine, node);
+    auto recovery = validateSelection(engine, node);
     Object result{{"id", manifest.str()},
                   {"revision", node.revision.hex()},
                   {"entry", entry.str()},
                   {"steps", std::move(selected)}};
+    if (!recovery.empty())
+      result["semantic_obligations"] = std::move(recovery);
     if (auto *bounds = data.find("bounds"))
       result["bounds"] = *bounds;
     if (auto *step = data.at("request").find("result_step"))

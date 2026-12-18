@@ -71,6 +71,9 @@
   the same implementation. Keep the [selected result](rfcs/0075-scheduled-results.md)
   live through cleanup and charge every later call. Establish every reached precondition from the
   entry domain and existing proofs. Never assume a stage's domain globally.
+- For [checked composition](rfcs/0078-checked-composition.md), branch before
+  unwrapping. Run registered cleanup once on normal exits, in reverse order.
+  Keep the first error. Recheck the selected policy and all operation pins.
 - Transfer a generic theorem only through a checked element embedding.
   Keep element roles separate from indices and literals. Recheck the
   specialized signature, exact body, formula, invariant and domain.

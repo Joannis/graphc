@@ -52,14 +52,33 @@ Array normalizeSteps(const Value &request) {
   auto &steps = request.at("steps").array();
   require(depth && depth <= 8 && !steps.empty() && steps.size() <= depth,
           "expected one to eight calls within the depth bound");
-  (void)Flow(request);
+  Flow flow(request);
+  auto lastScope = flow.resultStep + 1;
   Array normalized;
   for (const auto &step : steps) {
     auto criteria = step.object();
+    Object recovery;
+    auto prior = normalized.size();
+    if (request.find("recovery")) {
+      auto *scope = step.find("cleanup_for");
+      require(bool(scope) == (prior > flow.resultStep),
+              "cleanup calls must follow the selected result");
+      if (scope) {
+        require(scope->unsignedInteger() < lastScope && !step.find("when"),
+                "cleanup needs an unconditional call in reverse scope order");
+        lastScope = scope->unsignedInteger();
+        prior = lastScope + 1;
+      }
+      for (auto key : {"cleanup_for", "expect", "error"})
+        if (auto *value = step.find(key)) {
+          recovery[key] = *value;
+          criteria.erase(key);
+        }
+    }
     const auto &args = step.at("args");
     require(args.array().size() <= MaxParameters, "too many inputs for a scheduled call");
     for (auto &arg : args.array())
-      validateSource(arg, count, normalized.size());
+      validateSource(arg, count, prior);
     criteria.erase("args");
     auto *when = step.find("when"), *other = step.find("otherwise");
     require(bool(when) == bool(other), "when and otherwise must be supplied together");
@@ -76,6 +95,7 @@ Array normalizeSteps(const Value &request) {
                   key == "evidence_policy" || key == "required_effects",
               "unexpected stage requirement: " + key);
     auto fields = normalize(criteria, "find").object();
+    fields.merge(recovery);
     fields["args"] = args;
     if (when) {
       fields["when"] = *when;
@@ -93,7 +113,8 @@ Value stepRequirements(const Value &request, size_t index, const Entry &entry) {
   // prove that every *reached* call falls within the offered domain.
   common["requires"] = entry.specification->payload.at("requires");
   for (auto &[key, value] : step.object()) {
-    if (key == "args" || key == "when" || key == "otherwise")
+    if (key == "args" || key == "when" || key == "otherwise" || key == "cleanup_for" ||
+        key == "expect" || key == "error")
       continue;
     if (key == "evidence") {
       mergeItems(common, key, value);
@@ -125,7 +146,7 @@ bool flowRequiresProof(const Value &request, std::span<const Match> calls) {
          });
 }
 
-Flow::Flow(const Value &request) {
+Flow::Flow(const Value &request) : recovering(request.find("recovery") != nullptr) {
   auto count = request.at("steps").array().size();
   require(count != 0, "expected a nonempty schedule");
   auto *selected = request.find("result_step");
@@ -135,18 +156,28 @@ Flow::Flow(const Value &request) {
   require(signature.value().at("params") == request.at("params"),
           "use concrete input types for a dataflow plan");
   signature.effects.memory = signature.hasCollections();
+  if (recovering) {
+    signature.result = Type::parse(request.at("output"));
+    require(signature.result.kind() == Type::Kind::Result &&
+                signature.result.value() == request.at("output"),
+            "recovery requires a concrete Result output");
+  }
 }
 
-Flow::Source Flow::source(const Value &ref) const {
+Flow::Source Flow::source(const Value &ref, size_t depth) const {
   auto &a = ref.array();
   if (a[0] == "arg")
     return {signature.parameters.at(a[1].unsignedInteger()), ref};
   if (a[0] == "step") {
     auto index = a[1].unsignedInteger();
-    return {results.at(index), Array{"local", results.size() - index - 1}};
+    auto type = results.at(index);
+    Value local = Array{"local", depth - index - 1};
+    if (recovering && type.kind() == Type::Kind::Result)
+      return {type.part(0), Array{"unwrap", std::move(local)}};
+    return {type, std::move(local)};
   }
   if (a[0] == "field") {
-    auto base = source(a[1]);
+    auto base = source(a[1], depth);
     if (base.type.kind() != Type::Kind::Record || base.type.boxed() ||
         std::ranges::find(base.type.labels(), a[2].string()) == base.type.labels().end())
       throw Error("composition", "field source requires an inline record with that field");
@@ -164,6 +195,12 @@ Array Flow::argumentTypes(const Value &step) const {
 }
 
 bool Flow::accepts(const Value &step, const Signature &callee) const {
+  if (recovering && results.size() == resultStep) {
+    const auto &result = callee.result;
+    if ((result.kind() == Type::Kind::Result ? result.part(0) : result) !=
+        signature.result.part(0))
+      return false;
+  }
   auto &args = step.at("args").array();
   if (args.size() != callee.parameters.size())
     return false;
@@ -178,8 +215,12 @@ bool Flow::accepts(const Value &step, const Signature &callee) const {
 
 void Flow::append(const Value &step, NodeID subject, const Signature &callee) {
   require(accepts(step, callee), "incompatible scheduled call");
+  // A deferred call sees exactly the acquisition prefix and the saved
+  // result of the protected region. Its input cannot name later locals.
+  auto *scope = step.find("cleanup_for");
+  size_t depth = scope ? scope->unsignedInteger() + 2 : results.size();
   auto wire = [&](const Value &ref, const Type &parameter, Value port) {
-    auto [type, value] = source(ref);
+    auto [type, value] = source(ref, depth);
     const char *transfer = "copy";
     if (type != parameter) {
       transfer = "borrow";
@@ -206,7 +247,7 @@ void Flow::append(const Value &step, NodeID subject, const Signature &callee) {
     call = Array{"if", std::move(condition), std::move(call), std::move(other)};
   }
   calls.emplace_back(std::move(call));
-  if (results.size() == resultStep)
+  if (!recovering && results.size() == resultStep)
     signature.result = callee.result;
   results.push_back(callee.result);
   signature.effects.memory |= callee.effects.memory;
@@ -219,7 +260,11 @@ void Flow::append(const Value &step, NodeID subject, const Signature &callee) {
   require(signature.capabilities.size() <= MaxCapabilities, "too many provider interfaces");
 }
 
-Node Flow::finish(NodeID entry) && {
+Node Flow::finish(NodeID entry, const Value &request) && {
+  if (recovering)
+    return makeFunction(
+        entry, signature,
+        recoveryBody(request, signature.result, std::move(calls), results, resultStep));
   // Keep the selected value live across the suffix. The ordinary type and
   // lifetime checks reject a move or a release that invalidates this use.
   auto count = calls.size();
@@ -262,6 +307,6 @@ Node dataflow(const Snapshot &snapshot, NodeID entry, std::span<const NodeID> su
       require(std::ranges::find(allowed->array(), Value("memory.read")) !=
                   allowed->array().end(),
               "dataflow inputs require memory.read");
-  return std::move(flow).finish(entry);
+  return std::move(flow).finish(entry, request);
 }
 } // namespace graphc::library

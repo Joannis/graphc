@@ -1,4 +1,5 @@
 #include "../Semantics/Functions.h"
+#include "Application.h"
 #include "Assertions.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Semantics/Module.h"
@@ -238,7 +239,8 @@ void checkPins(Report &report, const Snapshot &snapshot, const ExportTable &expo
 }
 
 Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
-               std::optional<NodeID> target, const EvidencePolicy &launchPolicy) {
+               std::optional<NodeID> target, const EvidencePolicy &launchPolicy,
+               bool requireApplicationTests = false) {
   Report report{required, 0, {}, {}, {}, target};
   bool hasIntegration = false;
   const auto &global = required.global();
@@ -282,13 +284,14 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
     engine.event("type_checks_carried", plan->carried());
     for (auto id : plan->work)
       functions.push_back({"type_check", id});
-    if (global.contains(Requirement::Unit) || global.contains(Requirement::Contract) ||
+    if (requireApplicationTests || global.contains(Requirement::Unit) ||
+        global.contains(Requirement::Contract) ||
         (required.digest() && global.contains(Requirement::Reproduce))) {
       auto ids = snapshot.select({NodeKind::Function});
       if (required.digest() && ids.empty())
         report.diagnostics.push_back(
             diagnostic(Error("missing_subject", "policy requires functions")));
-      if (global.contains(Requirement::Unit))
+      if (requireApplicationTests || global.contains(Requirement::Unit))
         untested.insert(ids.begin(), ids.end());
       if (global.contains(Requirement::Contract))
         unproven.insert(ids.begin(), ids.end());
@@ -397,6 +400,11 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
 
 Report verify(Engine &engine, const EvidencePolicy &required, unsigned jobs) {
   return resolve(engine, required, jobs, {}, required);
+}
+
+Report detail::verifyApplication(Engine &engine, const EvidencePolicy &launchPolicy,
+                                 unsigned jobs) {
+  return resolve(engine, launchPolicy, jobs, {}, launchPolicy, true);
 }
 
 Report verifyTarget(Engine &engine, NodeID target, unsigned jobs,

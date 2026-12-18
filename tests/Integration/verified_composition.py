@@ -216,6 +216,43 @@ def check_branch(client):
     no_steps = {"params": ["i64"], "output": "i64", "result_step": 0}
     assert client.call("stdlib.compose", request=no_steps, error=True)["error"] == "field"
 
+    # A generated status branch establishes the next callee's domain.
+    # Even on an early error the deferred call needs a proved precondition.
+    def quotient(left, right):
+        return {"capability": "math.divide", "args": [left, right]}
+
+    one = ["literal", "i64", 1]
+    zero = ["literal", "i64", 0]
+    first = quotient(LOW, one)
+    last = quotient(["literal", "i64", 10], ["step", 0])
+    cleanup = quotient(one, one) | {"expect": 1}
+    checked = {
+        "params": ["i64"],
+        "output": {"ok": "i64", "error": "i64"},
+        "recovery": {"format": "graphc.obligations/1", "operations": {}},
+        "steps": [first | {"expect": 2, "defer": cleanup}, last],
+        "ensures": [
+            "if",
+            ["eq", LOW, 2],
+            ["if", ["is_ok", RESULT], ["eq", ["unwrap", RESULT], 5], False],
+            ["if", ["is_ok", RESULT], False, ["eq", ["unwrap_error", RESULT], LOW]],
+        ],
+        "constraints": {"allocations": 0},
+        "test": {"args": [2], "expected": {"ok": 5}},
+    }
+    plan = compose(client, checked)
+    tx = stage(client, plan)
+    assert plan["compatibility_scope"] == "checked_contract" and not plan["obligations"]
+    assert plan["resolution"]["manifest"]["bounds"] == plan["resource_evidence"]
+    result = client.call("execute", tx=tx, id=plan["entry"], inputs=[[2], [0], [3]])
+    assert result["results"] == [{"ok": 5}, {"error": 0}, {"error": 3}]
+    client.call("abort", tx=tx)
+    for step in (
+        first | {"expect": 0},
+        first | {"expect": 2, "defer": quotient(one, zero) | {"expect": 1}},
+    ):
+        assert not compose(client, checked | {"steps": [step, last]})["changes"]
+
 
 def check_views(client):
     # The vector and Unicode proofs quantify over a free index in addition

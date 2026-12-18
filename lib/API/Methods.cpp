@@ -1004,6 +1004,12 @@ static void semanticFields(Object &fields, std::string_view op) {
                  {"maximum", 7},
                  {"description", "Zero-based step to return after all scheduled calls. "
                                  "Defaults to the last step."}};
+      extra["recovery"] = Object{
+          {"type", "object"},
+          {"required", Array{"format", "operations"}},
+          {"description", "graphc.obligations/1 for a Result plan. Branch on Result, "
+                          "integer expect or Boolean error. Attach defer to register a "
+                          "cleanup call. Propagate the first failure."}};
     }
     extra["entry"] = uuid;
     extra["depth"] = Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 8}};

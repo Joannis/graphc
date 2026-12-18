@@ -17,6 +17,6 @@ Value evidencePin(const Snapshot &, const graphc::Evidence &);
 Value selectionStep(Engine &, const Match &, const Value &request, bool needsContract);
 Node programContract(NodeID entry, const Signature &, const Value &request,
                      const std::set<NodeID> &premises, const std::set<NodeID> &expanded);
-void validateSelection(Engine &, const Node &manifest);
+Object validateSelection(Engine &, const Node &manifest);
 
 } // namespace graphc::library

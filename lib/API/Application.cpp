@@ -1,4 +1,5 @@
 #include "Application.h"
+#include "../Verification/Application.h"
 #include "../Verification/Assertions.h"
 #include "Internal.h"
 #include "graphc/API/JSON.h"
@@ -249,10 +250,8 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   Engine engine(*store, graph, options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
   bool inspect = op == "graph.app_obligations";
-  auto report = verify(engine, inspect ? Policy::Default : Policy::Tested, options.jobs);
-  if (report.ok() && options.policy.value() != EvidencePolicy(Policy::Default).value() &&
-      (inspect || options.policy.value() != EvidencePolicy(Policy::Tested).value()))
-    report = verify(engine, options.policy, options.jobs);
+  auto report = inspect ? verify(engine, options.policy, options.jobs)
+                        : detail::verifyApplication(engine, options.policy, options.jobs);
   // Checked drafts often change before their fixtures. A failing example
   // must still fail inspection, but need not hide a protocol diagnostic
   // when the graph itself passed structural verification.
@@ -270,6 +269,7 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   bool tracked = false;
   Object checkedPolicy;
   Array outstanding;
+  Array selected;
   auto *rules = source.policy.isNull() ? nullptr : &source.policy;
   try {
     Object operations;
@@ -282,6 +282,17 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
       merged["operations"] = std::move(operations);
       *rules = std::move(merged);
       checkedPolicy = checkObligations(engine, entry, *rules, outstanding);
+    }
+    if (verified) {
+      selected = library::checkResolutions(engine, options.policy, entry, false,
+                                           options.runner.memoryBytes);
+      for (const auto &item : selected)
+        if (auto *checked = item.find("semantic_obligations"))
+          if (!rules || item.at("entry") != entry.str() ||
+              checked->at("policy") != checkedPolicy.at("policy"))
+            throw Error("obligation_policy",
+                        "application must use the checked composition entry and policy",
+                        item.at("entry").string());
     }
   } catch (const Error &error) {
     if (!inspect)
@@ -299,8 +310,6 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                     Digest::parse(item.at("object").string()));
   auto *evidence =
       options.policy.global().contains(Requirement::Reproduce) ? &checked : nullptr;
-  auto selected = library::checkResolutions(engine, options.policy, entry, false,
-                                            options.runner.memoryBytes);
   auto sig = readSignature(graph, entry);
   Object result{{"ok", true},
                 {"entry", entry.str()},

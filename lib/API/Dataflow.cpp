@@ -111,7 +111,7 @@ Value planDataflow(Catalog &catalog, const Value &request, const Target &target)
         ++edges;
         auto &e = *entry;
         auto bindings = prior.path.bindings;
-        if (i == prior.flow.resultStep &&
+        if (!request.find("recovery") && i == prior.flow.resultStep &&
             !unify(request.at("output"), e.sig.result.value(), bindings))
           continue;
         try {
