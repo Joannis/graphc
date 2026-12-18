@@ -35,6 +35,10 @@
 - A package cannot choose a registry or grant itself host services. Source
   trust belongs to the launcher. Keep remote fetch separate from sessions,
   verification and graph execution.
+- Resolve an inferred store and local catalog within one trusted project.
+  Refuse ambiguous paths and never infer grants, policy or editing privileges.
+  A new `graphc init` installation must derive its catalog from bundled recipes
+  and pass the ordinary package verification and publication gates.
 - A semantic library name can retrieve candidates. Require typed implication
   for requested guarantees and a checked bound for each hard resource limit.
   Keep assumptions, provable properties, estimates and observations distinct.

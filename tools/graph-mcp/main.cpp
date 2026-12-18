@@ -1,4 +1,4 @@
-#include "../Options.h"
+#include "../Project.h"
 #include "graphc/API/JSON.h"
 #include <algorithm>
 #include <chrono>
@@ -12,6 +12,8 @@ const Object Server{{"name", "graph-mcp"}, {"version", GRAPHC_VERSION}};
 const Object Capabilities{{"tools", Object{}}};
 const char *FullInstructions =
     "Use graph.search and graph.query for discovery. Find typed patterns with graph.find. "
+    "Use stdlib.find for installed capabilities. In a new project run graphc init "
+    "and restart the server to load its local catalog. "
     "Compare functions with graph.equivalence. Use equivalence=true in graph.refactor "
     "to require proof before staging. Carry the tx from graph.begin "
     "through staging, verification and graph.commit. A failed commit leaves the draft open.";
@@ -46,12 +48,18 @@ Object toolResult(Value result, bool failed, bool structuredOnly) {
 
 class ServerLoop {
 public:
-  ServerLoop(Store &store, SessionOptions options, bool structuredOnly)
-      : session(store, std::move(options)), structuredOnly(structuredOnly) {}
+  ServerLoop(Project project, SessionOptions options, bool structuredOnly)
+      : project(std::move(project)), options(std::move(options)),
+        structuredOnly(structuredOnly) {
+    // Opening a store can create files or run a migration. A handshake
+    // alone must leave a discovered workspace untouched.
+    if (!this->project.inferred)
+      (void)session();
+  }
   const char *instructions() const {
-    return session.selection().all() ? FullInstructions
-                                     : "Use only the graph tools listed for this session. "
-                                       "Keep any transaction handle private.";
+    return options.tools.all() ? FullInstructions
+                               : "Use only the graph tools listed for this session. "
+                                 "Keep any transaction handle private.";
   }
   std::optional<Value> handle(const Value &request) {
     if (!std::holds_alternative<Object>(request.data) || !request.find("jsonrpc") ||
@@ -107,19 +115,19 @@ public:
       if (method == "tools/list") {
         if (params.find("cursor"))
           return error(id, -32602, "Unknown cursor");
-        Object catalog{{"tools", session.selection().catalog()}};
+        Object catalog{{"tools", options.tools.catalog()}};
         if (modern) {
           // A launcher-selected catalog can vary by session. Include the
           // required hints but mark those catalogs immediately stale.
           catalog["cacheScope"] = "private";
-          catalog["ttlMs"] = session.selection().all() ? 60000 : 0;
+          catalog["ttlMs"] = options.tools.all() ? 60000 : 0;
         }
         return success(std::move(catalog), modern);
       }
       if (method != "tools/call")
         return error(id, -32601, "Method not found");
       const auto &name = params.at("name").string();
-      if (!session.selection().includes(name))
+      if (!options.tools.includes(name))
         return error(id, -32602, "Unknown tool: " + name);
       const Value &args = params.find("arguments") ? params.at("arguments") : empty;
       args.object();
@@ -132,7 +140,7 @@ public:
         }
         if (++calls > 256)
           throw Error("rate_limit", "retry after one second");
-        auto result = session.call(name, args);
+        auto result = session().call(name, args);
         bool failed = result.find("ok") && !result.at("ok").boolean();
         return success(toolResult(std::move(result), failed, compact), modern);
       } catch (const Error &e) {
@@ -146,7 +154,17 @@ public:
   }
 
 private:
-  Session session;
+  Session &session() {
+    if (!active) {
+      store = project.open();
+      active = std::make_unique<Session>(*store, options);
+    }
+    return *active;
+  }
+  Project project;
+  SessionOptions options;
+  std::unique_ptr<Store> store;
+  std::unique_ptr<Session> active;
   bool structuredOnly;
   bool legacy = false;
   bool legacyHasStructuredResults = false;
@@ -159,29 +177,42 @@ int main(int argc, char **argv) {
   try {
     if (argc == 2 && helpFlag(argv[1])) {
       auto flags = launchFlags(true);
+      flags.emplace_back("--db DB (explicit database, disables discovery)");
+      flags.emplace_back("--project DIR (discover in this directory only)");
+      flags.emplace_back("--show-project (print resolved paths without opening a store)");
       flags.emplace_back("--capabilities FILE");
       flags.emplace_back("--packages FILE");
       flags.emplace_back("--structured-only");
       flags.emplace_back("--tools NAME[,NAME...] (graph.* or stdlib.* methods)");
-      std::cout << json(Object{{"usage", "graph-mcp --db DB [options]"},
-                               {"options", std::move(flags)},
-                               {"transport", "stdio"},
-                               {"protocols", supported()}})
-                << '\n';
+      std::cout
+          << json(Object{
+                 {"usage", "graph-mcp [--db DB | --project DIR] [options]"},
+                 {"discovery",
+                  "Search from the working directory up to the nearest project or Git root. "
+                  "Default .graphc/graph.sqlite and optional .graphc/sources.json."},
+                 {"options", std::move(flags)},
+                 {"transport", "stdio"},
+                 {"protocols", supported()}})
+          << '\n';
       return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--version") {
       std::cout << json(Server) << '\n';
       return 0;
     }
-    int index = argc > 1 && std::string_view(argv[1]) == "--db" ? 2 : 1;
-    if (argc <= index)
-      throw Error("usage", "graph-mcp --db DB [--policy POLICY | --policy-file FILE] "
-                           "[--allow-spec-changes] [--structured-only] [--tools LIST]");
-    MCPOptions mcp;
-    auto options = launchOptions(argc, argv, index + 1, nullptr, &mcp);
-    Store store(pathArgument(argv[index]));
-    ServerLoop server(store, std::move(options), mcp.structuredOnly);
+    MCPOptions settings;
+    int first = 1;
+    if (argc > 1 && argv[1][0] != '-')
+      settings.database = pathArgument(argv[first++]);
+    auto options = launchOptions(argc, argv, first, nullptr, &settings);
+    auto project = Project::discover(settings);
+    if (!options.sources && !project.packages.empty())
+      options.sources = project.sources();
+    if (settings.showProject) {
+      std::cout << json(project.description()) << '\n';
+      return 0;
+    }
+    ServerLoop server(std::move(project), std::move(options), settings.structuredOnly);
     std::string line;
     while (true) {
       try {

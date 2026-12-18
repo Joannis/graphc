@@ -13,6 +13,7 @@
 namespace graphc {
 Value cacheCommand(int argc, char **argv);
 Value packageCommand(int argc, char **argv);
+Value initCommand(int argc, char **argv);
 Value standardCommand(int argc, char **argv);
 Value snapshotCommand(int argc, char **argv);
 Value smtCommand(int argc, char **argv);
@@ -25,6 +26,7 @@ using namespace graphc;
 Value help(std::string_view command = {}) {
   Object commands{
       {"version", "graphc version"},
+      {"init", "graphc init [DIR] [--jobs 1..16] [--no-cache]"},
       {"tools", "graphc tools [graph.METHOD|stdlib.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build DB [--target TRIPLE] [--root UUID | --entry NAME] [--out "
@@ -74,6 +76,10 @@ Value help(std::string_view command = {}) {
   if (selected == commands.end())
     throw Error("usage", "unknown command");
   Object result{{"usage", std::move(selected->second)}};
+  if (command == "init")
+    result["setup"] =
+        "Create a local GraphC project and verify the bundled standard library "
+        "under the tested policy. Reuse an existing project lock without upgrading.";
   if (command == "call" || command == "stdlib")
     result["discovery"] = "After installation, use graph.describe with topic stdlib and "
                           "stdlib.find with a semantic request.";
@@ -205,6 +211,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
     return smtCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "snapshot")
     return snapshotCommand(argc, argv);
+  if (argc >= 2 && std::string_view(argv[1]) == "init")
+    return initCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "package")
     return packageCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "stdlib")
@@ -227,10 +235,11 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
       (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply" ||
        std::string_view(argv[1]) == "preview"))
     return oneShot(argc, argv);
-  throw Error("usage",
-              "graphc version | tools | demo DB | run DB | build DB | verify DB | "
-              "session DB | call DB "
-              "METHOD | preview DB | apply DB | smt | snapshot | cache | package | stdlib");
+  throw Error(
+      "usage",
+      "graphc version | tools | init [DIR] | demo DB | run DB | build DB | verify DB | "
+      "session DB | call DB "
+      "METHOD | preview DB | apply DB | smt | snapshot | cache | package | stdlib");
 }
 } // namespace
 
@@ -245,7 +254,7 @@ int main(int argc, char **argv) {
       llvm::outs() << graphc::json(help(op)) << '\n';
       return 0;
     }
-    if (argc >= 3 && op != "tools" && op != "cache" && op != "snapshot") {
+    if (argc >= 3 && op != "tools" && op != "init" && op != "cache" && op != "snapshot") {
       graphc::pathArgument(argv[2]);
       if (op == "session")
         return graphc::serveCLI(argc, argv);

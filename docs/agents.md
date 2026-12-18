@@ -62,7 +62,39 @@ perform real I/O even if the request eventually fails.
 
 ## MCP stdio
 
-Start `graph-mcp --db /absolute/path/to/graph.sqlite --policy tested`. The process
+### Project discovery
+
+Register [`graph-mcp` once](../README.md#use-graphc-in-codex-or-claude-code)
+and launch the client in a trusted working directory. `graph-mcp --show-project`
+prints the selected root, database path, existence flag and optional sources.
+Detection uses the server process's working directory when it starts.
+Use `--project DIR` to pin one directory if the client starts elsewhere.
+
+The nearest `.graphc` directory, recognized store, sources document or Git
+root determines the project. Without any marker, the working directory wins.
+`.graphc/graph.sqlite` takes priority over a single GraphC `.sqlite`,
+`.sqlite3` or `.db` at the root. The launcher checks the GraphC application
+identifier. Other SQLite databases are ignored. It refuses to guess between
+multiple matches. `--db DB` fixes the store and disables all inference.
+`--packages FILE` may be used independently to select a catalog.
+
+For the bundled library, run `graphc init` in the project before starting
+the client. This explicitly authorizes installing the bundled packages into
+an empty default store with the tested policy. Initialization builds and
+verifies them offline, writes `.graphc/sources.json` and pins the selection
+in `.graphc/graphc.lock`. A second run checks integrity and keeps the existing
+commit. Run `graphc verify .graphc/graph.sqlite --policy tested` for a new
+verification request. Restart a running server to pick up source changes.
+
+The server can also create an empty store on first use. Neither discovery
+nor initialization grants a session specification editing or live I/O.
+Pass `--allow-spec-changes` only to authorized authors. See the
+[project discovery RFC](rfcs/0054-project-discovery.md) for boundaries,
+legacy filenames and the trust model.
+
+### Transport
+
+For an explicit store, start `graph-mcp --db /absolute/path/to/graph.sqlite --policy tested`. The process
 accepts one JSON-RPC message per line. Only protocol messages go to stdout. The
 [2026-07-28 discovery protocol](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)
 uses per-request metadata. The server also accepts the
@@ -213,7 +245,7 @@ nested storage, larger sorts and owned returns. See the
 
 ### Use graph packages
 
-For the [standard library](stdlib.md), have the launcher run
+For a custom selection of the [standard library](stdlib.md), have the launcher run
 `graphc stdlib build DIR --config NEW_FILE` and pass `--packages NEW_FILE`
 to the CLI session or MCP server. `graphc stdlib list [PACKAGE]` describes
 the public names, UUIDs, effects and guarantees. The graph still selects

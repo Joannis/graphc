@@ -137,7 +137,7 @@ add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sou
   lib/API/Signature.cpp lib/API/Transform.cpp lib/API/Equivalence.cpp)
 target_link_libraries(graphc_api PUBLIC graphc_verification graphc_wire PRIVATE GraphC::LLVM)
 
-add_executable(graph-mcp tools/graph-mcp/main.cpp)
+add_executable(graph-mcp tools/graph-mcp/main.cpp tools/Project.cpp)
 target_link_libraries(graph-mcp PRIVATE graphc_api)
 target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
@@ -150,7 +150,7 @@ add_custom_command(OUTPUT "${graphc_standard}"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
   VERBATIM)
 add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
-  tools/graphc/Standard.cpp "${graphc_standard}"
+  tools/graphc/Standard.cpp tools/Project.cpp "${graphc_standard}"
   tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp tools/graphc/Packages.cpp)
 target_include_directories(graphc PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(graphc PRIVATE graphc_api graphc_exchange GraphC::LLVM SQLite::SQLite3

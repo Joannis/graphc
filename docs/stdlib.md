@@ -13,6 +13,10 @@ establish formal laws.
 
 ## Build and inspect
 
+For a new project, `graphc init` builds the local catalog and installs all
+eight packages at reviewed versions. Start [`graph-mcp`](agents.md#project-discovery)
+in that project. Use the individual commands below for a custom selection.
+
 ```sh
 cli=build/dev/graphc
 work=$(mktemp -d)

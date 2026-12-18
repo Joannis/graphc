@@ -92,6 +92,31 @@ and Python's SQLite module with SQLite 3.37+. When the toolchain supplies
 [lit](https://llvm.org/docs/CommandGuide/lit.html), CTest uses it to run the dialect
 fixtures. Otherwise a Python driver runs the same inputs and FileCheck assertions.
 
+## Use GraphC in Codex or Claude Code
+
+Put the development build on your shell path from the repository root.
+Register the server once in each client you use. Either command works
+without database or package arguments. See the [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+and [Claude Code](https://code.claude.com/docs/en/mcp) registration guides.
+
+```sh
+export PATH="$PWD/build/dev:$PATH"
+codex mcp add graphc -- "$(command -v graph-mcp)"
+claude mcp add --transport stdio --scope user graphc -- "$(command -v graph-mcp)"
+```
+
+In a trusted project, run `graphc init` once for the verified standard
+library. Start the client in that directory or a subdirectory. To check
+the resolved paths without opening the database, run `graph-mcp --show-project`.
+For an empty graph, skip initialization. The first graph tool call creates
+`.graphc/graph.sqlite` on demand.
+
+The CLI can also create a project with `graphc init path/to/app`. Keep
+`.graphc/graphc.lock` and `.graphc/.gitignore` to restore the same packages
+on another machine. Application changes live in the local database. Use
+snapshot export to transfer those changes. See [discovery and explicit
+overrides](docs/agents.md#project-discovery).
+
 ## Build your first native program
 
 The following graph defines two functions, two tests and two contracts. The

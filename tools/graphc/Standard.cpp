@@ -1,4 +1,4 @@
-#include "../Options.h"
+#include "../Project.h"
 #include "Build.h"
 #include "graphc/Verification/Library.h"
 
@@ -163,7 +163,158 @@ Value buildLibraries(const SessionOptions &options, const char *directory,
                 {"config", std::move(sources)},
                 {"releases", std::move(reports)}};
 }
+
+namespace fs = std::filesystem;
+
+Manifest application() {
+  Manifest root{"local.app", Version::parse("1.0.0"), {}, {}};
+  for (auto recipe : recipes) {
+    auto manifest = Manifest::parse(parseJSON(recipe).at("manifest"));
+    root.dependencies.try_emplace(manifest.name, Range::parse("^2.0.0"));
+  }
+  return root;
+}
+
+Value localCatalog(const Value &index) {
+  return Object{{"format", Sources::Format},
+                {"sources", Array{Object{{"directory", "catalog"}, {"index", index}}}}};
+}
+
+Value bootstrap(Project project, SessionOptions options) {
+  auto dir = project.root / ".graphc";
+  auto config = dir / "sources.json", lockfile = dir / "graphc.lock",
+       catalog = dir / "catalog";
+  if (project.database != dir / "graph.sqlite" ||
+      (!project.packages.empty() && project.packages != config))
+    throw Error("project", "custom project already present, use graphc package install");
+
+  auto root = application();
+  std::optional<Lockfile> pins;
+  if (Project::localFile(lockfile)) {
+    pins = Lockfile::parse(optionDocument(lockfile.c_str(), "lockfile"));
+    if (pins->root.value() != root.value())
+      throw Error("lockfile", "existing lock belongs to a different project");
+  }
+  bool hasCatalog = Project::localDirectory(catalog);
+  std::optional<Value> sources;
+  if (!project.packages.empty()) {
+    sources = optionDocument(config.c_str(), "package_source");
+    const auto &entries = sources->at("sources").array();
+    if (entries.size() != 1 || *sources != localCatalog(entries.front().at("index")))
+      throw Error("project", "custom package sources present, use graphc package install");
+    auto index = Digest::parse(entries.front().at("index").string());
+    hasCatalog = hasCatalog && Project::localFile(catalog / (index.hex() + ".index.json"));
+  }
+  auto store = project.open();
+  auto base = store->head();
+  auto state = installed(base);
+  if (state) {
+    if (state->lock.root.value() != root.value() ||
+        (pins && pins->digest() != state->lock.digest()))
+      throw Error("lockfile", "installed packages differ, use graphc package update");
+    pins = state->lock;
+  } else if (base.size()) {
+    throw Error("project", "existing graph is not empty, use graphc package install");
+  }
+
+  Object result = project.description().object();
+  result["packages"] = config.string();
+  result["lock"] = lockfile.string();
+  result["ok"] = true;
+  result["unchanged"] = state.has_value();
+  result["commit"] = base.id();
+  // A no-op needs only an integrity check. Never grant a project-supplied
+  // index permission to install code. Derive new installations exclusively
+  // from the recipes distributed with this executable.
+  bool rebuild = !state || !sources || !hasCatalog;
+  if (!rebuild) {
+    options.sources = project.sources();
+    for (const auto &release : options.sources->catalog())
+      if (!Project::localFile(catalog / (release.digest.hex() + ".gcp"))) {
+        rebuild = true;
+        break;
+      }
+  }
+  if (project.existing)
+    project.ignoreLocalFiles();
+  if (rebuild) {
+    auto built = buildLibraries(options, catalog.c_str(), nullptr);
+    if (!built.at("ok").boolean())
+      return built;
+    auto generated = localCatalog(built.at("index"));
+    if (sources && generated != *sources)
+      throw Error("project",
+                  "bundled index differs from existing sources, refusing to replace them");
+    options.sources = std::make_shared<Sources>(Sources::open(generated, dir));
+    sources = std::move(generated);
+  }
+  result["catalog_built"] = rebuild;
+  result["releases"] = options.sources->catalog().size();
+  auto lock = resolve(root, options.sources->catalog(), pins ? &*pins : nullptr);
+  result["lock_digest"] = lock.digest().hex();
+  result["installed"] = lock.packages.size();
+  for (const auto &item : options.sources->catalog())
+    (void)options.sources->read(item.digest);
+
+  auto saveFiles = [&] {
+    if (project.packages.empty())
+      writeExclusive(config, json(*sources) + "\n");
+    if (!Project::localFile(lockfile))
+      writeExclusive(lockfile, json(lock.value()) + "\n");
+    if (optionDocument(config.c_str(), "package_source") != *sources ||
+        Lockfile::parse(optionDocument(lockfile.c_str(), "lockfile")).digest() !=
+            lock.digest())
+      throw Error("conflict", "project sources or lock changed during initialization");
+  };
+  if (state) {
+    saveFiles();
+    return result;
+  }
+
+  options.policy = Policy::Tested;
+  options.access = Access::Specification;
+  Session session(*store, std::move(options));
+  auto tx = session.call("graph.begin").at("tx");
+  auto staged = session.call(
+      "graph.package_install",
+      Object{{"tx", tx}, {"preview", false}, {"if_base", base.id()}, {"lock", lock.value()}});
+  if (!staged.at("ok").boolean())
+    return staged;
+  saveFiles();
+  auto publication = session.call("graph.commit", Object{{"tx", tx}});
+  if (!publication.at("ok").boolean())
+    return publication;
+  auto verified = staged.at("verification").object();
+  verified.erase("results");
+  result["verification"] = std::move(verified);
+  result["commit"] = publication.at("committed");
+  return result;
+}
 } // namespace
+
+Value initCommand(int argc, char **argv) try {
+  ProjectOptions project;
+  std::vector<char *> common{argv[0]};
+  bool jobs = false;
+  for (int i = 2; i < argc; ++i) {
+    std::string_view flag(argv[i]);
+    if (flag == "--no-cache" || flag == "--jobs") {
+      jobs |= flag == "--jobs";
+      collectOption(common, i, argc, argv);
+    } else if (project.project.empty() && !flag.starts_with("-"))
+      project.project = pathArgument(argv[i]);
+    else
+      throw Error("usage", "graphc init [DIR] [--jobs 1..16] [--no-cache]");
+  }
+  auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1);
+  if (!jobs)
+    options.jobs = 4;
+  if (!project.project.empty())
+    fs::create_directories(project.project);
+  return bootstrap(Project::discover(project), std::move(options));
+} catch (const fs::filesystem_error &e) {
+  throw Error("project", e.what());
+}
 
 Value standardCommand(int argc, char **argv) {
   if (argc >= 3 && argc <= 4 && std::string_view(argv[2]) == "list")

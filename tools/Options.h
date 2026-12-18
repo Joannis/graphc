@@ -63,8 +63,12 @@ inline void collectOption(std::vector<char *> &common, int &index, int argc, cha
     common.push_back(argv[++index]);
 }
 
-struct MCPOptions {
-  bool structuredOnly = false;
+struct ProjectOptions {
+  std::filesystem::path database, project, packages;
+};
+
+struct MCPOptions : ProjectOptions {
+  bool structuredOnly = false, showProject = false;
 };
 
 inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verbose = nullptr,
@@ -78,6 +82,12 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       *verbose = true;
     else if (flag == "--structured-only" && mcp)
       mcp->structuredOnly = true;
+    else if (flag == "--db" && mcp && mcp->database.empty() && i + 1 < argc)
+      mcp->database = pathArgument(argv[++i]);
+    else if (flag == "--project" && mcp && mcp->project.empty() && i + 1 < argc)
+      mcp->project = pathArgument(argv[++i]);
+    else if (flag == "--show-project" && mcp)
+      mcp->showProject = true;
     else if (flag == "--tools" && mcp && options.tools.all() && i + 1 < argc)
       options.tools = ToolSelection(argv[++i]);
     else if (flag == "--allow-spec-changes" && !verbose)
@@ -85,6 +95,8 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
     else if (flag == "--packages" && (mcp || allowPackages) && !options.sources &&
              i + 1 < argc) {
       auto file = pathArgument(argv[++i]);
+      if (mcp)
+        mcp->packages = file;
       options.sources = std::make_shared<packages::Sources>(packages::Sources::open(
           optionDocument(file, "package_source"), std::filesystem::path(file).parent_path()));
     } else if (flag == "--capabilities" && (allowGrants || mcp) && !options.grants &&
