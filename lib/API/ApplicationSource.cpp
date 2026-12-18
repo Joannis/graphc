@@ -140,6 +140,10 @@ Value scaffold(Files &files, const Value &args) {
                 {"kind", kind},
                 {"entry", "$main"},
                 {"imports", imports}};
+  if (flag(args, "checked")) {
+    config["format"] = ApplicationHost::CheckedFormat;
+    config["obligations"] = Object{{"format", Obligations}, {"operations", Object{}}};
+  }
   Object function{{"op", "graph.create"},
                   {"args", Object{{"id", "$main"},
                                   {"name", "main"},

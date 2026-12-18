@@ -30,13 +30,16 @@ using namespace graphc;
 Value help(std::string_view command = {}) {
   Object commands{
       {"version", "graphc version"},
-      {"init", "graphc init [DIR] [--template command|service [--name NAME]] [--jobs 1..16] "
+      {"init", "graphc init [DIR] [--template command|service [--name NAME] [--checked]] "
+               "[--jobs 1..16] "
                "[--no-cache]"},
       {"add", "graphc add NAME[@RANGE]... [--packages FILE] [--preview | --if-review DIGEST] "
               "[--project DIR]"},
       {"install", "graphc install [--locked] [--packages FILE] [--preview | --if-review "
                   "DIGEST] [--project DIR]"},
       {"test", "graphc test [--locked] [--packages FILE] [--project DIR] [options]"},
+      {"obligations", "graphc obligations [--locked] [--packages FILE] [--project DIR] "
+                      "[--verbose] [options]"},
       {"tools", "graphc tools [graph.METHOD|stdlib.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build [DB] [--target TRIPLE] [--root UUID | --entry NAME] [--out "
@@ -100,9 +103,11 @@ Value help(std::string_view command = {}) {
     throw Error("usage", "unknown command");
   Object result{{"usage", std::move(selected->second)}};
   if (command == "build" || command == "run" || command == "init" || command == "test" ||
-      command == "add" || command == "install")
+      command == "add" || command == "install" || command == "obligations")
     result["application"] =
-        "Start with graphc init --template command or service. Discover graphc.app.json or "
+        "Start with graphc init --template command or service. Add --checked for "
+        "graphc.app/2 and inspect drafts with graphc obligations. Discover graphc.app.json "
+        "or "
         "select --project DIR. Use --packages FILE or GRAPHC_PACKAGES for external catalogs. "
         "Build with optional --locked, --native FILE or --adapters FILE [--include DIR] "
         "[--library-dir DIR]. Run a worker step by default. Launch a child with graphc run "

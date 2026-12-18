@@ -26,7 +26,8 @@ with tempfile.TemporaryDirectory() as work:
     assert catalog == run(cli, "-h") == run(cli, "help")
     assert set(catalog["commands"]) == {
         "version", "init", "tools", "demo", "build", "run", "verify", "session", "preview", "apply",
-        "call", "snapshot", "cache", "smt", "package", "stdlib", "add", "install", "test"}
+        "call", "snapshot", "cache", "smt", "package", "stdlib", "add", "install", "test",
+        "obligations"}
     for cmd in catalog["commands"]:
         assert run(cli, cmd, "--help")["usage"] == catalog["commands"][cmd]
     version = run(cli, "version")

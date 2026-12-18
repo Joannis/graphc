@@ -152,7 +152,7 @@ Rule parse(const Value &v, const CallInterface &sig) {
 // may itself guard a transition on a different ticket.
 struct Fact : Mark {
   Id identity = 0, ticket = 0, status = 0;
-  bool test = false;
+  bool test = false, inverted = false;
 };
 struct Live {
   std::string kind, role, state, lock, origin;
@@ -239,6 +239,21 @@ struct Analysis {
       owner.pending = 0;
     }
     state.pending.erase(id);
+  }
+
+  // Transfer a fresh plain Result obligation to a join or the next
+  // iteration. A transition belongs to the original ticket and has
+  // to be decided before it can cross a join under a new identity.
+  void transferResult(Fact &f, Id before) {
+    if (!f.status)
+      return;
+    auto it = state.pending.find(f.status);
+    if (it != state.pending.end()) {
+      if (f.status <= before || it->second.ticket)
+        return;
+      state.pending.erase(it);
+    }
+    f.status = 0;
   }
   Fact invoke(const Expr &expr, const std::vector<Fact> &args) {
     auto &name = expr.capability;
@@ -355,21 +370,18 @@ struct Analysis {
     if (cond.ticket)
       reject("obligation_escape", "ticket as guard");
     auto initial = state;
+    auto before = next;
     auto oldpc = pc;
     include(pc, cond.tags);
     auto side = [&](bool success) {
-      resolve(cond.status, success);
+      resolve(cond.status, success != cond.inverted);
       if (expr.op == Op::TryAllocate && success)
         scope.locals.push_back(cond);
       auto f = eval(expr.inputs[success ? 1 : 2], scope, depth + 1);
       if (expr.op == Op::TryAllocate && success)
         scope.locals.pop_back();
-      if (f.status && state.pending.contains(f.status) &&
-          !state.pending.at(f.status).ticket && !initial.pending.contains(f.status) &&
-          expr.type.kind() == Type::Kind::Result) {
-        state.pending.erase(f.status);
-        f.status = 0;
-      }
+      if (expr.type.kind() == Type::Kind::Result)
+        transferResult(f, before);
       return f;
     };
     auto yes = side(true);
@@ -379,7 +391,8 @@ struct Analysis {
     if (yes.unit != no.unit)
       reject("semantic_unit", "branch units disagree");
     if (state.live != accepted.live || state.pending != accepted.pending ||
-        yes.ticket != no.ticket || yes.status != no.status || yes.test != no.test)
+        yes.ticket != no.ticket || yes.status != no.status || yes.test != no.test ||
+        yes.inverted != no.inverted)
       reject("obligation_join",
              "branches disagree on outstanding obligations, protocol state or result");
     mergeCosts(accepted);
@@ -414,18 +427,40 @@ struct Analysis {
     else if (op == Op::IsOk) {
       f = child(0);
       f.test = true;
+    } else if (op == Op::Not) {
+      f = child(0);
+      if (f.ticket)
+        reject("obligation_escape", "ticket as guard");
+      if (state.pending.contains(f.status)) {
+        f.test = true;
+        f.inverted = !f.inverted;
+      }
+      f.identity = 0;
     } else if (op == Op::Fold || op == Op::Each) {
       auto range = child(0);
       ordinary(range);
+      auto before = next;
       f = child(1);
+      bool carriesResult = expr.type.kind() == Type::Kind::Result;
+      if (carriesResult)
+        transferResult(f, before);
       ordinary(f);
       if (!range.unit.empty() || !range.tags.empty() || !f.tags.empty())
         reject("obligation_unknown", "classified or dimensional loop needs a summary");
       auto initial = state;
       auto size = scope.locals.size();
       scope.locals.resize(size + (op == Op::Each ? 2 : 1));
-      scope.locals.push_back(f);
+      // Check one arbitrary iteration, including the obligation carried
+      // in from its predecessor. The loop expression itself gets a new
+      // pending Result below, also covering the zero-iteration path.
+      before = next;
+      Fact accumulator = f;
+      if (carriesResult)
+        pending(accumulator, {"accumulator", 0, {}, {}});
+      scope.locals.push_back(accumulator);
       auto step = child(2);
+      if (carriesResult)
+        transferResult(step, before);
       ordinary(step);
       scope.locals.resize(size);
       if (initial.live != state.live || initial.pending != state.pending ||
@@ -479,7 +514,15 @@ struct Analysis {
         f = args.back();
       } else {
         for (auto &arg : args) {
-          ordinary(arg);
+          // A conjunctive guard may share the same failure path as a
+          // plain is_ok test. Keep it pending until the guard is used.
+          // A false conjunction cannot decide a ticket transition.
+          if (op == Op::And && arg.test && !arg.inverted && !f.status &&
+              state.pending.contains(arg.status) && !state.pending.at(arg.status).ticket) {
+            f.status = arg.status;
+            f.test = true;
+          } else
+            ordinary(arg);
           include(f.tags, arg.tags);
         }
         if (op == Op::Byte || op == Op::InputView || op == Op::InputLength)

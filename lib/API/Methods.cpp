@@ -61,7 +61,8 @@ std::string_view fieldType(std::string_view key) {
       key == "min_count" || key == "expect" || key == "memory_bytes")
     return "integer";
   if (key == "verbose" || key == "preview" || key == "summary_only" || key == "live" ||
-      key == "verify" || key == "include_lock" || key == "trust_external" || key == "locked")
+      key == "verify" || key == "include_lock" || key == "trust_external" ||
+      key == "locked" || key == "checked")
     return "boolean";
   if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
       key == "expected_output" || key == "data" || key == "type" || key == "pattern" ||
@@ -560,10 +561,11 @@ const std::vector<Method> &methods() {
        {},
        {"name", "limit", "offset"}},
       {"graph.app_init",
-       "Create a command or service project in the launcher directory. Requires "
-       "specification access. Existing project sources are preserved.",
+       "Create a command or service project in the launcher directory. Set checked for "
+       "graphc.app/2 obligation checks. Requires specification access. Existing project "
+       "sources are preserved.",
        {"template"},
-       {"name"}},
+       {"name", "checked"}},
       {"graph.app_add",
        "Review adding package name to version range pairs to this application. Repeat with "
        "if_review and specification access to install the verified solution.",

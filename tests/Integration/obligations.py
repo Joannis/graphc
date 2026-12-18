@@ -81,6 +81,31 @@ def main(root, tools, cc):
     check(["block", ["try", "n", ["ok", "i64", 7], 0], ["return", ["ref", "n"]]], 7)
     check(["ok", "i64", 7], {"ok": 7}, returns={"ok": "i64", "error": "i64"})
     local = ["local", 0]
+    add_one = ["ok", "i64", ["add", ["unwrap", local], 1]]
+    step = ["if", ["is_ok", local], add_one, local]
+    for seed, count, expected in [
+        (["ok", "i64", 0], 3, 3),
+        (["error", "i64", 5], 3, -1),
+        (["error", "i64", 5], 0, -1),
+    ]:
+        loop = ["fold", 3, count, seed, step]
+        guarded = ["if", ["and", ["is_ok", local], True], ["unwrap", local], -1]
+        check(["let", loop, guarded], expected)
+        check(
+            ["let", loop, ["if", ["not", ["is_ok", local]], -1, ["unwrap", local]]],
+            expected,
+        )
+    check(["let", loop, 1], 1, error="unchecked_result")
+    check(
+        ["let", loop, ["let", ["and", ["is_ok", local], True], 1]],
+        1,
+        error="unchecked_result",
+    )
+    check(
+        ["let", ["fold", 1, 1, seed, ["ok", "i64", 1]], guarded],
+        1,
+        error="obligation_join",
+    )
     attempt = ["mut", local, ["try_push", local, 65]]
     check(["let", ["alloc", "bytes", 1], ["let", attempt, 1]], 1, error="unchecked_result")
     check(["let", ["alloc", "bytes", 1], ["if", attempt, 1, 0]], 1)
@@ -139,6 +164,14 @@ def main(root, tools, cc):
     for success in [True, False]:
         check(
             ["block", acquire, ["return", branch]],
+            True,
+            rules,
+            [begin, ("step", [9], success), end if success else ("abort", [9], True)],
+            returns="bool",
+        )
+        inverted = ["if", ["not", branch[1]], branch[3], branch[2]]
+        check(
+            ["block", acquire, ["return", inverted]],
             True,
             rules,
             [begin, ("step", [9], success), end if success else ("abort", [9], True)],

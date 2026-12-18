@@ -135,10 +135,12 @@ def imports(directory):
         tools = {t["name"] for t in agent.rpc("tools/list", {})["tools"]}
         assert all(
             "graph.app_" + name in tools
-            for name in ("init", "test", "build", "add", "install", "preview", "run")
+            for name in ("init", "test", "build", "add", "install", "preview", "run", "obligations")
         )
         assert agent.call("describe", topic="packages")["application"]["enabled"]
-        agent.call("app_init", template="command")
+        created = agent.call("app_init", template="command", checked=True)
+        assert created["application"]["format"] == "graphc.app/2"
+        assert agent.call("app_obligations")["semantic_obligations"]["enabled"]
         deps = {"local.math": "^0.1.0", "local.strings": "*"}
         review = agent.call("app_add", packages=deps)
         assert not review["written"] and not (application / "graphc.lock").exists()
@@ -228,7 +230,7 @@ def byte_fixtures(directory):
 
 
 def service(directory):
-    run(directory, "init", "--template", "service")
+    run(directory, "init", "--template", "service", "--checked")
     assert read(directory / "graphc.app.json")["imports"]["current"] == [
         "std.resource",
         "current_action",
@@ -236,10 +238,17 @@ def service(directory):
     preview = run(directory, "build", "--preview", "--jobs", "2")
     built = run(directory, "build", "--if-review", preview["review"], "--jobs", "2")
     assert built["kind"] == "service" and built["entry"] == preview["entry"]
+    checked = run(directory, "obligations", "--locked")
+    assert not checked["written"] and checked["semantic_obligations"]["enabled"]
+    assert checked["semantic_obligations"] == built["semantic_obligations"]
     step = run(directory, "run")
     assert step["mode"] == "service_step" and step["result"]["action"]["kind"] == "bind"
     assert not step["stats"]["external_calls"]
     with Client(mcp, None, "--project", directory, "--structured-only") as agent:
+        assert (
+            agent.call("app_obligations", locked=True)["semantic_obligations"]
+            == checked["semantic_obligations"]
+        )
         assert agent.call("app_run", locked=True)["result"] == step["result"]
         fixture = read(directory / "tests.json")["changes"][2]["args"]
         response = agent.call("app_run", args=fixture["args"], input=fixture["input"])

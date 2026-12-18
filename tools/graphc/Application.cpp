@@ -98,7 +98,7 @@ bool applicationCommand(int argc, char **argv) {
           return false;
     return true;
   }
-  return op == "add" || op == "install" || op == "test";
+  return op == "add" || op == "install" || op == "test" || op == "obligations";
 }
 
 Value runApplication(int argc, char **argv, std::optional<int> &childStatus) try {
@@ -125,6 +125,8 @@ Value runApplication(int argc, char **argv, std::optional<int> &childStatus) try
       project.project = next();
     else if (flag == "--template" && init)
       put("template", next());
+    else if (flag == "--checked" && init)
+      put("checked", true);
     else if (flag == "--name" && init)
       put("name", next());
     else if (flag == "--preview" && !preview &&

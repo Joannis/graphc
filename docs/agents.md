@@ -236,15 +236,17 @@ them separately at launch. Query and patch the canonical expanded body.
 
 ### Check application obligations
 
-For a command created with `graphc init --template command`, keep its entry
-and imports, change the descriptor format to `graphc.app/2` and add the
-following `obligations` value to `graphc.app.json`.
+Create a checked project with `graphc init --template command --checked`
+or `graphc init --template service --checked`. The MCP equivalent uses
+`graph.app_init` with `checked: true`. For an existing application, keep its
+entry and imports, change the descriptor format to `graphc.app/2` and add
+the following `obligations` value to `graphc.app.json`.
 
 ```json
 {"format":"graphc.obligations/1","operations":{}}
 ```
 
-Run `graph.app_obligations` in the project. This detached check reports
+Run `graphc obligations` or `graph.app_obligations` in the project. This detached check reports
 the first violation and outstanding tickets, including the required
 finish actions. On success check `semantic_obligations.enabled`,
 `peak_live`, `reserved_ms` and `max_calls`. Use `graph.app_test` and
