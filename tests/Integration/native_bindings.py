@@ -151,8 +151,9 @@ def published(root, tools, cc):
     run(root, cli, "run", app, "--native", option, "--", "42", error="usage")
     run(root, cli, "run", app, "--", "42", error="capability_denied")
     assert not path.exists()
-    # The remaining fixtures intentionally exercise legacy link semantics,
-    # including malformed graphs rejected statically by a resource link.
+    # Keep both approvals. Some fixtures intentionally exercise legacy
+    # link semantics, including graphs rejected by a resource link.
+    save(root / "resource-links.json", config)
     config["format"] = "graphc.native-links/1"
     del config["protocols"], config["transport"], binding["library_dirs"]
     save(root / "links.json", config)
@@ -292,6 +293,8 @@ def semantic_native(root, tools, config):
         call = client.call
         schemas = {s["name"]: s["inputSchema"] for s in client.rpc("tools/list", {})["tools"]}
         assert "native" in schemas["stdlib.find"]["properties"]["external"]["enum"]
+        wiring = schemas["stdlib.compose"]["properties"]["request"]["properties"]
+        assert wiring["result_step"]["maximum"] == 7
         find = {**selector, "params": []}
         found = call("stdlib.find", request=find)
         assert found["total"] == 1
@@ -327,19 +330,37 @@ def semantic_native(root, tools, config):
             assert bad["status"] == "unknown" and not bad["changes"], bad
             failure = bad["obligations"][0]
             assert failure["code"] == "native_ownership" and failure["detail"]["reason"] == reason
-        plans = {}
+        scoped = request | {"steps": [opened, put, get, close], "result_step": 2}
         for mode in ("native", "replay"):
-            plan = call("stdlib.compose", request={**request, "external": mode})
+            stale = scoped | {"result_step": 0, "output": handle, "external": mode}
+            bad = call("stdlib.compose", request=stale)
+            assert bad["status"] == "unknown" and not bad["changes"], bad
+            assert bad["obligations"][0]["detail"]["reason"] == "resource_lifetime"
+        unclosed = request | {"result_step": 1, "output": "bool"}
+        bad = call("stdlib.compose", request=unclosed)
+        assert not bad["changes"]
+        assert bad["obligations"][0]["detail"]["reason"] == "unreleased_resource"
+        plans = {}
+        for mode in ("native", "replay", "scoped"):
+            closing = mode == "scoped"
+            criteria = scoped if closing else request | {"external": mode}
+            recording = kv.transcript(42) if closing else replay
+            plan = call("stdlib.compose", request=criteria)
             assert plan["status"] == "compatible", plan
-            assert [step["key"] for step in plan["steps"]] == [
-                "sqlite.open",
-                "sqlite.put",
-                "sqlite.get",
-            ]
+            names = ["sqlite.open", "sqlite.put", "sqlite.get"]
+            if closing:
+                names.append("sqlite.close")
+                assert plan["result_step"] == 2 and plan["package_resources_checked"]
+                unused = [
+                    o["step"] for o in plan["obligations"] if o["code"] == "unused_external_result"
+                ]
+                assert unused == [1, 3]
+            assert [step["key"] for step in plan["steps"]] == names
             assert all(len(s["evidence"]) == 1 for s in plan["resolution"]["manifest"]["steps"])
             obligations = [v["code"] for v in plan["obligations"]]
-            assert obligations.count("native_assumptions") == 3
-            assert obligations.count("operator_link_required") == (3 if mode == "native" else 0)
+            assert obligations.count("native_assumptions") == len(names)
+            links = 0 if mode == "replay" else len(names)
+            assert obligations.count("operator_link_required") == links
             assert "end_to_end_behavior_unproved" in obligations
             tx = call("begin")["tx"]
             call("batch", tx=tx, changes=plan["changes"])
@@ -349,27 +370,33 @@ def semantic_native(root, tools, config):
                 subject=plan["entry"],
                 args=[42],
                 expected={"ok": 42},
-                replay=replay,
+                replay=recording,
             )
             call("commit", tx=tx)
             pinned = call("stdlib.compose", request={"resolution": plan["resolution"]})
             assert pinned["replayed"] and not pinned["changes"]
             assert pinned["stats"]["test_executions"] == 0
-            checked = call("execute", id=plan["entry"], args=[42], replay=replay)
-            assert checked["result"] == {"ok": 42} and checked["stats"]["external_replayed"] == 3
+            checked = call("execute", id=plan["entry"], args=[42], replay=recording)
+            assert checked["result"] == {"ok": 42}
+            assert checked["stats"]["external_replayed"] == len(names)
             plans[mode] = plan["entry"]
     build = [cli, "build", app, *policy, "--native", option, "--root"]
     denied = root / "replay-only"
     run(root, *build, plans["replay"], "--exe", denied, error="capability_denied")
     assert not denied.exists()
-    reports = []
-    for flags in ([], ["--no-cache"]):
-        exe = root / ("composed-fresh" if flags else "composed")
-        report = run(root, *build, plans["native"], "--exe", exe, *flags)
-        reports.append((report["native"], report["artifact"]))
-        assert report["stats"]["external_calls"] == 0
-        assert program(exe, *kv.GRANTS[:-2], "113") == {"ok": 113}
-    assert reports[0] == reports[1]
+    for mode, links, grants in (
+        ("native", option, kv.GRANTS[:-2]),
+        ("scoped", root / "resource-links.json", kv.GRANTS),
+    ):
+        reports = []
+        command = [cli, "build", app, *policy, "--native", links, "--root", plans[mode]]
+        for flags in ([], ["--no-cache"]):
+            exe = root / (mode + ("-fresh" if flags else "-warm"))
+            report = run(root, *command, "--exe", exe, *flags)
+            reports.append((report["native"], report["artifact"]))
+            assert report["stats"]["external_calls"] == 0
+            assert program(exe, *grants, "113") == {"ok": 113}
+        assert reports[0] == reports[1]
 
 
 def upgrades(root, cli, original, config):

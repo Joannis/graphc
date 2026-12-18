@@ -30,9 +30,9 @@ void deferBounds(Object &requirements) {
 
 Object stageRequirements(const Value &request) {
   Object common = request.object();
-  for (auto key :
-       {"params", "output", "requires", "ensures", "properties", "text", "via", "test",
-        "entry", "depth", "required_effects", "steps", "generic", "bindings", "sizes"})
+  for (auto key : {"params", "output", "requires", "ensures", "properties", "text", "via",
+                   "test", "entry", "depth", "required_effects", "steps", "result_step",
+                   "generic", "bindings", "sizes"})
     common.erase(key);
   deferBounds(common);
   // Filter out calls lacking a summary before expending a wrapper proof.
@@ -101,7 +101,7 @@ Object connection(Engine &engine, const Entry &from, const Entry &to) {
   return result;
 }
 
-bool usesResourceProtocol(const Entry &e) {
+bool requiresLifetimeCheck(const Entry &e, const Value &request) {
   if (e.sig.capabilities.empty())
     return false;
   const auto &external = e.applicability->payload.at("external");
@@ -109,7 +109,9 @@ bool usesResourceProtocol(const Entry &e) {
     return false;
   return std::ranges::any_of(e.sig.capabilities, [&](const auto &op) {
     const auto &use = external.at("operations").at(op.first).at("ownership");
-    return use != "value" && use.find("protocol");
+    // Legacy direct schedules only expose the last call. Returning an
+    // earlier value needs a full escape check, even for default ownership.
+    return use != "value" && (use.find("protocol") || request.find("result_step"));
   });
 }
 
@@ -118,7 +120,8 @@ bool usesResourceProtocol(const Entry &e) {
 // The operator still has to check the real grant set and resource ceiling.
 std::optional<Object> nativeOwnership(const Snapshot &view, NodeID entry,
                                       const Value &request, std::span<const Match> calls) {
-  if (!request.find("external") || request.at("external") != "native")
+  if (!request.find("result_step") &&
+      (!request.find("external") || request.at("external") != "native"))
     return {};
   // A plan has no application entry policy. Do not lose an operation pin
   // when the same selection also needs a resource protocol check.
@@ -132,8 +135,8 @@ std::optional<Object> nativeOwnership(const Snapshot &view, NodeID entry,
         return Object{
             {"step", i}, {"operation", name}, {"reason", "requires_application_obligations"}};
   }
-  if (std::ranges::any_of(calls,
-                          [](const Match &m) { return usesResourceProtocol(*m.entry); })) {
+  if (std::ranges::any_of(
+          calls, [&](const Match &m) { return requiresLifetimeCheck(*m.entry, request); })) {
     auto installation = packages::installed(view);
     try {
       if (installation && packages::checkApplicationResources(view, *installation, entry,
@@ -358,9 +361,9 @@ void validateSelection(Engine &engine, const Node &manifest) {
             "pinned call or evidence differs from the checked selection");
   }
   require(missing.empty(), "missing required operation site");
-  require(is(manifest, Bounded) == (needsBounds(request) || !expanded.empty()),
+  require(bool(data.find("bounds")) == (needsBounds(request) || !expanded.empty()),
           "missing or unexpected resource evidence");
-  if (is(manifest, Bounded)) {
+  if (data.find("bounds")) {
     auto analysis = analyze(engine, NodeID::parse(data.at("entry").string()), request);
     require(analysis.pin == data.at("bounds"), "resource analysis has changed");
     require(analysis.checkPlan(request).empty(), "unsatisfied program resource requirement");

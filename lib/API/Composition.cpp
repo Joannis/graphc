@@ -25,6 +25,29 @@ static std::string_view wrapperScope(const Signature &sig, const Value &request,
   return *post == true ? "safety" : "checked_contract";
 }
 
+// A release can end a lifetime even if its status is ignored. Report
+// external results with no consumer. A wire alone does not establish
+// correct error handling, which requires an application outcome policy.
+static std::set<size_t> consumedResults(const Value &request) {
+  std::set<size_t> used{request.at("result_step").unsignedInteger()};
+  auto visit = [&](const Value &ref) {
+    auto *source = &ref;
+    while (source->array().front() == "field")
+      source = &source->array()[1];
+    if (source->array().front() == "step")
+      used.insert(source->array()[1].unsignedInteger());
+  };
+  for (const auto &step : request.at("steps").array()) {
+    for (const auto &arg : step.at("args").array())
+      visit(arg);
+    if (auto *when = step.find("when")) {
+      visit(*when);
+      visit(step.at("otherwise"));
+    }
+  }
+  return used;
+}
+
 // Derive the outstanding obligations from the checked selection, even
 // when the caller supplied only a manifest UUID and revision. A valid pin
 // does not establish a provider's promises or a missing wrapper property.
@@ -38,6 +61,7 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
   std::set<NodeID> foreign;
   bool checkedResources = false;
   if (!sig.capabilities.empty() || !target.isNative()) {
+    auto used = request.find("result_step") ? consumedResults(request) : std::set<size_t>{};
     const auto &steps = data.at("steps").array();
     for (size_t i = 0; i < steps.size(); ++i) {
       auto e = Entry::read(view, view.at(id(steps[i], "implementation")));
@@ -48,8 +72,11 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
             Object{{"code", native ? "native_assumptions" : "provider_assumptions"},
                    {"step", i},
                    {"assumptions", external.at("assumptions")}});
+        if (request.find("result_step") && !used.contains(i))
+          obligations.emplace_back(Object{{"code", "unused_external_result"}, {"step", i}});
+        if (native && (request.at("external") == "native" || request.find("result_step")))
+          checkedResources |= library::requiresLifetimeCheck(e, request);
         if (native && request.at("external") == "native") {
-          checkedResources |= library::usesResourceProtocol(e);
           Object link{{"code", "operator_link_required"},
                       {"step", i},
                       {"capabilities", capabilityTable(e.sig.capabilities)}};
@@ -88,6 +115,8 @@ static Object wrapperDetails(const Snapshot &view, const Node &manifest, const S
     obligations.emplace_back(
         Object{{"code", "target_fixture_unverified"}, {"subject", subject.str()}});
   Object result{{"compatibility_scope", scope}, {"obligations", std::move(obligations)}};
+  if (auto *step = request.find("result_step"))
+    result["result_step"] = *step;
   if (checkedResources)
     result["package_resources_checked"] = true;
   Object domain;
@@ -169,9 +198,11 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
   normalized["target"] = target.triple;
   auto policy = library::policyKey(catalog.options.policy).hex();
   bool bounded = library::needsBounds(request) || !expanded.empty();
-  auto digest = hash(bounded ? "library/bounded/1"
-                     : flow  ? "library/dataflow/1"
-                             : "library/pipeline/1",
+  bool selected = request.find("result_step");
+  auto digest = hash(selected  ? "library/selected-result/1"
+                     : bounded ? "library/bounded/1"
+                     : flow    ? "library/dataflow/1"
+                               : "library/pipeline/1",
                      encode(Array{normalized, steps, target.identity(), policy}))
                     .hex();
   auto entry =
@@ -257,9 +288,10 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     evidence.emplace_back(verified.value());
   }
   auto manifestID = NodeID::named("library/resolution/" + entry.str());
-  Object payload{{"format", bounded ? library::Bounded
-                            : flow  ? library::Dataflow
-                                    : library::Resolution},
+  Object payload{{"format", selected  ? library::SelectedResult
+                            : bounded ? library::Bounded
+                            : flow    ? library::Dataflow
+                                      : library::Resolution},
                  {"entry", entry.str()},
                  {"target", target.identity()},
                  {"policy", policy},

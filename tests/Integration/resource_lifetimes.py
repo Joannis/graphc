@@ -386,7 +386,8 @@ def composition(root, tools, workspace, built, samples, policies):
     closed = {"capability": "probe.file.close", "args": [["step", 0]], "output": "bool"}
     with Client(tools / "graph-mcp", project, *access, "--structured-only") as client:
 
-        def compose(*steps):
+        def compose(*steps, result_step=None):
+            selection = {} if result_step is None else {"result_step": result_step}
             return client.call(
                 "stdlib.compose",
                 request={
@@ -395,15 +396,17 @@ def composition(root, tools, workspace, built, samples, policies):
                     "evidence": ["unit"],
                     "params": [],
                     "steps": steps,
-                    "output": steps[-1]["output"],
+                    "output": steps[selection.get("result_step", -1)]["output"],
+                    **selection,
                 },
             )
 
         if policies:
-            refused = compose(opened, borrowed, closed)
-            assert not refused["changes"] and refused["status"] == "unknown", refused
-            issue = refused["obligations"][0]
-            assert issue["detail"]["reason"] == "requires_application_obligations", issue
+            for step in (None, 1):
+                refused = compose(opened, borrowed, closed, result_step=step)
+                assert not refused["changes"] and refused["status"] == "unknown", refused
+                issue = refused["obligations"][0]
+                assert issue["detail"]["reason"] == "requires_application_obligations", issue
             return
         for steps, reason in (
             ([opened, closed], "resource_state"),
@@ -418,8 +421,17 @@ def composition(root, tools, workspace, built, samples, policies):
             assert issue["code"] == "native_ownership" and issue["detail"]["reason"] == reason, (
                 issue
             )
-        plan = compose(opened, borrowed, closed)
+        default = compose(opened, borrowed, closed)
+        assert default["status"] == "compatible" and default["package_resources_checked"]
+        same = compose(opened, borrowed, closed, result_step=2)
+        assert same["resolution"] == default["resolution"]
+        stale = compose(opened, borrowed, closed, result_step=0)
+        assert stale["status"] == "unknown" and not stale["changes"], stale
+        assert stale["obligations"][0]["detail"]["reason"] == "resource_lifetime"
+        plan = compose(opened, borrowed, closed, result_step=1)
         assert plan["status"] == "compatible" and plan["package_resources_checked"], plan
+        assert plan["result_step"] == 1 and plan["entry"] != default["entry"]
+        assert plan["resolution"]["manifest"]["format"] == "graphc.resolution/4"
         assert any(o["code"] == "operator_link_required" for o in plan["obligations"])
         tx = client.call("begin")["tx"]
         client.call("batch", tx=tx, changes=plan["changes"])
@@ -430,15 +442,16 @@ def composition(root, tools, workspace, built, samples, policies):
             tx=tx,
             subject=plan["entry"],
             args=[],
-            expected=True,
+            expected=65,
             replay=replay,
         )
         client.call("commit", tx=tx)
         pinned = client.call("stdlib.compose", request={"resolution": plan["resolution"]})
         assert pinned["replayed"] and pinned["package_resources_checked"]
+        assert pinned["result_step"] == pinned["selections"][0]["result_step"] == 1
         assert not pinned["changes"] and pinned["stats"]["test_executions"] == 0
         ran = client.call("execute", id=plan["entry"], args=[], replay=replay)
-        assert ran["result"] is True and ran["stats"]["external_replayed"] == 3
+        assert ran["result"] == 65 and ran["stats"]["external_replayed"] == 3
         assert ran["stats"]["external_calls"] == 0
 
 
@@ -571,7 +584,9 @@ def application(root, tools, cc, policies=None):
         )
         == 65
     )
-    conflict = dict(doc, format="graphc.resource-links/1", protocols={"test.close": {"from": "idle"}})
+    conflict = dict(
+        doc, format="graphc.resource-links/1", protocols={"test.close": {"from": "idle"}}
+    )
     run(app, cli, "build", "--locked", "--native", save(path, conflict), error="resource_protocol")
     if policies:
         return
@@ -598,8 +613,12 @@ def application(root, tools, cc, policies=None):
     save(path, doc)
     run(app, *build, error="obligation_policy")
     approved = dict(
-        doc, format="graphc.obligation-links/1", protocols={}, entry=report["entry"],
-        policy=report["semantic_obligations"]["policy"], obligations=policy,
+        doc,
+        format="graphc.obligation-links/1",
+        protocols={},
+        entry=report["entry"],
+        policy=report["semantic_obligations"]["policy"],
+        obligations=policy,
     )
     for wrong in [dict(approved, policy="0" * 64), dict(approved, entry=kv.identity("open"))]:
         save(path, wrong)
@@ -611,8 +630,19 @@ def application(root, tools, cc, policies=None):
     assert selected["native"]["policy"] == approved["policy"]
     for name, options in [("warm", []), ("fresh", ["--no-cache"])]:
         linked = run(
-            app, cli, "build", selected["database"], "--native", path, "--policy", "tested",
-            "--root", report["entry"], "--exe", root / name, *options,
+            app,
+            cli,
+            "build",
+            selected["database"],
+            "--native",
+            path,
+            "--policy",
+            "tested",
+            "--root",
+            report["entry"],
+            "--exe",
+            root / name,
+            *options,
         )
         assert linked["native"] == selected["native"]
         assert linked["artifact"] == selected["artifact"]

@@ -1,3 +1,4 @@
+#include "../Library/Dataflow.h"
 #include "Internal.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Packages/Native.h"
@@ -261,7 +262,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"operations", tools},
         {"records", Array{library::Capability, library::Specification,
                           library::Implementation, library::Evidence, library::Applicability,
-                          library::Resolution, library::Dataflow, library::Generic}},
+                          library::Resolution, library::Dataflow, library::Bounded,
+                          library::SelectedResult, library::Generic}},
         {"catalog", "Install a launcher-selected package set. Only direct exports and local "
                     "bindings are selectable."},
         {"discovery", "Use stdlib.search for lexical hints. stdlib.find checks typed "
@@ -320,7 +322,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "stdlib.compose plans up to eight calls. For dataflow supply params, output and "
          "steps with args from [arg,i], [step,i], [literal,type,value] or "
          "[field,source,key]. "
-         "Use when and otherwise for a conditional call. Use via for pipeline intermediates "
+         "Use when and otherwise for a conditional call. Set result_step to return an "
+         "earlier value after all calls, including cleanup. Use via for pipeline "
+         "intermediates "
          "and test for a wrapper test. Plans and replay report compatibility_scope. "
          "Request ensures or a named law for a checked_contract. A safety proof alone "
          "leaves end_to_end_behavior_unproved. Inspect obligations and review changes with "

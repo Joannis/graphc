@@ -249,7 +249,7 @@ Value normalize(const Value &request, std::string_view op) {
       continue;
     if (op == "generalize" && key == "declaration")
       continue;
-    if (op == "compose" && key == "steps")
+    if (op == "compose" && (key == "steps" || key == "result_step"))
       continue;
     if ((op == "compose" || op == "specialize") &&
         (key == "depth" || key == "resolution" || key == "test" || key == "via" ||
@@ -365,8 +365,14 @@ Value normalize(const Value &request, std::string_view op) {
     fields.erase("properties");
   if (!methods.empty())
     fields["evidence"] = std::move(methods);
-  if (request.find("steps"))
+  if (request.find("steps")) {
     fields["steps"] = normalizeSteps(fields);
+    if (auto *selected = request.find("result_step");
+        selected && selected->unsignedInteger() == fields.at("steps").array().size() - 1)
+      fields.erase("result_step");
+  } else if (request.find("result_step")) {
+    throw Error("field", "result_step requires explicit steps");
+  }
   return fields;
 }
 

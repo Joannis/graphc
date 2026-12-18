@@ -11,9 +11,11 @@ using D = DependencyKind;
 using K = NodeKind;
 
 constexpr std::pair<std::string_view, K> formats[] = {
-    {Capability, K::Interface}, {Specification, K::Interface}, {Implementation, K::Operation},
-    {Applicability, K::Effect}, {Evidence, K::Environment},    {Resolution, K::Environment},
-    {Dataflow, K::Environment}, {Bounded, K::Environment},     {Generic, K::Operation}};
+    {Capability, K::Interface},     {Specification, K::Interface},
+    {Implementation, K::Operation}, {Applicability, K::Effect},
+    {Evidence, K::Environment},     {Resolution, K::Environment},
+    {Dataflow, K::Environment},     {Bounded, K::Environment},
+    {Generic, K::Operation},        {SelectedResult, K::Environment}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -126,7 +128,7 @@ bool is(const Node &node, std::string_view tag) {
 }
 
 bool isResolution(const Node &node) {
-  return is(node, Resolution) || is(node, Dataflow) || is(node, Bounded);
+  return node.kind == K::Environment && resolutionFormat(format(node.payload));
 }
 
 Node record(NodeID id, const Value &data, Value metadata) try {
@@ -204,8 +206,8 @@ Node record(NodeID id, const Value &data, Value metadata) try {
              {ref(data, "implementation"), D::Interface},
              {ref(data, "contract"), D::Contract}};
     (void)Family(data);
-  } else if (tag == Resolution || tag == Dataflow || tag == Bounded) {
-    if (tag == Bounded) {
+  } else if (resolutionFormat(tag)) {
+    if (tag == Bounded || (tag == SelectedResult && data.find("bounds"))) {
       fields(data, {"format", "entry", "target", "request", "steps", "policy", "body",
                     "contract", "bounds"});
       auto &bounds = data.at("bounds");
@@ -225,7 +227,11 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     }
     edges.push_back({ref(data, "entry"), D::Implementation});
     data.at("target").object();
-    require(tag == Bounded || bool(data.at("request").find("steps")) == (tag == Dataflow),
+    auto &request = data.at("request");
+    require(bool(request.find("result_step")) == (tag == SelectedResult),
+            "resolution format does not match the result selection");
+    require(tag == Bounded ||
+                bool(request.find("steps")) == (tag == Dataflow || tag == SelectedResult),
             "resolution format does not match the call wiring");
     Digest::parse(data.at("policy").string());
     Digest::parse(data.at("body").string());
@@ -241,6 +247,9 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     }
     const auto &steps = data.at("steps").array();
     require(!steps.empty() && steps.size() <= 8, "expected 1..8 resolution steps");
+    if (tag == SelectedResult)
+      require(request.at("result_step").unsignedInteger() < steps.size() - 1,
+              "selected result must precede the end of the schedule");
     if (data.at("request").find("steps"))
       require(steps.size() == data.at("request").at("steps").array().size(),
               "expected one wiring description per step");

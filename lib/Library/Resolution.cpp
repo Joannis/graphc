@@ -123,6 +123,8 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
                   {"steps", std::move(selected)}};
     if (auto *bounds = data.find("bounds"))
       result["bounds"] = *bounds;
+    if (auto *step = data.at("request").find("result_step"))
+      result["result_step"] = *step;
     results.emplace_back(std::move(result));
   }
   return results;

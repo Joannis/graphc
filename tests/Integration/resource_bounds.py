@@ -281,6 +281,27 @@ def retained(client):
         assert actual["memory"]["peak_bytes"] <= cost["auxiliary_memory"]
     client.call("abort", tx=tx)
     reject(client, request, max_allocations=2, auxiliary_memory=297, loop_iterations=23)
+    # Keep the decoded owner alive until the suffix has borrowed it. Both
+    # calls count towards the same bound even though we return the first.
+    selected = request | {
+        "result_step": 0,
+        "output": "string",
+        "test": {"args": [{"hex": "616263"}], "expected": "abc"},
+    }
+    earlier = compose(client, selected)
+    tx = structural(client, earlier)
+    manifest = earlier["resolution"]["manifest"]
+    assert manifest["format"] == "graphc.resolution/4"
+    assert manifest["bounds"] == earlier["resource_evidence"]
+    actual = client.call(
+        "execute", id=earlier["entry"], tx=tx, args=[{"hex": "c2a2"}], memory_bytes=298
+    )
+    assert actual["result"] == "¢" and actual["memory"]["allocations"] == 3
+    replayed = client.call("stdlib.compose", tx=tx, request={"resolution": earlier["resolution"]})
+    assert replayed["replayed"] and replayed["result_step"] == 0
+    assert replayed["selections"][0]["bounds"] == manifest["bounds"]
+    client.call("abort", tx=tx)
+    reject(client, selected, max_allocations=2, auxiliary_memory=297)
 
 
 def growth(client):

@@ -4,6 +4,12 @@
 
 namespace graphc::library {
 
+inline constexpr std::string_view SelectedResult = "graphc.resolution/4";
+
+inline bool resolutionFormat(std::string_view tag) {
+  return tag == Resolution || tag == Dataflow || tag == Bounded || tag == SelectedResult;
+}
+
 // A schedule binds each result once. References to preceding steps are
 // lexical local depths only after the schedule has been checked.
 struct Flow {
@@ -14,6 +20,7 @@ struct Flow {
   Node finish(NodeID entry) &&;
 
   Signature signature;
+  size_t resultStep;
   Array links;
 
 private:

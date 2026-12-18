@@ -514,6 +514,59 @@ TEST_F(SemanticLibrary, DataflowRechecksSharedWiringBranchLawAndStepEvidence) {
   EXPECT_EQ(before.digest(), store.head().digest());
 }
 
+TEST_F(SemanticLibrary, SelectedResultRechecksReturnSourceAndAllLaterCalls) {
+  Object initial{{"args", Array{x}}};
+  Object later{{"args", Array{Array{"literal", "i64", 42}}}, {"evidence", Array{"unit"}}};
+  Object request{{"params", Array{"i64"}},
+                 {"output", "i64"},
+                 {"steps", Array{initial, later, later}},
+                 {"result_step", 0},
+                 {"ensures", Array{"eq", out, x}},
+                 {"constraints", Object{{"calls", 3}}}};
+  auto planned = api.call("stdlib.compose", Object{{"request", request}});
+  ASSERT_EQ(planned.at("status"), Value("compatible"));
+  auto tx = api.call("graph.begin").at("tx");
+  api.call("graph.batch", Object{{"tx", tx}, {"changes", planned.at("changes")}});
+  ASSERT_EQ(api.call("graph.commit", Object{{"tx", tx}}).at("ok"), Value(true));
+  auto entry = NodeID::parse(planned.at("entry").string());
+  auto manifest = NodeID::parse(planned.at("resolution").at("id").string());
+  auto data = store.head().at(manifest).payload.object();
+  ASSERT_EQ(data.at("format"), Value("graphc.resolution/4"));
+  ASSERT_EQ(data.at("bounds"), planned.at("resource_evidence"));
+  Object run{{"id", entry.str()}, {"args", Array{9}}};
+  Session fresh(store, {.runner = runner, .cache = CacheMode::Disabled});
+  auto warm = api.call("graph.execute", run), independent = fresh.call("graph.execute", run);
+  EXPECT_EQ(warm.at("result"), Value(9));
+  EXPECT_EQ(warm.at("result"), independent.at("result"));
+  EXPECT_EQ(warm.at("resolutions"), independent.at("resolutions"));
+  EXPECT_EQ(warm.at("resolutions").array()[0].at("result_step"), Value(0));
+  EXPECT_EQ(independent.at("stats").at("query_reused").integer(), 0);
+
+  auto altered = [&](Object update) {
+    auto scratch = store.begin();
+    scratch.put(library::record(manifest, update));
+    stale(scratch.preview(), entry);
+  };
+  auto forged = data;
+  auto inputs = data.at("request").object();
+  inputs["result_step"] = 1;
+  forged["request"] = inputs;
+  altered(forged);
+  inputs["result_step"] = 2;
+  forged["request"] = inputs;
+  EXPECT_THROW(library::record(manifest, forged), Error);
+  forged = data;
+  forged["format"] = library::Bounded;
+  EXPECT_THROW(library::record(manifest, forged), Error);
+  forged = data;
+  forged.erase("bounds");
+  altered(forged);
+  // Only the suffix depends on this fixture.
+  auto edited = store.begin();
+  edited.put(makeTest(fixture, subject, {7}, 7));
+  stale(edited.preview(), entry);
+}
+
 TEST_F(SemanticLibrary, UnselectedTestsAndSearchTermsDoNotInvalidatePinnedResults) {
   auto selected = plan();
   auto entry = selected.at("entry");

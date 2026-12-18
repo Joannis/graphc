@@ -990,7 +990,7 @@ static void semanticFields(Object &fields, std::string_view op) {
        "Assume at least this many fresh arena bytes. Use constraints for upper bounds."}};
   Object extra;
   if (op == "stdlib.compose" || op == "stdlib.specialize") {
-    if (op == "stdlib.compose")
+    if (op == "stdlib.compose") {
       extra["steps"] = Object{
           {"type", "array"},
           {"minItems", 1},
@@ -998,6 +998,13 @@ static void semanticFields(Object &fields, std::string_view op) {
           {"description", "Ordered calls. Wire args from [arg,i], [step,i], inline fields or "
                           "literals. A when reference requires an otherwise value."},
           {"items", Object{{"type", "object"}, {"required", Array{"args"}}}}};
+      extra["result_step"] =
+          Object{{"type", "integer"},
+                 {"minimum", 0},
+                 {"maximum", 7},
+                 {"description", "Zero-based step to return after all scheduled calls. "
+                                 "Defaults to the last step."}};
+    }
     extra["entry"] = uuid;
     extra["depth"] = Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 8}};
     extra["via"] = Object{{"type", "array"},

@@ -197,6 +197,24 @@ def check_branch(client):
         assert error["error"] == "composition", error
     stale = dict(request, steps=[dict(divide, properties=["identity"])])
     assert not compose(client, stale)["changes"]
+    # A selected value can have a conditional producer. The second call
+    # executes afterwards, and its own precondition is still mandatory.
+    earlier = request | {
+        "result_step": 0,
+        "steps": [divide, dict(divide, args=[["step", 0], ["literal", "i64", 1]])],
+    }
+    selected = compose(client, earlier)
+    tx = stage(client, selected)
+    assert selected["resolution"]["manifest"]["format"] == "graphc.resolution/4"
+    actual = client.call("execute", tx=tx, id=selected["entry"], inputs=cases)
+    assert actual["results"] == [minimum, -17, 17]
+    client.call("abort", tx=tx)
+    unsafe = dict(divide, args=[LOW, ["literal", "i64", 0]])
+    assert not compose(client, earlier | {"steps": [divide, unsafe]})["changes"]
+    for bad in (dict(request, result_step=1), dict(request, result_step=2**63)):
+        assert client.call("stdlib.compose", request=bad, error=True)["error"] == "composition"
+    no_steps = {"params": ["i64"], "output": "i64", "result_step": 0}
+    assert client.call("stdlib.compose", request=no_steps, error=True)["error"] == "field"
 
 
 def check_views(client):
@@ -243,6 +261,16 @@ def check_views(client):
     move = {"capability": "collection.sort", "args": [LOW]}
     duplicated = compose(client, {"params": [view], "output": view, "steps": [move, move]})
     assert not duplicated["changes"] and duplicated["obligations"][0]["detail"]["error"] == "moved"
+    consumed = compose(
+        client,
+        {
+            "params": [view],
+            "output": view,
+            "result_step": 0,
+            "steps": [move, dict(move, args=[["step", 0]])],
+        },
+    )
+    assert not consumed["changes"] and consumed["obligations"][0]["detail"]["error"] == "moved"
 
 
 def main():

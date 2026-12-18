@@ -68,7 +68,8 @@
   an existing selection. Reject stale pins before lowering or execution.
 - Resolve each dataflow source in the preceding lexical scope. Preserve
   the order and guards of individual calls, including repeated uses of
-  the same implementation. Establish every reached precondition from the
+  the same implementation. Keep the [selected result](rfcs/0075-scheduled-results.md)
+  live through cleanup and charge every later call. Establish every reached precondition from the
   entry domain and existing proofs. Never assume a stage's domain globally.
 - Transfer a generic theorem only through a checked element embedding.
   Keep element roles separate from indices and literals. Recheck the

@@ -233,7 +233,8 @@ python3 tests/Integration/semantic_library.py --bin build/dev
 
 The [SQLite example](../README.md#link-a-native-package) includes four
 discoverable operations with replay tests. Find an operation with no inputs
-that returns a resource. Then wire the same handle into a write and a read.
+that returns a resource. Wire the same handle into a write, read and close.
+Return the read value after cleanup with `result_step`.
 The following queries need no package, operation or implementation names.
 
 ```sh
@@ -246,12 +247,13 @@ build/dev/graphc call "$db" stdlib.find <<'JSON'
 JSON
 build/dev/graphc call "$db" stdlib.compose --policy tested <<'JSON'
 {"request":{
-  "params":["i64"],"output":{"ok":"i64","error":{"enum":["missing"]}},
+  "params":["i64"],"output":{"ok":"i64","error":{"enum":["missing"]}},"result_step":2,
   "external":"native","trust_external":true,"evidence":["unit"],
   "steps":[
     {"args":[],"output":{"record":{"generation":"u64","nonce":"u64"}}},
     {"args":[["step",0],["literal","i64",7],["arg",0]],"output":"bool"},
-    {"args":[["step",0],["literal","i64",7]]}
+    {"args":[["step",0],["literal","i64",7]]},
+    {"args":[["step",0]],"output":"bool"}
   ]
 }}
 JSON
@@ -259,15 +261,16 @@ JSON
 
 Read `steps`, `resolution.manifest.steps` and `obligations`. Each step
 pins unit evidence. The plan checks handle provenance and liveness but
-leaves the live behavior and operator link explicit. The bridge cleans
-up the handle when the command returns. To build this plan under the
-tested policy, stage its `changes` with a wrapper test and a recording
-of those three calls. Grant exactly the three operations on the new
+leaves the live behavior and operator link explicit. The schedule runs
+the release even on a missing row. It flags the unused write and close
+statuses as `unused_external_result`. The [authored command](../examples/native_sqlite/build.py)
+also checks those statuses. To build this plan under the tested policy,
+stage its `changes` with a wrapper test and a recording of all four
+calls. Grant exactly the four operations on the new
 entry at link and launch. The [integration test](../tests/Integration/native_bindings.py)
 walks through this process and checks a fresh build against a warm build.
 
-The preceding example uses the legacy link contract. For packages with
-[declared resource protocols](rfcs/0068-resource-lifetimes.md), include
+For packages with [declared resource protocols](rfcs/0068-resource-lifetimes.md), include
 all cleanup in the schedule or select a helper that owns the complete
 scope. A successful native plan reports `package_resources_checked`.
 Read `native_ownership` obligations for a rejected transition, leaked
@@ -317,6 +320,8 @@ printf '%s' '{"id":108}' > "$work/id.json"
 ```
 
 For your own program use `request.steps` with one to eight calls.
+By default the entry returns the final result. Set [`request.result_step`](rfcs/0075-scheduled-results.md)
+to a zero-based index to keep an earlier result across later calls.
 `args` can contain `["arg",i]`, `["step",i]`, `["field",source,name]`
 or `["literal",type,value]`. A shared result is evaluated once. Use
 `when` with a Boolean source and `otherwise` with a fallback of the

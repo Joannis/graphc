@@ -126,6 +126,11 @@ bool flowRequiresProof(const Value &request, std::span<const Match> calls) {
 }
 
 Flow::Flow(const Value &request) {
+  auto count = request.at("steps").array().size();
+  require(count != 0, "expected a nonempty schedule");
+  auto *selected = request.find("result_step");
+  resultStep = selected ? selected->unsignedInteger() : count - 1;
+  require(resultStep < count, "result_step is outside the schedule");
   signature = Signature::parse(Object{{"params", request.at("params")}, {"result", "i64"}});
   require(signature.value().at("params") == request.at("params"),
           "use concrete input types for a dataflow plan");
@@ -201,7 +206,8 @@ void Flow::append(const Value &step, NodeID subject, const Signature &callee) {
     call = Array{"if", std::move(condition), std::move(call), std::move(other)};
   }
   calls.emplace_back(std::move(call));
-  signature.result = callee.result;
+  if (results.size() == resultStep)
+    signature.result = callee.result;
   results.push_back(callee.result);
   signature.effects.memory |= callee.effects.memory;
   signature.effects.input |= callee.effects.input;
@@ -214,8 +220,18 @@ void Flow::append(const Value &step, NodeID subject, const Signature &callee) {
 }
 
 Node Flow::finish(NodeID entry) && {
-  auto body = std::move(calls.back());
-  for (size_t i = calls.size() - 1; i > 0; --i)
+  // Keep the selected value live across the suffix. The ordinary type and
+  // lifetime checks reject a move or a release that invalidates this use.
+  auto count = calls.size();
+  Value body;
+  if (resultStep == count - 1) {
+    body = std::move(calls[--count]);
+  } else {
+    body = Array{"local", count - 1 - resultStep};
+    if (signature.result.owner())
+      body = Array{"move", std::move(body)};
+  }
+  for (size_t i = count; i > 0; --i)
     body = Array{"let", std::move(calls[i - 1]), std::move(body)};
   return makeFunction(entry, signature, std::move(body));
 }

@@ -1,5 +1,6 @@
 #include "../Verification/Symbolic.h"
 #include "Bounds.h"
+#include "Dataflow.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Verification/Library.h"
 #include <set>
@@ -434,8 +435,7 @@ void registerQueries(Engine &engine, const Target &target, SolverOptions options
       [target](Context &ctx, NodeID id, const Value &) {
         auto node = ctx.read(id);
         if (node.kind != NodeKind::Environment ||
-            (node.payload.at("format") != Resolution &&
-             node.payload.at("format") != Dataflow && node.payload.at("format") != Bounded))
+            !resolutionFormat(node.payload.at("format").string()))
           throw Error("library", "expected a resolution", id.str());
         if (node.payload.at("target") != target.identity())
           throw Error("stale_resolution", "target differs from pinned selection", id.str());
