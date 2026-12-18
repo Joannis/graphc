@@ -171,11 +171,14 @@ Object imports(const Snapshot &snapshot, const Manifest &manifest, const Library
       auto owner = dependencies.owners.find(target);
       bool call =
           node.kind == NodeKind::Function && edge.kind == DependencyKind::Implementation;
+      bool projection = semantic && node.kind == NodeKind::Contract &&
+                        node.payload.find("projection") &&
+                        edge.kind == DependencyKind::Implementation;
       bool premise = semantic && node.kind == NodeKind::Contract &&
                      edge.kind == DependencyKind::Contract;
       const auto &published = premise ? exports.guarantees : exports.functions;
       auto names = published.find(target);
-      if ((!call && !premise) || owner == dependencies.owners.end() ||
+      if ((!call && !premise && !projection) || owner == dependencies.owners.end() ||
           !manifest.dependencies.contains(owner->second) || names == published.end())
         throw Error("package_private", "undeclared or private package dependency",
                     target.str());

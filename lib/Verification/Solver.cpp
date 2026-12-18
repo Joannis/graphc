@@ -171,6 +171,13 @@ void locateWitness(Object &example, const Expr &origin, Context &ctx, NodeID obl
                    const Function &fn, const Specification &spec) {
   if (auto site = expressionSite(fn.body, origin)) {
     example["node"] = fn.id.str();
+    // The logical call in a projection belongs to this contract. There is
+    // no corresponding expression in the implementation's source body.
+    if (fn.id == obligation) {
+      example["location"] =
+          Object{{"field", "projection"}, {"path", ""}, {"operation", "call"}};
+      return;
+    }
     example["location"] =
         describeLocation(sourceLocation("body", ctx.read(fn.id).payload.at("body"), site));
     return;

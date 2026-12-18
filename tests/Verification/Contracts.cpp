@@ -174,6 +174,109 @@ TEST(Contracts, VerifiedBoundaryReusesOnlyTheCallersProof) {
   EXPECT_FALSE(weak.reusable);
 }
 
+Node projection(NodeID id, NodeID subject, Value pre, Value post,
+                std::vector<NodeID> sources) {
+  auto fields = makeContract(id, subject, pre, post, std::move(sources)).payload.object();
+  fields["projection"] = "graphc.guarantee/1";
+  return contractNode(id, std::move(fields));
+}
+
+TEST(Contracts, ReproveOnlyTheAffectedGuaranteeBeforeReusingTheCaller) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  const auto guarantee = NodeID::named("nonnegative");
+  const Value positive = Array{"ge", result, 0}, identity = Array{"eq", result, x};
+  const Value pre = Array{"ge", x, 0};
+  tx.put(makeFunction(F, unary, x));
+  tx.put(makeContract(CF, F, true, identity));
+  tx.put(projection(guarantee, F, pre, positive, {CF}));
+  tx.put(makeFunction(G, unary, Array{"call", F.str(), x}));
+  tx.put(makeContract(CG, G, pre, positive, {guarantee}));
+  tx.put(makeProof(PG, CG));
+  auto run = [](Engine &engine) {
+    registerVerification(engine, Target::native(), runner);
+    return verify(engine, Policy::Critical);
+  };
+  Engine cold(store, tx.commit());
+  auto before = run(cold);
+  ASSERT_TRUE(before.ok());
+  EXPECT_EQ(lookup(before, guarantee).details.at("depth_bound"), Value(1));
+  EXPECT_EQ(lookup(before, CG).details.at("depth_bound"), Value(2));
+
+  auto edit = store.begin();
+  edit.put(makeContract(CF, F, true, Array{"and", identity, Array{"le", result, x}}));
+  auto view = edit.commit();
+  Engine warm(store, view), fresh(store, view, CacheMode::Disabled);
+  auto after = run(warm);
+  auto oracle = run(fresh);
+  ASSERT_TRUE(after.ok() && oracle.ok());
+  EXPECT_EQ(warm.stats("verify_contract").executions, 2u);
+  EXPECT_EQ(fresh.stats("verify_contract").reused, 0u);
+  EXPECT_GE(fresh.stats("verify_contract").executions, 3u);
+  EXPECT_EQ(warm.stats("verify_proof").executions, 0u);
+  EXPECT_NE(lookup(before, guarantee).key, lookup(after, guarantee).key);
+  EXPECT_EQ(lookup(before, guarantee).output, lookup(after, guarantee).output);
+  for (auto id : {CG, PG}) {
+    EXPECT_EQ(lookup(before, id).key, lookup(after, id).key);
+    EXPECT_EQ(lookup(after, id).value(), lookup(oracle, id).value());
+  }
+
+  for (bool restricted : {false, true}) {
+    auto tx = store.begin();
+    if (restricted)
+      tx.put(makeContract(CF, F, Array{"gt", x, 0}, identity));
+    else
+      tx.put(makeContract(CF, F, true, true));
+    for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+      Engine engine(store, tx.preview(), mode);
+      auto report = run(engine);
+      EXPECT_FALSE(report.ok());
+      auto &attempt = lookup(report, guarantee);
+      EXPECT_EQ(attempt.status, Status::Unknown);
+      EXPECT_TRUE(attempt.details.at("counterexample").at("abstract").boolean());
+      if (restricted)
+        EXPECT_EQ(attempt.details.at("counterexample").at("location").at("field"),
+                  Value("projection"));
+      EXPECT_EQ(lookup(report, CG).status, Status::Unsupported);
+      EXPECT_NE(lookup(report, PG).status, Status::Proven);
+    }
+  }
+  auto broken = store.begin();
+  broken.put(makeFunction(F, unary, -1));
+  Engine invalid(store, broken.preview());
+  auto failed = run(invalid);
+  EXPECT_EQ(lookup(failed, CF).status, Status::Disproven);
+  EXPECT_EQ(lookup(failed, guarantee).status, Status::Unsupported);
+  EXPECT_EQ(lookup(failed, CG).status, Status::Unsupported);
+}
+
+TEST(Contracts, ProjectionChecksEverySourceAndCoversTheRequestedDomain) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto other = NodeID::named("negative"), law = NodeID::named("projection");
+  auto same = Array{"eq", result, x};
+  tx.put(makeFunction(F, unary, x));
+  tx.put(makeFunction(G, unary, x));
+  tx.put(makeContract(CF, F, Array{"ge", x, 0}, same));
+  tx.put(makeContract(other, F, Array{"lt", x, 0}, same));
+  tx.put(makeContract(CG, G, true, same));
+  auto establish = [&](std::vector<NodeID> via) {
+    tx.put(projection(law, F, true, same, std::move(via)));
+    Engine e(store, tx.preview());
+    registerVerification(e, Target::native(), runner);
+    return checkObligation(e, law).status;
+  };
+  EXPECT_EQ(establish({CF, other}), Status::Proven);
+  EXPECT_EQ(establish({CF}), Status::Unknown);
+  EXPECT_EQ(establish({CG}), Status::Unsupported);
+  EXPECT_EQ(establish({law}), Status::Unsupported);
+  EXPECT_THROW(projection(law, F, true, same, {}), Error);
+  auto bad = makeContract(law, F, true, same, {CF}).payload.object();
+  bad["projection"] = "graphc.guarantee/1";
+  bad["invariant"] = true;
+  EXPECT_THROW(contractNode(law, bad), Error);
+}
+
 TEST(Contracts, CallPreconditionsAreObligationsEvenWithRestrictivePostconditions) {
   Store store(":memory:");
   auto tx = store.begin();

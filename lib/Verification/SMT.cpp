@@ -41,6 +41,8 @@ Object SMTObligation::summary() const {
                 {"violation", describe(violation, "unsat")}};
   if (freshArena)
     result["memory_scope"] = "fresh_arena";
+  if (projection)
+    result["projection"] = "graphc.guarantee/1";
   return result;
 }
 
@@ -62,7 +64,8 @@ SMTObligation smtObligation(Engine &engine, NodeID id) {
           result.at("logic").string(),
           result.at("domain").string(),
           result.at("violation").string(),
-          result.at("fresh_arena").boolean()};
+          result.at("fresh_arena").boolean(),
+          node.payload.find("projection") != nullptr};
 }
 
 SMTPlan smtPlan(Engine &engine, std::optional<NodeID> root) {
@@ -77,8 +80,8 @@ SMTPlan smtPlan(Engine &engine, std::optional<NodeID> root) {
   // A zero in depths marks an active obligation. Completed obligations can
   // be shared by multiple callers, including in cache-disabled mode.
   auto add = [&](auto &self, NodeID id, int64_t live) -> int64_t {
-    if (live >= MaxCallDepth)
-      throw Error("unsupported", "static call depth exceeds the execution limit", id.str());
+    if (live >= Engine::MaxActiveQueries)
+      throw Error("unsupported", "SMT plan exceeds the proof nesting limit", id.str());
     auto [slot, fresh] = depths.emplace(id, 0);
     if (!fresh) {
       if (!slot->second)
@@ -94,7 +97,7 @@ SMTPlan smtPlan(Engine &engine, std::optional<NodeID> root) {
     remaining -= bytes;
     int64_t depth = 1;
     for (auto child : item.assumptions)
-      depth = std::max(depth, 1 + self(self, child, live + 1));
+      depth = std::max(depth, (item.projection ? 0 : 1) + self(self, child, live + 1));
     if (depth > MaxCallDepth)
       throw Error("unsupported", "static call depth exceeds the execution limit", id.str());
     slot->second = depth;

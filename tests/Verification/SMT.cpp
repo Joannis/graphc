@@ -105,6 +105,43 @@ TEST(SMT, CompositeInputsResultsAndImmutableBytesReplayPrecisely) {
   compare(first, true, true, Status::Disproven, reader);
 }
 
+TEST(SMT, ProjectionsAreCheckedInOrderWithoutAddingAnExecutionFrame) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto G = NodeID::named("smt.g"), D = NodeID::named("smt.d"), P = NodeID::named("smt.p");
+  Value domain = Array{"ge", x, 0}, post = Array{"ge", r, 0};
+  tx.put(makeFunction(F, unary, x));
+  tx.put(makeContract(C, F, true, Array{"eq", x, r}));
+  auto fields = makeContract(P, F, domain, post, {C}).payload.object();
+  fields["projection"] = "graphc.guarantee/1";
+  tx.put(contractNode(P, fields));
+  tx.put(makeFunction(G, unary, Array{"call", F.str(), x}));
+  tx.put(makeContract(D, G, domain, post, {P}));
+  Engine first(store, tx.commit());
+  registerVerification(first, Target::native(), Runner{});
+  auto plan = smtPlan(first, D);
+  ASSERT_EQ(plan.obligations.size(), 3u);
+  EXPECT_EQ(plan.depthBound, 2);
+  EXPECT_EQ(plan.obligations[0].contract, C);
+  EXPECT_EQ(plan.obligations[1].contract, P);
+  EXPECT_EQ(plan.obligations[1].summary().at("projection"), Value("graphc.guarantee/1"));
+  EXPECT_EQ(plan.obligations[2].contract, D);
+  for (auto &item : plan.obligations) {
+    EXPECT_EQ(replay(item.domain), z3::sat);
+    EXPECT_EQ(replay(item.violation), z3::unsat);
+  }
+  auto edit = store.begin();
+  edit.put(makeContract(C, F, true, true));
+  Engine weaker(store, edit.preview());
+  registerVerification(weaker, Target::native(), Runner{});
+  auto changed = smtPlan(weaker, D);
+  EXPECT_EQ(replay(changed.obligations[0].violation), z3::unsat);
+  EXPECT_EQ(replay(changed.obligations[1].violation), z3::sat);
+  EXPECT_EQ(changed.obligations[2].violation, plan.obligations[2].violation);
+  EXPECT_EQ(weaker.events("solver_check"), 0u);
+  EXPECT_FALSE(verify(weaker).ok());
+}
+
 TEST(SMT, AssumptionsFirstSharedCalleesAndRedGreenTranslation) {
   Store store(":memory:");
   const auto G = NodeID::named("smt.caller"), D = NodeID::named("smt.application"),

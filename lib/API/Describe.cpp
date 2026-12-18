@@ -905,6 +905,9 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"arena_calls", "Sorted subset of 1..8 assumption UUIDs. Check each closed memory "
                         "body in the caller's arena. Requires inline arguments and results. "
                         "Its fresh-entry postcondition is never assumed at the call."},
+        {"projection", "Set projection to graphc.guarantee/1 beside contract. List 1..16 "
+                       "proved assumptions for the same pure inline subject. Only the "
+                       "requested domain and postcondition flow to downstream proofs."},
         {"assumptions", "One or more proved contract UUIDs per direct callee. The "
                         "preconditions must cover each reachable call. All applicable "
                         "guarantees hold together. Recursive proofs are unsupported."},

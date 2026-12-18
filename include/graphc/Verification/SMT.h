@@ -12,6 +12,8 @@ struct SMTObligation {
   // An entry theorem over an empty arena cannot be imported as a lemma
   // about a call with existing reservations.
   bool freshArena = false;
+  // Logical projections preserve the depth of their same-subject premises.
+  bool projection = false;
   Object summary() const;
 };
 

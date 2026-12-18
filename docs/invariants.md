@@ -150,6 +150,10 @@
   whose preconditions hold there. Specialize a callee's bound proof index
   without substituting into caller paths or checkpoints. Abstract models
   cannot establish a concrete difference.
+- A [guarantee projection](rfcs/0079-guarantee-projections.md) proves
+  implication from established statements about the same pure function.
+  Preserve its actual call depth. Recheck all underlying evidence before
+  reusing a dependent proof.
 - Pin the requested equivalence scope to the refactoring review and recheck
   it before staging. A restricted standalone proof cannot authorize a rewrite.
 - A loop invariant must hold at initialization and after every valid step. Constrain

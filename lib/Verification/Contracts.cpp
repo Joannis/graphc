@@ -39,16 +39,23 @@ std::vector<NodeID> references(const Value &payload) {
   const auto &contract = payload.at("contract");
   if (payload.object().size() != 2u + size_t(payload.find("invariant") != nullptr) +
                                      size_t(payload.find("instance") != nullptr) +
+                                     size_t(payload.find("projection") != nullptr) +
                                      size_t(payload.find("arena_calls") != nullptr) ||
       contract.object().size() != 3)
     throw Error("contract",
                 "expected subject, contract with requires, ensures and "
-                "assumptions, and optional invariant, generic derivation or arena_calls");
+                "assumptions, and optional invariant, projection, instance or arena_calls");
   contract.at("requires");
   contract.at("ensures");
   std::vector<NodeID> assumptions;
   for (const auto &id : contract.at("assumptions").array())
     assumptions.push_back(NodeID::parse(id.string()));
+  if (auto *projection = payload.find("projection")) {
+    if (*projection != "graphc.guarantee/1" || assumptions.empty() ||
+        assumptions.size() > 16 || payload.object().size() != 3)
+      throw Error("contract", "expected graphc.guarantee/1 with 1..16 source contracts "
+                              "and no other proof annotation");
+  }
   if (auto *calls = payload.find("arena_calls")) {
     if (calls->array().empty() || calls->array().size() > 8 || payload.find("instance") ||
         payload.find("invariant"))
@@ -90,6 +97,19 @@ struct Claim {
 
 enum class Purpose { Verify, Export };
 
+// Model one arbitrary call to the subject under its established contracts.
+// Only the interface is an input to this implication. Reading the actual
+// body here would unnecessarily bind the projection to an implementation.
+Function projectionCall(Context &ctx, NodeID id, NodeID subject) {
+  auto sig = readSignature(ctx, subject);
+  if (sig.effects != Effects{} || sig.hasCollections() || !sig.capabilities.empty())
+    throw Error("unsupported", "guarantee projection requires pure inline values", id.str());
+  Expr call{Op::Call, sig.result, 0, subject};
+  for (const auto &param : sig.parameters)
+    call.inputs.push_back({Op::Argument, param, int64_t(call.inputs.size())});
+  return {id, sig, std::move(call), {{subject, sig}}};
+}
+
 Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
               Purpose purpose) {
   auto assumptions = references(node.payload);
@@ -97,7 +117,9 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
       !std::is_sorted(assumptions.begin(), assumptions.end()) ||
       std::adjacent_find(assumptions.begin(), assumptions.end()) != assumptions.end())
     throw Error("contract", "contract edges or assumption order mismatch", id.str());
-  auto fn = Function::deserialize(ctx.query("type_check", subject));
+  bool projecting = node.payload.find("projection");
+  auto fn = projecting ? projectionCall(ctx, id, subject)
+                       : Function::deserialize(ctx.query("type_check", subject));
   auto spec = predicates(node.payload.at("contract"), fn.sig);
   auto *calls = node.payload.find("arena_calls");
   if (calls && !fn.sig.effects.memory)
@@ -121,7 +143,9 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
       throw Error("unsupported", "invalid or recursive proof assumption", id.str());
     auto projection = ctx.facet(assumed, DependencyKind::Contract);
     auto callee = NodeID::parse(projection.at("subject").string());
-    if (callee == subject || !claim.fn.callees.contains(callee))
+    if (projecting && callee != subject)
+      throw Error("unsupported", "guarantee source must describe the same subject", id.str());
+    if ((!projecting && callee == subject) || !claim.fn.callees.contains(callee))
       throw Error("unsupported",
                   "each assumption must describe a non-recursive direct callee", id.str());
     bool expand = calls && std::ranges::find(calls->array(), Value(assumed.str())) !=
@@ -195,7 +219,9 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
       if (details.find("memory_scope") && !claim.callees.at(callee).front().expansion)
         throw Error("unsupported", "an entry-only memory contract cannot serve as a summary",
                     assumed.str());
-      depth = std::max(depth, 1 + details.at("depth_bound").integer());
+      // A projection is a logical step. It adds no runtime call frame.
+      auto additional = node.payload.find("projection") ? 0 : 1;
+      depth = std::max(depth, additional + details.at("depth_bound").integer());
     }
     if (depth > MaxCallDepth)
       throw Error("unsupported", "static call depth exceeds the execution limit");
@@ -203,6 +229,8 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
     if (result.status == Status::Timeout || result.status == Status::Unknown)
       ctx.nonReusable();
     result.details.emplace("depth_bound", depth);
+    if (auto *projection = node.payload.find("projection"))
+      result.details.emplace("projection", *projection);
     if (detail::needsFreshArena(claim.fn, claim.spec))
       result.details.emplace("memory_scope", "fresh_arena");
     if (auto *calls = node.payload.find("arena_calls"))
@@ -262,6 +290,12 @@ Node contractNode(NodeID id, Value payload, Value metadata) {
                             contract.at("requires"), contract.at("ensures"),
                             references(payload), std::move(metadata), std::move(invariant));
   auto *instance = payload.find("instance");
+  if (auto *projection = payload.find("projection")) {
+    auto annotated = claim.payload.object();
+    annotated["projection"] = *projection;
+    return Node(id, NodeKind::Contract, std::move(annotated), claim.dependencies,
+                claim.metadata);
+  }
   if (auto *calls = payload.find("arena_calls")) {
     auto annotated = claim.payload.object();
     annotated["arena_calls"] = *calls;

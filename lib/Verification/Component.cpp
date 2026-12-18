@@ -28,6 +28,7 @@ std::set<NodeID> detail::componentMembers(const Snapshot &source, const Module &
                                           const std::function<bool(NodeID)> &local) {
   std::set<NodeID> selected;
   std::vector<NodeID> functions;
+  std::vector<NodeID> contracts;
   std::set<NodeID> constants, layouts, fixtures;
   auto visit = [&](NodeID id) {
     if (!local(id))
@@ -100,7 +101,8 @@ std::set<NodeID> detail::componentMembers(const Snapshot &source, const Module &
         }
       }
       if (kind == NodeKind::Contract) {
-        selected.insert(incoming.target);
+        if (selected.insert(incoming.target).second)
+          contracts.push_back(incoming.target);
         if (auto *derivation = binding.payload.find("instance")) {
           auto family = NodeID::parse(derivation->at("generic").string());
           if (local(family)) {
@@ -108,10 +110,24 @@ std::set<NodeID> detail::componentMembers(const Snapshot &source, const Module &
             visit(NodeID::parse(source.at(family).payload.at("subject").string()));
           }
         }
-        for (auto back : source.incoming(incoming.target))
-          if (local(back.target) && source.at(back.target).kind == NodeKind::Proof)
-            selected.insert(back.target);
       }
+    }
+  }
+  // A local projection can describe an imported public subject. It belongs
+  // to the consumer through a contract edge even though its subject does
+  // not belong to this package. Follow only the declared premises.
+  for (size_t i = 0; i < contracts.size(); ++i) {
+    auto id = contracts[i];
+    for (auto back : source.incoming(id))
+      if (local(back.target) && source.at(back.target).kind == NodeKind::Proof)
+        selected.insert(back.target);
+    for (auto edge : source.at(id).dependencies) {
+      if (edge.kind != DependencyKind::Contract || !local(edge.target))
+        continue;
+      auto &sourceLaw = source.at(edge.target);
+      if (sourceLaw.kind == NodeKind::Contract && sourceLaw.payload.find("projection") &&
+          selected.insert(edge.target).second)
+        contracts.push_back(edge.target);
     }
   }
   return selected;

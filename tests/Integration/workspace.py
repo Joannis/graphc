@@ -167,6 +167,70 @@ def local(directory):
     return db
 
 
+def projected_imports(directory):
+    """Package a local proof using only a public dependency's narrower guarantee."""
+    package(directory, "init", "example.base")
+    package(directory, "init", "example.user")
+    base, user = directory / "example.base", directory / "example.user"
+    manifest = read(user / "package.json")
+    manifest["dependencies"] = {"example.base": "*"}
+    save(user / "package.json", manifest)
+    public = read(base / "exports.json")["exports"]["identity"]
+    source = read(base / "contracts.json")
+    source_claim = source["changes"][0]["args"]
+    graph = read(user / "graph.json")
+    fn = graph["changes"][0]["args"]
+    fn["payload"]["body"] = ["call", public, ["arg", 0]]
+    save(user / "graph.json", graph)
+    laws = read(user / "contracts.json")
+    law = laws["changes"][0]["args"]["payload"]["contract"]
+    law.update(
+        requires=["ge", ["arg", 0], 0], ensures=["ge", ["result"], 0], assumptions=["$nonnegative"]
+    )
+    projection = {
+        "subject": public,
+        "projection": "graphc.guarantee/1",
+        "contract": {**law, "assumptions": [source_claim["id"]]},
+    }
+    laws["changes"].insert(
+        0,
+        {
+            "op": "graph.create",
+            "args": {
+                "id": "$nonnegative",
+                "kind": "contract",
+                "payload": projection,
+            },
+        },
+    )
+    save(user / "contracts.json", laws)
+    first = package(directory, "build")
+    assert first["obligations"] == 5 and first["checked"] == 2, first
+    unchanged(package(directory, "audit"))
+    consumer = directory / "consumer"
+    run(directory, "init", consumer, "--template", "command")
+    run(consumer, "add", "example.user", "--packages", first["sources"])
+    assert run(consumer, "test", "--locked")["ok"]
+    # Preserve the property in a stronger source. Recheck the implication
+    # and reuse the downstream proof even though the release bytes change.
+    statement = source_claim["payload"]["contract"]
+    statement["ensures"] = ["and", statement["ensures"], ["le", ["result"], ["arg", 0]]]
+    save(base / "contracts.json", source)
+    stronger = package(directory, "build")
+    fresh = package(directory, "test", "--no-cache")
+    assert stronger["snapshot"] == fresh["snapshot"] != first["snapshot"]
+    assert stronger["stats"]["test_executions"] == 0
+    assert 0 < stronger["stats"]["solver_checks"] < fresh["stats"]["solver_checks"]
+    before = (directory / "graphc.workspace.lock").read_bytes()
+    statement["ensures"] = True
+    save(base / "contracts.json", source)
+    for flags in ([], ["--no-cache"]):
+        failed = package(directory, "build", *flags, failed=True)
+        assert failed["name"] == "example.user", failed
+        assert any(row["status"] == "unknown" for row in failed["results"])
+        assert before == (directory / "graphc.workspace.lock").read_bytes()
+
+
 def paths_and_aliases(directory):
     root = directory / "project"
     package(directory, "init", "one", "--workspace", root)
@@ -624,6 +688,6 @@ def adapters(directory):
 
 
 if __name__ == "__main__":
-    for case in (local, paths_and_aliases, external, protocol, adapters):
+    for case in (local, projected_imports, paths_and_aliases, external, protocol, adapters):
         with tempfile.TemporaryDirectory() as work:
             case(Path(work))

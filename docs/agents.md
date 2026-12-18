@@ -799,6 +799,12 @@ The last field lists distinct callee contract UUIDs. Supply at least one per
 direct callee. Each must be proved, their preconditions must cover every
 reachable call, and overlapping cases contribute all their guarantees.
 For example, separate lower and upper bounds can establish an exact return.
+To depend on a smaller guarantee, create a [projection](rfcs/0079-guarantee-projections.md)
+on the same pure inline subject. Add `"projection":"graphc.guarantee/1"`
+beside `contract`, state the exact domain and guarantee needed, and name
+one to sixteen source contract UUIDs in `assumptions`. Use the new
+contract UUID as the caller's premise. A source change that preserves
+the selected property and depth can reuse the caller's proof.
 For one unconditional outer fold,
 an optional [loop invariant](rfcs/0026-loop-invariants.md) sits alongside `contract`.
 Use `["local",0]` for the accumulator and `["local",1]` for the completed count.

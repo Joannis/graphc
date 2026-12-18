@@ -44,7 +44,7 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/Solver.h lib/Verification/Solver.cpp lib/Verification/Contracts.cpp
   include/graphc/Verification/Library.h lib/Library/Generics.h lib/Library/Generics.cpp
   lib/Verification/Parametric.cpp)
-graphc_query_version(graphc_verification CONTRACT 13 ${symbolic})
+graphc_query_version(graphc_verification CONTRACT 14 ${symbolic})
 graphc_query_version(graphc_verification GENERIC 1 ${symbolic})
 graphc_query_version(graphc_verification LIBRARY_PROFILE 3 ${types} include/graphc/Packages/Native.h
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
@@ -64,7 +64,7 @@ graphc_query_version(graphc_verification IMPLICATION 1 ${symbolic}
 graphc_query_version(graphc_verification EQUIVALENCE 5 ${symbolic}
   include/graphc/Verification/Equivalence.h lib/Verification/Equivalence.cpp
   lib/Verification/Relation.h lib/Verification/Relation.cpp lib/Verification/StorageRelation.cpp)
-graphc_query_version(graphc_verification SMT 11 ${symbolic}
+graphc_query_version(graphc_verification SMT 12 ${symbolic}
   lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
   tools/graph-runner/Filter.h tools/graph-runner/Filter.cpp tools/graph-runner/Transfers.h
