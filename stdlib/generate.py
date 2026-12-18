@@ -79,7 +79,7 @@ def main(output):
         data = json.dumps(package.source(), sort_keys=True, separators=(",", ":"), allow_nan=False)
         if ')GCSTD"' in data:
             raise ValueError("invalid graph source delimiter")
-        sources.append(f'R"GCSTD({data})GCSTD",\n')
+        sources.append(f'R"GCSTD({data})GCSTD"sv,\n')
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("".join(sources), encoding="ascii")
 

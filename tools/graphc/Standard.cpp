@@ -1,13 +1,16 @@
 #include "../Project.h"
 #include "Build.h"
 #include "graphc/Verification/Library.h"
+#include <string_view>
 
 namespace graphc {
 namespace {
 using namespace packages;
+using namespace std::string_view_literals;
 
 // Only the authoring input is embedded. The worker, package reader and
 // verifier see the same graph as they would for any other local library.
+// The sv literals supply their lengths without a constexpr scan of the catalog.
 constexpr std::string_view recipes[] = {
 #include "Standard.inc"
 };
