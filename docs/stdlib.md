@@ -1,6 +1,6 @@
 # GraphC standard library
 
-The standard library consists of ten independently versioned packages.
+The standard library consists of eleven independently versioned packages.
 Applications can lock a subset, verify it locally and run it offline. A
 standard library call has the same typed arguments, effects and stable
 UUID as a call to any other installed function.
@@ -20,7 +20,7 @@ storage under one budget.
 ## Build and inspect
 
 For a new project, `graphc init` builds the local catalog and installs all
-ten packages at reviewed versions. Start [`graph-mcp`](agents.md#project-discovery)
+eleven packages at reviewed versions. Start [`graph-mcp`](agents.md#project-discovery)
 in that project. Use the individual commands below for a custom selection.
 
 ```sh
@@ -73,6 +73,7 @@ the `std.encoding` 2.0.0 to 2.1.0 upgrade preserves every descriptor.
 | `std.testing` | Assertions for scalar, text, byte and sorted values, repeatable integer samples and first failing case lookup. |
 | `std.net` | Typed TCP listener and peer actions and a serial service lifecycle. |
 | `std.http` | HTTP/1.1 request framing, header lookup, routing, URL decoding, binary bodies and response writers. |
+| `std.resource` | Ticket counts, admission to bounded pools and connection reuse decisions. |
 
 Collection arguments use [ownership and loans](rfcs/0047-owned-collections.md).
 For example, `filter_range` borrows its source and returns a fresh vector.
@@ -194,3 +195,21 @@ cases. It has no randomness or security guarantee.
 
 See [the sources](../stdlib/), [packaging and proofs](rfcs/0050-standard-library.md),
 and [integration checks](../tests/Integration/standard_library.py).
+
+## Resource lifetimes
+
+Inspect `graphc stdlib list std.resource`. The package exports four pure
+functions. They operate on observations supplied by the caller.
+
+| Function | Contract |
+| --- | --- |
+| `can_acquire(live, limit)` | True for 0 ≤ live < limit ≤ 64. |
+| `after_retain(live)` | Add one for counts 1 through 63, otherwise return −1. |
+| `after_release(live)` | Subtract one for counts 1 through 64, otherwise return −1. |
+| `reusable(healthy, reset, transaction_pending)` | Require health, successful reset and no pending transaction. |
+
+The predicates neither inspect descriptors nor change reference counts.
+Only a granted native operation can issue a ticket. See the
+[agent guide](agents.md#manage-native-resources) for checked cleanup.
+Existing standard project locks keep their dependency selection. Add
+`std.resource` explicitly when adopting these helpers in an older project.

@@ -246,6 +246,9 @@ static int complete(struct service *s, struct worker *w, int expired) {
   int ok = reap(s, w, expired);
   expired |= now_ms() >= w->until;
   if (expired || !ok || !valid_action(s, t, r)) {
+#ifdef GRAPHC_LEASE_POOL
+    discard_idle(w);
+#endif
     int code = fail(expired ? "step_timeout" : !ok ? "step_failed" : "service_action");
     if (t == s->tasks)
       return code;
@@ -256,6 +259,9 @@ static int complete(struct service *s, struct worker *w, int expired) {
     return 0;
   }
   if (!commit(s, t, r)) {
+#ifdef GRAPHC_LEASE_POOL
+    discard_idle(w);
+#endif
     if (t == s->tasks)
       return fail("buffer_limit");
     if (t->peer.fd < 0) {
@@ -265,7 +271,12 @@ static int complete(struct service *s, struct worker *w, int expired) {
       overflow(s, t);
     return 0;
   }
-  return dispatch(s, t, r->words);
+  int result = dispatch(s, t, r->words);
+#ifdef GRAPHC_LEASE_POOL
+  if (result)
+    discard_idle(w);
+#endif
+  return result;
 }
 
 static int admit(struct service *s) {
@@ -557,8 +568,12 @@ static int start_service(struct service *s) {
       signal(SIGPIPE, SIG_IGN) == SIG_ERR || signal(SIGCHLD, SIG_DFL) == SIG_ERR)
     return fail("signal");
   struct rlimit descriptors;
+  unsigned reserve = s->workers + 5;
+#ifdef GRAPHC_LEASE_POOL
+  reserve += s->workers;
+#endif
   if (getrlimit(RLIMIT_NOFILE, &descriptors) ||
-      descriptors.rlim_cur < s->concurrency + s->workers + 5)
+      descriptors.rlim_cur < s->concurrency + reserve)
     return fail("descriptor_limit");
   s->tasks = calloc(s->concurrency + 1, sizeof *s->tasks);
   s->polls = calloc(s->concurrency + 1 + s->workers, sizeof *s->polls);
@@ -618,6 +633,9 @@ int main(int argc, char **argv) {
     graphc_transport.destroy(s.configuration);
 #endif
   for (unsigned i = 0; i < s.workers; ++i) {
+#ifdef GRAPHC_LEASE_POOL
+    discard_idle(&s.pool[i]);
+#endif
     struct reply *r = s.pool[i].reply;
     if (r && r != MAP_FAILED)
       munmap(r, sizeof *r);

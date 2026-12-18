@@ -234,6 +234,44 @@ defines evaluation order and the limits of cleanup. Inspect `inferred` in
 the preview before staging. Declare direct external interfaces and grant
 them separately at launch. Query and patch the canonical expanded body.
 
+### Manage native resources
+
+Check the operation's `ownership` and [protocol](rfcs/0068-resource-lifetimes.md).
+Use the provider's actual operation names in place of these examples.
+
+```json
+["block",
+  ["using","file",["external","file.open"],["external","file.close",["ref","file"]]],
+  ["return",["external","file.read",["ref","file"]]]]
+```
+
+A borrow uses a live ticket. An alias expires when that ticket closes.
+For shared ownership, bind each explicit retain with its own `using`.
+Never destructure handles or keep them in service state. Helpers can take
+or return a ticket within one invocation. Every normal path must consume it.
+
+```json
+["block",
+  ["lease","conn",["external","pool.acquire"],
+    ["outcome"],
+    ["external","pool.release",["ref","conn"]],
+    ["external","pool.discard",["ref","conn"]]],
+  ["return",["external","pool.reset_and_check",["ref","conn"]]]]
+```
+
+Here the suffix returns a Boolean indicating that reuse is safe.
+Discard on uncertainty. For separate health, reset and pending-work flags,
+use `std.resource.reusable`. The adapter must independently ensure the
+descriptor is safe to transfer. Checked exits run cleanup in reverse order.
+A killed process cannot run a finalizer. Use explicit error handling when
+a cleanup result matters.
+
+Inspect `package_resources_checked` in application review. A direct operator
+binding needs the native build to complete checking. Grant every operation,
+including retain and cleanup. For explicit database builds use
+`graphc.resource-links/1` with `protocols` (an empty object enables the
+default owned rules). Exercise live cleanup separately from replay.
+
 ### Use runtime-sized collections
 
 Read `graph.describe` with `{"topic":"memory"}`. Declare `"memory"` on the

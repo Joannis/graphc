@@ -128,6 +128,8 @@ std::optional<Object> nativeOwnership(const Snapshot &view, const Value &request
       auto issue = [&](std::string reason) {
         return Object{{"step", i}, {"operation", name}, {"reason", std::move(reason)}};
       };
+      if (use.find("protocol"))
+        return issue("requires_resource_protocol_check");
       Array wrapper{"external", name};
       for (size_t j = 0; j < sig.parameters.size(); ++j)
         wrapper.emplace_back(Array{"arg", j});

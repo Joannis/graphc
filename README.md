@@ -705,9 +705,9 @@ region fills.
 
 ## Use the standard library
 
-The [ten standard packages](docs/stdlib.md) provide collection algorithms,
+The [eleven standard packages](docs/stdlib.md) provide collection algorithms,
 Unicode strings, binary codecs, JSON, arithmetic and statistics, I/O, time,
-test helpers, TCP actions and HTTP messages. Each package ships as ordinary
+test helpers, TCP actions, HTTP messages and [resource lifetime policies](docs/stdlib.md#resource-lifetimes). Each package ships as ordinary
 graph functions, tests and a versioned export module. The installed CLI builds a verified local
 catalog offline. It needs the matching worker, with no Python dependency
 at run time.

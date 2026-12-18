@@ -80,7 +80,9 @@ Imports imports(const Value &contract) try {
     std::string resource;
     if (ownership != "value") {
       resource = ownership.at("resource").string();
-      require(ownership.object().size() == 2 && Type::validLabel(resource),
+      require(ownership.object().size() ==
+                      2 + size_t(ownership.find("protocol") != nullptr) &&
+                  Type::validLabel(resource),
               "invalid native resource declaration");
       auto &mode = ownership.at("mode").string();
       if (mode == "create") {
@@ -100,6 +102,18 @@ Imports imports(const Value &contract) try {
       }
     }
     result.emplace(name, Import{std::move(sig), use, std::move(resource), v2});
+    if (use != Ownership::Value) {
+      if (auto *protocol = ownership.find("protocol")) {
+        require(protocol->object().size() == 2 && protocol->at("format") == ResourceProtocol,
+                "expected graphc.resource/1 with rules");
+        auto &rules = protocol->at("rules");
+        host::validateProtocol(name, result.at(name), rules);
+        if (rules.find("retain"))
+          require(std::ranges::find(value.at("effects").array(), Value("random.read")) !=
+                      value.at("effects").array().end(),
+                  "retaining a shared ticket requires random.read");
+      }
+    }
   }
   for (const auto &[name, op] : result)
     require(op.resource.empty() || created.contains(op.resource),
@@ -206,10 +220,14 @@ const Release &pinnedRelease(const Installation *installed, const Value &binding
 // names. A pinned package contributes data describing its trust boundary.
 Selection select(const Value &document, const Target &target, const Installation *installed,
                  const Capabilities &required, bool service) try {
-  bool extended = document.at("format") == ServiceLinks;
-  if (document.object().size() != (extended ? 5 : 4) ||
+  bool strict = document.at("format") == ResourceLinks;
+  bool extended = strict || document.at("format") == ServiceLinks;
+  if (document.object().size() != (strict     ? 6
+                                   : extended ? 5
+                                              : 4) ||
       (!extended && document.at("format") != NativeLinks))
-    throw Error("native_links", "expected graphc.native-links/1 or /2");
+    throw Error("native_links",
+                "expected graphc.native-links/1, /2 or graphc.resource-links/1");
   if (!target.isNative() || document.at("target") != target.triple)
     throw Error("target", "native links must select the exact host target");
   auto &adapters = document.at("bindings").object();
@@ -352,6 +370,55 @@ void checkProviderExecution(const Snapshot &snapshot, NodeID entry) {
 
 void validateNativeContract(const Value &contract) { (void)imports(contract); }
 
+// Detached source applications can already check every package-owned
+// handle. Direct host calls only acquire their semantics at native link.
+bool checkApplicationResources(const Snapshot &snapshot, const Installation &installation,
+                               NodeID entry, bool service) {
+  host::NativePlan plan{};
+  plan.maxResources = MaxNativeResources;
+  for (auto &[key, sig] : readSignature(snapshot, entry).capabilities)
+    plan.bindings.emplace(key,
+                          host::Binding{{sig, Ownership::Value, {}, false}, {}, {}, {}, 0});
+  if (plan.bindings.empty())
+    return false;
+  std::set<NodeID> visited;
+  std::vector<NodeID> work{entry};
+  Object rules;
+  bool any = false;
+  while (!work.empty()) {
+    auto id = work.back();
+    work.pop_back();
+    if (!visited.insert(id).second || readSignature(snapshot, id).capabilities.empty())
+      continue;
+    auto owner = installation.owners.find(id);
+    if (owner != installation.owners.end()) {
+      auto &contract = installation.lock.packages.at(owner->second).manifest.native;
+      if (!contract.isNull()) {
+        auto declared = imports(contract);
+        eachCall(snapshot.at(id), [&](size_t, const std::string &name) {
+          auto &binding = plan.bindings.at(name);
+          if (!binding.adapter.empty() && binding.adapter != owner->second)
+            throw Error("resource_protocol", "conflicting resource domains for " + name);
+          binding.operation = declared.at(name);
+          binding.adapter = owner->second;
+          if (binding.operation.ownership == Ownership::Value)
+            return;
+          any = true;
+          auto &use = contract.at("operations").at(name).at("ownership");
+          if (auto *p = use.find("protocol"))
+            rules[name] = p->at("rules");
+        });
+      }
+    }
+    for (auto edge : snapshot.at(id).dependencies)
+      if (edge.kind == DependencyKind::Implementation)
+        work.push_back(edge.target);
+  }
+  if (any)
+    host::checkLifetimes(snapshot, entry, plan, rules, service);
+  return any;
+}
+
 void validateTransportContract(const Value &contract) try {
   require(contract.object().size() == 8 && contract.at("abi") == TransportABI &&
               validCapability(contract.at("capability").string()),
@@ -389,7 +456,7 @@ void internal::checkNativeMembers(const Snapshot &snapshot, const Manifest &mani
 NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID entry,
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,
-                       bool service, size_t memoryBytes) {
+                       bool service, size_t memoryBytes, bool requireLifetimes) {
   auto required = readSignature(program, entry).capabilities;
   auto installation = installed(source);
   std::set<NodeID> reachable;
@@ -439,10 +506,41 @@ NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID e
     });
   }
   auto &receipt = selection.receipt;
+  Object rules;
+  if (links.at("format") == ResourceLinks)
+    rules = links.at("protocols").object();
+  for (auto &[name, binding] : plan.bindings) {
+    auto &operation =
+        receipt.at("bindings").at(binding.adapter).at("contract").at("operations").at(name);
+    auto &ownership = operation.at("ownership");
+    if (ownership == "value")
+      continue;
+    if (auto *protocol = ownership.find("protocol")) {
+      const auto &pinned = protocol->at("rules");
+      if (!rules.emplace(name, pinned).second && rules.at(name) != pinned)
+        throw Error("resource_protocol", "cannot override pinned protocol for " + name);
+    } else if (!selection.owners.at(name).empty() && rules.contains(name)) {
+      throw Error("resource_protocol", "package must declare its lifecycle for " + name);
+    }
+    if (rules.contains(name) && rules.at(name).find("retain")) {
+      auto &effects = operation.at("effects").array();
+      require(std::ranges::find(effects, Value("random.read")) != effects.end(),
+              "retaining a shared ticket requires random.read");
+    }
+  }
+  if (!rules.empty() || links.at("format") == ResourceLinks ||
+      (requireLifetimes && std::ranges::any_of(plan.bindings, [](const auto &item) {
+         return item.second.operation.ownership != Ownership::Value;
+       }))) {
+    host::checkLifetimes(program, entry, plan, rules, service);
+    receipt["format"] = ResourceResolution;
+    receipt["protocols"] = std::move(rules);
+  }
   receipt["entry"] = entry.str();
   receipt["service"] = service;
-  auto domain = receipt.at("format") == ServiceResolution ? "native-resolution/2"
-                                                          : "native-resolution/1";
+  auto domain = receipt.at("format") == ResourceResolution  ? "resource-resolution/1"
+                : receipt.at("format") == ServiceResolution ? "native-resolution/2"
+                                                            : "native-resolution/1";
   receipt["digest"] = hash(domain, encode(receipt)).hex();
   return {host::linkBound(program, entry, units, plan, destination, service, memoryBytes),
           std::move(receipt)};

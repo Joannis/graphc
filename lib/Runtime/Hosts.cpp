@@ -120,6 +120,8 @@ std::string nativeBridge(const host::NativePlan *plan, Descriptors &types) {
   if (plan->bindings.empty())
     return source;
   define("GRAPHC_NATIVE_SITES", plan->sites.size());
+  if (plan->pool)
+    define("GRAPHC_LEASE_POOL", 1);
   define("GRAPHC_NATIVE_RESOURCES", plan->maxResources);
   define("GRAPHC_NATIVE_CALLS", protocol::MaxCalls);
   source.append(host::Native);
@@ -143,6 +145,9 @@ std::string nativeBridge(const host::NativePlan *plan, Descriptors &types) {
                 symbol + ";\n";
     // Only validated ASCII names and a restricted ABI version reach C source.
     const char *mode = op.ownership == host::Ownership::Create    ? "NATIVE_CREATE"
+                       : op.ownership == host::Ownership::Lease   ? "NATIVE_LEASE"
+                       : op.ownership == host::Ownership::Discard ? "NATIVE_DISCARD"
+                       : op.ownership == host::Ownership::Retain  ? "NATIVE_RETAIN"
                        : op.ownership == host::Ownership::Borrow  ? "NATIVE_BORROW"
                        : op.ownership == host::Ownership::Release ? "NATIVE_RELEASE"
                                                                   : "NATIVE_VALUE";

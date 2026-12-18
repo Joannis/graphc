@@ -227,7 +227,8 @@ void approveAdapters(ApplicationHost &host, const std::filesystem::path &file,
   namespace fs = std::filesystem;
   namespace ws = api::workspace_graph;
   auto config = optionDocument(file.c_str(), "adapter");
-  if (config.object().size() != 5 || config.at("format") != ApplicationHost::Adapters ||
+  if (config.object().size() != 5 + size_t(config.find("protocols") != nullptr) ||
+      config.at("format") != ApplicationHost::Adapters ||
       config.at("bindings").object().size() > MaxCapabilities ||
       config.at("max_resources").unsignedInteger() > packages::MaxNativeResources)
     throw Error(
@@ -294,11 +295,16 @@ void approveAdapters(ApplicationHost &host, const std::filesystem::path &file,
     if (!network.isNull())
       compile(network.at("package").string(), network, true);
     files.validate();
-    return Object{{"format", packages::ServiceLinks},
+    Object result{{"format", packages::ServiceLinks},
                   {"target", Target::native().triple},
                   {"max_resources", config.at("max_resources")},
                   {"bindings", std::move(bindings)},
                   {"transport", std::move(transport)}};
+    if (auto *protocols = config.find("protocols")) {
+      result["format"] = packages::ResourceLinks;
+      result["protocols"] = *protocols;
+    }
+    return result;
   };
 }
 

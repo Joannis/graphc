@@ -4,7 +4,7 @@
 #include <optional>
 
 namespace graphc::host {
-enum class Ownership { Value, Create, Borrow, Release };
+enum class Ownership { Value, Create, Borrow, Release, Retain, Lease, Discard };
 
 struct Import {
   CallInterface signature;
@@ -33,12 +33,16 @@ struct Transport {
 // never enter the graph, generated source or link receipt.
 struct NativePlan {
   unsigned maxResources;
+  bool pool = false;
   std::map<std::string, Binding, std::less<>> bindings;
   std::vector<Site> sites;
   std::vector<std::string> objects;
   std::vector<std::string> libraries, libraryDirectories, options;
   std::optional<Transport> transport;
 };
+void validateProtocol(const std::string &, Import, const Value &);
+void checkLifetimes(const Snapshot &, NodeID, NativePlan &, const Value &protocols,
+                    bool service);
 
 std::string readAdapter(const std::string &path, Digest expected);
 inline std::string providerSymbol(bool version2, const std::string &adapter) {

@@ -13,11 +13,17 @@ inline constexpr std::string_view NativeResolution = "graphc.native-resolution/1
 inline constexpr std::string_view TransportABI = "graphc.transport/1";
 inline constexpr std::string_view ServiceLinks = "graphc.native-links/2";
 inline constexpr std::string_view ServiceResolution = "graphc.native-resolution/2";
+inline constexpr std::string_view ResourceLinks = "graphc.resource-links/1";
+inline constexpr std::string_view ResourceProtocol = "graphc.resource/1";
+inline constexpr std::string_view ResourceResolution = "graphc.resource-resolution/1";
 inline constexpr unsigned MaxNativeResources = 64;
 inline constexpr unsigned MaxNativeOptions = 64;
 
 // The portable token is meaningful only in the invocation that issued it.
 Type nativeHandle();
+struct Installation;
+bool checkApplicationResources(const Snapshot &, const Installation &, NodeID entry,
+                               bool service);
 void validateNativeContract(const Value &);
 void validateTransportContract(const Value &);
 
@@ -34,5 +40,6 @@ struct NativeBuild {
 NativeBuild linkNative(const Snapshot &source, const Snapshot &program, NodeID entry,
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,
-                       bool service = false, size_t memoryBytes = DefaultMemoryBytes);
+                       bool service = false, size_t memoryBytes = DefaultMemoryBytes,
+                       bool requireLifetimes = false);
 } // namespace graphc::packages
