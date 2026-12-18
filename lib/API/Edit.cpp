@@ -8,6 +8,7 @@
 #include "graphc/Graph/Expressions.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
+#include "graphc/Semantics/Flow.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
@@ -337,6 +338,16 @@ Value Session::edit(std::string_view op, const Value &args) {
     apply(op, args);
   }
   auto snapshot = next->preview();
+  auto inferred = inferDeclarations(snapshot, changed);
+  if (!inferred.empty()) {
+    for (auto &node : inferred) {
+      next->putExact(node);
+      for (auto &row : results)
+        if (row.at("id") == node.id.str())
+          row = api::summary(node);
+    }
+    snapshot = next->preview();
+  }
   Value stats;
   {
     Engine staging(store, snapshot, options.cache);
@@ -366,6 +377,16 @@ Value Session::edit(std::string_view op, const Value &args) {
       if (!generated.empty())
         report["generated"] = std::move(generated);
       report["staging_stats"] = std::move(stats);
+      if (!inferred.empty()) {
+        Object declarations;
+        for (auto &node : inferred) {
+          Object declaration{{"effects", node.payload.at("effects")}};
+          if (auto *caps = node.payload.find("capabilities"))
+            declaration["capabilities"] = *caps;
+          declarations[node.id.str()] = std::move(declaration);
+        }
+        report["inferred"] = std::move(declarations);
+      }
       options.policy.identify(report);
       Object request;
       request["changes"] = std::move(replay);

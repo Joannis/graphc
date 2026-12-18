@@ -2,6 +2,10 @@
 
 - A UUID identifies an entity across edits. A digest identifies immutable canonical content.
   A snapshot contains at most one binding per UUID. References resolve inside that snapshot.
+- Expand structured blocks into canonical scoped expressions. Evaluate each
+  acquisition and scrutinee once. Route checked exits through the enclosing
+  epilogues in reverse order. Resolve inferred signatures before accepting
+  a draft. Inference never grants external access.
 - An expression UUID belongs to one source occurrence within a function. Resolve
   selectors in the pinned view. Keep occurrence IDs out of revision, compiler
   and evidence identities. A missing ID must never fall back to a path.

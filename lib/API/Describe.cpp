@@ -30,11 +30,42 @@ Array topics() {
   return {"overview", "function",     "types",    "expressions", "contract", "test",
           "policy",   "module",       "example",  "input",       "constant", "batch",
           "layout",   "capabilities", "refactor", "equivalence", "memory",   "packages",
-          "stdlib",   "service",      "native"};
+          "stdlib",   "service",      "native",   "flow"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "flow") {
+    Object result{{"ok", "i64"}, {"error", "bool"}};
+    return Object{
+        {"format", "graphc.flow/1"},
+        {"payload",
+         Object{{"interface", Object{{"params", Array{result}}, {"result", result}}},
+                {"effects", "infer"},
+                {"body", Array{"block", Array{"try", "n", Array{"arg", 0}},
+                               Array{"return", Array{"ok", "bool",
+                                                     Array{"add", Array{"ref", "n"}, 1}}}}}}},
+        {"syntax", "Start a function body with [block, ...statements, [return, value]] or "
+                   "[match, result, name, {ok: expr, error: expr}]. Use [ref, name] for "
+                   "the active payload. Enum match uses an enum descriptor instead of name "
+                   "and requires exactly one branch per label."},
+        {"statements",
+         Array{"[bind, name, value]", "[do, value]", "[require, test, failure]",
+               "[return_if, test, value]", "[try, name, result, failure?]",
+               "[using, name, acquire, cleanup, cleanupFailure?]", "[defer, cleanup]",
+               "[transaction, beginOK, commitOK, rollback, failure, successTest?]"}},
+        {"scope", "Bindings are lexical. try propagates the error or evaluates failure with "
+                  "the error bound. Cleanups run in reverse order on normal and early exits. "
+                  "An optional cleanupFailure requires boolean cleanup. A trap or forced "
+                  "cancellation cannot guarantee graph cleanup."},
+        {"transaction", "Evaluate the continuation once after a successful begin. By default "
+                        "commit an ok result. A custom successTest can inspect [outcome]. "
+                        "Rollback on a failed body or failed commit. Begin and commit errors "
+                        "return failure."},
+        {"inference", "Omit effects for structured payloads or set effects to infer to "
+                      "derive memory, input, output and inherited call requirements. Declare "
+                      "direct external interfaces. Inspect inferred in graph.preview."}};
+  }
   if (topic == "native") {
     Object operation{{"interface", CallInterface{{Type::U32}, Type::F64}.value()},
                      {"effects", Array{"device.read"}},
@@ -599,7 +630,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"max_proof_iterations", MaxProofIterations},
         {"effects",
          "Use a sorted subset of [\"input\",\"memory\",\"output\"]. Use [] for pure "
-         "functions. Callers must declare the effects and capabilities of their callees."},
+         "functions. Use infer to derive effects and inherited capabilities. See topic flow "
+         "for named blocks, early returns, matching and scoped cleanup."},
         {"capabilities",
          "Optional map from operation name to interface. See topic capabilities."},
         {"max_input_bytes", MaxInputBytes},

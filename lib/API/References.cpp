@@ -1,6 +1,7 @@
 #include "References.h"
 #include "../Semantics/Body.h"
 #include "../Semantics/TypeReferences.h"
+#include "graphc/Semantics/Flow.h"
 #include "graphc/Semantics/Module.h"
 #include <set>
 
@@ -124,6 +125,10 @@ struct Resolver {
       break;
     case NodeKind::Function:
       detail::eachSignatureReference(data, [&](Value &ref) { bind(ref); });
+      if (auto *expr = field(data, "body"); expr && structuredBody(*expr)) {
+        expandStructured(*expr, data.at("interface").at("result"));
+        std::get<Object>(data.data).try_emplace("effects", "infer");
+      }
       function(data);
       break;
     case NodeKind::Test:
@@ -201,6 +206,11 @@ void resolveReferences(const Object &refs, const Transaction &draft, std::string
       else if (auto *old = draft.find(NodeID::parse(args.at("id").string())))
         resolver.payload(old->kind, *data);
     }
+    if (auto *expr = field(args, "body");
+        action == "graph.mutate" && expr && structuredBody(*expr))
+      if (auto *old = draft.find(NodeID::parse(args.at("id").string()));
+          old && old->kind == NodeKind::Function)
+        expandStructured(*expr, old->payload.at("interface").at("result"));
     resolver.function(args);
     eachFieldValue(args, "edits", [&](Value &edit) { resolver.function(edit); });
     eachFieldValue(args, "dependencies", [&](Value &edge) { resolver.bind(edge, "target"); });

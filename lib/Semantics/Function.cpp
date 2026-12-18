@@ -1,6 +1,7 @@
 #include "graphc/Semantics/Function.h"
 #include "Body.h"
 #include "TypeReferences.h"
+#include "graphc/Semantics/Flow.h"
 #include <algorithm>
 #include <array>
 #include <set>
@@ -468,6 +469,11 @@ Function Function::deserialize(std::string_view bytes) {
 Node functionNode(NodeID id, Value payload, Value metadata) {
   std::vector<Dependency> edges;
   try {
+    if (structuredBody(payload.at("body"))) {
+      auto &fields = std::get<Object>(payload.data);
+      expandStructured(fields.at("body"), payload.at("interface").at("result"));
+      fields.try_emplace("effects", "infer");
+    }
     detail::eachSignatureReference(payload, [&](const Value &ref) { addLayout(ref, edges); });
     const auto &root = payload.at("body");
     collect(root, root, edges, 0);

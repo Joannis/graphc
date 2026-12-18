@@ -50,7 +50,8 @@ add_library(graphc_exchange lib/Cache/Exchange.cpp lib/Cache/Directory.cpp lib/C
 target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 GraphC::Sodium)
 
 add_library(graphc_semantics lib/Semantics/Type.cpp lib/Semantics/Collections.cpp lib/Semantics/Function.cpp
-  lib/Semantics/Check.cpp lib/Semantics/Ownership.cpp lib/Semantics/Functions.cpp lib/Semantics/Module.cpp)
+  lib/Semantics/Check.cpp lib/Semantics/Ownership.cpp lib/Semantics/Functions.cpp lib/Semantics/Module.cpp
+  lib/Semantics/Flow.cpp)
 target_link_libraries(graphc_semantics PUBLIC graphc_query PRIVATE GraphC::LLVM)
 
 add_subdirectory(include/graphc/Dialect/Semantic)

@@ -207,6 +207,32 @@ For a [shared typed constant](rfcs/0032-typed-constants.md), request
 bodies. `graph.query` with `fields: ["resources"]` returns the type and
 value. Use independent literals for predicates and contracts.
 
+### Write a checked sequence
+
+Request `graph.describe` with `{"topic":"flow"}`. Try this function payload
+in `graph.preview`. On success it increments the input. On failure it
+forwards the boolean error and skips the addition.
+
+```json
+{
+  "interface": {
+    "params": [{"ok":"i64","error":"bool"}],
+    "result": {"ok":"i64","error":"bool"}
+  },
+  "effects": "infer",
+  "body": ["block",
+    ["try","n",["arg",0]],
+    ["return",["ok","bool",["add",["ref","n"],1]]]]
+}
+```
+
+Use `bind` for a local, `match` to handle every variant, `require` for an
+early exit, `using` or `defer` for cleanup and `transaction` to choose
+commit or rollback. The [flow grammar](rfcs/0062-structured-flow.md)
+defines evaluation order and the limits of cleanup. Inspect `inferred` in
+the preview before staging. Declare direct external interfaces and grant
+them separately at launch. Query and patch the canonical expanded body.
+
 ### Use runtime-sized collections
 
 Read `graph.describe` with `{"topic":"memory"}`. Declare `"memory"` on the
