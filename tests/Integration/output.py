@@ -215,6 +215,91 @@ int main(int argc, char **argv) {{
         }
 
 
+def composed_templates(call, entry, expected):
+    """Reuse the same writer theorem at different offsets in the output."""
+    proposal = call(
+        "stdlib.propose",
+        request={
+            "subject": entry,
+            "description": {
+                "key": "examples.render_status",
+                "description": "Render a UTF-8 build status page.",
+            },
+        },
+    )
+    assert proposal["accepted"] and proposal["proof"]["status"] == "proven", proposal
+    tx = call("begin")["tx"]
+    call("batch", tx=tx, changes=proposal["changes"])
+    assert call("commit", tx=tx)["ok"]
+
+    # UTF-8 bytes 147 and 151 distinguish the two status marks at page offset 114.
+    def mark(i):
+        return ["eq", ["output_byte", 141 * i + 114], ["if", ["arg", i], 147, 151]]
+
+    # The request omits both the capability key and the implementation UUID.
+    one = {
+        "input": "bool",
+        "output": "i64",
+        "ensures": ["and", ["eq", ["output_length"], 141], mark(0)],
+        "effects": ["output.write"],
+        "evidence": ["formal_proof"],
+    }
+    found = call("stdlib.find", request=one)
+    assert [item["subject"] for item in found["items"]] == [entry], found
+
+    request = {
+        "params": ["bool", "bool"],
+        "output": "i64",
+        "effects": ["output.write"],
+        "evidence": ["formal_proof", "resource_analysis"],
+        "steps": [{"args": [["arg", i]], "ensures": one["ensures"]} for i in range(2)],
+        "ensures": [
+            "and",
+            ["and", ["eq", ["output_length"], 282], ["eq", ["result"], 141]],
+            ["and", mark(0), mark(1)],
+        ],
+        "constraints": {"output_bytes": 282, "allocations": 0},
+        "test": {
+            "args": [True, False],
+            "expected": 141,
+            "expected_output": (expected[0] + expected[1]).decode(),
+        },
+    }
+    plan = call("stdlib.compose", request=request, verbose=True)
+    assert plan["status"] == "compatible" and not plan["obligations"], plan
+    assert plan["compatibility_scope"] == "checked_contract", plan
+    assert [s["subject"] for s in plan["steps"]] == [entry, entry]
+    assert plan["resources"]["output_bytes"]["upper"] == 282
+    assert [v["status"] for v in plan["evidence"]] == ["proven", "passed"]
+
+    # The second mark depends on the second argument even when the sizes agree.
+    first_again = ["eq", ["output_byte", 255], ["if", ["arg", 0], 147, 151]]
+    wrong = call("stdlib.compose", request=request | {"ensures": first_again})
+    assert (
+        not wrong["changes"] and wrong["obligations"][0]["code"] == "unestablished_composition"
+    ), wrong
+    low = request | {"constraints": {"output_bytes": 281}}
+    rejected = call("stdlib.compose", request=low)
+    assert (
+        not rejected["changes"] and rejected["obligations"][0]["code"] == "resource_bound_exceeded"
+    ), rejected
+
+    tx = call("begin")["tx"]
+    batch = {"tx": tx, "changes": plan["changes"]}
+    review = call("preview", **batch)
+    call("batch", **batch, if_review=review["review"])
+    assert call("commit", tx=tx)["ok"]
+    params = [[a, b] for a in (True, False) for b in (True, False)]
+    result = call("execute", id=plan["entry"], inputs=params)
+    assert result["results"] == [141] * 4
+    pages = [first + second for first in expected for second in expected]
+    assert [read(call, page) for page in result["outputs"]] == pages
+    pin = {k: plan["resolution"][k] for k in ("id", "revision")}
+    replay = call("stdlib.compose", request={"resolution": pin}, verbose=True)
+    assert replay["replayed"] and replay["entry"] == plan["entry"]
+    assert replay["stats"]["solver_checks"] == replay["stats"]["test_executions"] == 0
+
+
 def templates(root):
     db = root / "templates.sqlite"
     batch = (Path(examples) / "html.json").read_bytes()
@@ -278,6 +363,7 @@ def templates(root):
         again = call("execute", tx=tx, id=fn, args=[0])
         assert again["output"] == outcome["output"]
         call("abort", tx=tx)
+        composed_templates(call, entry, expected)
 
 
 with tempfile.TemporaryDirectory() as work:
