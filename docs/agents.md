@@ -400,6 +400,16 @@ On disagreement inspect the canonical arguments, source and lowered
 observations. Inspect `modules` for the precise IR artifacts. This checks
 the IR boundary. See [RFC 0093](rfcs/0093-translation.md).
 
+### Check event sequences
+
+Use `graph.verify_temporal` on a pure reducer or live step with `request.initial`.
+Add state predicates `invariant`, `eventually`, `recurrently`, or a `response`
+with `when` and `then`. An explicit `events` list restricts the model.
+`fair_events` requires each named event to recur infinitely often.
+Replay the returned `events` with `graph.live_step` for live signatures, repeating
+the suffix at `repeat_from`. Use `method:"induction"` for safety over all
+events without enumerating them. See [RFC 0094](rfcs/0094-temporal.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

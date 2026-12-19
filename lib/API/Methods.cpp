@@ -801,6 +801,11 @@ const std::vector<Method> &methods() {
        "runtime guard codes. See topic translation.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.verify_temporal",
+       "Check invariants, responses and recurring progress over typed event transitions. "
+       "Return replayable safety failures or a repeating event cycle. See topic temporal.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.adequacy",
        "Check a contract for empty domains, missing or ambiguous outputs and unmet intent. "
        "Or use a function id with request.ensures. See topic adequacy.",

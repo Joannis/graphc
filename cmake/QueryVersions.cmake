@@ -52,6 +52,11 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/Parametric.cpp)
 graphc_query_version(graphc_verification CONTRACT 15 ${symbolic})
 graphc_query_version(graphc_verification ADEQUACY 1 ${symbolic} lib/Verification/Adequacy.cpp)
+set(finite ${graph} ${sites} ${types} lib/Semantics/Check.cpp lib/Verification/ClosedProgram.h
+  lib/Verification/Sampling.cpp lib/Verification/Sampling.h lib/Verification/Finite.cpp
+  lib/Verification/Finite.h lib/Verification/Reachability.cpp lib/Verification/Reachability.h)
+graphc_query_version(graphc_verification STATES 1 ${finite} lib/Verification/Transitions.cpp)
+graphc_query_version(graphc_verification TEMPORAL 1 ${symbolic} ${finite} lib/Verification/Temporal.cpp)
 graphc_query_version(graphc_verification TRANSLATION 1 ${symbolic} ${abi} lib/Verification/ClosedProgram.h lib/Verification/LLVMExecution.h lib/Verification/LLVMExecution.cpp lib/Verification/Translation.cpp)
 graphc_query_version(graphc_verification INVARIANTS 1 ${symbolic} lib/Verification/Invariants.cpp)
 graphc_query_version(graphc_verification GENERIC 1 ${symbolic})

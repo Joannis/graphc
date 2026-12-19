@@ -139,3 +139,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0091 — Relational specification adequacy](rfcs/0091-adequacy.md)
 - [0092 — Discovery of checked inductive and intermediate facts](rfcs/0092-invariants.md)
 - [0093 — Validation from the semantic graph through LLVM IR](rfcs/0093-translation.md)
+- [0094 — Temporal properties over executable event transitions](rfcs/0094-temporal.md)

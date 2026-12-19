@@ -47,12 +47,13 @@ Object taskHelp() {
 } // namespace
 
 Array topics() {
-  return {"overview", "function",        "types",      "expressions", "contract", "test",
-          "policy",   "module",          "example",    "input",       "constant", "batch",
-          "layout",   "capabilities",    "refactor",   "equivalence", "memory",   "packages",
-          "stdlib",   "service",         "native",     "flow",        "tasks",    "callbacks",
-          "generics", "differentiation", "gpu",        "wasm",        "pgo",      "live",
-          "adequacy", "invariants",      "translation"};
+  return {
+      "overview", "function",        "types",       "expressions", "contract", "test",
+      "policy",   "module",          "example",     "input",       "constant", "batch",
+      "layout",   "capabilities",    "refactor",    "equivalence", "memory",   "packages",
+      "stdlib",   "service",         "native",      "flow",        "tasks",    "callbacks",
+      "generics", "differentiation", "gpu",         "wasm",        "pgo",      "live",
+      "adequacy", "invariants",      "translation", "temporal"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -109,6 +110,21 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Pure inline functions, supported LLVM instructions, bounded loop expansion. "
          "Compares every result lane and guard reason through the LLVM entry wrapper. "
          "Machine code generation and worker isolation remain separate."}};
+  if (topic == "temporal")
+    return Object{
+        {"format", "graphc.temporal/1"},
+        {"request", Object{{"initial", false},
+                           {"eventually", Array{"arg", 0}},
+                           {"fair_events", Array{true}}}},
+        {"workflow",
+         "Use graph.verify_temporal with a pure (Event, State) -> State or (Event, State) -> "
+         "{action, state} function. Provide initial and optionally events, enabled, "
+         "invariant, transition, eventually, recurrently, response {when,then}, fair_events, "
+         "max_states, max_transitions and depth. Omit events to enumerate small domains."},
+        {"scope",
+         "State predicates refer to arg 0. Transition predicates see event, prior state and "
+         "result. Fair events must recur infinitely. A repeat_from offset starts the "
+         "repeating suffix. Use method=induction for an invariant over all inputs."}};
   if (topic == "adequacy")
     return Object{
         {"format", "graphc.adequacy/1"},

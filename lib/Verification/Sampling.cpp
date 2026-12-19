@@ -329,6 +329,8 @@ struct Evaluation {
   size_t remaining = 65536;
 
   const Expr *failed = nullptr;
+  const std::map<NodeID, Function> *program = nullptr;
+  size_t depth = 0;
 
   // Predicate views refer only to immutable host values. They never share
   // a ticket or a raw address with the execution worker. Encode text and
@@ -500,6 +502,12 @@ struct Evaluation {
   }
 
   Value evaluate(const Expr &expr) try {
+    struct Frame {
+      size_t &depth;
+      ~Frame() { --depth; }
+    } frame{depth};
+    if (++depth > 96)
+      throw Error("predicate_limit", "ground expression nesting exceeds 96");
     if (remaining < expr.type.width())
       throw Error("predicate_limit", "property predicate exceeded 65536 scalar slots");
     remaining -= expr.type.width();
@@ -642,9 +650,27 @@ struct Evaluation {
       return !child(0).boolean();
     case Op::If:
       return child(0).boolean() ? child(1) : child(2);
-    case Op::Call:
-    case Op::ProofIndex:
+    case Op::Call: {
+      if (!program)
+        throw Error("predicate", "call not permitted in property predicate");
+      Array actuals;
+      for (size_t i = 0; i < expr.inputs.size(); ++i)
+        actuals.push_back(child(i));
+      Evaluation call{actuals, result, {}, {}};
+      call.remaining = remaining;
+      call.program = program;
+      call.depth = depth;
+      auto value = call.evaluate(program->at(expr.target).body);
+      remaining = call.remaining;
+      return value;
+    }
     case Op::Assert:
+      if (!program)
+        throw Error("predicate", "assertion not permitted in property predicate");
+      if (!child(0).boolean())
+        throw Error("predicate_assertion", "assertion failed");
+      return child(1);
+    case Op::ProofIndex:
       throw Error("predicate", "invalid operation in property predicate");
     default:
       break;
@@ -694,6 +720,16 @@ std::vector<Array> samples(const Signature &sig, int64_t seed, size_t count) {
     }
   }
   return inputs;
+}
+
+Value evaluateGround(const Expr &expr, const Array &args, const Value &result,
+                     const std::map<NodeID, Function> &program, size_t &budget) {
+  Evaluation evaluation{args, result, {}, {}};
+  evaluation.program = &program;
+  evaluation.remaining = budget;
+  auto value = evaluation.evaluate(expr);
+  budget = evaluation.remaining;
+  return value;
 }
 
 bool evaluateProperty(const Expr &predicate, const Value &source, const Array &args,

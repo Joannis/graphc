@@ -149,6 +149,8 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
   lib/Verification/Invariants.cpp
   lib/Verification/Translation.cpp lib/Verification/LLVMExecution.cpp
+  lib/Verification/Finite.cpp lib/Verification/Reachability.cpp
+  lib/Verification/Transitions.cpp lib/Verification/Temporal.cpp
   lib/Verification/Adequacy.cpp lib/Verification/Contracts.cpp lib/Verification/Solver.cpp lib/Verification/Symbolic.cpp
   lib/Verification/SymbolicMemory.cpp lib/Verification/SymbolicArena.cpp
   lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
