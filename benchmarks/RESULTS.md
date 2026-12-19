@@ -577,3 +577,44 @@ python3 benchmarks/history.py --bin build/release --versions 128 256 512 --trial
 For a paired run, both binaries need compatible query versions. To repeat
 the table, use `206b323` for the candidate and the same LLVM configuration
 for both builds.
+
+## Program compile times during Phase D
+
+On 19 December 2026 the `480e295` release build on the M4 Max gave
+these medians across three runs with four jobs and default optimization.
+Each graph has four obligations. Times in the first two columns of
+measurements cover object generation or cache validation. The last
+column includes write, reopen, compilation and verification.
+
+| Chain nodes | Cold compile | Unchanged compile | After a leaf edit |
+| ---: | ---: | ---: | ---: |
+| 100 | 35.36 ms | 4.53 ms | 32.67 ms |
+| 1,000 | 283.02 ms | 19.35 ms | 64.66 ms |
+| 10,000 | 3,542.75 ms | 223.46 ms | 249.05 ms |
+
+All 45 phases matched the cache-disabled baseline, with the cold
+baseline also used for the identical warm snapshot. Warm runs executed
+zero compilation and verification queries. Each edited leaf forced
+exactly one function to recompile. No OS page caches were cleared.
+
+```sh
+for trial in 1 2 3
+do
+  python3 benchmarks/run.py --bin build/release --sizes 100 1000 10000 --shapes chain --jobs 4
+done > build/phase-d.jsonl
+python3 benchmarks/summarize.py build/phase-d.jsonl
+```
+
+A separate application trial used three new directories with the
+[companion Rally sources](../docs/construction.md#rally-acceptance-application)
+and matching locked package catalog. A first locked `graph.app_preview`
+from an initialized MCP session under the tested policy took 6.46 s.
+It compiled 330 units, ran 988 tests with 1,548 cases and issued 112
+solver checks. The CLI then built the locked 141-unit executable with
+the adapter manifest in 1.03 s. A new MCP session previewing the installed
+project took 335 ms. A second CLI build took 1.02 s, including adapter
+preparation and linking. Those warm operations ran zero compilations
+of GraphC units, tests or solver checks. This application includes
+native dependencies and 1,068 verification obligations. Its end-to-end
+build time should be considered separately from the synthetic graph
+compile times above.
