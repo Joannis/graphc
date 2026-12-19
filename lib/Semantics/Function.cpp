@@ -331,11 +331,24 @@ Object Signature::description() const {
   Object out{{"interface", value()}, {"effects", effects.value()}};
   if (!capabilities.empty())
     out.emplace("capabilities", capabilityTable(capabilities));
+  if (!failure.empty())
+    out.emplace("failure", failure);
   return out;
 }
 Signature Signature::fromPayload(const Value &v, const Type::Resolver &resolve) {
   auto sig = parse(v.at("interface"), resolve);
   sig.effects = Effects::parse(v.at("effects"));
+  if (auto *failure = v.find("failure")) {
+    sig.failure = failure->string();
+    auto &result = sig.result;
+    bool boolean = sig.failure == "false" && result == Type::Bool;
+    bool record = (sig.failure == "error" || sig.failure == "status") &&
+                  result.kind() == Type::Kind::Record &&
+                  result.part(result.index(sig.failure)) == Type::I64;
+    if (!boolean && !record)
+      throw Error("type",
+                  "failure requires false for a boolean or an i64 error or status field");
+  }
   if (sig.hasCollections() && !sig.effects.memory)
     throw Error("effects", "collection interfaces require the memory effect");
   if (auto *table = v.find("capabilities")) {

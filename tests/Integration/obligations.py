@@ -113,6 +113,17 @@ def main(root, tools, cc):
         assert failed["outstanding"] == issue["outstanding"]
         assert any(row["status"] == "failed" for row in failed["results"])
         compare_uncached(failed)
+    local = ["local", 0]
+    check(["let", ["ok", "i64", 7], ["assert", ["is_ok", local], ["unwrap", local]]], 7)
+    # A cleanup failure must also account for an earlier error from the body.
+    combined = ["match", ["outcome"], "prior", {
+        "ok": ["error", "i64", -9],
+        "error": ["error", "i64", ["sub", ["ref", "prior"], 100]],
+    }]
+    for cleanup, expected in [(False, -102), (True, -2)]:
+        check(["block", ["using", "f", 1, a, combined], ["return", ["error", "i64", -2]]],
+              {"error": expected}, args=(cleanup,), types=["bool"],
+              returns={"ok": "i64", "error": "i64"})
     units = [{"unit": "Bytes"}, {"unit": "Millis"}]
     check(["add", a, b], 5, args=(2, 3), params=units, error="semantic_unit")
     check(["add", a, b], 5, args=(2, 3), params=[units[0]] * 2, result=units[0])

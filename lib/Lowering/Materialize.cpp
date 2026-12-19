@@ -1,3 +1,4 @@
+#include "Materialize.h"
 #include "../Semantics/Ownership.h"
 #include "../Semantics/Sites.h"
 #include "MLIR.h"
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <llvm/ADT/DenseMap.h>
+#include <llvm/Support/SaveAndRestore.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 
 namespace graphc {
@@ -20,8 +22,10 @@ using FPredicate = arith::CmpFPredicate;
 
 class Materializer {
 public:
-  Materializer(mlir::MLIRContext &context, const Function &fn)
-      : function(fn), b(&context), loc(mlir::NameLoc::get(b.getStringAttr(fn.id.str()))),
+  Materializer(mlir::MLIRContext &context, const Function &fn,
+               const std::map<NodeID, Function> &wrappers)
+      : function(fn), wrappers(wrappers), b(&context),
+        loc(mlir::NameLoc::get(b.getStringAttr(fn.id.str()))),
         module(mlir::ModuleOp::create(loc)) {}
   mlir::ModuleOp build() {
     if (function.sig.effects.input || function.sig.effects.output ||
@@ -29,7 +33,6 @@ public:
       b.getContext()->loadDialect<mlir::LLVM::LLVMDialect>();
     b.setInsertionPointToStart(module->getBody());
     if (function.sig.effects.memory) {
-      cleanup = detail::checkOwnership(function);
       auto i64 = b.getI64Type();
       auto ptr = mlir::LLVM::LLVMPointerType::get(b.getContext());
       runtime = func::FuncOp::create(b, loc, "graphc_memory",
@@ -50,12 +53,18 @@ public:
         buffered.setPrivate();
       }
     }
-    for (const auto &[id, sig] : function.callees)
-      if (id != function.id)
-        func::FuncOp::create(b, loc, symbol(id), signature(sig)).setPrivate();
+    std::set<NodeID> declared;
+    auto declare = [&](const Function &fn) {
+      for (const auto &[id, sig] : fn.callees)
+        if (id != function.id && !wrappers.contains(id) && declared.insert(id).second)
+          func::FuncOp::create(b, loc, symbol(id), signature(sig)).setPrivate();
+    };
+    declare(function);
+    for (auto &[id, wrapper] : wrappers)
+      declare(wrapper);
     impl = func::FuncOp::create(b, loc, symbol(function.id), signature(function.sig));
     b.setInsertionPointToStart(impl.addEntryBlock());
-    depth = impl.getArgument(0);
+    size_t firstParameter = 1;
     // Allocate once per stack frame, even when a call is inside a fold.
     if (bridge || runtime)
       scratch = mlir::LLVM::AllocaOp::create(b, loc,
@@ -72,14 +81,8 @@ public:
     }
     if (runtime)
       memory = impl.getArgument(firstParameter++);
-    guard(compare(Predicate::sgt, depth, integer(0)), "depth");
-    auto result = expression(function.body);
-    for (size_t i : cleanup.parameters) {
-      size_t lane = firstParameter;
-      for (size_t j = 0; j < i; ++j)
-        lane += function.sig.parameters[j].width();
-      drop(function.sig.parameters[i], impl.getArgument(lane), nullptr);
-    }
+    Values parameters(impl.getArguments().drop_front(firstParameter));
+    auto result = body(function, impl.getArgument(0), parameters);
     func::ReturnOp::create(b, loc, result);
     wrapper();
     return *module;
@@ -87,6 +90,8 @@ public:
 
 private:
   const Function &function;
+  const std::map<NodeID, Function> &wrappers;
+  const Function *active = &function;
   mlir::OpBuilder b;
   mlir::Location loc;
   mlir::OwningOpRef<mlir::ModuleOp> module;
@@ -94,11 +99,50 @@ private:
   llvm::DenseMap<mlir::StringAttr, mlir::LLVM::GlobalOp> strings;
   V depth, data, length, sink, capacity, written, scratch, memory;
   detail::Cleanup cleanup;
-  size_t firstParameter = 1;
+  llvm::ArrayRef<V> formals;
+  size_t inlineSlots = 131072, inlineBytes = 4 * 1024 * 1024;
+  unsigned nesting = 0;
   using Values = llvm::SmallVector<V, 4>;
   using Types = llvm::SmallVector<mlir::Type, 4>;
   std::vector<Values> locals;
   llvm::DenseMap<const Expr *, size_t> sites;
+
+  // Evaluate the caller's arguments first. Each wrapper gets its own
+  // bindings, depth, ownership plan and original node/site numbers. All
+  // activations use the containing frame's single synchronous scratch area.
+  Values body(const Function &fn, V budget, llvm::ArrayRef<V> parameters) {
+    if (&fn != &function) {
+      if (nesting > 8)
+        throw Error("limit", "inline wrapper depth exceeds eight", fn.id.str());
+      detail::eachExpression(fn.body, [&](const Expr &expr) {
+        size_t bytes = expr.text ? expr.text->size() : 0;
+        if (expr.type.width() > inlineSlots || bytes > inlineBytes)
+          throw Error("limit", "inline wrapper expansion exceeds per-function limit",
+                      fn.id.str());
+        inlineSlots -= expr.type.width();
+        inlineBytes -= bytes;
+      });
+    }
+    llvm::SaveAndRestore level(nesting, nesting + 1);
+    llvm::SaveAndRestore owner(active, &fn);
+    llvm::SaveAndRestore limit(depth, budget);
+    llvm::SaveAndRestore args(formals, parameters);
+    llvm::SaveAndRestore vars(locals, decltype(locals){});
+    llvm::SaveAndRestore origins(sites, decltype(sites){});
+    llvm::SaveAndRestore plan(cleanup, fn.sig.effects.memory ? detail::checkOwnership(fn)
+                                                             : detail::Cleanup{});
+    llvm::SaveAndRestore<mlir::Location> location(
+        loc, mlir::NameLoc::get(b.getStringAttr(fn.id.str())));
+    guard(compare(Predicate::sgt, depth, integer(0)), "depth");
+    auto result = expression(fn.body);
+    for (size_t i : cleanup.parameters) {
+      size_t lane = 0;
+      for (size_t j = 0; j < i; ++j)
+        lane += fn.sig.parameters[j].width();
+      drop(fn.sig.parameters[i], formals[lane], nullptr);
+    }
+    return result;
+  }
 
   Types types(const Type &type) {
     Types result;
@@ -136,16 +180,16 @@ private:
     // in which guards are materialized or reordered by later passes.
     if (origin && sites.empty()) {
       size_t next = 0;
-      detail::eachExpression(function.body,
+      detail::eachExpression(active->body,
                              [&](const Expr &expr) { sites.try_emplace(&expr, ++next); });
     }
     auto site = origin ? sites.lookup(origin) : 0;
     if (origin && !site)
-      throw Error("encoding", "missing expression site", function.id.str());
+      throw Error("encoding", "missing expression site", active->id.str());
     return site;
   }
   void guard(V ok, llvm::StringRef kind, const Expr *origin = nullptr) {
-    sem::GuardOp::create(b, loc, ok, kind, function.id.str(), siteOf(origin));
+    sem::GuardOp::create(b, loc, ok, kind, active->id.str(), siteOf(origin));
   }
 
   V fromHost(V input, Type::Scalar slot) {
@@ -167,7 +211,7 @@ private:
 
   Values external(const Expr &expr) {
     namespace L = mlir::LLVM;
-    const auto &cap = function.sig.capabilities.at(expr.capability);
+    const auto &cap = active->sig.capabilities.at(expr.capability);
     auto key = capabilityKey(expr.capability, cap);
     // Nested calls share scratch. Evaluate all operands before writing any
     // words. The only addresses in this ABI are compiler-owned constants.
@@ -179,8 +223,8 @@ private:
     int32_t index = 4;
     for (V value : args)
       L::StoreOp::create(b, loc, toHost(value), slot(index++));
-    Values frame{integer(detail::identityWord(function.id, 0)),
-                 integer(detail::identityWord(function.id, 8)),
+    Values frame{integer(detail::identityWord(active->id, 0)),
+                 integer(detail::identityWord(active->id, 8)),
                  integer(siteOf(&expr)),
                  integer(args.size()),
                  integer(expr.type.width()),
@@ -565,14 +609,14 @@ private:
                   const Expr *origin) {
     namespace L = mlir::LLVM;
     if (!runtime || args.size() > GC_FRAME_WORDS)
-      throw Error("encoding", "invalid collection operation frame", function.id.str());
+      throw Error("encoding", "invalid collection operation frame", active->id.str());
     int32_t index = 0;
     for (V value : args)
       L::StoreOp::create(b, loc, toHost(value), slot(index++));
     Values frame{memory,
                  integer(command),
-                 integer(detail::identityWord(function.id, 0)),
-                 integer(detail::identityWord(function.id, 8)),
+                 integer(detail::identityWord(active->id, 0)),
+                 integer(detail::identityWord(active->id, 8)),
                  integer(siteOf(origin)),
                  scratch};
     func::CallOp::create(b, loc, runtime, frame);
@@ -866,10 +910,10 @@ private:
     case Op::Cast:
       return {castNumber(expr, scalar(0))};
     case Op::Argument: {
-      size_t start = firstParameter;
+      size_t start = 0;
       for (int64_t i = 0; i < expr.number; ++i)
-        start += function.sig.parameters[i].width();
-      auto range = impl.getArguments().slice(start, expr.type.width());
+        start += active->sig.parameters[i].width();
+      auto range = formals.slice(start, expr.type.width());
       return Values(range.begin(), range.end());
     }
     case Op::Constant:
@@ -957,7 +1001,13 @@ private:
       return external(expr);
     case Op::Call: {
       Values args{arith::SubIOp::create(b, loc, depth, integer(1))};
-      auto effects = function.callees.at(expr.target).effects;
+      if (auto wrapper = wrappers.find(expr.target); wrapper != wrappers.end()) {
+        Values actuals;
+        for (const auto &arg : expr.inputs)
+          actuals.append(expression(arg));
+        return body(wrapper->second, args.front(), actuals);
+      }
+      auto effects = active->callees.at(expr.target).effects;
       if (effects.input)
         args.append({data, length});
       if (effects.output)
@@ -1119,7 +1169,7 @@ private:
     case Op::Ge:
       return arith::CmpFOp::create(b, loc, FPredicate::OGE, lhs, rhs);
     default:
-      throw Error("operation", "invalid floating operation", function.id.str());
+      throw Error("operation", "invalid floating operation", active->id.str());
     }
   }
 
@@ -1197,15 +1247,52 @@ private:
     case Op::Ge:
       return compare(sign ? Predicate::sge : Predicate::uge, lhs, rhs);
     default:
-      throw Error("operation", "invalid executable operation", function.id.str());
+      throw Error("operation", "invalid executable operation", active->id.str());
     }
   }
 };
 } // namespace
 
+std::string detail::checkedModule(Context &ctx, NodeID id) {
+  auto function = Function::deserialize(ctx.query("type_check", id));
+  if (function.sig.capabilities.empty())
+    return materialize(function);
+  std::map<NodeID, Function> wrappers;
+  std::set<NodeID> visiting, visited;
+  size_t remaining = 16 * 1024 * 1024;
+  auto visit = [&](auto &self, const Function &fn) -> void {
+    if (!visiting.insert(fn.id).second)
+      throw Error("inline_cycle", "recursive inline wrappers", fn.id.str());
+    if (visiting.size() > 9)
+      throw Error("limit", "inline wrapper depth exceeds eight", fn.id.str());
+    for (auto &[callee, sig] : fn.callees) {
+      if (sig.capabilities.empty() || visited.contains(callee) ||
+          !ctx.facet(callee, DependencyKind::Resource).find("inline"))
+        continue;
+      if (visiting.contains(callee))
+        throw Error("inline_cycle", "recursive inline wrappers", callee.str());
+      auto bytes = ctx.query("type_check", callee);
+      if (wrappers.size() == 128 || bytes.size() > remaining)
+        throw Error("limit", "inline wrapper closure exceeds limit", fn.id.str());
+      remaining -= bytes.size();
+      auto &wrapper = wrappers.emplace(callee, Function::deserialize(bytes)).first->second;
+      if (sig != wrapper.sig || callee != wrapper.id)
+        throw Error("inline", "wrapper signature differs from call", callee.str());
+      self(self, wrapper);
+      visited.insert(callee);
+    }
+    visiting.erase(fn.id);
+  };
+  visit(visit, function);
+  Session session;
+  Materializer materializer(session.context, function, wrappers);
+  return session.checkedText(materializer.build(), function.id);
+}
+
 std::string materialize(const Function &function) {
   detail::Session session;
-  Materializer materializer(session.context, function);
+  const std::map<NodeID, Function> empty;
+  Materializer materializer(session.context, function, empty);
   return session.checkedText(materializer.build(), function.id);
 }
 } // namespace graphc

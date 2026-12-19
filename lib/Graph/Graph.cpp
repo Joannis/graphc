@@ -175,8 +175,10 @@ Value Node::projection(DependencyKind facet) const {
   include(name(facet));
   if (kind == NodeKind::Function &&
       (facet == DependencyKind::ABI || facet == DependencyKind::Contract ||
-       facet == DependencyKind::Effect))
+       facet == DependencyKind::Effect)) {
     include("capabilities");
+    include("failure");
+  }
   if (facet == DependencyKind::ABI || facet == DependencyKind::Contract)
     include("interface");
   if (facet == DependencyKind::ABI) {
@@ -186,8 +188,10 @@ Value Node::projection(DependencyKind facet) const {
     if (kind == NodeKind::Function)
       include("effects");
   }
-  if (facet == DependencyKind::Resource && kind == NodeKind::Function)
+  if (facet == DependencyKind::Resource && kind == NodeKind::Function) {
     include("tasks");
+    include("inline");
+  }
   if (facet == DependencyKind::Contract) {
     if (kind == NodeKind::Contract)
       include("subject");

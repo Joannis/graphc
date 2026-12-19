@@ -67,6 +67,8 @@ int requiredSemantics(const Node &node) {
         expr, [&](const Value &child, size_t, std::string_view) { self(self, child); });
   };
   if (node.kind == NodeKind::Function) {
+    if (payload.find("failure") || payload.find("inline"))
+      return 20;
     if (variantDescriptor(payload.at("interface")))
       version = 18;
     if (auto *caps = payload.find("capabilities"))

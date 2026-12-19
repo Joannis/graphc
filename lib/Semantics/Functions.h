@@ -12,7 +12,8 @@ std::vector<NodeID> typedConstants(Engine &engine);
 // in both its own definition and the signatures of direct callees.
 // A layout read includes every shared type used to construct that layout.
 // A constant read includes its layout.
-// Tests, contracts, proofs and inlining have different dependency models.
+// Object catalogs also track transitive inline wrapper bodies.
+// Tests, contracts and proofs have different dependency models.
 struct FunctionChanges {
   std::set<NodeID> work;
   std::vector<NodeID> removed;
@@ -20,7 +21,8 @@ struct FunctionChanges {
 };
 
 FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
-                                std::span<const NodeID> changed, bool explain = false);
+                                std::span<const NodeID> changed, bool explain = false,
+                                bool inlineBodies = true);
 
 struct FunctionPlan {
   FunctionPlan(Engine &engine, std::string_view name);
@@ -37,7 +39,7 @@ struct FunctionPlan {
 private:
   ResultIndex index;
   std::optional<Digest> key;
-  bool reuseParent(const Snapshot &snapshot);
+  bool reuseParent(const Snapshot &snapshot, bool inlineBodies);
 };
 
 // A successful whole-program type check also records the functions that

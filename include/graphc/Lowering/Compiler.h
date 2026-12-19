@@ -27,7 +27,7 @@ std::string inputSymbol(NodeID id);
 std::string hostSymbol(NodeID id, bool framed, Effects effects);
 
 // Registers type_check -> mlir -> llvm_ir -> compile. Compile returns target
-// relocatable bytes for one function, without importing callee implementations.
+// relocatable bytes for one function, importing only inline wrapper bodies.
 void registerCompiler(Engine &engine, const Target &target);
 
 struct CompiledUnit {

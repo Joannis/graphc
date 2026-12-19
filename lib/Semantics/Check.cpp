@@ -4,6 +4,7 @@
 #include "Invariant.h"
 #include "Layouts.h"
 #include "Ownership.h"
+#include "Sites.h"
 #include "graphc/Semantics/Function.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Semantics/Tasks.h"
@@ -750,10 +751,13 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     auto node = ctx.read(id);
     expect(node.kind == NodeKind::Function, "expected a function");
     auto *tasks = node.payload.find("tasks");
+    auto *wrapper = node.payload.find("inline");
     expect(node.payload.object().size() ==
                3 + size_t(node.payload.find("capabilities") != nullptr) +
-                   size_t(tasks != nullptr),
-           "expected interface, body, effects and optional capabilities or tasks");
+                   size_t(node.payload.find("failure") != nullptr) +
+                   size_t(wrapper != nullptr) + size_t(tasks != nullptr),
+           "expected interface, body, effects and optional capabilities, failure, inline or "
+           "tasks");
     // Only the function's own references are direct layout edges. A
     // callee's references are observed independently through readSignature.
     std::map<NodeID, Type> layouts;
@@ -778,6 +782,13 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     expect(node.dependencies == expected,
            "declared edges do not match calls, constants and layouts");
     Function fn{id, std::move(sig), std::move(body), std::move(checker.calls)};
+    if (wrapper) {
+      bool direct = false;
+      detail::eachExpression(fn.body,
+                             [&](const Expr &expr) { direct |= expr.op == Op::External; });
+      expect(*wrapper == true && !tasks && direct && !fn.callees.contains(id),
+             "inline requires true on a nonrecursive external wrapper");
+    }
     if (tasks) {
       auto group = TaskGroup::parse(*tasks);
       if (group.body(node.payload.at("interface").at("result")) != node.payload.at("body"))

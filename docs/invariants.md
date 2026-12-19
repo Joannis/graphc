@@ -200,6 +200,10 @@
   selected slice and its validated byte length. Never transmit a private
   descriptor or accept a provider-supplied owner. Check byte budgets,
   encoding and alignment before importing a fresh, charged result.
+- [Inline native wrappers](rfcs/0143-inline-native-wrappers.md) preserve
+  call depth, source sites, ownership, permissions and argument order.
+  Rebuild every inlined copy on a body change. Bind raw dispatches to
+  the reviewed wrapper in the package and at the final link.
 - A [native package](rfcs/0060-native-package-bindings.md) can declare
   requirements but cannot select an object, linker argument or grant.
   Bind each external site to its package owner. Recheck release pins,

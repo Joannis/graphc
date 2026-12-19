@@ -35,15 +35,22 @@ void describeProvider(Object &providers, Object &identities, const Value &target
     row["package"] = *package;
     row["release"] = binding.at("digest");
   }
-  if (transport)
+  if (transport) {
     row["capability"] = contract.at("capability");
-  else {
+    if (auto *wrappers = contract.find("wrappers"))
+      row["wrappers"] = *wrappers;
+  } else {
     Array names;
+    Object wrappers;
     for (auto &[name, limit] : binding.at("grants").object()) {
       names.emplace_back(name);
       identities[name] = pin;
+      if (auto *w = contract.at("operations").at(name).find("wrapper"))
+        wrappers[name] = *w;
     }
     row["operations"] = std::move(names);
+    if (!wrappers.empty())
+      row["wrappers"] = std::move(wrappers);
   }
   providers.emplace(std::move(id), std::move(row));
 }

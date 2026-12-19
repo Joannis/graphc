@@ -948,6 +948,19 @@ the arm makes a failed close trap. An adapter with the
 [release hook](rfcs/0142-fallible-release.md) can report this failure without
 transferring a descriptor back to the pool.
 
+### Call checked native wrappers
+
+Use a package's GraphC function. A [checked binding](rfcs/0143-inline-native-wrappers.md)
+pins the single function allowed to issue each raw operation. The compiler
+inlines the wrapper and keeps its original source sites, grants and cleanup.
+Inspect `graph.describe` with topic `native` for the declaration fields.
+A wrapper or a transport callback still depends on the reviewed provider.
+Inspect the adapter trust report before allowing live calls.
+
+In a cleanup failure arm use `["outcome"]` to match a prior non-owning
+Result. If an operation and its close both fail, handle both outcomes
+explicitly. An owner dropped during cleanup cannot be recovered.
+
 ### Manage native resources
 
 Check the operation's `ownership` and [protocol](rfcs/0068-resource-lifetimes.md).

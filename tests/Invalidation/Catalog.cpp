@@ -120,6 +120,66 @@ TEST(Catalog, TargetIdentityRootsMetadataAndInvalidSignaturesStaySeparate) {
   EXPECT_EQ(empty.stats("compile").executions, 2u);
 }
 
+TEST(Catalog, NativeWrappersPropagateOnlyThroughInlinedCallEdges) {
+  TemporaryStore tmp;
+  Store store(tmp.file);
+  (void)seed(store, 1024);
+  Signature sig{{Type::I64}, Type::I64, {}, {{"log.entry", {{Type::I64}, Type::I64}}}};
+  auto top = NodeID::named("top"), offset = NodeID::named("offset");
+  auto wrapper = [&](NodeID id, const Value &arg, bool expand = true) {
+    auto payload = sig.description();
+    if (expand)
+      payload["inline"] = true;
+    payload["body"] = Array{"external", "log.entry", arg};
+    return functionNode(id, std::move(payload));
+  };
+  auto argument = Array{"add", x, Array{"const", offset.str()}};
+  auto tx = store.begin();
+  tx.put(makeConstant(offset, Type::I64, 1));
+  tx.put(wrapper(leaf, argument));
+  tx.put(wrapper(parent, Array{"call", leaf.str(), x}));
+  tx.put(makeFunction(extra, sig, Array{"call", parent.str(), x}));
+  tx.put(makeFunction(top, sig, Array{"call", extra.str(), x}));
+  Engine first(store, tx.commit());
+  auto initial = build(first, UnitOutput::Object);
+  auto ir = first.run("llvm_ir", extra).bytes;
+  EXPECT_EQ(ir.find(symbol(leaf)), std::string::npos);
+  EXPECT_EQ(ir.find(symbol(parent)), std::string::npos);
+  EXPECT_NE(ir.find("graphc_external"), std::string::npos);
+  EXPECT_NE(first.run("llvm_ir", top).bytes.find(symbol(extra)), std::string::npos);
+
+  auto check = [&](Node replacement, size_t carried) {
+    auto change = store.begin();
+    change.put(std::move(replacement));
+    auto snapshot = change.commit();
+    Engine warm(store, snapshot);
+    auto result = build(warm, UnitOutput::Object);
+    EXPECT_EQ(warm.events("objects_carried"), carried);
+    EXPECT_EQ(result.at(top), initial.at(top));
+    Engine fresh(store, snapshot, CacheMode::Disabled);
+    EXPECT_EQ(build(fresh, UnitOutput::Object), result);
+    EXPECT_EQ(fresh.events("objects_carried"), 0u);
+    EXPECT_EQ(decode(warm.run("reproduce", extra).bytes).at("status"), Value("passed"));
+    return result;
+  };
+  auto updated = check(makeConstant(offset, Type::I64, 7), 1);
+  for (auto id : {leaf, parent, extra})
+    EXPECT_NE(initial.at(id), updated.at(id));
+  auto separate = check(wrapper(leaf, argument, false), 1);
+  EXPECT_NE(separate.at(parent), updated.at(parent));
+  EXPECT_NE(separate.at(extra), updated.at(extra));
+  auto unchanged = check(makeConstant(offset, Type::I64, 8), 3);
+  EXPECT_NE(unchanged.at(leaf), separate.at(leaf));
+  EXPECT_EQ(unchanged.at(extra), separate.at(extra));
+  auto expanded = check(wrapper(leaf, argument), 1);
+  EXPECT_NE(expanded.at(extra), unchanged.at(extra));
+
+  auto cycle = store.begin();
+  cycle.put(wrapper(leaf, Array{"call", parent.str(), x}));
+  Engine bad(store, cycle.preview());
+  EXPECT_THROW(build(bad, UnitOutput::Object), Error);
+}
+
 TEST(Catalog, ObjectBytesCheckedWhenFetchedAndCorruptedDirectoryRejected) {
   TemporaryStore tmp;
   Store store(tmp.file);

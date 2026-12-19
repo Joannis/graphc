@@ -421,7 +421,6 @@ struct Analysis : Flow {
     if (cond.ticket)
       reject("obligation_escape", "ticket as guard");
     auto initial = state;
-    auto before = next;
     auto oldpc = pc;
     include(pc, cond.tags);
     auto side = [&](bool success) {
@@ -431,8 +430,11 @@ struct Analysis : Flow {
       auto f = eval(expr.inputs[success ? 1 : 2], scope, depth + 1);
       if (expr.op == Op::TryAllocate && success)
         scope.locals.pop_back();
+      // Forwarding a saved Result (e.g. after successful cleanup) is
+      // valid if every other branch also transfers or handles it. The
+      // state join below enforces this, and tickets keep their identity.
       if (expr.type.kind() == Type::Kind::Result)
-        transferResult(f, before);
+        transferResult(f, 0);
       return f;
     };
     auto yes = side(true);
@@ -510,7 +512,21 @@ struct Analysis : Flow {
     }
     if (op == Op::If || op == Op::TryAllocate)
       f = branch(expr, scope, depth);
-    else if (op == Op::IsOk) {
+    else if (op == Op::Assert) {
+      auto guard = child(0);
+      if (guard.ticket)
+        reject("obligation_escape", "ticket as guard");
+      if (!guard.unit.empty())
+        reject("semantic_unit", "unit on assertion condition");
+      // Only a successful assertion has a continuation. A trap is never
+      // evidence of cleanup, a failed operation or a successful response.
+      resolve(guard.status, !guard.inverted);
+      auto oldpc = pc;
+      include(pc, guard.tags);
+      f = child(1);
+      pc = std::move(oldpc);
+      include(f.tags, guard.tags);
+    } else if (op == Op::IsOk) {
       f = child(0);
       f.test = true;
     } else if (op == Op::Not) {
@@ -647,8 +663,6 @@ struct Analysis : Flow {
             f.unit = args[0].unit + args[1].unit;
           else if (op == Op::Div && args[1].unit.empty())
             f.unit = args[0].unit;
-          else if (op == Op::Assert && args[0].unit.empty())
-            f.unit = args[1].unit;
           else
             reject("semantic_unit", "unsupported unit transformation");
         }

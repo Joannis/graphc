@@ -7,7 +7,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 19;
+inline constexpr int SemanticsVersion = 20;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr size_t MaxCapabilities = 32;
 inline constexpr size_t MaxExternalBytes = 64 * 1024;
@@ -94,6 +94,9 @@ Object capabilityTable(const Capabilities &);
 struct Signature : CallInterface {
   Effects effects{};
   Capabilities capabilities{};
+  // Tagged status records and fallible booleans. A Result is intrinsically
+  // fallible. This field is part of the checked public interface.
+  std::string failure{};
   Signature() = default;
   Signature(std::vector<Type> parameters, Type result, Effects effects = {},
             Capabilities capabilities = {})

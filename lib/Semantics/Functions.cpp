@@ -68,7 +68,7 @@ FunctionPlan::FunctionPlan(Engine &engine, std::string_view name) : index(engine
       exact = true;
       return;
     }
-    if (reuseParent(snapshot))
+    if (reuseParent(snapshot, name == "objects"))
       return;
   }
   work = snapshot.select({NodeKind::Function});
@@ -78,7 +78,7 @@ FunctionPlan::FunctionPlan(Engine &engine, std::string_view name) : index(engine
     (void)snapshot.nodes();
 }
 
-bool FunctionPlan::reuseParent(const Snapshot &snapshot) {
+bool FunctionPlan::reuseParent(const Snapshot &snapshot, bool inlineBodies) {
   auto base = index.predecessor();
   if (!base || base->size() < MinimumSize)
     return false;
@@ -87,7 +87,8 @@ bool FunctionPlan::reuseParent(const Snapshot &snapshot) {
   if (!previous)
     return false;
 
-  auto changes = functionChanges(snapshot, *base, snapshot.changesFrom(*base));
+  auto changes =
+      functionChanges(snapshot, *base, snapshot.changesFrom(*base), false, inlineBodies);
   work.assign(changes.work.begin(), changes.work.end());
   removed = std::move(changes.removed);
   if (work.size() > count)
@@ -96,7 +97,8 @@ bool FunctionPlan::reuseParent(const Snapshot &snapshot) {
 }
 
 FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
-                                std::span<const NodeID> changed, bool explain) {
+                                std::span<const NodeID> changed, bool explain,
+                                bool inlineBodies) {
   FunctionChanges result;
   std::set<NodeID> interfaces;
   std::set<Dependency> visited;
@@ -162,6 +164,28 @@ FunctionChanges functionChanges(const Snapshot &snapshot, const Snapshot &base,
       result.work.insert(edge.target);
       if (explain)
         result.callers.insert(edge.target);
+    }
+  }
+  if (inlineBodies) {
+    // All materialized copies include the wrapper's body and its constant,
+    // type and nested-wrapper dependencies. An unmarked caller is the end
+    // of this propagation. Removing the marker also changes old copies.
+    std::vector<NodeID> work(result.work.begin(), result.work.end());
+    for (size_t i = 0; i < work.size(); ++i) {
+      auto id = work[i];
+      auto *prior = base.find(id);
+      if (!snapshot.at(id).payload.find("inline") &&
+          !(isFunction(prior) && prior->payload.find("inline")))
+        continue;
+      for (auto edge : snapshot.incoming(id)) {
+        if (edge.kind != DependencyKind::Implementation ||
+            !isFunction(snapshot.find(edge.target)))
+          continue;
+        if (result.work.insert(edge.target).second)
+          work.push_back(edge.target);
+        if (explain)
+          result.callers.insert(edge.target);
+      }
     }
   }
   return result;

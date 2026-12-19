@@ -1,4 +1,5 @@
 #include "../Query/Index.h"
+#include "Materialize.h"
 #include "WebAssembly.h"
 #include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/Compiler.h"
@@ -105,7 +106,7 @@ Value Target::identity() const {
                 {"mlir", LLVM_VERSION_STRING},
                 {"relocation", "pic"},
                 {"abi", 11},
-                {"inline", false},
+                {"inline", "graphc.wrapper/1"},
                 {"lto", false}};
 }
 
@@ -140,11 +141,10 @@ void registerCompiler(Engine &engine, const Target &target) {
   registerAccelerator(engine);
   tensor::registerLayout(engine);
   detail::registerWebAssembly(engine, target.optimization);
-  engine.define("mlir", GRAPHC_MLIR_VERSION,
-                Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 11}},
-                [](Context &ctx, NodeID id, const Value &) {
-                  return materialize(Function::deserialize(ctx.query("type_check", id)));
-                });
+  engine.define(
+      "mlir", GRAPHC_MLIR_VERSION,
+      Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 11}, {"inline", "graphc.wrapper/1"}},
+      [](Context &ctx, NodeID id, const Value &) { return detail::checkedModule(ctx, id); });
   engine.define("llvm_ir", GRAPHC_IR_VERSION, target.identity(),
                 [target](Context &ctx, NodeID id, const Value &) {
                   return lowerMLIR(ctx.query("mlir", id), id, target);
@@ -154,15 +154,14 @@ void registerCompiler(Engine &engine, const Target &target) {
                   return emitObject(ctx.query("llvm_ir", id), id, target);
                 });
   detail::ResultIndex::enable(
-      engine, "objects", "5",
+      engine, "objects", "6",
       {"type_layout", "constant_value", "type_check", "mlir", "llvm_ir", "compile"});
   engine.define(
       "reproduce", "1-" GRAPHC_MLIR_VERSION GRAPHC_IR_VERSION GRAPHC_OBJECT_VERSION,
       target.identity(), [target](Context &ctx, NodeID id, const Value &) {
         auto original = ctx.query("compile", id);
-        auto function = Function::deserialize(ctx.query("type_check", id));
         // New compiler contexts, no reuse of IR or machine code for the replica.
-        auto ir = lowerMLIR(materialize(function), id, target);
+        auto ir = lowerMLIR(detail::checkedModule(ctx, id), id, target);
         ctx.event("reproduction_compile");
         auto replica = emitObject(ir, id, target);
         if (replica != original)

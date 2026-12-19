@@ -525,7 +525,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"scope", "Bindings are lexical. try propagates the error or evaluates failure with "
                   "the error bound. Cleanups run in reverse order on normal and early exits. "
                   "using and lease check boolean cleanup. False returns cleanupFailure or "
-                  "traps if omitted. A trap or forced cancellation can skip graph cleanup."},
+                  "traps if omitted. In cleanupFailure, [outcome] names the prior non-owning "
+                  "return. A trap or forced cancellation can skip graph cleanup."},
         {"lease", "Use [outcome] in reusable to decide whether to release or discard after "
                   "each checked exit. Both finalizers must return bool. Applications "
                   "require checked native lifetimes. For standalone DB builds use "
@@ -585,6 +586,18 @@ Value describe(const SessionOptions &options, const Value &args) {
                      {"library_dirs", Array{}}};
     return Object{
         {"abi", packages::NativeABI},
+        {"wrapper", Object{{"format", "graphc.wrapper/1"},
+                           {"function", "sys.clock.wall_ms"},
+                           {"inline", true},
+                           {"calls", Array{"clock_gettime"}},
+                           {"outcome", "result"}}},
+        {"wrapper_rules",
+         "Annotate every operation, listing C calls in sorted order. Only the named "
+         "GraphC function with inline:true may issue the external. Use outcome result, "
+         "status (failure=status or error), handle for create, release (failure=false) "
+         "or infallible with a reason. Check the GraphC function's outcome on every path. "
+         "A transport can declare graphc.transport-wrappers/1 with calls and failure "
+         "for each callback. Native behavior remains trusted."},
         {"buffered_abi", packages::BufferedNativeABI},
         {"buffered_symbol", "graphc_native_2_ID"},
         {"buffers", "Use graphc.native/2 for bounded transfers. See topic capabilities. "

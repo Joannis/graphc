@@ -2,6 +2,7 @@
 #include "../Graph/Operands.h"
 #include "../Runtime/Native.h"
 #include "Internal.h"
+#include "Wrappers.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
@@ -85,11 +86,14 @@ Imports imports(const Value &contract) try {
   auto &operations = contract.at("operations").object();
   require(!operations.empty() && operations.size() <= MaxCapabilities,
           "expected 1..32 native operations");
+  internal::checkWrappers(operations);
   Imports result;
   std::set<std::string> created;
   for (const auto &[name, value] : operations) {
     auto *policy = value.find("obligations");
-    require(validCapability(name) && value.object().size() == 3 + size_t(policy != nullptr),
+    require(validCapability(name) &&
+                value.object().size() ==
+                    3 + size_t(policy != nullptr) + size_t(value.find("wrapper") != nullptr),
             "invalid native operation or fields");
     labels(value.at("effects"), true, validCapability);
     const auto &abi = value.at("interface");
@@ -465,7 +469,11 @@ bool checkApplicationResources(const Snapshot &snapshot, const Installation &ins
 }
 
 void validateTransportContract(const Value &contract) try {
-  require(contract.object().size() == 8 && contract.at("abi") == TransportABI &&
+  auto *wrappers = contract.find("wrappers");
+  if (wrappers)
+    internal::checkTransportWrappers(*wrappers);
+  require(contract.object().size() == 8 + size_t(wrappers != nullptr) &&
+              contract.at("abi") == TransportABI &&
               validCapability(contract.at("capability").string()),
           "expected graphc.transport/1 with an explicit transport capability");
   boundary(contract);
@@ -480,6 +488,7 @@ void validateTransportContract(const Value &contract) try {
 void internal::checkNativeMembers(const Snapshot &snapshot, const Manifest &manifest,
                                   const Library &library) {
   auto declared = imports(manifest.native);
+  WrapperSites sites;
   std::set<std::string> used;
   for (auto id : library.members) {
     const auto &node = snapshot.at(id);
@@ -492,6 +501,7 @@ void internal::checkNativeMembers(const Snapshot &snapshot, const Manifest &mani
           sig.capabilities.at(name) != found->second.signature)
         throw Error("native_contract", "missing or incompatible native operation " + name,
                     id.str());
+      sites.check(node, sig, name, manifest.native.at("operations").at(name));
       used.insert(name);
     });
   }
@@ -596,6 +606,7 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
   auto selection =
       select(links, target, installation ? &*installation : nullptr, required, service);
   auto &plan = selection.plan;
+  internal::WrapperSites sites;
   for (const auto &unit : units) {
     const auto &node = program.at(unit.id);
     if (source.at(unit.id).revision != node.revision)
@@ -620,6 +631,10 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
       auto it = selection.owners.find(name);
       authorize(it != selection.owners.end() && it->second == owner,
                 "native operation is outside its authorized package: " + name);
+      auto &contract =
+          selection.receipt.at("bindings").at(plan.bindings.at(name).adapter).at("contract");
+      sites.check(source.at(unit.id), readSignature(source, unit.id), name,
+                  contract.at("operations").at(name));
       if (plan.sites.size() >= 65536)
         throw Error("limit", "too many native dispatch sites");
       plan.sites.push_back({unit.id, site, name});

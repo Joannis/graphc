@@ -188,3 +188,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0140 — Check native loop state through register allocation](rfcs/0140-machine-induction.md)
 - [0141 — Separate loop preservation and output obligations](rfcs/0141-loop-obligations.md)
 - [0142 — Carry native cleanup failures through using and lease](rfcs/0142-fallible-release.md)
+- [0143 — Bind native entry points to checked inline GraphC wrappers](rfcs/0143-inline-native-wrappers.md)

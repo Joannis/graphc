@@ -51,7 +51,7 @@ struct Scope {
       return value;
     }
     throw Error("flow", raw      ? "local index outside source scope"
-                        : output ? "outcome outside a transaction or lease"
+                        : output ? "outcome outside a transaction, lease or cleanup handler"
                                  : "unknown binding " + a[1].string());
   }
 };
@@ -373,8 +373,12 @@ struct Expander {
         scope.add(Slot::Hidden);
         failed = Array{"let", Array{"drop", Array{"local", 0}},
                        expression(*onFailure, scope, depth + 2, true)};
-      } else
+      } else {
+        // A failed cleanup may coincide with a failed body. Let the
+        // handler examine the saved value and resolve both obligations.
+        scope.slots.back().kind = Slot::Outcome;
         failed = expression(*onFailure, scope, depth + 1);
+      }
       after = Array{"if", std::move(finish), take(0, transfer), std::move(failed)};
     } else if (checked)
       after = Array{"assert", std::move(finish), take(0, transfer)};

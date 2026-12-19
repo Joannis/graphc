@@ -154,7 +154,8 @@ bool exportChanges(const Node *old, const Node *now, Object &row, Array &changes
     if (after)
       delta["target"] = after->at("target");
     if (before && after) {
-      for (auto key : {"interface", "effects", "contracts", "capabilities"}) {
+      for (auto key :
+           {"interface", "effects", "contracts", "capabilities", "failure", "inline"}) {
         auto a = before->find(key), b = after->find(key);
         if (bool(a) != bool(b) || (a && *a != *b))
           delta[std::string(key) + "_changed"] = true;
@@ -242,7 +243,8 @@ Value exports(Engine &engine, const Value &args) {
       else
         row["c_function"] = cExportName(label);
       if (verbose) {
-        for (auto key : {"interface", "effects", "contracts", "capabilities"})
+        for (auto key :
+             {"interface", "effects", "contracts", "capabilities", "failure", "inline"})
           if (auto *field = item.find(key))
             row[key] = *field;
       }

@@ -30,9 +30,9 @@ set(evidence ${guards} include/graphc/Verification/Verification.h include/graphc
   lib/Verification/Observation.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
-graphc_query_version(graphc_semantics TYPE 13 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics TYPE 14 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h lib/Semantics/Detached.h)
-graphc_query_version(graphc_semantics MODULE 7 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics MODULE 8 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
 graphc_query_version(graphc_compiler TENSOR 1 ${types} lib/Semantics/Check.cpp
   include/graphc/Lowering/Tensor.h lib/Lowering/Tensor.cpp)
@@ -43,11 +43,13 @@ graphc_query_version(graphc_api TENSOR_EXECUTION 1
 set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/Accelerator.cpp)
 graphc_query_version(graphc_compiler GPU 2 ${gpu})
 graphc_query_version(graphc_compiler SHADER 2 ${gpu})
-graphc_query_version(graphc_compiler MLIR 11 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
+graphc_query_version(graphc_compiler MLIR 12 ${sites} ${types} ${abi} ${dialect}
+  lib/Lowering/Materialize.h lib/Lowering/Materialize.cpp lib/Lowering/Codegen.cpp
+  lib/Semantics/Functions.h lib/Semantics/Functions.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler WASM 1 ${abi} ${types} ${dialect}
   lib/Lowering/Lower.cpp lib/Lowering/WebAssembly.cpp lib/Lowering/WebAssembly.h)
-graphc_query_version(graphc_compiler OBJECT 5 ${abi} lib/Lowering/Codegen.cpp)
+graphc_query_version(graphc_compiler OBJECT 6 ${abi} lib/Lowering/Codegen.cpp)
 set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Slots.h
   lib/Verification/SymbolicOutput.h lib/Verification/Symbolic.h lib/Verification/Symbolic.cpp
@@ -148,13 +150,14 @@ graphc_query_version(graphc_verification TEST 14 ${sites} ${graph} ${types} ${ab
   include/graphc/API/JSON.h lib/API/Parse.cpp lib/API/JSON.cpp
   lib/Runtime/HostObject.h lib/Runtime/Reply.h lib/Runtime/Reply.cpp
   lib/Verification/Sampling.h lib/Verification/Sampling.cpp)
-graphc_query_version(graphc_verification ADAPTER_PROBE 2 ${types} ${abi}
+graphc_query_version(graphc_verification ADAPTER_PROBE 3 ${types} ${abi}
   include/graphc/Runtime/NativeBinding.h include/graphc/Packages/Native.h
   lib/Packages/AdapterTrust.cpp lib/Packages/Conformance.cpp lib/Packages/Native.cpp
+  lib/Packages/Wrappers.cpp lib/Packages/Wrappers.h
   lib/Packages/Lifetimes.cpp lib/Runtime/Native.c lib/Runtime/NativeOptions.c
   lib/Runtime/NativeRecord.c lib/Runtime/Hosts.cpp lib/Runtime/Memory.c
-  lib/Runtime/Frame.c lib/Runtime/FrameCommand.c lib/Runtime/MemoryCommand.c)
-graphc_query_version(graphc_verification OBLIGATION_SUMMARY 2 ${graph} ${types} ${sites}
+  lib/Runtime/Guard.c lib/Runtime/Frame.c lib/Runtime/FrameCommand.c lib/Runtime/MemoryCommand.c)
+graphc_query_version(graphc_verification OBLIGATION_SUMMARY 3 ${graph} ${types} ${sites}
   include/graphc/Packages/Native.h include/graphc/Runtime/Protocol.h
   lib/Packages/Classifications.cpp include/graphc/Semantics/Module.h lib/Semantics/Module.cpp
   lib/Packages/Obligations.cpp lib/Packages/ObligationSummary.h lib/Packages/ObligationSummary.cpp)

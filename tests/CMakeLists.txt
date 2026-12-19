@@ -88,6 +88,10 @@ set_tests_properties(api.project PROPERTIES TIMEOUT 420)
 add_test(NAME acceptance.service COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/service.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.service PROPERTIES TIMEOUT 420)
+add_test(NAME acceptance.wrappers COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wrappers.py --bin $<TARGET_FILE_DIR:graphc>
+  --cc ${CMAKE_C_COMPILER})
+set_tests_properties(acceptance.wrappers PROPERTIES TIMEOUT 180)
 add_test(NAME acceptance.native_bindings COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/native_bindings.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})

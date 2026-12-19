@@ -349,7 +349,7 @@ std::optional<Node> mergeFunction(const Node &base, const Node &ours, const Node
 
   // A changed calling convention may give an unchanged argument reference
   // a different meaning. Never transplant edits across that boundary.
-  for (auto key : {"interface", "effects", "capabilities"})
+  for (auto key : {"interface", "effects", "capabilities", "failure", "inline"})
     if (!equal(ours.payload.find(key), base.payload.find(key)) ||
         !equal(theirs.payload.find(key), base.payload.find(key))) {
       merge.conflict(key);
