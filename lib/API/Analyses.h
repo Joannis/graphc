@@ -9,6 +9,7 @@ struct AnalysisQuery {
 };
 inline constexpr AnalysisQuery Analyses[] = {
     {"graph.adequacy", "spec_adequacy", true, true},
+    {"graph.discover_invariants", "discover_invariants", true, true},
 };
 inline std::string_view analysisQuery(std::string_view operation) {
   for (auto entry : Analyses)

@@ -89,6 +89,7 @@ Value statistics(const Engine &engine, bool verbose) {
       compilations += s.executions;
     if (name == "type_check" || name == "type_layout" || name == "constant_value" ||
         name == "check_module" || name == "verify_contract" || name == "verify_proof" ||
+        name == "discover_invariants" || name == "invariant_candidate" ||
         name == "spec_adequacy" || name == "check_optimization" ||
         name == "profile_equivalence" || name == "check_derivative" ||
         name == "generic_theorem" || name == "algebraic_law" || name == "specialization" ||

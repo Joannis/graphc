@@ -189,6 +189,9 @@ if(GRAPHC_WASM_LD)
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wasm.py --bin $<TARGET_FILE_DIR:graphc>)
   set_tests_properties(api.wasm PROPERTIES TIMEOUT 180)
 endif()
+add_test(NAME api.invariants COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/invariants.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.invariants PROPERTIES TIMEOUT 180)
 add_test(NAME api.adequacy COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/adequacy.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.adequacy PROPERTIES TIMEOUT 180)

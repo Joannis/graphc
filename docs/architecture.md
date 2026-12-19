@@ -137,3 +137,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0089 — Profile-guided implementation selection and specialization](rfcs/0089-profile-guided-optimization.md)
 - [0090 — Verified state-preserving hot reload](rfcs/0090-live.md)
 - [0091 — Relational specification adequacy](rfcs/0091-adequacy.md)
+- [0092 — Discovery of checked inductive and intermediate facts](rfcs/0092-invariants.md)

@@ -262,7 +262,7 @@ Value solverIdentity(SolverOptions options) {
                 {"max_depth", MaxCallDepth}};
 }
 
-SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
+SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Function &fn,
                    const Specification &spec, const Summaries &callees,
                    SolverOptions options) {
   try {
@@ -300,6 +300,8 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
         return inconclusive(solver);
       if (status == z3::unsat)
         return {Status::Proven, {{"solver", "unsat"}}};
+      if (!obligation)
+        return {Status::Unknown, {{"solver", "sat"}}};
       auto model = solver.get_model();
       bool abstract = !callees.empty() || spec.invariant.has_value();
       auto &proofIndex = translation.proofIndex();
@@ -317,7 +319,7 @@ SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
       if (proofIndex)
         example["proof_index"] = slots::concrete(model, *proofIndex, Type::I64);
       translation.describeCheckpoint(example, failure, model);
-      locateWitness(example, *failure.origin, ctx, obligation, fn, spec);
+      locateWitness(example, *failure.origin, ctx, *obligation, fn, spec);
       if (model.eval(problem.returned, true).is_true()) {
         example["actual"] = slots::concrete(model, body, fn.sig.result);
         if (fn.sig.effects.output)

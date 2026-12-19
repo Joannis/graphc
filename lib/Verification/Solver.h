@@ -35,7 +35,9 @@ struct SolverResult {
   Status status;
   Object details;
 };
-SolverResult prove(Context &ctx, NodeID obligation, const Function &fn,
+// Without an obligation node, probe a proposed annotation. No witness is
+// attached to the graph and a SAT checkpoint need not be reachable.
+SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Function &fn,
                    const Specification &spec, const Summaries &callees,
                    SolverOptions options);
 Value solverIdentity(SolverOptions options);

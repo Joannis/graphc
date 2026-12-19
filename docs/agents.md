@@ -380,6 +380,17 @@ Set `influence:true` to test for ignored arguments and a constant implementation
 Inspect `checks` for witnesses and unresolved probes. Use `graph.verify`
 separately to check the body. See [RFC 0091](rfcs/0091-adequacy.md).
 
+### Discover inductive or intermediate facts
+
+Use `graph.discover_invariants` with a function or contract ID. For a function,
+provide optional `request.requires` and `request.ensures`. Use a closed
+`site` from `graph.expressions` to investigate an intermediate result.
+Supply optional typed `hints` and a probe `limit` up to 32. For an outer
+loop, `["local",0]` denotes the accumulator and `["local",1]` the completed
+iteration count. Inspect `facts` and `established`. Preview the returned
+`changes` or copy the checkpoint into a draft claim and run `graph.verify`.
+See [RFC 0092](rfcs/0092-invariants.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

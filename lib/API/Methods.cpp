@@ -791,6 +791,11 @@ const std::vector<Method> &methods() {
        "Use verbose to include successful results.",
        {},
        view({"id", "module", "policy", "verbose"}, true)},
+      {"graph.discover_invariants",
+       "Discover and prove loop checkpoints or result facts for a function or contract. "
+       "Inspect proposals before staging them. See topic invariants.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.adequacy",
        "Check a contract for empty domains, missing or ambiguous outputs and unmet intent. "
        "Or use a function id with request.ensures. See topic adequacy.",

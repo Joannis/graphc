@@ -415,6 +415,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   library::registerQueries(engine, target, solver);
   detail::pgo::registerQueries(engine, target, runner, solver);
   detail::registerAdequacy(engine, solver);
+  detail::registerInvariants(engine, solver);
   engine.define("run_test", GRAPHC_TEST_VERSION,
                 Object{{"target", target.identity()},
                        {"runtime", runner.identity()},

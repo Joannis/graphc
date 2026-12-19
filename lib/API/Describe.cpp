@@ -52,7 +52,7 @@ Array topics() {
           "layout",   "capabilities",    "refactor", "equivalence", "memory",   "packages",
           "stdlib",   "service",         "native",   "flow",        "tasks",    "callbacks",
           "generics", "differentiation", "gpu",      "wasm",        "pgo",      "live",
-          "adequacy"};
+          "adequacy", "invariants"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -85,6 +85,19 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"limits", "Inline types and byte input/output only. No native handles, tasks or "
                    "dynamic storage. "
                    "Use BigInt or decimal strings for large integer arguments."}};
+  if (topic == "invariants")
+    return Object{
+        {"format", "graphc.invariants/1"},
+        {"request", Object{{"requires", Array{"and", Array{"ge", Array{"arg", 0}, 0},
+                                              Array{"le", Array{"arg", 0}, 10000}}},
+                           {"ensures", Array{"eq", Array{"result"}, Array{"arg", 0}}}}},
+        {"workflow",
+         "Call graph.discover_invariants on a function or contract. Supply optional hints "
+         "and limit. For a function optionally provide requires, ensures or a closed "
+         "expression site. Review changes, then preview and verify separately."},
+        {"scope", "One unconditional outer fold or each. At a checkpoint local 0 is state "
+                  "and local 1 is the completed iteration count. A proven checkpoint may "
+                  "still leave the requested exit property unresolved."}};
   if (topic == "adequacy")
     return Object{
         {"format", "graphc.adequacy/1"},
