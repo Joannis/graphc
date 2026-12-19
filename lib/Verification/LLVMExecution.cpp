@@ -55,10 +55,25 @@ Datum read(z3::context &z, const State &s, const V *v) {
     auto bits = width(v->getType());
     return {z.bv_val(fp->getValueAPF().bitcastToAPInt().getZExtValue(), bits)};
   }
-  if (auto *poison = llvm::dyn_cast<llvm::PoisonValue>(v)) {
-    if (auto *type = llvm::dyn_cast<llvm::StructType>(poison->getType())) {
+  if (auto *aggregate = llvm::dyn_cast<llvm::Constant>(v)) {
+    if (auto *type = llvm::dyn_cast<llvm::StructType>(v->getType())) {
       expect(type->getNumElements() <= MaxSlots, "large aggregate");
-      return Datum(type->getNumElements());
+      Datum result(type->getNumElements());
+      if (llvm::isa<llvm::PoisonValue>(aggregate))
+        return result;
+      // LLVM folds the initial constant insertions into a structure
+      // constant. Keep partially populated members undefined until a
+      // subsequent insertvalue replaces them. An observed hole still fails.
+      expect(llvm::isa<llvm::ConstantStruct, llvm::ConstantAggregateZero>(aggregate),
+             "unsupported structure constant");
+      for (unsigned i = 0; i < type->getNumElements(); ++i) {
+        (void)width(type->getElementType(i));
+        auto *member = aggregate->getAggregateElement(i);
+        expect(member, "missing constant member");
+        if (!llvm::isa<llvm::PoisonValue>(member))
+          result[i] = lane(read(z, s, member));
+      }
+      return result;
     }
   }
   auto it = s.values.find(v);

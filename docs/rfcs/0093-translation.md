@@ -12,7 +12,10 @@ raw LLVM. A typed optional precondition must be defined and inhabited.
 Start with canonical input words. Interpret the public worker entry and its
 calls, including scalar conversions, disjoint bounded input/output frames,
 constant word offsets, flat aggregate returns, branches, simultaneous phis,
-selects and direct calls. Reverse postorder merges disjoint paths. Backedges
+selects and direct calls. Query revision 2 also supports zero-initialized
+and partially constant flat structures. A poison lane remains undefined
+until it is overwritten. Extracting it or returning an incomplete structure
+cannot discharge the validation. Reverse postorder merges disjoint paths. Backedges
 start a new round. A path reaching the expansion bound must be proven
 unreachable. Treat the runtime failure callback as terminating. Compare
 return versus failure, guard reason and every returned bit. Diagnostic node

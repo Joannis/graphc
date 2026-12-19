@@ -59,6 +59,25 @@ TEST(Translation, ChecksFailureReasonAndPublicABI) {
   EXPECT_EQ(bridge.at("counterexample").at("lowered").at("invalid_slot_encoding"),
             Value(true));
 }
+TEST(Translation, RequiresEveryMemberOfFoldedConstantsToBeDefined) {
+  Signature sig{{Type::I64}, Type::record({{"flag", Type::Bool}, {"value", Type::I64}})};
+  Value partial = Array{"record", Object{{"flag", false}, {"value", a}}};
+  Value zeros = Array{"record", Object{{"flag", false}, {"value", 0}}};
+  for (auto &triple : Target::triples()) {
+    auto target = Target::forTriple(triple.string());
+    EXPECT_EQ(checkIR(target, {}, {}, partial, sig).at("status"), Value("proven"));
+    EXPECT_EQ(checkIR(target, {}, {}, zeros, sig).at("status"), Value("proven"));
+    auto changed =
+        checkIR(target, "{ i1 false, i64 poison }", "{ i1 true, i64 poison }", partial, sig);
+    EXPECT_EQ(changed.at("status"), Value("disproven"));
+    auto hole = checkIR(target, "{ i1 false, i64 poison }", "poison", partial, sig);
+    EXPECT_EQ(hole.at("status"), Value("unsupported"));
+    EXPECT_NE(hole.at("reason").string().find("undefined aggregate member"),
+              std::string::npos);
+    auto wrong = checkIR(target, "zeroinitializer", "{ i1 false, i64 1 }", zeros, sig);
+    EXPECT_EQ(wrong.at("status"), Value("disproven"));
+  }
+}
 TEST(Translation, UnmodeledFlagsAndUndefinedArithmeticNeverProve) {
   auto target = Target::native();
   EXPECT_EQ(checkIR(target, "add i64", "add nsw i64").at("status"), Value("unsupported"));

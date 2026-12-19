@@ -65,7 +65,7 @@ graphc_query_version(graphc_verification FINITE_STEP 1 ${finite_steps})
 graphc_query_version(graphc_verification CRASH 1 ${finite_steps} lib/Verification/CrashConsistency.cpp)
 graphc_query_version(graphc_verification STATES 1 ${finite} lib/Verification/Transitions.cpp)
 graphc_query_version(graphc_verification TEMPORAL 1 ${symbolic} ${finite} lib/Verification/Temporal.cpp)
-graphc_query_version(graphc_verification TRANSLATION 1 ${symbolic} ${abi} lib/Verification/ClosedProgram.h lib/Verification/LLVMExecution.h lib/Verification/LLVMExecution.cpp lib/Verification/Translation.cpp)
+graphc_query_version(graphc_verification TRANSLATION 2 ${symbolic} ${abi} lib/Verification/ClosedProgram.h lib/Verification/LLVMExecution.h lib/Verification/LLVMExecution.cpp lib/Verification/Translation.cpp)
 graphc_query_version(graphc_verification INVARIANTS 1 ${symbolic} lib/Verification/Invariants.cpp)
 graphc_query_version(graphc_verification GENERIC 1 ${symbolic})
 graphc_query_version(graphc_verification REVERSE_AD 1 ${types} ${graph}
