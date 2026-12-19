@@ -53,6 +53,31 @@ also changes reviewed dependencies and exercises rejected drafts and
 reloads. See [the invariants](invariants.md#verification-scope) for the
 scope of these checks.
 
+### Compare verification across local builds
+
+The [interoperability test](../tests/Integration/verification_interop.py)
+uses at least two builds of the same revision and target. After building
+`dev` and `sanitize`, include a release build as follows.
+
+```sh
+cmake --preset release
+cmake --build --preset release
+python3 tests/Integration/verification_interop.py --bin build/dev build/sanitize build/release
+```
+
+On this host all three configurations returned the same seven rule
+identities, evidence digests and verdicts for the completion tracker.
+The warm runs each reused 48 queries with zero executions or solver
+checks. With the cache disabled each ran 638 queries and 13 solver
+checks. These counts describe the example and may change with the
+implementation.
+
+Each configuration also produced its own certificate. After removal
+of the source stores the three checkers agreed on all nine producer
+and consumer combinations. All 18 wrong-pin and missing-rule checks
+failed as expected. The test compares artifacts and statuses and
+checks the zero-work and zero-reuse conditions separately.
+
 ## Milestones 23–25 — Checked composition, proof reuse and task groups
 
 The [checked composition tests](../tests/Integration/checked_composition.py)
