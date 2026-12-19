@@ -901,6 +901,8 @@ private:
       return {integer(expr.inputs[0].type.length())};
     case Op::Variant:
       return variant(expr);
+    case Op::NodeCount:
+      return {operand(0)[1]};
     case Op::CaseIndex:
       return {scalar(0)};
     case Op::IsCase:

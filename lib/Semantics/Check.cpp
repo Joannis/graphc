@@ -308,6 +308,12 @@ struct Checker {
       }
       return expr;
     }
+    if (op == "node_count") {
+      arity(1);
+      auto tree = check(a[1], depth + 1);
+      expect(tree.type.recursive(), "node_count requires a recursive variant");
+      return {Op::NodeCount, I64, 0, {}, {std::move(tree)}};
+    }
     if (op == "case_index" || op == "is_case" || op == "case_field") {
       arity(op == "case_field" ? 3 : 2);
       auto value = check(a[1], depth + 1);

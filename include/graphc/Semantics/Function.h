@@ -7,7 +7,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 18;
+inline constexpr int SemanticsVersion = 19;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr size_t MaxCapabilities = 32;
 inline constexpr size_t MaxExternalBytes = 64 * 1024;
@@ -171,6 +171,7 @@ enum class Op {
   CaseIndex,
   IsCase,
   CaseField,
+  NodeCount,
   Allocate,
   TryAllocate,
   Move,

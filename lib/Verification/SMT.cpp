@@ -43,6 +43,8 @@ Object SMTObligation::summary() const {
     result["memory_scope"] = "fresh_arena";
   if (projection)
     result["projection"] = "graphc.guarantee/1";
+  if (!induction.isNull())
+    result["induction"] = induction;
   return result;
 }
 
@@ -65,7 +67,8 @@ SMTObligation smtObligation(Engine &engine, NodeID id) {
           result.at("domain").string(),
           result.at("violation").string(),
           result.at("fresh_arena").boolean(),
-          node.payload.find("projection") != nullptr};
+          node.payload.find("projection") != nullptr,
+          result.find("induction") ? result.at("induction") : Value{}};
 }
 
 SMTPlan smtPlan(Engine &engine, std::optional<NodeID> root) {
@@ -98,6 +101,8 @@ SMTPlan smtPlan(Engine &engine, std::optional<NodeID> root) {
     int64_t depth = 1;
     for (auto child : item.assumptions)
       depth = std::max(depth, (item.projection ? 0 : 1) + self(self, child, live + 1));
+    if (!item.induction.isNull())
+      depth += item.induction.at("capacity").integer() - 1;
     if (depth > MaxCallDepth)
       throw Error("unsupported", "static call depth exceeds the execution limit", id.str());
     slot->second = depth;

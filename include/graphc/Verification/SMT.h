@@ -14,6 +14,8 @@ struct SMTObligation {
   bool freshArena = false;
   // Logical projections preserve the depth of their same-subject premises.
   bool projection = false;
+  // A self-recursive subject can contribute several execution frames.
+  Value induction{};
   Object summary() const;
 };
 

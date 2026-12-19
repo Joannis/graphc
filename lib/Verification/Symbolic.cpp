@@ -271,6 +271,8 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     auto replacement = child(1);
     return slots::change(original, expr.type, expr.number, replacement);
   }
+  case Op::NodeCount:
+    return slots::slice(child(0), 1, 1);
   case Op::Variant: {
     std::vector<Term> values;
     for (size_t i = 0; i < expr.inputs.size(); ++i)
@@ -608,6 +610,13 @@ Term Translation::apply(NodeID id, const Expr &origin, const Terms &actuals, Ter
   }
 
   const auto &cases = it->second;
+  if (auto index = cases.front().descent) {
+    // The induction hypothesis covers strictly smaller canonical trees.
+    // Always record this guard before using the hypothetical return.
+    auto childCount = slots::slice(actuals.at(*index), 1, 1);
+    auto parentCount = slots::slice(frame.args.at(*index), 1, 1);
+    require(live, z3::ult(childCount, parentCount), "structural_descent", true, origin);
+  }
   application = &origin;
   Terms applies;
   for (const auto &spec : cases)

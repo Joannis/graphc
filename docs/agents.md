@@ -279,6 +279,16 @@ Name the function `$sum` in the same graph batch. Each arm sees only
 its case's named fields. A new case invalidates a match that omits it.
 Choose a node capacity that fits [the inline layout](rfcs/0082-variants.md).
 
+### Prove structural recursion
+
+Use `["node_count", ["arg", 0]]` to measure a recursive variant.
+A pure recursive counter that returns 1 for a leaf and 1 plus the counts
+of its two children can have `ensures` equal to
+`["eq", ["result"], ["node_count", ["arg", 0]]]`. Omit self-assumptions.
+Check `details.induction` and `depth_bound` with `graph.verify` in verbose
+mode. If descent or precondition coverage fails, inspect the abstract
+checkpoint before attempting replay. See [RFC 0109](rfcs/0109-structural-induction.md).
+
 ### Pass a function
 
 Request `graph.describe` with `{"topic":"callbacks"}` for a runnable
@@ -509,7 +519,8 @@ solver search is needed for the latter. See
 
 [Bounded tree proofs](rfcs/0106-tree-certificates.md) can establish properties
 of constructors, projections and exhaustive matches over every canonical
-input of a recursive variant. Keep the executable call graph acyclic.
+input of a recursive variant. Small structurally recursive functions can also
+be certified by unfolding the executable bodies.
 Use the CLI to transport large proofs. `unknown` or `unsupported` issues
 no proof.
 

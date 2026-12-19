@@ -435,6 +435,9 @@ class Evaluator {
     case Op::InputView:
       value.length = input;
       break;
+    case Op::NodeCount:
+      value.number = fixed(expr.inputs[0].type.nodeCapacity());
+      break;
     case Op::Length:
       value.number = operands[0].length;
       break;

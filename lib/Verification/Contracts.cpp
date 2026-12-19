@@ -179,6 +179,21 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
                                 std::move(expansion)));
     claim.assumptions.emplace_back(assumed, callee);
   }
+  if (!projecting && claim.fn.callees.contains(subject)) {
+    const auto &sig = claim.fn.sig;
+    const auto &params = sig.parameters;
+    auto rank = std::ranges::find_if(params, &Type::recursive);
+    if (rank == params.end() || sig.effects != Effects{} || sig.hasCollections() ||
+        claim.spec.invariant || node.payload.find("instance"))
+      throw Error("unsupported",
+                  "recursion requires a pure function with a decreasing recursive variant",
+                  subject.str());
+    // Strong induction, internal to this obligation. No recursive query
+    // dependency, user assumption or freely reusable hypothesis.
+    auto hypothesis = budget.read(node.payload.at("contract"), sig);
+    hypothesis.descent = static_cast<size_t>(rank - params.begin());
+    claim.callees[subject].push_back(std::move(hypothesis));
+  }
   if (claim.callees.size() != claim.fn.callees.size())
     throw Error("unsupported", "supply a proved contract for each direct callee", id.str());
   return claim;
@@ -191,7 +206,14 @@ std::string exportFormula(Context &ctx, NodeID id, const Value &) {
   auto claim = prepare(ctx, id, node, NodeID::parse(node.payload.at("subject").string()),
                        Purpose::Export);
   // Only formulas are exported here. Rendering does not endorse assumptions.
-  return encode(detail::renderSMT(claim.fn, claim.spec, claim.callees));
+  auto script = detail::renderSMT(claim.fn, claim.spec, claim.callees);
+  if (auto it = claim.callees.find(claim.fn.id); it != claim.callees.end())
+    if (auto pos = it->second.front().descent)
+      script.emplace("induction",
+                     Object{{"measure", "node_count"},
+                            {"parameter", *pos},
+                            {"capacity", claim.fn.sig.parameters[*pos].nodeCapacity()}});
+  return encode(script);
 }
 
 std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
@@ -224,12 +246,21 @@ std::string verifyContract(Context &ctx, NodeID id, SolverOptions options) {
       auto additional = node.payload.find("projection") ? 0 : 1;
       depth = std::max(depth, additional + details.at("depth_bound").integer());
     }
+    std::optional<size_t> descent;
+    if (auto it = claim.callees.find(subject); it != claim.callees.end()) {
+      descent = it->second.front().descent;
+      if (descent)
+        depth += claim.fn.sig.parameters[*descent].nodeCapacity() - 1;
+    }
     if (depth > MaxCallDepth)
       throw Error("unsupported", "static call depth exceeds the execution limit");
     auto result = detail::prove(ctx, id, claim.fn, claim.spec, claim.callees, options);
     if (result.status == Status::Timeout || result.status == Status::Unknown)
       ctx.nonReusable();
     result.details.emplace("depth_bound", depth);
+    if (descent)
+      result.details.emplace("induction",
+                             Object{{"measure", "node_count"}, {"parameter", *descent}});
     if (auto *projection = node.payload.find("projection"))
       result.details.emplace("projection", *projection);
     if (detail::needsFreshArena(claim.fn, claim.spec))

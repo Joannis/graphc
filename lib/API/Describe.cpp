@@ -233,8 +233,8 @@ Value describe(const SessionOptions &options, const Value &args) {
                 "FILE --expect THEOREM_DIGEST using an independently trusted theorem pin. No "
                 "database or solver search is needed for checking."},
         {"scope",
-         "Pure discrete computations including bounded recursive variants, without recursive "
-         "calls. All "
+         "Pure discrete computations including bounded recursive variants. Small structural "
+         "self-calls are unfolded. All "
          "reachable callees and their assumed contracts are included. Empty domains, "
          "unsupported operations and exhausted proof budgets never produce certificates."}};
   if (topic == "behavior")
@@ -1230,6 +1230,7 @@ Value describe(const SessionOptions &options, const Value &args) {
                         Array{"variant", "type", "case", Object{{"field", "expression"}}},
                         Array{"is_case", "variant", "case"},
                         Array{"case_field", "variant", "case", "field"},
+                        Array{"node_count", "recursive variant"},
                         Array{"case_index", "variant", "sorted case labels"},
                         Array{"is_ok", "result"},
                         Array{"unwrap", "result"},
@@ -1316,7 +1317,11 @@ Value describe(const SessionOptions &options, const Value &args) {
                        "requested domain and postcondition flow to downstream proofs."},
         {"assumptions", "One or more proved contract UUIDs per direct callee. The "
                         "preconditions must cover each reachable call. All applicable "
-                        "guarantees hold together. Recursive proofs are unsupported."},
+                        "guarantees hold together."},
+        {"structural_induction",
+         "Omit self assumptions. Pure self-calls must meet the precondition and decrease "
+         "[node_count,tree] on the first recursive variant parameter. Use the same measure "
+         "in ensures."},
         {"scope",
          "Requires restricts the theorem. Runtime calls do not automatically check it."}};
   }

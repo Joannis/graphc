@@ -508,7 +508,18 @@ struct Circuit {
       // A claim checks coverage of its direct calls. Each child claim is
       // itself certified over every input in its domain. Inlining the actual
       // body here avoids granting an unverified summary as an axiom.
-      if (frame.claim) {
+      if (frame.claim && expr.target == frame.claim->subject) {
+        // The small kernel unfolds real recursive calls on each selected
+        // shape. Check descent and coverage independently of the solver.
+        auto &params = bundle.functions.at(expr.target).sig.parameters;
+        auto rank = std::ranges::find_if(params, &Type::recursive);
+        require(rank != params.end(), "missing recursive measure");
+        auto i = size_t(rank - params.begin());
+        auto descent = less(span(*rank, nested.args.at(i)), span(*rank, frame.args.at(i)));
+        auto pre = eval(frame.claim->pre, nested);
+        safe = all(safe, all(descent, all(pre.safe, pre.boolean())));
+        nested.claim = frame.claim;
+      } else if (frame.claim) {
         Ref covered = 0;
         for (auto id : frame.claim->assumptions.at(expr.target)) {
           auto pre = eval(bundle.contracts.at(id).pre, nested);
@@ -605,6 +616,12 @@ struct Circuit {
       put(type, record.bits, number, replacement.bits);
       record.safe = all(record.safe, replacement.safe);
       return record;
+    }
+    case Op::NodeCount: {
+      auto tree = child(0);
+      auto n = span(expr.inputs[0].type, tree.bits);
+      n.resize(64, 0);
+      return {std::move(n), tree.safe};
     }
     case Op::Length:
     case Op::At:

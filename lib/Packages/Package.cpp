@@ -40,16 +40,19 @@ int requiredSemantics(const Node &node) {
   int version = BaseSemantics;
   auto visit = [&](auto &self, const Value &expr) -> void {
     auto *args = std::get_if<Array>(&expr.data);
-    if (version == 18 || !args || args->empty())
+    if (version == 19 || !args || args->empty())
       return;
     auto &op = args->front();
+    if (op == "node_count") {
+      version = 19;
+      return;
+    }
     if (op == "variant" || op == "case_index" || op == "case_field" || op == "is_case" ||
         (args->size() >= 2 &&
          (op == "ok" || op == "error" || op == "literal" || op == "vector" ||
           op == "alloc") &&
          variantDescriptor((*args)[1]))) {
       version = 18;
-      return;
     }
     if (op == "text_literal" || op == "bytes_literal")
       version = std::max(version, 16);
@@ -60,16 +63,16 @@ int requiredSemantics(const Node &node) {
   };
   if (node.kind == NodeKind::Function) {
     if (variantDescriptor(payload.at("interface")))
-      return 18;
+      version = 18;
     if (auto *caps = payload.find("capabilities"))
       for (const auto &[_, endpoint] : caps->object()) {
         if (variantDescriptor(endpoint))
-          return 18;
+          version = 18;
         if (endpoint.find("buffers"))
-          version = 16;
+          version = std::max(version, 16);
       }
     if (payload.find("tasks"))
-      version = 17;
+      version = std::max(version, 17);
     visit(visit, payload.at("body"));
   } else if (node.kind == NodeKind::Contract && !library::reserved(payload)) {
     if (auto *claim = payload.find("contract")) {

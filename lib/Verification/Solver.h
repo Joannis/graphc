@@ -16,6 +16,8 @@ struct Specification {
   std::optional<Expr> invariant{};
   bool sharedArena = false;
   std::optional<Expr> expansion{};
+  // Private to the induction hypothesis. Never inherited by a consumer.
+  std::optional<size_t> descent{};
 };
 // Every listed case must be established independently. A call may use all
 // applicable cases, but must be covered by at least one of them.

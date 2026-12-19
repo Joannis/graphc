@@ -218,6 +218,9 @@ set_tests_properties(api.crash_consistency PROPERTIES TIMEOUT 180)
 add_test(NAME api.distributed COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/distributed.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.distributed PROPERTIES TIMEOUT 180)
+add_test(NAME api.structural_induction COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/structural_induction.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.structural_induction PROPERTIES TIMEOUT 180)
 add_test(NAME api.tree_proofs COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/tree_proofs.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.tree_proofs PROPERTIES TIMEOUT 180)

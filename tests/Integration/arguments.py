@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as work:
     assert run(cli, "--version") == version
     assert run(mcp, "--version")["version"] == version["graphc"] == "0.2.0"
     assert version["llvm"] == version["mlir"] == "22.1.8"
-    assert version["semantics"] == 18 and version["object_abi"] == 11
+    assert version["semantics"] == 19 and version["object_abi"] == 11
     assert version["store_schema"] == 7 and version["worker_protocol"] == 13
     assert version["flow_format"] == "graphc.flow/1"
     assert version["task_format"] == "graphc.tasks/1"

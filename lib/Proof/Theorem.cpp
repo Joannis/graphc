@@ -84,8 +84,14 @@ Bundle::Bundle(const Value &source) : root(NodeID::parse(source.at("root").strin
               "assumption outside direct callees");
       claim.assumptions[target].push_back(child);
     }
-    require(claim.assumptions.size() == functions.at(subject).callees.size(),
-            "a portable claim needs contracts for every direct callee");
+    auto &fn = functions.at(subject);
+    bool recursive = fn.callees.contains(subject);
+    if (recursive)
+      require(!claim.assumptions.contains(subject) &&
+                  std::ranges::any_of(fn.sig.parameters, &Type::recursive),
+              "expected structural recursion without a cyclic assumption");
+    require(claim.assumptions.size() + size_t(recursive) == fn.callees.size(),
+            "a portable claim needs contracts for every nonrecursive direct callee");
     contracts.emplace(id, std::move(claim));
   }
 

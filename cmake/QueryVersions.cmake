@@ -30,14 +30,14 @@ set(evidence ${guards} include/graphc/Verification/Verification.h include/graphc
   lib/Verification/Observation.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
-graphc_query_version(graphc_semantics TYPE 12 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics TYPE 13 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h lib/Semantics/Detached.h)
 graphc_query_version(graphc_semantics MODULE 7 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
 set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/Accelerator.cpp)
 graphc_query_version(graphc_compiler GPU 2 ${gpu})
 graphc_query_version(graphc_compiler SHADER 2 ${gpu})
-graphc_query_version(graphc_compiler MLIR 10 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
+graphc_query_version(graphc_compiler MLIR 11 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler WASM 1 ${abi} ${types} ${dialect}
   lib/Lowering/Lower.cpp lib/Lowering/WebAssembly.cpp lib/Lowering/WebAssembly.h)
@@ -50,13 +50,13 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/Solver.h lib/Verification/Solver.cpp lib/Verification/Contracts.cpp
   include/graphc/Verification/Library.h lib/Library/Generics.h lib/Library/Generics.cpp
   lib/Verification/Parametric.cpp)
-graphc_query_version(graphc_verification CONTRACT 15 ${symbolic})
+graphc_query_version(graphc_verification CONTRACT 16 ${symbolic})
 graphc_query_version(graphc_verification BEHAVIOR 1 ${symbolic} lib/Verification/ClosedProgram.h lib/Verification/Behavior.cpp)
 graphc_query_version(graphc_verification ADEQUACY 1 ${symbolic} lib/Verification/Adequacy.cpp)
 set(certificate_kernel ${graph} ${types} ${sites} lib/Semantics/Check.cpp lib/Semantics/Detached.h
   include/graphc/Verification/Certificate.h lib/Proof/Decision.h lib/Proof/Circuit.cpp
   lib/Proof/Checker.cpp lib/Proof/Theorem.cpp)
-graphc_query_version(graphc_verification CERTIFICATE 2 ${certificate_kernel} lib/Verification/Certificates.cpp)
+graphc_query_version(graphc_verification CERTIFICATE 3 ${certificate_kernel} lib/Verification/Certificates.cpp)
 set(finite ${graph} ${sites} ${types} lib/Semantics/Check.cpp lib/Verification/ClosedProgram.h
   lib/Verification/Sampling.cpp lib/Verification/Sampling.h lib/Verification/Finite.cpp
   lib/Verification/Finite.h lib/Verification/Reachability.cpp lib/Verification/Reachability.h)
@@ -102,7 +102,7 @@ graphc_query_version(graphc_verification PGO 1 ${symbolic} lib/Verification/Clos
 graphc_query_version(graphc_verification EQUIVALENCE 5 ${symbolic}
   include/graphc/Verification/Equivalence.h lib/Verification/Equivalence.cpp
   lib/Verification/Relation.h lib/Verification/Relation.cpp lib/Verification/StorageRelation.cpp)
-graphc_query_version(graphc_verification SMT 12 ${symbolic}
+graphc_query_version(graphc_verification SMT 13 ${symbolic}
   lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
   tools/graph-runner/Metal.mm lib/Runtime/Accelerator.cpp
@@ -115,7 +115,7 @@ endforeach()
 set(fixtures include/graphc/Runtime/Fixture.h lib/Runtime/Fixture.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp)
 graphc_query_version(graphc_runtime FIXTURE 1 ${graph} ${fixtures} include/graphc/Semantics/Function.h)
-graphc_query_version(graphc_verification TEST 13 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
+graphc_query_version(graphc_verification TEST 14 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
   include/graphc/Runtime/Capabilities.h lib/Runtime/Capabilities.cpp lib/Runtime/Buffers.h

@@ -585,6 +585,8 @@ struct Evaluation {
       target = child(1);
       return fields;
     }
+    case Op::NodeCount:
+      return expr.inputs[0].type.flatten(child(0)).at(1);
     case Op::Variant: {
       Object data;
       size_t i = 0;

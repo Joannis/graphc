@@ -220,6 +220,26 @@ TEST(Packages, VariantSemanticsOnlyApplyToTypedPositions) {
   checkVersion(Type::variant({{"empty", {}}, {"some", {{"n", Type(Type::I64)}}}}, 0), 18);
 }
 
+TEST(Packages, NodeCountNestedInsideVariantRequiresNineteen) {
+  Store source(":memory:");
+  auto tx = source.begin();
+  auto library = manifest("tree", "1.0.0");
+  Value tree = Object{{"variant", Object{{"leaf", Object{{"n", "i64"}}},
+                                         {"next", Object{{"child", "self"}}}}},
+                      {"capacity", 3}};
+  auto type = Type::parse(tree);
+  Signature sig{{type}, type};
+  tx.put(makeFunction(fn, sig,
+                      Array{"variant", tree, "leaf", Object{{"n", Array{"node_count", x}}}}));
+  tx.put(Module{{{"measure", Export{fn, sig}}}, "measure"}.node(*library.module));
+  auto bundle = pack(tx.preview(), library);
+  auto fields = decode(bundle.bytes).object();
+  EXPECT_EQ(fields.at("semantics"), 19);
+  EXPECT_EQ(Artifact::inspect(bundle.bytes).value(), bundle.release.value());
+  fields["semantics"] = 18;
+  EXPECT_THROW(Artifact::inspect(encode(fields)), Error);
+}
+
 TEST(Packages, StaticWritersRetainVersionFifteen) {
   Store source(":memory:");
   auto tx = source.begin();
