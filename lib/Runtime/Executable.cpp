@@ -406,6 +406,14 @@ static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
   if (!file)
     throw Error("file", "cannot read linked executable");
   auto digest = hash("executable", (*file)->getBuffer());
+  if (plan && plan->beforePublish) {
+    auto size = (*file)->getBufferSize();
+    plan->beforePublish(program, {digest, size});
+    auto after = llvm::MemoryBuffer::getFile(program.string(), false, false);
+    if (!after || (*after)->getBufferSize() != size ||
+        hash("executable", (*after)->getBuffer()) != digest)
+      throw Error("adapter_probe", "candidate executable changed during the probe");
+  }
   std::error_code ec;
   std::filesystem::create_hard_link(program, output, ec);
   if (ec)

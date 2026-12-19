@@ -1,6 +1,8 @@
 #pragma once
 
 #include "graphc/Runtime/Executable.h"
+#include <chrono>
+#include <functional>
 
 namespace graphc::packages {
 inline constexpr std::string_view NativeABI = "graphc.native/1";
@@ -44,9 +46,19 @@ void validateTransportContract(const Value &);
 // A process-provider grant cannot satisfy an installed native ABI.
 void checkProviderExecution(const Snapshot &, NodeID entry);
 
+// Live observations require a supervisor launch. Graph queries can only
+// prepare a pinned replay or validate the launcher's existing evidence.
+Object adapterPlan(Engine &, NodeID test);
+Object adapterTrust(Engine &, const Value &resolution, const Value &policy = {});
+Object probeAdapters(Engine &, const Value &resolution, const NativeExecutable &,
+                     const std::filesystem::path &program, const Value &request,
+                     std::chrono::milliseconds timeout);
+
+using Probe = std::function<void(const Value &, const NativeExecutable &,
+                                 const std::filesystem::path &)>;
 struct NativeBuild {
   NativeExecutable executable;
-  Object resolution;
+  Object resolution, trust;
 };
 
 // Only a trusted launcher may supply links. Check package ownership against
@@ -55,5 +67,6 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,
                        bool service = false, size_t memoryBytes = DefaultMemoryBytes,
-                       bool application = false, const Value *policy = nullptr);
+                       bool application = false, const Value *policy = nullptr,
+                       const Value &adapterPolicy = {}, const Probe &probe = {});
 } // namespace graphc::packages

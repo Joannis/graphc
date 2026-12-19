@@ -595,6 +595,17 @@ but a second state change is always a failure. Use a separate typed
 must pin its closure via `references.specification`.
 See [RFC 0111](rfcs/0111-transactions.md) for the atomic commit assumption.
 
+### Inspect and check native adapters
+
+Use `graph.adapter_plan` on a replay test. Inspect its returned `test`
+pin, `entry`, `grants` and `calls`. The operator can supply the probe
+document to `graphc build DB --root ENTRY --native LINKS --exe NEW --probe FILE`.
+This runs real effects on the selected fixture. Supply approved observations
+to a later build through `--adapter-policy` or to the MCP launcher via
+`--app-adapter-policy` with `--app-native`. Inspect `adapter_trust`
+for uncovered operations and outstanding assumptions. These checks cover
+only the observed fixture. See [RFC 0112](rfcs/0112-adapter-conformance.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

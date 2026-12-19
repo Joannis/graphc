@@ -808,6 +808,11 @@ const std::vector<Method> &methods() {
        "Return replayable safety failures or a repeating event cycle. See topic temporal.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.adapter_plan",
+       "Pin a checked replay test for a supervised native command probe. No live execution. "
+       "See topic adapter_conformance.",
+       {"id"},
+       view({"verbose"})},
       {"graph.information_flow",
        "Check an entry policy against helper calls and pinned classified package exports. "
        "See topic information_flow.",

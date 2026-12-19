@@ -108,7 +108,7 @@ Value runApplication(int argc, char **argv, std::optional<int> &childStatus) try
   std::vector<char *> common{argv[0]}, trailing;
   std::vector<std::string> includes;
   Array libraries;
-  fs::path approvals, links;
+  fs::path approvals, links, adapterPolicy;
   bool init = op == "init", run = op == "run", live = false, preview = false, input = false;
   auto put = [&](std::string key, Value value) {
     if (!args.emplace(std::move(key), std::move(value)).second)
@@ -148,6 +148,8 @@ Value runApplication(int argc, char **argv, std::optional<int> &childStatus) try
       input = true;
     else if (flag == "--standalone" && run && !live)
       live = true;
+    else if (flag == "--adapter-policy" && adapterPolicy.empty())
+      adapterPolicy = next();
     else if (flag == "--adapters" && approvals.empty())
       approvals = next();
     else if (flag == "--native" && links.empty())
@@ -219,6 +221,11 @@ Value runApplication(int argc, char **argv, std::optional<int> &childStatus) try
   located.configure(options, project);
   auto &host = *options.application;
   host.directAdd = true;
+  if (!adapterPolicy.empty()) {
+    if ((!native && op != "preview") || args.contains("wasm") || args.contains("webgpu"))
+      usage();
+    host.adapterPolicy = optionDocument(adapterPolicy.c_str(), "adapter_policy");
+  }
   if (!links.empty())
     host.links = optionDocument(links.c_str(), "native_links");
   if (!approvals.empty())

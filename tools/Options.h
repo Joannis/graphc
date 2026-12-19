@@ -69,7 +69,7 @@ struct ProjectOptions {
 
 struct MCPOptions : ProjectOptions {
   bool structuredOnly = false, showProject = false;
-  std::filesystem::path applicationLinks;
+  std::filesystem::path applicationLinks, adapterPolicy;
 };
 
 inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verbose = nullptr,
@@ -89,6 +89,9 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       mcp->project = pathArgument(argv[++i]);
     else if (flag == "--show-project" && mcp)
       mcp->showProject = true;
+    else if (flag == "--app-adapter-policy" && mcp && mcp->adapterPolicy.empty() &&
+             i + 1 < argc)
+      mcp->adapterPolicy = pathArgument(argv[++i]);
     else if (flag == "--app-native" && mcp && mcp->applicationLinks.empty() && i + 1 < argc)
       mcp->applicationLinks = pathArgument(argv[++i]);
     else if (flag == "--tools" && mcp && options.tools.all() && i + 1 < argc)

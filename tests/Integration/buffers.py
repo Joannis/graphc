@@ -140,6 +140,7 @@ def build(work, cli, db):
             {
                 "op": "graph.add_test",
                 "args": {
+                    "id": kv.identity("probe." + name),
                     "subject": "$" + name,
                     "args": args,
                     "expected": expected,
@@ -334,7 +335,15 @@ def native(work, tools, cc, db, caps, ids):
             run(work, *command, error="capability_denied")
             operations[name]["interface"] = old
         save(links, link)
-        report = run(work, *command)
+        if key != "twice":
+            with Client(tools / "graph-mcp", db) as agent:
+                plan = agent.call("adapter_plan", id=kv.identity("probe." + key))
+            probe = dict(format="graphc.adapter-probes/1", environment="buffers",
+                         tests=[plan["test"]], options={}, grants=plan["grants"])
+            report = run(work, *command, "--probe", save(work/"probe.json", probe))
+            assert report["conformance"]["live_executions"] == 1
+        else:
+            report = run(work, *command)
         assert report["native"]["bindings"]["buffers"]["contract"] == contract
         params = list(map(json.dumps, args))
         program(exe, *params, error="capability_denied")

@@ -151,6 +151,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Library/Matching.cpp lib/Library/Compatibility.cpp lib/Library/Plan.cpp lib/Library/Dataflow.cpp
   lib/Library/Recovery.cpp
   lib/Packages/Manifest.cpp lib/Packages/Resolve.cpp lib/Packages/Package.cpp
+  lib/Packages/AdapterTrust.cpp
   lib/Packages/Upgrade.cpp lib/Packages/Native.cpp lib/Packages/Lifetimes.cpp lib/Packages/Classifications.cpp lib/Packages/Obligations.cpp lib/Packages/ObligationSummary.cpp
   lib/Verification/Policy.cpp lib/Verification/Requirements.cpp lib/Verification/AnalysisPolicy.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
@@ -180,6 +181,7 @@ target_link_libraries(graph-opt PRIVATE graphc_compiler)
 add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sources.cpp
   lib/API/Session.cpp lib/API/Differentiation.cpp lib/API/Optimization.cpp lib/API/Live.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/Packages.cpp lib/API/Workspace.cpp lib/API/WorkspaceGraph.cpp lib/API/WorkspaceFiles.cpp
+  lib/Packages/Conformance.cpp
   lib/API/SourceBuild.cpp lib/API/Application.cpp lib/API/ApplicationSource.cpp lib/API/ApplicationBuild.cpp
   lib/API/Library.cpp lib/API/Discovery.cpp lib/API/LibraryComparison.cpp
   lib/API/Composition.cpp lib/API/Dataflow.cpp lib/API/Generics.cpp lib/API/Improvement.cpp

@@ -37,6 +37,7 @@ static unsigned native_calls;
 static int native_active;
 #ifdef GRAPHC_NATIVE_RECORD
 static const char *record_path;
+static int probe_stream;
 static void record_args(const struct native_operation *, const GCNativeCallV2 *);
 static void record_result(const struct native_operation *, const int64_t *,
                           const GCNativeBuffer *);
@@ -48,11 +49,20 @@ static int authorize_native(int *argc, char **argv) {
   int next = 1;
   for (int i = 1; i < *argc; ++i) {
 #ifdef GRAPHC_NATIVE_RECORD
+    if (!strcmp(argv[i], "--probe-stream")) {
+#ifdef GRAPHC_NO_TRANSCRIPT
+      goto denied;
+#endif
+      if (record_path || probe_stream)
+        goto denied;
+      probe_stream = 1;
+      continue;
+    }
     if (!strcmp(argv[i], "--record")) {
 #ifdef GRAPHC_NO_TRANSCRIPT
       goto denied;
 #endif
-      if (record_path || ++i == *argc || !*argv[i])
+      if (record_path || probe_stream || ++i == *argc || !*argv[i])
         goto denied;
       record_path = argv[i];
       continue;
@@ -138,12 +148,21 @@ static void native_drop(struct native_handle *handle) {
 }
 
 static void native_finish(void) {
+#ifdef GRAPHC_NATIVE_RECORD
+  // Probe success requires explicit graph cleanup. Emergency host cleanup
+  // is never a successful lifetime observation.
+  int leaked = probe_stream && native_live;
+#endif
   native_active = 0;
   while (native_issued) {
     struct native_handle *h = &native_handles[--native_issued];
     if (h->owner)
       native_drop(h);
   }
+#ifdef GRAPHC_NATIVE_RECORD
+  if (leaked)
+    _exit(126);
+#endif
 }
 
 #ifdef GRAPHC_DEADLINE_MS

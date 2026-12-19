@@ -508,6 +508,7 @@ def live(app, root, cli, cc, check):
     save(path, doc)
     classified = Path(run(app, *cmd)["binary"])
     program(classified, *flags, "--record", root / "secret.json", "2", error="capability_denied")
+    program(classified, *flags, "--probe-stream", "2", error="capability_denied")
     assert not (root / "secret.json").exists()
 
 

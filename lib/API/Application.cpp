@@ -252,6 +252,12 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                                   options.target.identity(), options.runner.identity(),
                                   options.runner.timeout.count(), options.solver.timeoutMs,
                                   options.solver.resourceLimit}));
+  std::optional<Digest> adapterPolicy;
+  if (!host.adapterPolicy.isNull()) {
+    adapterPolicy = hash("adapter-policy/1", encode(host.adapterPolicy));
+    review = hash("app-review/adapter-policy/1",
+                  encode(Array{review.hex(), adapterPolicy->hex()}));
+  }
   auto checkReview = [&] {
     if (auto *pin = args.find("if_review"); pin && Digest::parse(pin->string()) != review)
       throw Error("conflict",
@@ -347,6 +353,8 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                 {"database", host.database.string()},
                 {"unchanged", changes.empty()},
                 {"written", publish}};
+  if (adapterPolicy)
+    result["adapter_policy"] = adapterPolicy->hex();
   if (!report.analyses.empty())
     result["analysis_checks"] = report.analyses.size();
   if (rules || inspect) {

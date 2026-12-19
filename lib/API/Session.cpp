@@ -153,6 +153,16 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
                        op == "graph.validate_translation" ? selectedTarget(options, args)
                                                           : options.target,
                        options.runner, options.solver);
+  if (op == "graph.adapter_plan") {
+    (void)packages::installed(engine.view());
+    auto plan = packages::adapterPlan(engine, id(args));
+    auto subject = NodeID::parse(plan.at("entry").string());
+    auto selections = library::checkResolutions(engine, options.policy, subject);
+    if (!selections.empty())
+      plan["resolutions"] = std::move(selections);
+    plan["stats"] = statistics(engine, flag(args, "verbose"));
+    return plan;
+  }
   if (op == "graph.information_flow") {
     auto entry = id(args);
     auto installation = packages::installed(engine.view());
@@ -547,8 +557,8 @@ Value Session::call(std::string_view op, const Value &args) {
     return api::diff(store, options, base, snapshot, args);
   }
   if (!api::analysisQuery(op).empty() || op == "graph.information_flow" ||
-      op == "graph.compile" || op == "graph.verify" || op == "graph.counterexamples" ||
-      op == "graph.smt") {
+      op == "graph.adapter_plan" || op == "graph.compile" || op == "graph.verify" ||
+      op == "graph.counterexamples" || op == "graph.smt") {
     Engine engine(store, snapshot, options.cache);
     return api::run(engine, options, op, args);
   }

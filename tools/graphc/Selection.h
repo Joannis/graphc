@@ -71,6 +71,8 @@ struct BuildSelection {
   bool wasm = false;
   bool webgpu = false;
   const char *native = nullptr;
+  const char *probe = nullptr;
+  const char *adapterPolicy = nullptr;
   const char *replay = nullptr;
   const char *record = nullptr;
   std::optional<NodeID> root;
@@ -98,6 +100,10 @@ struct ReadOptions {
         triple = argv[++i];
       } else if (build && flag == "--service" && !build->service)
         build->service = true;
+      else if (build && flag == "--probe" && i + 1 < argc && !build->probe)
+        build->probe = pathArgument(argv[++i]);
+      else if (build && flag == "--adapter-policy" && i + 1 < argc && !build->adapterPolicy)
+        build->adapterPolicy = pathArgument(argv[++i]);
       else if (build && flag == "--native" && i + 1 < argc && !build->native)
         build->native = pathArgument(argv[++i]);
       else if (build && flag == "--stdin" && !build->standardInput)

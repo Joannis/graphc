@@ -137,9 +137,12 @@ Value help(std::string_view command = {}) {
                         "handler. DB defaults to the current project in this mode. "
                         "The executable needs an explicit --listen IP:PORT grant.";
   if (command == "build")
-    result["native"] = "Use --native FILE to pin command adapters or a service transport. "
-                       "Supply --grant NAME and --option NAME /absolute/path at launch as "
-                       "declared. See graph.describe topic native.";
+    result["native"] =
+        "Use --native FILE to pin command adapters or a service transport. "
+        "Supply --grant NAME and --option NAME /absolute/path at launch as "
+        "declared. --probe FILE runs real command effects in supervised children. "
+        "--adapter-policy FILE requires operator-supplied observations. See "
+        "graph.describe topics native and adapter_conformance.";
   if (command == "preview" || command == "apply")
     result["input"] = "Read a graph.preview changes batch or a graph.refactor steps plan. "
                       "Set equivalence to true on a plan to require a proof. "

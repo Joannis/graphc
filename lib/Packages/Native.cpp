@@ -549,7 +549,7 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,
                        bool service, size_t memoryBytes, bool application,
-                       const Value *policy) {
+                       const Value *policy, const Value &adapterPolicy, const Probe &probe) {
   const auto &program = engine.view();
   bool approved = links.at("format") == ObligationLinks;
   auto installation = installed(source);
@@ -662,7 +662,7 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
     }
   }
   if (!rules.empty() || approved || links.at("format") == ResourceLinks ||
-      (application && std::ranges::any_of(plan.bindings, [](const auto &item) {
+      ((application || probe) && std::ranges::any_of(plan.bindings, [](const auto &item) {
          return item.second.operation.ownership != Ownership::Value;
        }))) {
     host::checkLifetimes(program, entry, plan, rules, service);
@@ -708,7 +708,15 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
                 : receipt.at("format") == ServiceResolution      ? "native-resolution/2"
                                                                  : "native-resolution/1";
   receipt["digest"] = hash(domain, encode(receipt)).hex();
+  auto trust = adapterTrust(engine, receipt, adapterPolicy);
+  if (probe) {
+    if (service || plan.classified)
+      throw Error("adapter_probe", "probes require an unclassified command");
+    plan.beforePublish = [&](const auto &path, const auto &executable) {
+      probe(receipt, executable, path);
+    };
+  }
   return {host::linkBound(program, entry, units, plan, destination, service, memoryBytes),
-          std::move(receipt)};
+          std::move(receipt), std::move(trust)};
 }
 } // namespace graphc::packages

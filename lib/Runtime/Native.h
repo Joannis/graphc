@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphc/Runtime/Executable.h"
+#include <functional>
 #include <optional>
 
 namespace graphc::host {
@@ -53,6 +54,9 @@ struct NativePlan {
     return false;
   }
   std::optional<Transport> transport;
+  // Explicit CLI conformance runs only. Keep the candidate in the
+  // private link directory until every requested probe has succeeded.
+  std::function<void(const std::filesystem::path &, const NativeExecutable &)> beforePublish;
 };
 void validateProtocol(const std::string &, Import, const Value &);
 void checkLifetimes(const Snapshot &, NodeID, NativePlan &, const Value &protocols,

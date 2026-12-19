@@ -23,12 +23,13 @@ static void record_abort(void) {
 }
 
 static void record_begin(void) {
-  if (!record_path)
+  if (!record_path && !probe_stream)
     return;
   if (!*record_header)
     native_error("capability_limit", "", 0);
   if (atexit(record_abort) ||
-      (record_fd = open(record_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0 ||
+      (!probe_stream &&
+       (record_fd = open(record_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0) ||
       !(record_stream = fmemopen(record_bytes, sizeof record_bytes, "w")))
     native_error("file", "", 0);
   fputs(record_header, record_stream);
@@ -116,6 +117,13 @@ static void record_finish(void) {
   record_stream = NULL;
   if (failed || end > GRAPHC_NATIVE_RECORD)
     native_error("capability_limit", "", 0);
+  // A supervised probe uses a single bounded transcript line followed
+  // by the command's ordinary result. No launch credentials are recorded.
+  if (probe_stream) {
+    if (fwrite(record_bytes, 1, end, stdout) != end || putchar('\n') == EOF)
+      native_error("file", "", 0);
+    return;
+  }
   size_t at = 0;
   while (at < end) {
     ssize_t n = write(record_fd, record_bytes + at, end - at);

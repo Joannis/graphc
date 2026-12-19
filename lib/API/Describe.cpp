@@ -68,6 +68,7 @@ Array topics() {
           "stdlib",
           "service",
           "native",
+          "adapter_conformance",
           "flow",
           "tasks",
           "callbacks",
@@ -469,6 +470,24 @@ Value describe(const SessionOptions &options, const Value &args) {
                       "derive memory, input, output and inherited call requirements. Declare "
                       "direct external interfaces. Inspect inferred in graph.preview."}};
   }
+  if (topic == "adapter_conformance")
+    return Object{
+        {"format", "graphc.adapter-plan/1"},
+        {"workflow", "Call graph.adapter_plan on a replay unit or integration test. Review "
+                     "the entry, grants and fixture. The command must return a typed result "
+                     "without emitting stdout. A plan executes no native calls."},
+        {"probe", "An operator can run graphc build DB --root ENTRY --native LINKS --exe NEW "
+                  "--probe FILE. Supply graphc.adapter-probes/1 with a public environment "
+                  "label, options, exact sorted grants and tests containing the reviewed "
+                  "test pins. The live child receives those options and may cause effects."},
+        {"gate",
+         "Supply graphc.adapter-policy/1 with environment, require (operation names) and "
+         "observations (passed conformance objects) via --adapter-policy or MCP launcher "
+         "--app-adapter-policy. The launcher vouches for the observations. Builds recheck "
+         "the test pins, adapter identities, target and actual covered operations."},
+        {"scope", "Inspect adapter_trust on native builds. Command samples do not establish "
+                  "transport, durability, cleanup inside a provider or future behavior. "
+                  "Replays never count as live executions."}};
   if (topic == "native") {
     Object operation{{"interface", CallInterface{{Type::U32}, Type::F64}.value()},
                      {"effects", Array{"device.read"}},

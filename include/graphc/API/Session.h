@@ -50,6 +50,7 @@ struct ApplicationHost {
   static constexpr std::string_view CheckedAdapters = "graphc.adapters/2";
   std::filesystem::path database;
   Value links;
+  Value adapterPolicy;
   std::optional<Digest> approvedPolicy;
   std::function<Value(const packages::Lockfile &, const std::filesystem::path &)> compile;
   bool directAdd = false;

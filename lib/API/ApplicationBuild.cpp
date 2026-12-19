@@ -97,15 +97,18 @@ Object build(Engine &engine, const SessionOptions &options, const packages::Lock
       throw Error("native_links", "service requires the selected transport " + *transport);
     NativeExecutable executable{};
     if (!links.isNull()) {
-      auto linked = packages::linkNative(engine.view(), engine, entry, units, options.target,
-                                         links, destination, service,
-                                         options.runner.memoryBytes, true, policy);
+      auto linked = packages::linkNative(
+          engine.view(), engine, entry, units, options.target, links, destination, service,
+          options.runner.memoryBytes, true, policy, host.adapterPolicy);
       executable = linked.executable;
+      result["adapter_trust"] = std::move(linked.trust);
       result["native"] = std::move(linked.resolution);
       auto document = dir / "links.json";
       packages::internal::replaceFile(document, {}, json(links) + "\n");
       result["link_document"] = document.string();
     } else {
+      if (!host.adapterPolicy.isNull())
+        throw Error("adapter_policy", "adapter evidence requires native bindings");
       auto link = service ? linkService : linkExecutable;
       executable = link(engine.view(), entry, units, destination, options.runner.memoryBytes);
     }

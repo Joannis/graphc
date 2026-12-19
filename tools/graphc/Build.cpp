@@ -187,6 +187,10 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   auto options = read.parse(argc, argv, project ? 2 : 3, &build);
   if (build.service && (run || !build.executable))
     throw Error("usage", "--service requires build --exe NEW_FILE");
+  if ((build.probe || build.adapterPolicy) && !build.native)
+    throw Error("usage", "--probe and --adapter-policy require --native");
+  if (build.probe && (build.service || build.adapterPolicy))
+    throw Error("usage", "--probe requires a command without --adapter-policy");
   if (build.native && (run || !build.executable))
     throw Error("usage", "--native requires build --exe NEW_FILE");
   if (project && !build.service && !build.native)
@@ -424,11 +428,25 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (build.executable) {
     NativeExecutable executable{};
     if (build.native) {
-      auto linked =
-          packages::linkNative(source, engine, *build.root, units, options.target,
-                               optionDocument(build.native, "native_links"),
-                               *build.executable, build.service, options.runner.memoryBytes);
+      auto policy = build.adapterPolicy
+                        ? optionDocument(build.adapterPolicy, "adapter_policy")
+                        : Value{};
+      packages::Probe probe;
+      if (build.probe) {
+        auto request = optionDocument(build.probe, "adapter_probe");
+        probe = [&, request = std::move(request)](const Value &resolution,
+                                                  const NativeExecutable &program,
+                                                  const auto &path) {
+          result["conformance"] = packages::probeAdapters(engine, resolution, program, path,
+                                                          request, options.runner.timeout);
+        };
+      }
+      auto linked = packages::linkNative(
+          source, engine, *build.root, units, options.target,
+          optionDocument(build.native, "native_links"), *build.executable, build.service,
+          options.runner.memoryBytes, false, nullptr, policy, probe);
       executable = linked.executable;
+      result["adapter_trust"] = std::move(linked.trust);
       result["native"] = std::move(linked.resolution);
       // Detached checked links also consult the type query for the selected entry.
       result["stats"] = statistics(engine, read.verbose);

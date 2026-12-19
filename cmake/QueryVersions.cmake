@@ -125,6 +125,12 @@ graphc_query_version(graphc_verification TEST 14 ${sites} ${graph} ${types} ${ab
   include/graphc/API/JSON.h lib/API/Parse.cpp lib/API/JSON.cpp
   lib/Runtime/HostObject.h lib/Runtime/Reply.h lib/Runtime/Reply.cpp
   lib/Verification/Sampling.h lib/Verification/Sampling.cpp)
+graphc_query_version(graphc_verification ADAPTER_PROBE 1 ${types} ${abi}
+  include/graphc/Runtime/NativeBinding.h include/graphc/Packages/Native.h
+  lib/Packages/AdapterTrust.cpp lib/Packages/Conformance.cpp lib/Packages/Native.cpp
+  lib/Packages/Lifetimes.cpp lib/Runtime/Native.c lib/Runtime/NativeOptions.c
+  lib/Runtime/NativeRecord.c lib/Runtime/Hosts.cpp lib/Runtime/Memory.c
+  lib/Runtime/Frame.c lib/Runtime/FrameCommand.c lib/Runtime/MemoryCommand.c)
 graphc_query_version(graphc_verification OBLIGATION_SUMMARY 2 ${graph} ${types} ${sites}
   include/graphc/Packages/Native.h include/graphc/Runtime/Protocol.h
   lib/Packages/Classifications.cpp include/graphc/Semantics/Module.h lib/Semantics/Module.cpp

@@ -224,6 +224,7 @@ int main(int argc, char **argv) {
       flags.emplace_back("--capabilities FILE");
       flags.emplace_back("--packages FILE");
       flags.emplace_back("--app-native FILE (operator-approved application link objects)");
+      flags.emplace_back("--app-adapter-policy FILE (required live probe evidence)");
       flags.emplace_back("--structured-only");
       flags.emplace_back("--tools NAME[,NAME...] (graph.* or stdlib.* methods)");
       std::cout
@@ -254,6 +255,12 @@ int main(int argc, char **argv) {
         throw Error("usage", "--app-native requires a discovered project");
       options.application->links =
           optionDocument(settings.applicationLinks.c_str(), "native_links");
+    }
+    if (!settings.adapterPolicy.empty()) {
+      if (!options.application || settings.applicationLinks.empty())
+        throw Error("usage", "--app-adapter-policy requires --app-native");
+      options.application->adapterPolicy =
+          optionDocument(settings.adapterPolicy.c_str(), "adapter_policy");
     }
     if (settings.showProject) {
       std::cout << json(project.description()) << '\n';
