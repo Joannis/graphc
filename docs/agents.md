@@ -940,6 +940,14 @@ builds repeat the checks. Existing package pins cannot be overridden.
 See [checked package links](rfcs/0074-checked-package-links.md) for
 bounded writes to a borrowed stream or statement.
 
+### Handle close failures
+
+Pass a failure expression after the cleanup in `using` or after discard in
+`lease`. A false result consumes the handle and selects that arm. Omitting
+the arm makes a failed close trap. An adapter with the
+[release hook](rfcs/0142-fallible-release.md) can report this failure without
+transferring a descriptor back to the pool.
+
 ### Manage native resources
 
 Check the operation's `ownership` and [protocol](rfcs/0068-resource-lifetimes.md).

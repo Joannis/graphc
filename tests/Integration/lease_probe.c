@@ -29,7 +29,7 @@ static int dial(void) {
 
 struct resource {
   int fd;
-  int reused;
+  int reused, fail_release;
 };
 static unsigned destructions;
 
@@ -39,7 +39,10 @@ static void destroy(void *opaque) {
 #ifdef TEST_POOL
   if (!graphc_lease_offer(r->fd))
 #endif
-    close(r->fd);
+    if (close(r->fd))
+      graphc_native_release_failed();
+  if (r->fail_release)
+    graphc_native_release_failed();
   free(r);
 }
 
@@ -78,6 +81,7 @@ static int invoke(GCNativeCall *call) {
     if (write(r->fd, &value, 1) != 1)
       return 1;
 #endif
+    r->fail_release = call->arguments[2] == 121;
     if (call->arguments[2] == 120)
       sleep(2);
     *call->result = r->reused ? 66 : 65;

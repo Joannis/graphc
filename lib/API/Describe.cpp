@@ -520,14 +520,14 @@ Value describe(const SessionOptions &options, const Value &args) {
                "[require, test, failure]", "[return_if, test, value]",
                "[try, name, result, failure?]",
                "[using, name, acquire, cleanup, cleanupFailure?]", "[defer, cleanup]",
-               "[lease, name, acquire, reusable, release, discard]",
+               "[lease, name, acquire, reusable, release, discard, cleanupFailure?]",
                "[transaction, beginOK, commitOK, rollback, failure, successTest?]"}},
         {"scope", "Bindings are lexical. try propagates the error or evaluates failure with "
                   "the error bound. Cleanups run in reverse order on normal and early exits. "
-                  "An optional cleanupFailure requires boolean cleanup. A trap or forced "
-                  "cancellation cannot guarantee graph cleanup."},
+                  "using and lease check boolean cleanup. False returns cleanupFailure or "
+                  "traps if omitted. A trap or forced cancellation can skip graph cleanup."},
         {"lease", "Use [outcome] in reusable to decide whether to release or discard after "
-                  "each checked exit. Both finalizers must have the same type. Applications "
+                  "each checked exit. Both finalizers must return bool. Applications "
                   "require checked native lifetimes. For standalone DB builds use "
                   "graphc.resource-links/1 to check ownership at native build time."},
         {"transaction", "Evaluate the continuation once after a successful begin. By default "

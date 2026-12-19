@@ -161,6 +161,18 @@ def checks(build):
         ["block", ["return", ["each", ["range", 0, 3], 0, scoped]]], basic
     )
     assert program(loop, *permissions) == 65
+    # The destructor consumed its token even when it reports failure.
+    # An explicit cleanup arm catches the error, and the next release starts clean.
+    failed = ["block", [*owner, -21], ["return", ["external", "test.read", H, 121]]]
+    for fresh in (False, True):
+        pair, permissions, _, _ = build(
+            ["let", failed, ["add", ["local", 0], scoped]], basic, uncached=fresh
+        )
+        assert program(pair, *permissions) == 44
+    unhandled, permissions, _, _ = build(
+        ["block", owner, ["return", ["external", "test.read", H, 121]]], basic
+    )
+    program(unhandled, *permissions, error="assertion")
     build(
         ["block", opened, close, close, ["return", 2]],
         basic - {"test.read"},
@@ -290,7 +302,7 @@ def pooled_service(build, entry):
     read = ["external", "test.read", H, ["byte", 0]]
     value = [
         "block",
-        ["lease", "h", OPEN, ["ne", ["outcome"], 0], CLOSE, DISCARD],
+        ["lease", "h", OPEN, ["ne", ["outcome"], 0], CLOSE, DISCARD, 69],
         ["return_if", ["eq", ["byte", 0], 100], 0],
         ["return", read],
     ]
@@ -326,7 +338,7 @@ def pooled_service(build, entry):
         exercise(exe, flags, path)
         # Distinguish reuse from reopening by examining actual connections.
         # Discard, timeout and shutdown must each close their descriptor.
-        for expected in [b"aa", b"ax", b"a"]:
+        for expected in [b"aa", b"ax", b"ay", b"a"]:
             peer, _ = listener.accept()
             with peer:
                 peer.settimeout(4)
@@ -345,7 +357,7 @@ def exercise(exe, flags, path):
         "--step-ms",
         "150",
         "--max-connections",
-        "6",
+        "8",
         failed=("step_timeout",),
     ) as (_, target):
         for message, expected in [
@@ -355,6 +367,8 @@ def exercise(exe, flags, path):
             (b"a", b"A"),
             (b"x", b""),
             (b"a", b"A"),
+            (b"y", b"E"),  # cleanup fails after offering an idle descriptor
+            (b"a", b"A"),  # next request must reconnect
         ]:
             with connect(target) as client:
                 client.sendall(message)

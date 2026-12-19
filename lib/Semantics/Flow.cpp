@@ -357,9 +357,15 @@ struct Expander {
   // Bind the entire continuation before cleanup. An early return, failed
   // requirement or propagated error passes through the same epilogue.
   Value cleanup(Value body, const Value &action, const Value *onFailure, Scope scope,
-                size_t depth, bool transfer) {
+                size_t depth, bool transfer, bool checked = true) {
     scope.add(Slot::Hidden);
     auto finish = expression(action, scope, depth + 1);
+    return epilogue(std::move(body), std::move(finish), onFailure, scope, depth, transfer,
+                    checked);
+  }
+
+  Value epilogue(Value body, Value finish, const Value *onFailure, Scope scope, size_t depth,
+                 bool transfer, bool checked) {
     Value after;
     if (onFailure) {
       Value failed;
@@ -370,7 +376,9 @@ struct Expander {
       } else
         failed = expression(*onFailure, scope, depth + 1);
       after = Array{"if", std::move(finish), take(0, transfer), std::move(failed)};
-    } else
+    } else if (checked)
+      after = Array{"assert", std::move(finish), take(0, transfer)};
+    else
       after = Array{"let", std::move(finish), take(1, transfer)};
     return Array{"let", std::move(body), std::move(after)};
   }
@@ -417,15 +425,17 @@ struct Expander {
       return Array{"let", std::move(step), tail()};
     }
     if (op == "lease") {
-      arity(5);
+      require(a.size() == 6 || a.size() == 7,
+              "lease needs a name, acquisition, condition, release and discard");
       auto acquire = expr(2);
       scope.add(Slot::Named, binding(a[1]));
       auto body = tail();
       scope.add(Slot::Outcome);
       auto dispose = Array{"if", expr(3), expr(4), expr(5)};
-      return Array{
-          "let", std::move(acquire),
-          Array{"let", std::move(body), Array{"let", std::move(dispose), take(1, transfer)}}};
+      scope.slots.back().kind = Slot::Hidden;
+      return Array{"let", std::move(acquire),
+                   epilogue(std::move(body), std::move(dispose),
+                            a.size() == 7 ? &a[6] : nullptr, scope, depth, transfer, true)};
     }
     if (op == "bind" || op == "using") {
       if (op == "bind")
@@ -443,7 +453,7 @@ struct Expander {
     }
     if (op == "defer") {
       arity(1);
-      return cleanup(tail(), a[1], nullptr, scope, depth, transfer);
+      return cleanup(tail(), a[1], nullptr, scope, depth, transfer, false);
     }
     if (op == "try") {
       require(a.size() == 3 || a.size() == 4, "try needs a binding and a result");

@@ -122,6 +122,17 @@ static struct native_handle native_handles[GRAPHC_NATIVE_CALLS];
 static struct native_owner native_owners[GRAPHC_NATIVE_CALLS];
 static unsigned native_issued, native_live;
 
+// A command or service activation runs in its own process. This state is
+// valid only during the synchronous final destructor of an owned resource.
+static int native_releasing, native_failed;
+void graphc_native_release_failed(void) {
+  if (!native_releasing) {
+    fputs("{\"error\":\"native_release_protocol\"}\n", stderr);
+    _exit(2);
+  }
+  native_failed = 1;
+}
+
 #ifdef GRAPHC_LEASE_POOL
 static int idle_fd = -1, taking_lease, returning_lease;
 int graphc_lease_take(void) {
@@ -132,19 +143,37 @@ int graphc_lease_take(void) {
   return fd;
 }
 int graphc_lease_offer(int fd) {
-  if (!returning_lease || idle_fd >= 0 || fd < 3)
+  if (!returning_lease || native_failed || idle_fd >= 0 || fd < 3)
     return 0;
   idle_fd = fd;
   return 1;
 }
 #endif
 
-static void native_drop(struct native_handle *handle) {
+static int native_destroy(GCNativeResource object) {
+#ifdef GRAPHC_LEASE_POOL
+  int offered = returning_lease && idle_fd < 0;
+#endif
+  native_releasing = 1;
+  native_failed = 0;
+  object.destroy(object.data);
+  native_releasing = 0;
+#ifdef GRAPHC_LEASE_POOL
+  if (native_failed && offered && idle_fd >= 0) {
+    // The failed cleanup has already selected the failure arm. Never
+    // recycle the possibly unhealthy descriptor or retry a failed close.
+    (void)close(idle_fd);
+    idle_fd = -1;
+  }
+#endif
+  return !native_failed;
+}
+
+static int native_drop(struct native_handle *handle) {
   struct native_owner *owner = handle->owner;
   *handle = (struct native_handle){0};
   --native_live;
-  if (!--owner->references)
-    owner->object.destroy(owner->object.data);
+  return --owner->references || native_destroy(owner->object);
 }
 
 static void native_finish(void) {
@@ -153,11 +182,16 @@ static void native_finish(void) {
   // is never a successful lifetime observation.
   int leaked = probe_stream && native_live;
 #endif
+  int failed = 0;
   native_active = 0;
   while (native_issued) {
     struct native_handle *h = &native_handles[--native_issued];
-    if (h->owner)
-      native_drop(h);
+    if (h->owner && !native_drop(h))
+      failed = 1;
+  }
+  if (failed) {
+    fputs("{\"error\":\"native_release_failed\"}\n", stderr);
+    _exit(2);
   }
 #ifdef GRAPHC_NATIVE_RECORD
   if (leaked)
@@ -314,12 +348,11 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
 #ifdef GRAPHC_LEASE_POOL
     returning_lease = op->mode == NATIVE_RELEASE && handle->creator->mode == NATIVE_LEASE;
 #endif
-    native_drop(handle);
+    frame[0] = native_drop(handle);
     arm_deadline(0);
 #ifdef GRAPHC_LEASE_POOL
     returning_lease = 0;
 #endif
-    frame[0] = 1;
 #ifdef GRAPHC_NATIVE_RECORD
     record_result(op, frame, NULL);
 #endif
@@ -362,7 +395,7 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
   int created = object.data && object.destroy;
   if (status || (creating ? !created : object.data != NULL || object.destroy != NULL)) {
     if (created)
-      object.destroy(object.data);
+      (void)native_destroy(object);
     native_error("capability_failed", op->name, site);
   }
   if (created) {

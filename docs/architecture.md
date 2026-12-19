@@ -187,3 +187,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0139 — Validate runtime-sized traversals by induction](rfcs/0139-loop-translation.md)
 - [0140 — Check native loop state through register allocation](rfcs/0140-machine-induction.md)
 - [0141 — Separate loop preservation and output obligations](rfcs/0141-loop-obligations.md)
+- [0142 — Carry native cleanup failures through using and lease](rfcs/0142-fallible-release.md)

@@ -148,7 +148,7 @@ graphc_query_version(graphc_verification TEST 14 ${sites} ${graph} ${types} ${ab
   include/graphc/API/JSON.h lib/API/Parse.cpp lib/API/JSON.cpp
   lib/Runtime/HostObject.h lib/Runtime/Reply.h lib/Runtime/Reply.cpp
   lib/Verification/Sampling.h lib/Verification/Sampling.cpp)
-graphc_query_version(graphc_verification ADAPTER_PROBE 1 ${types} ${abi}
+graphc_query_version(graphc_verification ADAPTER_PROBE 2 ${types} ${abi}
   include/graphc/Runtime/NativeBinding.h include/graphc/Packages/Native.h
   lib/Packages/AdapterTrust.cpp lib/Packages/Conformance.cpp lib/Packages/Native.cpp
   lib/Packages/Lifetimes.cpp lib/Runtime/Native.c lib/Runtime/NativeOptions.c

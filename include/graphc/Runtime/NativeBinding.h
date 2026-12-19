@@ -16,6 +16,12 @@ typedef struct {
   void (*destroy)(void *);
 } GCNativeResource;
 
+// A destructor reports a failed release synchronously before returning.
+// The token stays consumed. Explicit release returns false. Emergency cleanup
+// fails the activation and a descriptor offered for pooling is discarded.
+// Existing destructors without this hook are trusted to complete successfully.
+void graphc_native_release_failed(void);
+
 // Only available to a service linked with an explicit lease protocol.
 // During a lease creator callback, take the worker's idle descriptor or
 // receive -1. In the destructor, offer a reset descriptor for reuse. Return
