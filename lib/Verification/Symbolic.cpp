@@ -1,5 +1,6 @@
 #include "Symbolic.h"
 #include "../Semantics/Invariant.h"
+#include "LoopValidation.h"
 #include "RuntimeReference.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include <algorithm>
@@ -131,6 +132,8 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
   if (budget < cost)
     throw Error("unsupported", "expanded formula exceeds 65536 slots");
   budget -= cost;
+  if (runtime && runtime->loop && &runtime->loop->expr == &expr)
+    return runtime->iterate(expr, args, live);
   if (runtime && expr.memoryOperation() && expr.op != Op::Range &&
       (expr.inputs.empty() || expr.inputs.front().type.kind() != Kind::Range))
     return runtime->eval(expr, args, live);

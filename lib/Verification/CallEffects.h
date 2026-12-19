@@ -18,6 +18,8 @@ public:
   };
   CallEffects(z3::context &, const Signature &, const ExternalTrace &,
               const std::map<NodeID, Function> &implementation, const RuntimeReference &);
+  LoopValidation *const loop;
+  const Term &position() const { return observed; }
   const Endpoint &resolve(const Terms &metadata) const;
   const Endpoint &memory(const Terms &metadata) const;
   static uint64_t constant(const Term &arg);

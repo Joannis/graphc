@@ -518,6 +518,15 @@ success. Follow any failed item with the `backend` stage on that ID.
 An operator can require the `program` stage through the ordinary analysis
 policy. See [RFC 0138](rfcs/0138-program-validation.md).
 
+### Check runtime-sized loops
+
+For an original CPU entry ending in `each` or a large `fold`, run
+`graph.validate_translation` and inspect `induction`. It reports the kind,
+state width and declared bound. [RFC 0139](rfcs/0139-loop-translation.md)
+checks initialization, an arbitrary step and termination through LLVM IR.
+An unproved arbitrary step may need a stronger invariant. Only a proven
+stage satisfies policy.
+
 ### Check linked WebAssembly
 
 Call `graph.validate_translation` with `request:{"stage":"wasm"}`

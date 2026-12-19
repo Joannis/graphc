@@ -2,6 +2,7 @@
 #include "Symbolic.h"
 
 namespace graphc::detail::symbolic {
+struct LoopValidation;
 // Instruction-independent reference at the C runtime boundary. During
 // translation validation, handles travel as opaque ABI words. Ordinary
 // functional proofs continue to use SymbolicArena and its storage model.
@@ -13,6 +14,8 @@ public:
     std::optional<Term> emitted;
   };
   explicit RuntimeReference(Translation &graph) : graph(graph), z(graph.z) {}
+  LoopValidation *loop = nullptr;
+  Term iterate(const Expr &, const Terms &, Term &live);
   Term invoke(const Function &, const Terms &, Term &live);
   Term eval(const Expr &, const Terms &, Term &live);
   void releaseLocal(const Expr &, const Type &, const Term &, Term &live);

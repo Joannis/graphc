@@ -28,8 +28,8 @@ uint64_t CallEffects::constant(const Term &arg) {
 CallEffects::CallEffects(z3::context &z, const Signature &sig, const ExternalTrace &trace,
                          const std::map<NodeID, Function> &implementation,
                          const RuntimeReference &runtime)
-    : z(z), count(z.bv_val(0, 16)), observed(count), mismatch(z.bool_val(false)),
-      malformed(z.bool_val(false)), signature(sig) {
+    : loop(runtime.loop), z(z), count(z.bv_val(0, 16)), observed(count),
+      mismatch(z.bool_val(false)), malformed(z.bool_val(false)), signature(sig) {
   if (sig.capabilities.empty() && !sig.effects.memory)
     return;
   for (auto &[id, fn] : implementation) {
@@ -134,7 +134,7 @@ Terms CallEffects::exchange(Term &path, const Endpoint &ep, const Terms &frame,
   path = path && valid;
   auto agrees = z.bool_val(false);
   Terms reply(ep.outputs, z.bv_val(0, 64));
-  bool emits = false;
+  bool emits = false, first = true;
   for (auto &event : expected) {
     if (ep.name != event.operation)
       continue;
@@ -158,7 +158,9 @@ Terms CallEffects::exchange(Term &path, const Endpoint &ep, const Terms &frame,
       out.written = out.written || hit;
     }
     for (size_t i = 0; i < ep.outputs; ++i)
-      reply[i] = z3::ite(same, event.result[i], reply[i]);
+      // Only a path with a matching event can consume the answer.
+      reply[i] = first ? event.result[i] : z3::ite(same, event.result[i], reply[i]);
+    first = false;
     agrees = agrees || same;
   }
   auto different = path && !agrees;

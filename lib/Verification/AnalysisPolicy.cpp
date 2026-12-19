@@ -176,7 +176,7 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
          {"theorem", "digest", "reason", "stage", "method", "boundary", "statement",
           "closure", "external_sites", "provider_checked", "external_model",
           "memory_commands", "memory_model", "runtime_checked", "scheduler_checked",
-          "checked_wrappers", "failed_task", "coverage", "gaps"})
+          "checked_wrappers", "failed_task", "coverage", "gaps", "induction"})
       if (auto *detail = observation.find(name))
         item[name] = *detail;
     if (status != required || !result.reusable) {

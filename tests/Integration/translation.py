@@ -48,12 +48,12 @@ def main(tools, root):
         def validate(key, **params):
             return call("validate_translation", id=ids[key], request=params)
 
-        for key in ids.keys() - {"large"}:
+        for key in ids:
             proof = validate(key)
             assert proof["status"] == "proven" and proof["stage"] == "llvm_ir", (key, proof)
             assert proof["format"] == guide["format"] and proof["expanded_instructions"] > 0
             assert not proof["machine_code_checked"] and proof["stats"]["jit_links"] == 0
-        assert validate("large")["status"] == "unsupported"
+        assert validate("large")["induction"]["limit"] == 65
         assert validate("echo")["effects"] == ["output"]
         check = validate("cond")
         assert check["stats"]["query_executions"] == 0

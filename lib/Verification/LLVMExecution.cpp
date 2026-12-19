@@ -1,10 +1,12 @@
 #include "LLVMExecution.h"
+#include "LoopValidation.h"
 #include "ScalarFP.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Semantics/Storage.h"
 #include <llvm/ADT/PostOrderIterator.h>
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/Dominators.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Operator.h>
@@ -128,6 +130,7 @@ struct Interpreter {
   z3::context &z;
   Term failure = z.bv_val(0, 8), unsafe = z.bool_val(false), cutoff = z.bool_val(false);
   size_t instructions = 0, transfers = 0;
+  bool inducted = false;
   bool floating = false;
   Term nanPath = z.bool_val(false);
   llvm::LLVMContext llvmContext;
@@ -617,6 +620,23 @@ struct Interpreter {
       position[b] = blocks.size();
       blocks.push_back(b);
     }
+    Block *header = nullptr;
+    auto *cut = calls.loop;
+    if (cut && fn.getName() == symbol(cut->function)) {
+      expect(!inducted && depth == 1, "expected one direct loop entry");
+      inducted = true;
+      for (auto &[key, p] : addresses)
+        expect(p.region != Region::Result, "result frame visible across loop");
+      llvm::DominatorTree tree(fn);
+      for (auto *b : blocks)
+        for (auto *to : llvm::successors(b))
+          if (position.at(to) <= position.at(b)) {
+            expect(!header && tree.dominates(to, b) && llvm::pred_size(to) == 2,
+                   "expected a single natural loop with two incoming edges");
+            header = to;
+          }
+      expect(header, "missing loop header");
+    }
     State entry{live, {}, addresses};
     for (auto &a : fn.args()) {
       if (addresses.contains(&a)) {
@@ -661,6 +681,39 @@ struct Interpreter {
         for (auto &phi : to->phis()) {
           charge(phi);
           incoming.emplace(&phi, read(z, next, phi.getIncomingValueForBlock(block)));
+        }
+        if (to == header) {
+          bool again = dest <= rank;
+          cut->arrive(next.path, again, calls.position(), captured);
+          // Simultaneous block arguments implement (index, state words).
+          // Establish the concrete first edge before introducing arbitrary
+          // values. A backedge has to re-establish the entire relation.
+          auto slotsInState = cut->expr.type.slots();
+          expect(incoming.size() == slotsInState.size() + 1, "wrong loop state arity");
+          size_t i = 0;
+          for (auto &phi : header->phis()) {
+            auto &incomingValue = incoming.at(&phi);
+            auto &source = again ? cut->next : cut->initial;
+            auto actual = lane(incomingValue);
+            bool logical = i && slotsInState[i - 1] == Type::Scalar::Bool;
+            expect(incomingValue.size() == 1 && phi.getType()->isIntegerTy(logical ? 1 : 64),
+                   "wrong loop state representation");
+            auto expected =
+                i ? slots::slice(source, i - 1, 1) : (again ? cut->index + 1 : cut->zero);
+            auto variable = i ? slots::slice(cut->carried, i - 1, 1) : cut->index;
+            if (logical) {
+              actual = z3::zext(actual, 63);
+              variable = variable.extract(0, 0);
+            }
+            cut->bad = cut->bad || (next.path && actual != expected);
+            incomingValue = Datum{variable};
+            ++i;
+          }
+          if (again)
+            return;
+          // All LLVM live-ins are SSA definitions dominating the header.
+          // The private transfer frame must be written before being read.
+          next.scratch.assign(next.scratch.size(), std::nullopt);
         }
         for (auto &[key, val] : incoming)
           next.values.insert_or_assign(key, std::move(val));
@@ -803,6 +856,7 @@ LLVMResult evaluateLLVM(Inputs &frame, const Signature &sig, const Target &targe
   }
   auto returned = frame.z.bool_val(false);
   auto output = ir.wrapper(*entry, sig, returned, abi.framed);
+  expect(!calls.loop || ir.inducted, "missing inductive implementation");
   return {output,          returned,    ir.failure,
           ir.unsafe,       ir.cutoff,   ir.nanPath,
           ir.instructions, ir.floating, std::move(ir.captured)};

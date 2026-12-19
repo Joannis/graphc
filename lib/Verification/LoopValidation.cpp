@@ -1,0 +1,113 @@
+#include "LoopValidation.h"
+#include "RuntimeReference.h"
+#include "graphc/Semantics/Storage.h"
+
+namespace graphc::detail::symbolic {
+const Expr *LoopValidation::select(const Function &fn) {
+  auto *expr = &fn.body;
+  while (expr->op == Op::Let)
+    expr = &expr->inputs.at(1);
+  if (expr->op == Op::Each || (expr->op == Op::Fold && expr->number > MaxProofIterations))
+    return expr;
+  return nullptr;
+}
+
+void LoopValidation::arrive(const Term &path, bool again, const Term &position,
+                            std::optional<ByteEffects> &output) {
+  if (again) {
+    observedBack = observedBack || path;
+    return;
+  }
+  entered = entered || path;
+  bad = bad || (path && position != prefix);
+  if (output) {
+    auto &out = *output;
+    // The sink starts empty. Forget bytes beyond the inductive cursor,
+    // and make each byte in the prefix independently arbitrary.
+    bad = bad || (path && (out.invalid() || out.length != 0 || out.written));
+    out.length = z3::ite(path, before, out.length);
+    out.written = z3::ite(path, z3::ult(out.index, before), out.written);
+    out.value = z3::ite(path, previous, out.value);
+  }
+}
+
+Term RuntimeReference::iterate(const Expr &expr, const Terms &args, Term &live) {
+  auto &cut = *loop;
+  if (cut.modeled || &expr != &cut.expr)
+    throw Error("unsupported", "non-unique loop induction point");
+  cut.modeled = true;
+  auto child = [&](size_t i, Term &path) {
+    return graph.eval(expr.inputs.at(i), args, nullptr, path);
+  };
+  auto source = child(0, live);
+  const auto &type = expr.inputs.front().type;
+  bool each = expr.op == Op::Each;
+  Terms words;
+  if (each && type.collection()) {
+    words = {word(type.storageFormat()), slots::slice(source, 0, 1)};
+    if (type.width() == 1) {
+      words.push_back(word(0));
+      words.push_back(word(UINT64_MAX));
+    } else if (type.width() == 3) {
+      words.push_back(slots::slice(source, 1, 1));
+      words.push_back(slots::slice(source, 2, 1));
+    } else
+      throw Error("unsupported", "invalid loop descriptor");
+    cut.count = command(&expr, GC_LENGTH, words, Type::I64, live);
+  } else
+    cut.count = each ? slots::slice(source, 1, 1) : source;
+  auto n = cut.count, i = cut.index;
+  graph.require(live, z3::ule(n, word(cut.limit())), "bounds", true, expr);
+  auto seed = child(1, live);
+  cut.initial = slots::pack(seed);
+  for (auto &event : *graph.trace)
+    cut.prefix = cut.prefix + z3::ite(event.active, z.bv_val(1, 16), z.bv_val(0, 16));
+
+  // At i=0 the induction hypothesis must follow from the seed. At all
+  // later positions the incoming value may be any canonical state.
+  auto arbitrary = z.constant("iteration_state", seed.get_sort());
+  auto state = z3::ite(i == 0, seed, arbitrary);
+  cut.carried = slots::pack(state);
+  auto valid = [&](const Term &value) {
+    return expr.type.collection() ? z.bool_val(true) : slots::valid(value, expr.type);
+  };
+  cut.bad = live && !valid(seed);
+  auto more = z3::ult(i, n);
+  auto step = live && more;
+  cut.enter = cut.rotated ? live && n != 0 : live;
+  auto range = cut.rotated ? (more || (n == 0 && i == 0)) : z3::ule(i, n);
+  graph.assumptions = graph.assumptions && z3::implies(live, range && valid(arbitrary));
+  if (function->sig.effects.output) {
+    if (!graph.emitted.segments.empty())
+      throw Error("unsupported", "output before loop induction point");
+    auto prior = slots::boundedWord<MaxOutputBytes>(z, "iteration_prior_length");
+    graph.assumptions = graph.assumptions && z3::ule(prior, graph.emitted.maximum());
+    cut.before = z3::ite(i == 0 || !cut.enter, word(0), prior);
+    graph.emitted.length = cut.before;
+  }
+
+  graph.locals.push_back(i);
+  if (each) {
+    if (type.collection()) {
+      words.push_back(i);
+      graph.locals.push_back(
+          command(&expr, GC_AT, std::move(words), type.element().readType(), step));
+    } else
+      graph.locals.push_back(slots::slice(source, 0, 1) + i);
+  }
+  graph.locals.push_back(state);
+  auto result = child(2, step);
+  releaseLocal(expr, expr.type, state, step);
+  graph.locals.resize(graph.locals.size() - (each ? 3 : 2), word(0));
+  cut.next = slots::pack(result);
+  cut.back = cut.rotated ? step && z3::ult(i + 1, n) : step;
+  cut.bad = cut.bad || (step && !valid(result));
+  // Only an exit runs the surrounding cleanup and worker epilogue.
+  if (cut.rotated) {
+    live = (live && n == 0) || (step && i + 1 == n);
+    return z3::ite(n == 0, seed, result);
+  }
+  live = live && i == n;
+  return state;
+}
+} // namespace graphc::detail::symbolic

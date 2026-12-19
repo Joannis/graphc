@@ -128,6 +128,23 @@ Value checkMachine(const Target &target, std::string before = {}, std::string af
   return proof;
 }
 
+TEST(Translation, InductionRequiresInitiationStepGuardAndExit) {
+  Value body = Array{"fold", 65536, a, 17, Array{"add", Array{"local", 0}, b}};
+  for (auto &triple : Target::triples()) {
+    auto target = Target::forTriple(triple.string(), 2);
+    EXPECT_EQ(checkIR(target, {}, {}, body).at("status"), Value("proven"));
+    for (auto [before, after] :
+         {std::pair{"[ 17,", "[ 18,"}, std::pair{"add i64", "sub i64"},
+          std::pair{", 1\n  br label", ", 2\n  br label"}, std::pair{"icmp slt", "icmp sle"},
+          std::pair{"65536", "65535"}, std::pair{"ret i64 %15", "ret i64 %14"}}) {
+      SCOPED_TRACE(before);
+      auto changed = checkIR(target, before, after, body);
+      EXPECT_EQ(changed.at("status"), Value("unknown"));
+      EXPECT_FALSE(changed.find("counterexample"));
+    }
+  }
+}
+
 TEST(Translation, FinalObjectMustAgreeEvenWithProvenIR) {
   for (auto &triple : Target::triples())
     for (auto opt : {0, 2}) {

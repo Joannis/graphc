@@ -3,6 +3,7 @@
 #include "ClosedProgram.h"
 #include "Device.h"
 #include "LLVMExecution.h"
+#include "LoopValidation.h"
 #include "Machine.h"
 #include "TaskValidation.h"
 #include "WasmProgram.h"
@@ -381,9 +382,17 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     graph.observe(trace);
     live = domain;
     RuntimeReference runtime(graph);
-    auto value =
-        slots::pack(sig.effects.memory ? runtime.invoke(source, frame.args, live)
-                                       : graph.eval(source.body, frame.args, nullptr, live));
+    std::optional<LoopValidation> loop;
+    if (!object && !browser && kernel.empty() && !group && candidate == id)
+      if (auto *expr = LoopValidation::select(source)) {
+        runtime.loop = &loop.emplace(id, *expr, z);
+        report["induction"] = Object{{"limit", loop->limit()},
+                                     {"state_words", expr->type.width()},
+                                     {"kind", expr->op == Op::Each ? "each" : "fold"}};
+      }
+    auto value = slots::pack((sig.effects.memory || loop)
+                                 ? runtime.invoke(source, frame.args, live)
+                                 : graph.eval(source.body, frame.args, nullptr, live));
     auto guard = graph.failureCode();
     CallEffects calls(z, sig, trace, translated.functions, runtime);
     bool interactions = sig.effects.memory || !sig.capabilities.empty();
@@ -487,8 +496,12 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     if (sig.effects.output) {
       if (!ir.bytes)
         return answer("unsupported", "missing byte output model");
-      ir.unsafe = ir.unsafe || (ir.returned && ir.bytes->invalid());
+      auto finish = loop ? ir.returned || loop->observedBack : ir.returned;
+      ir.unsafe = ir.unsafe || (finish && ir.bytes->invalid());
       expectedByte = graph.outputAt(ir.bytes->index);
+      if (loop)
+        expectedByte = z3::ite(z3::ult(ir.bytes->index, loop->before),
+                               z3::zext(loop->previous, 56), *expectedByte);
     }
     report["expanded_instructions"] = ir.instructions;
     z3::solver solver(z, frame.logic(predicate.usesFloat() || graph.usesFloat() ||
@@ -518,6 +531,8 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       }
       auto mismatchControl =
           (live != ir.returned) || (guard != ir.failure) || ir.unsafe || ir.cutoff;
+      if (loop)
+        mismatchControl = mismatchControl || loop->difference();
       if (interactions)
         mismatchControl = mismatchControl || calls.difference();
       auto status = mismatch(mismatchControl);
@@ -525,10 +540,12 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         status = mismatch(live && ir.returned && value != ir.output);
       if (status == z3::unsat && expectedByte) {
         auto &out = *ir.bytes;
-        status = mismatch(
-            live && ir.returned &&
-            (graph.outputLength() != out.length ||
-             (z3::ult(out.index, out.length) && *expectedByte != z3::zext(out.value, 56))));
+        auto finish = live && ir.returned;
+        if (loop)
+          finish = finish || (loop->back && loop->observedBack);
+        status = mismatch(finish && (graph.outputLength() != out.length ||
+                                     (z3::ult(out.index, out.length) &&
+                                      *expectedByte != z3::zext(out.value, 56))));
       }
       return status;
     };
@@ -553,6 +570,8 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       return answer("proven");
     }
 
+    if (loop)
+      return answer("unknown", "possible loop entry, step or exit mismatch");
     // An abstract reply can be unrealizable by the concrete arena. Never
     // manufacture a transcript, emit opaque handles or report a concrete
     // counterexample from this overapproximation.

@@ -72,7 +72,7 @@ def main(tools, root):
                 refusal = call("validate_translation", id=ids[key], request=mode)
                 assert refusal["status"] == "unsupported" and not refusal["machine_code_checked"]
                 if mode == all_stages:
-                    assert refusal["failed_stage"] == "llvm_ir"
+                    assert refusal["failed_stage"] == "object"
         for request in [{"stage": "unknown"}, {**machine, "bytes": "raw"}]:
             call("validate_translation", id=ids["add"], request=request, error=True)
         for other, expected in (("sub", "disproven"), ("commute", "proven"),

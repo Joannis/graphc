@@ -221,6 +221,9 @@ set_tests_properties(api.program_validation PROPERTIES TIMEOUT 180)
 add_test(NAME api.task_validation COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/task_validation.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.task_validation PROPERTIES TIMEOUT 180)
+add_test(NAME api.loop_validation COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/loop_validation.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.loop_validation PROPERTIES TIMEOUT 180)
 add_test(NAME api.memory_validation COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/memory_validation.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.memory_validation PROPERTIES TIMEOUT 180)

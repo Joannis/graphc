@@ -163,7 +163,8 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
   lib/Verification/Invariants.cpp
   lib/Verification/Translation.cpp lib/Verification/LLVMExecution.cpp lib/Verification/CallEffects.cpp
-  lib/Verification/RuntimeReference.cpp lib/Verification/TaskValidation.cpp
+  lib/Verification/RuntimeReference.cpp lib/Verification/LoopValidation.cpp
+  lib/Verification/TaskValidation.cpp
   lib/Verification/ProgramValidation.cpp
   lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp
