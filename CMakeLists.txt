@@ -209,7 +209,7 @@ add_custom_command(OUTPUT "${graphc_standard}"
   VERBATIM)
 target_sources(graphc_api PRIVATE lib/API/Standard.cpp "${graphc_standard}")
 target_include_directories(graphc_api PRIVATE "${PROJECT_BINARY_DIR}/generated")
-add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
+add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/LiveServer.cpp tools/graphc/Cache.cpp
   tools/graphc/Standard.cpp tools/graphc/Application.cpp tools/Project.cpp
   tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp tools/graphc/Certificate.cpp tools/graphc/Packages.cpp)
 target_include_directories(graphc PRIVATE "${PROJECT_BINARY_DIR}/generated")

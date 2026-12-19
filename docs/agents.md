@@ -699,6 +699,13 @@ the receipt counters belong to the successful step. Use `graph.live_history`
 for restart and upgrade metadata. [RFC 0121](rfcs/0121-durable-live-state.md)
 describes the trust boundary and explicit rebind.
 
+### Keep clients connected through a reload
+
+An operator can add `--listen 127.0.0.1:0` to `graphc live`. Clients submit
+typed events over local JSON lines. Use stdin to pause, preview, activate
+the reviewed generation and resume. See [RFC 0122](rfcs/0122-live-listener.md)
+for grant scope, request IDs, limits and graceful drain.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`
@@ -1279,7 +1286,9 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.input | Start with total `bytes` and `data` up to 256 KiB. Continue with `upload`, `offset` and `data`. Or pass `output_digest` to copy a previous output. Optionally pin `expect_digest` at the start. |
 | graph.fixture | Stage the completed upload by `tx` and `input_digest`. Optional root `id`, `name`, `metadata`. Returns a durable `reference` with fixture UUID and byte digest. |
 | graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. External calls require `replay` or `live: true` with host grants. A batch shares a worker and deadline. On macOS, [GPU batches](#run-a-gpu-kernel) accept `device` set to `metal` or `metal_checked`. For [streams](rfcs/0048-nested-storage.md#session-protocol), use `args: [initial_state]` with `stream` and either inline input, `input_digest` or `stream.fixtures`. Optional `memory_bytes` limits the fresh arena for each case. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
-| graph.live_start, graph.live_step, graph.live_status, graph.live_stop | Start a [session-local instance](#update-a-running-application) with `id` and `state`. Step by `event` using the active instance and counters. |
+| graph.async_start, graph.async_send, graph.async_status, graph.async_poll, graph.async_close | [Run a task tree](#run-asynchronous-tasks) from a committed environment, send root events, drain emissions and reap unfinished work. |
+| graph.live_start, graph.live_step, graph.live_status, graph.live_stop | Start a [live instance](#update-a-running-application) with `id` and `state`. Step by `event` using the active instance and counters. |
+| graph.live_checkpoint, graph.live_resume, graph.live_history, graph.live_receipt | [Attach and recover durable state](#recover-event-state) and retrieve previously committed actions under an operator journal grant. |
 | graph.reload | Preview a [state transfer](#update-a-running-application) with the latest counters. Apply it using `if_review`. |
 | graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |

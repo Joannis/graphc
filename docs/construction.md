@@ -69,3 +69,4 @@ or inferred formulas can change verification authority.
 | Milestone | Operation | Acceptance example |
 | --- | --- | --- |
 | 39 | [Asynchronous tasks](rfcs/0119-async-runtime.md) | [Run a cancellable tree](../tests/Integration/async_runtime.py) with isolated workers, timeouts, bounded mailboxes and live input. |
+| 40 | [Durable state](rfcs/0121-durable-live-state.md) and [hot reload](rfcs/0122-live-listener.md) | [Recover a lost response](../tests/Integration/checkpoint.py) and [retain clients](../tests/Integration/live_listener.py) across promotion, rollback and migration. |

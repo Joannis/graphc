@@ -242,6 +242,9 @@ set_tests_properties(api.analysis_policy PROPERTIES TIMEOUT 180)
 add_test(NAME api.adequacy COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/adequacy.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.adequacy PROPERTIES TIMEOUT 180)
+add_test(NAME api.live_listener COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/live_listener.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.live_listener PROPERTIES TIMEOUT 180)
 add_test(NAME api.checkpoint COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/checkpoint.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.checkpoint PROPERTIES TIMEOUT 180)

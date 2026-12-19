@@ -63,9 +63,11 @@ Value help(std::string_view command = {}) {
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"async", "graphc async DB --root UUID [--state JSON] [--branch NAME] [--interactive] "
                 "[options]"},
-      {"live", "graphc live DB (--root UUID [--state JSON] [--check UUID] [--branch NAME] "
-               "[--checkpoint NAME] | --resume NAME [--rebind HEAD]) [--live-store DB] "
-               "[--follow] [options] < events.jsonl"},
+      {"live",
+       "graphc live DB (--root UUID [--state JSON] [--check UUID] [--branch NAME] "
+       "[--checkpoint NAME] | --resume NAME [--rebind HEAD]) [--live-store DB] "
+       "[--follow] [--listen 127.0.0.1:PORT [--clients N] [--io-ms N] [--drain-ms N]] "
+       "[options] < events.jsonl"},
       {"call",
        "graphc call DB graph.METHOD|stdlib.METHOD [--args JSON] [options] [< args.json]"},
       {"preview", "graphc preview DB [options] < changes.json"},
@@ -166,6 +168,11 @@ Value help(std::string_view command = {}) {
   }
   if (command == "live") {
     result["options"] = launchFlags(false);
+    result["listener"] =
+        "Listen for local JSON lines containing event, optional input and a request_id for "
+        "durable hosts. Only stdin can control the supervisor. Send {pause:true}, "
+        "{reload:{}}, {pause:false}, or {drain:true}. SIGHUP reloads and SIGTERM drains. "
+        "Clients 1..64, io-ms and drain-ms 1..60000.";
     result["persistence"] =
         "Use a separate --live-store DB with --checkpoint NAME or --resume NAME. "
         "Supply a unique request_id per event. Retry the same event or "

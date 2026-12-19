@@ -1,4 +1,5 @@
 #include "../Options.h"
+#include "LiveServer.h"
 #include "graphc/API/JSON.h"
 #include <csignal>
 #include <iostream>
@@ -190,11 +191,14 @@ int asyncCLI(int argc, char **argv) {
 }
 
 int liveCLI(int argc, char **argv) {
+  LiveServer::Options endpoint;
   Object activation;
   bool follow = false, verbose = false, resume = false;
   std::vector<char *> common{argv[0]};
   for (int i = 3; i < argc; ++i) {
     std::string_view flag(argv[i]);
+    if (endpoint.take(i, argc, argv))
+      continue;
     if (flag == "--follow" && !follow) {
       follow = true;
     } else if (flag == "--checkpoint" || flag == "--resume" || flag == "--rebind") {
@@ -234,6 +238,13 @@ int liveCLI(int argc, char **argv) {
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "live requires an existing store");
   std::string line;
+  std::unique_ptr<LiveServer> server;
+  if (!endpoint.listen.empty())
+    server = std::make_unique<LiveServer>(endpoint);
+  else if (endpoint.clients || endpoint.ioMs || endpoint.drainMs)
+    throw Error("usage", "listener limits require --listen");
+  if (server && !resume && !activation.contains("state"))
+    activation["state"] = server->initialState();
   if (!resume && !activation.contains("state")) {
     if (!readFrame(std::cin, line))
       throw Error("usage", "provide initial state as the first JSON line or with --state");
@@ -243,7 +254,8 @@ int liveCLI(int argc, char **argv) {
   Store store(argv[2]);
   Session session(store, options);
   auto current = session.call(resume ? "graph.live_resume" : "graph.live_start", activation);
-  std::cout << json(current) << std::endl;
+  if (!server || !current.at("ok").boolean())
+    std::cout << json(current) << std::endl;
   if (!current.at("ok").boolean())
     return 2;
   auto handle = current.at("instance");
@@ -322,6 +334,25 @@ int liveCLI(int argc, char **argv) {
     }
     return event(request);
   };
+  if (server) {
+    auto network = [&](const Value &request) -> Value {
+      if (auto *offset = request.find("offset")) {
+        // Paging may recover an existing capture only, never create a step.
+        auto args = request.object();
+        args.erase("offset");
+        args["instance"] = handle;
+        auto prior = session.call("graph.live_receipt", args).object();
+        if (!prior.contains("output"))
+          throw Error("output", "no matching committed output");
+        prior["output"] =
+            session.call("graph.output", Object{{"digest", prior.at("output").at("digest")},
+                                                {"offset", *offset}});
+        return prior;
+      }
+      return event(request);
+    };
+    return server->run(current, dispatch, network);
+  }
   while (true) {
     try {
       if (!readFrame(std::cin, line))
