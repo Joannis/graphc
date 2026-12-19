@@ -344,6 +344,18 @@ for interactive inputs. The CLI equivalent for a locked project is
 `graphc build DB --root UUID --wasm NEW_DIR`. For inline bytes use
 `graph.compile` with `emit: "wasm"`. See [browser ABI](rfcs/0088-browser.md).
 
+### Select or specialize from an observed workload
+
+Use `graph.describe` topic `pgo` for example inputs. Call `graph.profile`
+with `id`, `inputs` and optional `request` fields such as `argument`,
+`candidates` (function IDs), `minimum_percent` and `repetitions`. Inspect
+`excluded` before passing the returned `profile` and `digest` inside
+`graph.optimize`'s request for the same `id`. Its default latency
+objective needs a five percent median improvement. Use `objective:
+"hot_path"` for a guarded specialization without a timing requirement.
+Preview and stage the changes to pin the choice. Profiles can contain
+hot input literals. See [profiling and proof boundaries](rfcs/0089-profile-guided-optimization.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

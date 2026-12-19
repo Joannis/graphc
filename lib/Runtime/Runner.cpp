@@ -9,6 +9,7 @@
 #include "graphc/Semantics/Tasks.h"
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/TargetParser/Host.h>
 
 namespace graphc {
 namespace {
@@ -87,13 +88,38 @@ struct Arguments {
   }
 };
 
+struct Measurement {
+  size_t repetitions;
+  size_t phase = 0;
+  steady_clock::time_point start{};
+  std::vector<uint64_t> samples{};
+
+  std::optional<std::string> accept(std::string_view bytes) {
+    auto now = steady_clock::now();
+    constexpr std::string_view stamp = GRAPHC_WORKER_VERSION;
+    if (!bytes.starts_with(ProfileMagic) || phase > ProfileSamples)
+      throw Error("worker", "unexpected profiling barrier");
+    bytes.remove_prefix(ProfileMagic.size());
+    if (bytes.size() < stamp.size() + 1)
+      return std::nullopt;
+    if (bytes.size() != stamp.size() + 1 || !bytes.starts_with(stamp) ||
+        static_cast<unsigned char>(bytes.back()) != phase)
+      throw Error("worker", "bad profiling barrier or implementation");
+    if (phase++)
+      samples.push_back(duration_cast<nanoseconds>(now - start).count());
+    start = steady_clock::now();
+    return std::string(ProfileMagic);
+  }
+};
+
 template <class Read, class Resolve, class Compile>
 Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      std::span<const Runner::Row> cases, const Input *input,
                      std::vector<std::string> *outputs, ExternalCalls calls,
                      std::vector<MemoryReport> *reports, detail::Broker::Event event,
                      Read read, Resolve signature, Compile compile,
-                     detail::StreamExchange *stream = nullptr) {
+                     detail::StreamExchange *stream = nullptr,
+                     Measurement *profile = nullptr) {
   if (cases.empty() || cases.size() > MaxCases)
     throw Error("limit", "worker requires 1..256 cases", subject.str());
   if (sig.effects.output && !outputs)
@@ -170,20 +196,28 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
     for (auto &step : steps)
       tasks.fallible |= step.at("error_width").integer() != 0;
   }
-  auto header = encode(Object{{"version", Version},
-                              {"tasks", std::move(schedule)},
-                              {"worker", GRAPHC_WORKER_VERSION},
-                              {"entry", subject.str()},
-                              {"framed", sig.framed()},
-                              {"writes", sig.effects.output},
-                              {"external", !sig.capabilities.empty()},
-                              {"stream", stream ? stream->options.chunkBytes : 0},
-                              {"data", input ? Value(input->bytes().size()) : Value{}},
-                              {"inputs", sig.inputWidth()},
-                              {"outputs", sig.result.width()},
-                              {"cases", std::move(arguments.inputs)},
-                              {"memory", std::move(arguments.memory)},
-                              {"sizes", std::move(sizes)}});
+  Object fields{{"version", Version},
+                {"tasks", std::move(schedule)},
+                {"worker", GRAPHC_WORKER_VERSION},
+                {"entry", subject.str()},
+                {"framed", sig.framed()},
+                {"writes", sig.effects.output},
+                {"external", !sig.capabilities.empty()},
+                {"stream", stream ? stream->options.chunkBytes : 0},
+                {"data", input ? Value(input->bytes().size()) : Value{}},
+                {"inputs", sig.inputWidth()},
+                {"outputs", sig.result.width()},
+                {"cases", std::move(arguments.inputs)},
+                {"memory", std::move(arguments.memory)},
+                {"sizes", std::move(sizes)}};
+  if (profile) {
+    if (sig.effects != Effects{} || !sig.capabilities.empty() || tasks.jobs || stream)
+      throw Error("profile", "expected a pure function without task groups", subject.str());
+    if (!profile->repetitions || profile->repetitions > ProfileMaxCalls / cases.size())
+      throw Error("limit", "expected 1..1048576 invocations per sample", subject.str());
+    fields["profile"] = profile->repetitions;
+  }
+  auto header = encode(fields);
   if (header.size() > MaxHeader)
     throw Error("limit", "worker header too large", subject.str());
   std::string prefix;
@@ -204,13 +238,18 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
   try {
     auto deadline = steady_clock::now() + runner.timeout;
     detail::OnCall onCall;
-    if (stream)
+    if (profile)
+      onCall = [&](std::string_view bytes) { return profile->accept(bytes); };
+    else if (stream)
       onCall = [&](std::string_view bytes) { return stream->accept(bytes, deadline); };
     else if (!sig.capabilities.empty())
       onCall = [&](std::string_view bytes) { return broker.accept(bytes, deadline); };
+    std::vector<std::string> command{runner.binary.string()};
+    if (profile)
+      command.emplace_back("--profile");
     auto response = detail::supervise(
         tasks.jobs ? detail::ProcessKind::TaskWorker : detail::ProcessKind::Worker,
-        {runner.binary.string()}, packet, deadline,
+        std::move(command), packet, deadline,
         MaxResponse + (sig.effects.output ? MaxOutputBytes : 0) +
             (memory.collection ? MaxCollectionBytes : 0),
         onCall);
@@ -269,6 +308,8 @@ Runner Runner::sibling(const char *argv0) {
   auto exe = std::filesystem::path(llvm::sys::fs::getMainExecutable(argv0, &anchor));
   return {exe.parent_path() / "graph-runner"};
 }
+
+std::string Runner::processor() { return llvm::sys::getHostCPUName().str(); }
 
 std::string_view Runner::isolation() {
 #ifdef GRAPHC_SECCOMP
@@ -338,7 +379,8 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
                  std::span<const Runner::Row> cases, std::string *entryObject,
                  const Input *input, std::vector<std::string> *outputs,
                  const Runner::ObjectPins *verified, ExternalCalls calls,
-                 std::vector<MemoryReport> *memory, detail::StreamExchange *stream) {
+                 std::vector<MemoryReport> *memory, detail::StreamExchange *stream,
+                 Measurement *profile = nullptr) {
   return executeClosure(
       runner, id, readSignature(e.view(), id), cases, input, outputs, calls, memory,
       [&](std::string_view name) { e.event(name); },
@@ -356,7 +398,7 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
           *entryObject = object.bytes;
         return std::move(object.bytes);
       },
-      stream);
+      stream, profile);
 }
 } // namespace
 
@@ -366,6 +408,17 @@ Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,
                           ExternalCalls calls, std::vector<MemoryReport> *memory) const {
   return runChecked(*this, e, id, cases, entryObject, input, outputs, verified, calls, memory,
                     nullptr);
+}
+
+Array Runner::profileRows(Engine &engine, NodeID subject, std::span<const Row> rows,
+                          size_t repetitions, std::vector<uint64_t> &nanoseconds) const {
+  Measurement profile{repetitions};
+  auto results = runChecked(*this, engine, subject, rows, nullptr, nullptr, nullptr, nullptr,
+                            {}, nullptr, nullptr, &profile);
+  if (profile.samples.size() != ProfileSamples)
+    throw Error("worker", "incomplete workload measurement", subject.str());
+  nanoseconds = std::move(profile.samples);
+  return results;
 }
 
 StreamResult Runner::stream(Engine &e, NodeID id, const Value &state, StreamReader read,

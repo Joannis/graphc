@@ -9,6 +9,10 @@ inline constexpr std::string_view CallMagic = "GCX\x0d";
 inline constexpr std::string_view ResultMagic = "GCY\x0d";
 inline constexpr std::string_view StreamMagic = "GCS\x0d";
 inline constexpr std::string_view PageMagic = "GCP\x0d";
+// Optional profiling dialogue. No change to ordinary v13 requests or replies.
+inline constexpr std::string_view ProfileMagic = "GCT\x01";
+inline constexpr size_t ProfileSamples = 7;
+inline constexpr size_t ProfileMaxCalls = 1024 * 1024; // per sample
 enum StreamPhase : unsigned char { Pull = 0, Drain, Complete };
 inline constexpr size_t StreamHeader = 17; // phase, page number, output size
 inline constexpr size_t MaxStreamPages = 65536;

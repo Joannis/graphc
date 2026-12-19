@@ -324,6 +324,8 @@ Value Session::call(std::string_view op, const Value &args) {
     return std::move(entries).finish(std::move(header));
   }
   auto snapshot = view(args);
+  if (op == "graph.profile" || op == "graph.optimize")
+    return api::optimization(store, snapshot, options, args, op == "graph.profile");
   if (op == "graph.differentiate") {
     (void)packages::installed(snapshot);
     Engine source(store, snapshot, options.cache);

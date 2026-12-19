@@ -19,7 +19,7 @@ NodeID ref(const Value &payload, std::string_view key) {
 }
 
 std::set<NodeID> closure(const Snapshot &snapshot, NodeID root,
-                         const std::map<NodeID, NodeID> &origins) {
+                         const std::map<NodeID, std::vector<NodeID>> &origins) {
   std::set<NodeID> result;
   std::vector<NodeID> pending{root};
   while (!pending.empty()) {
@@ -28,7 +28,7 @@ std::set<NodeID> closure(const Snapshot &snapshot, NodeID root,
     if (!result.insert(subject).second)
       continue;
     if (auto source = origins.find(subject); source != origins.end())
-      pending.push_back(source->second);
+      pending.insert(pending.end(), source->second.begin(), source->second.end());
     for (auto edge : snapshot.at(subject).dependencies)
       if (edge.kind == DependencyKind::Implementation)
         pending.push_back(edge.target);
@@ -91,19 +91,25 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
   std::vector<NodeID> manifests;
   for (auto id : snapshot.select({NodeKind::Environment}))
     if (isResolution(snapshot.at(id)) || is(snapshot.at(id), Specialization) ||
-        is(snapshot.at(id), Derivative))
+        is(snapshot.at(id), Derivative) || is(snapshot.at(id), Optimization))
       manifests.push_back(id);
   if (manifests.empty())
     return {};
   validate(snapshot);
-  // A differentiated program relies on the admissibility of its source,
-  // even when forward transformation removed the original call edges.
-  std::map<NodeID, NodeID> origins;
+  // A transformed program relies on the admissibility of its sources even
+  // when specialization or differentiation removed the original call edges.
+  std::map<NodeID, std::vector<NodeID>> origins;
   for (auto id : manifests) {
     auto &node = snapshot.at(id);
-    if (is(node, Derivative) &&
-        !origins.emplace(ref(node.payload, "entry"), ref(node.payload, "source")).second)
-      throw Error("differentiation", "ambiguous derivative provenance", id.str());
+    if (!is(node, Derivative) && !is(node, Optimization))
+      continue;
+    auto &sources = origins[ref(node.payload, "entry")];
+    if (!sources.empty())
+      throw Error(is(node, Derivative) ? "differentiation" : "profile",
+                  "ambiguous transformation provenance", id.str());
+    sources.push_back(ref(node.payload, "source"));
+    if (is(node, Optimization))
+      sources.push_back(ref(node.payload, "chosen"));
   }
   auto reachable = root ? closure(snapshot, *root, origins) : std::set<NodeID>{};
   Array results;
@@ -113,6 +119,17 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
     auto entry = ref(data, "entry");
     if (root && !reachable.contains(entry) && *root != manifest)
       continue;
+    if (is(node, Optimization)) {
+      if (outputTarget)
+        throw Error("stale_profile", "CPU workload cannot authorize another backend",
+                    manifest.str());
+      auto checked = engine.run("check_optimization", manifest);
+      results.emplace_back(Object{{"id", manifest.str()},
+                                  {"revision", node.revision.hex()},
+                                  {"entry", entry.str()},
+                                  {"optimization", checked.output.hex()}});
+      continue;
+    }
     if (is(node, Derivative)) {
       auto checked = engine.run("check_derivative", manifest);
       results.emplace_back(Object{{"id", manifest.str()},

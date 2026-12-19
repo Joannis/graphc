@@ -1,5 +1,6 @@
 #include "../Packages/ObligationSummary.h"
 #include "../Semantics/Sites.h"
+#include "Optimization.h"
 #include "Sampling.h"
 #include "Solver.h"
 #include "graphc/Runtime/Fixture.h"
@@ -411,6 +412,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   detail::registerContracts(engine, solver);
   packages::obligations::registerQueries(engine);
   library::registerQueries(engine, target, solver);
+  detail::pgo::registerQueries(engine, target, runner, solver);
   engine.define("run_test", GRAPHC_TEST_VERSION,
                 Object{{"target", target.identity()},
                        {"runtime", runner.identity()},

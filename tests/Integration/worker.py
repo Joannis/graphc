@@ -4,8 +4,8 @@ import subprocess
 import sys
 
 
-def send(packet):
-    reply = subprocess.run([sys.argv[1]], input=packet, stdout=subprocess.PIPE,
+def send(packet, *options):
+    reply = subprocess.run([sys.argv[1], *options], input=packet, stdout=subprocess.PIPE,
                            check=True, timeout=10).stdout
     assert reply.startswith(b"GCV\x01\x06") and len(reply) <= 4096
     assert b"protocol" in reply and b"worker" in reply, reply
@@ -32,3 +32,5 @@ for version in range(1, 10):
     assert b"implementation mismatch" in reply, reply
 assert b"oversized" in send(word(1024 * 1024 + 1))
 assert b"truncated" in send(word(100) + b"bad")
+assert b"truncated" in send(word(5) + b"bad", "--profile")
+assert b"mismatch" in send(header(13, b"wrong-implementation"), "--profile")

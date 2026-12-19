@@ -151,7 +151,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/SymbolicMemory.cpp lib/Verification/SymbolicArena.cpp
   lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
   lib/Verification/Variants.cpp
-  lib/Verification/Equivalence.cpp lib/Verification/Relation.cpp
+  lib/Verification/Equivalence.cpp lib/Verification/Relation.cpp lib/Verification/Optimization.cpp
   lib/Verification/StorageRelation.cpp
   lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)
@@ -161,7 +161,7 @@ add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
 add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sources.cpp
-  lib/API/Session.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
+  lib/API/Session.cpp lib/API/Optimization.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/Packages.cpp lib/API/Workspace.cpp lib/API/WorkspaceGraph.cpp lib/API/WorkspaceFiles.cpp
   lib/API/SourceBuild.cpp lib/API/Application.cpp lib/API/ApplicationSource.cpp lib/API/ApplicationBuild.cpp
   lib/API/Library.cpp lib/API/Discovery.cpp lib/API/LibraryComparison.cpp

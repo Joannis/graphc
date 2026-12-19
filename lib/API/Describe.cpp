@@ -51,7 +51,7 @@ Array topics() {
           "policy",   "module",          "example",  "input",       "constant", "batch",
           "layout",   "capabilities",    "refactor", "equivalence", "memory",   "packages",
           "stdlib",   "service",         "native",   "flow",        "tasks",    "callbacks",
-          "generics", "differentiation", "gpu",      "wasm"};
+          "generics", "differentiation", "gpu",      "wasm",        "pgo"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -84,6 +84,27 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"limits", "Inline types and byte input/output only. No native handles, tasks or "
                    "dynamic storage. "
                    "Use BigInt or decimal strings for large integer arguments."}};
+  if (topic == "pgo")
+    return Object{
+        {"format", "graphc.profile/1"},
+        {"payload",
+         Object{{"interface", Object{{"params", Array{"i64", "i64"}}, {"result", "i64"}}},
+                {"effects", Array{}},
+                {"body", Array{"mul", Array{"arg", 0}, Array{"arg", 1}}}}},
+        {"inputs", Array{Array{9, 3}, Array{7, 3}, Array{8, 3}, Array{4, -2}}},
+        {"request", Object{{"argument", 1},
+                           {"candidates", Array{}},
+                           {"minimum_percent", 60},
+                           {"repetitions", 4096}}},
+        {"workflow",
+         "Call graph.profile with id, inputs and optional request. Pass its profile and "
+         "digest in graph.optimize request. Preview returned changes before committing."},
+        {"selection",
+         "Latency requires 5 percent lower median by default. Choose objective hot_path to "
+         "specialize the most frequent integer or Boolean without a speed claim."},
+        {"scope", "Native, acyclic, pure, inline values. Up to four equivalent alternative "
+                  "function UUIDs. Seven post-link samples including supervisor "
+                  "synchronization. Observed hot literals may be retained."}};
   if (topic == "gpu")
     return Object{
         {"payload",

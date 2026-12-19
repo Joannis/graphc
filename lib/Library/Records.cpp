@@ -1,4 +1,5 @@
 #include "../Verification/Differentiation.h"
+#include "../Verification/Optimization.h"
 #include "Bindings.h"
 #include "Dataflow.h"
 #include "Generics.h"
@@ -19,7 +20,8 @@ constexpr std::pair<std::string_view, K> formats[] = {
     {Dataflow, K::Environment},       {Bounded, K::Environment},
     {Generic, K::Operation},          {SelectedResult, K::Environment},
     {CheckedFlow, K::Environment},    {Template, K::Operation},
-    {Specialization, K::Environment}, {Derivative, K::Environment}};
+    {Specialization, K::Environment}, {Derivative, K::Environment},
+    {Optimization, K::Environment}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -203,6 +205,17 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     for (auto &claim : data.at("obligations").array())
       edges.push_back({NodeID::parse(claim.string()), D::Contract});
     require(data.at("challenges").array().size() <= 8, "too many challenges");
+  } else if (tag == Optimization) {
+    fields(data, {"format", "entry", "source", "chosen", "profile", "policy"});
+    const auto &row = detail::pgo::select(data.at("profile"), data.at("policy"));
+    require(data.at("entry") == row.at("id") && data.at("chosen") == row.at("source") &&
+                data.at("source") == data.at("profile").at("subject") &&
+                data.at("entry") != data.at("source") &&
+                data.at("entry") != data.at("chosen"),
+            "invalid optimization bindings");
+    edges = {{ref(data, "entry"), D::Implementation}, {ref(data, "source"), D::Environment}};
+    if (data.at("source") != data.at("chosen"))
+      edges.push_back({ref(data, "chosen"), D::Environment});
   } else if (tag == Derivative) {
     fields(data, {"format", "entry", "source", "request", "artifact"});
     Digest::parse(data.at("artifact").string());

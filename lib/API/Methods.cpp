@@ -357,6 +357,8 @@ Object property(std::string_view key, const ToolSelection &selection) {
                            "metal",
                            "wgsl",
                            "specialization",
+                           "check_optimization",
+                           "profile_binding",
                            "check_derivative",
                            "wasm_object",
                            "wasm_bridge"};
@@ -780,6 +782,16 @@ const std::vector<Method> &methods() {
        "Use verbose to include successful results.",
        {},
        view({"id", "module", "policy", "verbose"}, true)},
+      {"graph.profile",
+       "Measure pure inputs in a worker. Optional request.candidates, argument, specialize, "
+       "minimum_percent and repetitions. See topic pgo. Returns empirical samples.",
+       {"id", "inputs"},
+       view({"request", "verbose"})},
+      {"graph.optimize",
+       "Resolve a profile without remeasuring. Supply request.profile and optional digest, "
+       "objective and minimum_gain_percent. Only proven replacements produce changes.",
+       {"id", "request"},
+       view({"verbose"})},
       {"graph.differentiate",
        "Derive a checked forward-mode gradient, partial or Jacobian-vector product. "
        "Returns ordinary graph changes. See graph.describe topic differentiation.",
@@ -1108,6 +1120,41 @@ Array toolList(const ToolSelection &selection) {
       fields.emplace(key, property(key, selection));
     if (method.name.starts_with("stdlib."))
       semanticFields(fields, method.name);
+    else if (method.name == "graph.profile")
+      fields["request"] = Object{
+          {"type", "object"},
+          {"additionalProperties", false},
+          {"properties",
+           Object{{"candidates",
+                   Object{{"type", "array"},
+                          {"maxItems", 4},
+                          {"items", Object{{"type", "string"}, {"format", "uuid"}}}}},
+                  {"argument", Object{{"type", "integer"}, {"minimum", 0}}},
+                  {"specialize", Object{{"type", "boolean"}, {"default", true}}},
+                  {"minimum_percent", Object{{"type", "integer"},
+                                             {"minimum", 1},
+                                             {"maximum", 100},
+                                             {"default", 60}}},
+                  {"repetitions",
+                   Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 1048576}}}}}};
+    else if (method.name == "graph.optimize")
+      fields["request"] =
+          Object{{"type", "object"},
+                 {"additionalProperties", false},
+                 {"required", Array{"profile"}},
+                 {"properties",
+                  Object{{"profile",
+                          Object{{"type", "object"},
+                                 {"description", "The complete graph.profile observation."}}},
+                         {"digest", Object{{"type", "string"}}},
+                         {"objective", Object{{"enum", Array{"latency", "hot_path"}}}},
+                         {"minimum_gain_percent",
+                          Object{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}}}}};
+    else if (method.name == "graph.differentiate")
+      fields["request"] =
+          Object{{"type", "object"},
+                 {"description",
+                  "Forward mode, optional partial coordinate. See topic differentiation."}};
     Object schema{{"type", "object"},
                   {"properties", std::move(fields)},
                   {"required", std::move(required)},

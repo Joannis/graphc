@@ -255,7 +255,8 @@ Value explain(Engine &engine, const Value &args) {
   auto target = id(args);
   auto kind = engine.view().at(target).kind;
   auto defaultQuery =
-      library::is(engine.view().at(target), library::Derivative)       ? "check_derivative"
+      library::is(engine.view().at(target), library::Optimization)     ? "check_optimization"
+      : library::is(engine.view().at(target), library::Derivative)     ? "check_derivative"
       : library::is(engine.view().at(target), library::Specialization) ? "specialization"
       : TypeDefinition::accepts(engine.view().at(target))              ? "type_layout"
       : Constant::accepts(engine.view().at(target))                    ? "constant_value"
@@ -271,8 +272,8 @@ Value explain(Engine &engine, const Value &args) {
       (query != defaultQuery && !(kind == NodeKind::Contract && query == "smt") &&
        !(kind == NodeKind::Function &&
          (query == "type_check" || query == "mlir" || query == "llvm_ir" ||
-          query == "wasm_object" || query == "wasm_bridge" || acceleratorFormat(query) ||
-          query == "reproduce"))))
+          query == "profile_binding" || query == "wasm_object" || query == "wasm_bridge" ||
+          acceleratorFormat(query) || query == "reproduce"))))
     throw Error("query", "no such built-in query for this node kind", target.str());
   auto inspection = engine.explain(query, target);
   auto fields = header(engine.view());

@@ -261,7 +261,22 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   return std::move(*expected);
 }
 
-[[noreturn]] void execute() {
+// Synchronize with the supervisor. Reading the clock and computing durations
+// stay outside the filtered process, including on Linux without a vDSO.
+void profileBarrier(size_t phase) noexcept {
+  char message[tag + 1];
+  static_assert(ProfileMagic.size() == ReplyMagic.size());
+  std::copy(ProfileMagic.begin(), ProfileMagic.end(), message);
+  std::copy(implementation.begin(), implementation.end(), message + ProfileMagic.size());
+  message[tag] = static_cast<char>(phase);
+  sendBytes({message, sizeof message});
+  char ack[ProfileMagic.size()];
+  readExact(ack, sizeof ack);
+  if (std::string_view(ack, sizeof ack) != ProfileMagic)
+    std::_Exit(2);
+}
+
+[[noreturn]] void execute(bool profile) {
   size_t length = 0;
   for (unsigned char byte : receive(4))
     length = (length << 8) | byte;
@@ -297,7 +312,11 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
   auto out = static_cast<uint64_t>(request.at("outputs").integer());
   auto &schedule = request.at("tasks");
   bool parallel = !schedule.isNull();
-  if (request.object().size() != 14 ||
+  auto repetitions = profile ? request.at("profile").unsignedInteger() : 0;
+  if (profile && (!repetitions || repetitions > ProfileMaxCalls / cases.size() || parallel ||
+                  reads || writes || external || !request.at("memory").isNull()))
+    throw Error("protocol", "expected a bounded pure profile request");
+  if (request.object().size() != (profile ? 15 : 14) ||
       (parallel && (reads || writes || external || !request.at("memory").isNull())) ||
       ((writes || external || !request.at("memory").isNull()) && !framed) ||
       in > (framed ? MaxSlots : MaxParameters) || !out || out > (framed ? MaxSlots : 1))
@@ -415,8 +434,31 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
 
   // For a task group this process only coordinates. Each single-use
   // child installs the ordinary pure-worker filter before entering JIT code.
-  if (!parallel && !worker::restrictExecution(external || stream))
+  if (!parallel && !worker::restrictExecution(external || stream || profile))
     fail(Error("isolation", "cannot install worker syscall filter"));
+  auto pure = [&](const auto &input, auto &output) noexcept {
+    if (framed)
+      address.toPtr<Framed>()(input.data(), output.data());
+    else {
+      std::array<int64_t, MaxParameters> scalars{};
+      std::copy_n(input.begin(), MaxParameters, scalars.begin());
+      output[0] = std::apply(address.toPtr<Entry>(), scalars);
+    }
+  };
+  if (profile) {
+    std::array<int64_t, MaxSlots> scratch{};
+    // First touch and guards before timing. The ordinary pass below
+    // returns the complete observation even for wide aggregate results.
+    for (currentCase = 0; currentCase < inputs.size(); ++currentCase)
+      pure(inputs[currentCase], scratch);
+    profileBarrier(0);
+    for (size_t sample = 1; sample <= ProfileSamples; ++sample) {
+      for (size_t n = 0; n < repetitions; ++n)
+        for (currentCase = 0; currentCase < inputs.size(); ++currentCase)
+          pure(inputs[currentCase], scratch);
+      profileBarrier(sample);
+    }
+  }
   for (currentCase = 0; currentCase < inputs.size(); ++currentCase) {
     // Full frames keep a mismatched request width within the allocation.
     auto &input = inputs[currentCase];
@@ -488,13 +530,8 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
     else if (reads)
       address.toPtr<WithInput>()(input.data(), output.data(),
                                  reinterpret_cast<const uint8_t *>(data.data()), data.size());
-    else if (framed)
-      address.toPtr<Framed>()(input.data(), output.data());
-    else {
-      std::array<int64_t, MaxParameters> scalars{};
-      std::copy_n(input.begin(), MaxParameters, scalars.begin());
-      output[0] = std::apply(address.toPtr<Entry>(), scalars);
-    }
+    else
+      pure(input, output);
     for (size_t j = 0; j < out; ++j) {
       // The private return ticket is never sent back.
       word(cursor, transfers.result ? 0 : static_cast<uint64_t>(output[j]));
@@ -575,9 +612,10 @@ int main(int argc, char **argv) {
       throw Error("device_unavailable", "Metal execution requires macOS");
 #endif
     }
-    if (argc != 1)
+    bool profile = argc == 2 && std::string_view(argv[1]) == "--profile";
+    if (argc != 1 && !profile)
       throw Error("protocol", "unexpected worker arguments");
-    execute();
+    execute(profile);
   } catch (const Error &error) {
     fail(error);
   } catch (const std::exception &error) {

@@ -63,6 +63,7 @@ struct Runner {
   size_t memoryBytes = DefaultMemoryBytes;
   static Runner sibling(const char *argv0);
   static std::string_view isolation();
+  static std::string processor();
   Value identity() const;
   // Only accept graph functions. There is deliberately no public raw-object
   // execution entry point on the agent-facing API.
@@ -96,6 +97,10 @@ struct Runner {
   // Compiler-generated shaders only. Floating-point rows always require CPU agreement.
   Array executeMetal(Engine &, NodeID, std::span<const Row>, bool compare,
                      Object &observation) const;
+  // Time repeated pure batches between worker barriers, after linking.
+  // Return one independently validated result per row. Durations include IPC.
+  Array profileRows(Engine &, NodeID, std::span<const Row>, size_t repetitions,
+                    std::vector<uint64_t> &nanoseconds) const;
   Array executeRows(Engine &engine, NodeID subject, std::span<const Row> cases,
                     std::string *entryObject = nullptr, const Input *input = nullptr,
                     std::vector<std::string> *outputs = nullptr,

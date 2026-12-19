@@ -28,7 +28,7 @@ bool variantDescriptor(const Value &type) {
 
 int requiredSemantics(const Node &node) {
   if (library::is(node, library::Template) || library::is(node, library::Specialization) ||
-      library::is(node, library::Derivative))
+      library::is(node, library::Derivative) || library::is(node, library::Optimization))
     return 18;
   // Inspect declared types and operation positions only. A payload value,
   // record field or enum label named "variant" must not change an old pin.
