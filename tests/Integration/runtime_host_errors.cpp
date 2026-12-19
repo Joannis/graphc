@@ -26,6 +26,9 @@ enum Fault {
   Interrupt,
   ZeroSend,
   Shutdown,
+  Connected,
+  EarlyReply,
+  EarlyFailure,
   ClosePeer,
   CloseParent,
   Destroy,
@@ -75,6 +78,21 @@ ssize_t injectReceive(int fd, void *buf, size_t length, int flags) {
 }
 int injectShutdown(int fd, int how) {
   ++shutdowns;
+  if (fault == Connected) {
+    errno = ENOTCONN;
+    return -1;
+  }
+  if (fault == EarlyReply || fault == EarlyFailure) {
+    // Pin the actual exited child before shutdown so the peer is known
+    // closed and any reply is still queued. No scheduling assumptions.
+    siginfo_t info{};
+    assert(!::waitid(P_ALL, 0, &info, WEXITED | WNOWAIT) && info.si_pid > 0);
+    int rc = ::shutdown(fd, how);
+    // Some kernels report success. Exercise Darwin's ENOTCONN everywhere.
+    assert(!rc || errno == ENOTCONN);
+    errno = ENOTCONN;
+    return -1;
+  }
   if (fault == Shutdown || (fault == Interrupt && shutdowns == 1)) {
     errno = fault == Shutdown ? EIO : EINTR;
     return -1;
@@ -143,7 +161,8 @@ pid_t injectCollect(pid_t pid, int *status, int flags) {
 int main() {
   using namespace graphc::detail;
   using namespace std::chrono;
-  for (auto mode : {None, Interrupt, ZeroSend, Shutdown, ClosePeer, CloseParent, Destroy}) {
+  for (auto mode :
+       {None, Interrupt, ZeroSend, Shutdown, Connected, ClosePeer, CloseParent, Destroy}) {
     fault = mode;
     sends = receives = shutdowns = closes = attributes = actions = 0;
     std::string_view input[] = {"first", "\nsecond\n"};
@@ -166,6 +185,19 @@ int main() {
     assert(closes == 2 && actions == 1 && attributes == 1);
     int status;
     assert(::waitpid(-1, &status, WNOHANG) < 0 && errno == ECHILD);
+  }
+  fault = EarlyReply;
+  std::string_view line[] = {"first\n"};
+  assert(supervise(ProcessKind::Worker, {"/usr/bin/head", "-n", "1"}, line,
+                   steady_clock::now() + seconds(3), 64) == "first\n");
+  fault = EarlyFailure;
+  try {
+    supervise(ProcessKind::Worker, {"/usr/bin/false"}, {}, steady_clock::now() + seconds(3),
+              64);
+    assert(false);
+  } catch (const graphc::Error &error) {
+    assert(error.code == "worker" &&
+           std::string_view(error.what()) == "execution worker failed");
   }
   int status;
   fault = WaitLost;

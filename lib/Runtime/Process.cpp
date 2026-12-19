@@ -157,8 +157,20 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
     sendAll(part);
   if (!onCall) {
     while (shutdown(fd, SHUT_WR) < 0) {
-      if (errno != EINTR)
-        check(errno);
+      int rc = errno;
+      if (rc == ENOTCONN) {
+        // A length-delimited worker can reply and close before our
+        // half-close. Darwin reports ENOTCONN even with the reply queued.
+        // Require a clean hangup, then still drain and check the child.
+        pollfd peer{fd, POLLIN, 0};
+        int ready = ::poll(&peer, 1, 0);
+        if (ready > 0 && (peer.revents & POLLHUP) && !(peer.revents & (POLLERR | POLLNVAL)))
+          break;
+        if (ready < 0)
+          rc = errno;
+      }
+      if (rc != EINTR)
+        check(rc);
       checkCancellation(cancel);
       if (Clock::now() >= deadline)
         throw Error("timeout", "could not finish the worker request before its deadline");

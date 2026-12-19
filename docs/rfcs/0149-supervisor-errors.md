@@ -17,8 +17,13 @@ Destructors perform fallback cleanup after a failure.
   before close. A failed close, including EINTR, leaves the descriptor
   number unsafe to reuse for another close.
 * Transfer all requested bytes with positive progress. Retry interrupted
-  and transient operations under the original deadline. A failed shutdown,
-  read, poll or final close prevents success even with a valid response.
+  and transient operations under the original deadline. A length-delimited
+  child can finish and close before the supervisor half-closes its request.
+  Darwin can report ENOTCONN with the entire reply still queued. Accept
+  this only after all request bytes were sent and a poll confirms POLLHUP
+  without POLLERR or POLLNVAL. Continue to require a complete reply, EOF,
+  successful child exit and final close. Any other shutdown error fails
+  the invocation.
 * For a private process group, observe exit with WNOWAIT, signal any
   remaining members while the leader's identity is pinned, then reap.
   ESRCH permits collection. Darwin can report EPERM when the only member
