@@ -19,7 +19,7 @@ def identity(name):
     return str(uuid5(NAMESPACE_URL, "graphc:test.transport/" + name))
 
 
-def install(root, tools):
+def install(root, tools, *, wrappers=None):
     cli = tools / "graphc"
     module = identity("module")
     library, app = root / "library.sqlite", root / "app.sqlite"
@@ -34,6 +34,8 @@ def install(root, tools):
         "assumptions": ["The fixture is an unencrypted local test stream."],
         "options": ["log"],
     }
+    if wrappers is not None:
+        contract["wrappers"] = wrappers
     manifest = {
         "format": "graphc.package/3",
         "name": "example.stream",

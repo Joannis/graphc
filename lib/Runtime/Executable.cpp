@@ -428,7 +428,8 @@ void publishBrowserModule(const BrowserModule &module, const Path &directory) {
 
 Digest host::compileAdapter(std::string_view source, const Path &destination,
                             std::span<const std::string> includes,
-                            const std::string &symbol) {
+                            const std::string &symbol,
+                            const std::function<void(std::string_view)> &checkImports) {
   auto output = std::filesystem::absolute(destination);
   if (std::filesystem::exists(std::filesystem::symlink_status(output)))
     throw Error("file", "adapter destination already exists");
@@ -450,6 +451,7 @@ Digest host::compileAdapter(std::string_view source, const Path &destination,
     throw Error("file", "invalid adapter object or larger than 16 MiB");
   auto data = (*file)->getBuffer();
   requireExport(llvm::Triple{Target::native().triple}, (*file)->getMemBufferRef(), symbol);
+  checkImports(data);
   Digest digest{
       llvm::SHA256::hash({reinterpret_cast<const uint8_t *>(data.data()), data.size()})};
   std::error_code ec;

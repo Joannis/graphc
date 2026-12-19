@@ -1,4 +1,5 @@
 #include "../../lib/API/WorkspaceFiles.h"
+#include "../../lib/Packages/NativeImports.h"
 #include "../../lib/Runtime/Native.h"
 #include "../Project.h"
 #include "Application.h"
@@ -32,7 +33,9 @@ Object compileMember(api::workspace_graph::Files &files,
                     ? "graphc_transport"
                     : host::providerSymbol(contract.at("abi") == BufferedNativeABI,
                                            recipe.at("id").string());
-  auto sha = host::compileAdapter(source, output, includes, symbol);
+  auto sha = host::compileAdapter(source, output, includes, symbol, [&](std::string_view bytes) {
+    packages::internal::checkNativeImports(contract, bytes);
+  });
   return Object{{"object", output.string()},
                 {"sha256", sha.hex()},
                 {"libraries", recipe.at("libraries")},

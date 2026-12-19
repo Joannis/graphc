@@ -2,6 +2,7 @@
 #include "../Graph/Operands.h"
 #include "../Runtime/Native.h"
 #include "Internal.h"
+#include "NativeImports.h"
 #include "Wrappers.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Verification/Library.h"
@@ -234,6 +235,7 @@ void stageAdapter(host::NativePlan &plan, const Value &binding, const Value &con
   if (bytes.size() > remaining)
     throw Error("limit", "native adapters exceed 64 MiB");
   remaining -= bytes.size();
+  internal::checkNativeImports(contract, bytes);
   plan.objects.push_back(std::move(bytes));
 }
 

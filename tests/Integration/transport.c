@@ -33,7 +33,8 @@ static void *configure(void) {
 
 static void destroy(void *log) {
   mark(log, 'D');
-  fclose(log);
+  if (fclose(log))
+    abort();
 }
 
 static void *open_peer(void *log, int fd) {

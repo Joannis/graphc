@@ -84,10 +84,10 @@ def main(tools, root, cc):
     # the stale observation and an actual bad run before exposing a binary.
     src = (kv.HERE / "adapter.c").read_text()
     for label, replacement, expected in [
-        ("other", "0", "adapter_probe"), ("crash", "(abort(), 0)", "worker_signal")]:
+        ("other", "0", "adapter_probe"), ("crash", "(__builtin_trap(), 0)", "worker_signal")]:
         changed = json.loads(links.read_text())
         path = root / (label+".c")
-        path.write_text("#include <stdlib.h>\n" + src.replace("sqlite3_column_int64(stmt, 0)",replacement))
+        path.write_text(src.replace("sqlite3_column_int64(stmt, 0)", replacement))
         changed["bindings"]["kv"].update(kv.adapter(cc, path, root/(label+".o")))
         new = save(root/(label+".json"), changed)
         build(label+"Stale", name=new, policy=policy, error="adapter_policy")

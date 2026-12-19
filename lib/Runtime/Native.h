@@ -69,7 +69,8 @@ inline std::string providerSymbol(bool version2, const std::string &adapter) {
 // Explicit CLI action only. Compile a checked copy with the matching SDK
 // headers and return the SHA-256 pin for the operator's link document.
 Digest compileAdapter(std::string_view source, const std::filesystem::path &destination,
-                      std::span<const std::string> includes, const std::string &symbol);
+                      std::span<const std::string> includes, const std::string &symbol,
+                      const std::function<void(std::string_view)> &checkImports);
 NativeExecutable linkBound(const Snapshot &, NodeID entry, std::span<const CompiledUnit>,
                            const NativePlan &, const std::filesystem::path &destination,
                            bool service, size_t memoryBytes);
