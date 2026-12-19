@@ -48,6 +48,8 @@ rows = [[[{"value": rng.randint(low, high), "enabled": bool(rng.randint(0, 1))}
           for _ in range(3)], rng.randint(-1, 3)] for _ in range(120)]
 rows += [[changes[1]["args"]["args"][0], i] for i in [low, high, 0, 1, 2]]
 expected = list(map(get, rows))
+payloads = [{"ok": low}, {"ok": 0}, {"ok": high}, {"error": "missing"}, {"error": "disabled"}]
+wrapped = [{"flag": "ok" in payload, "output": payload} for payload in payloads]
 
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
@@ -73,13 +75,22 @@ with tempfile.TemporaryDirectory() as work:
 
     with Client(mcp, db, "--structured-only") as client:
         call = client.call
-        tx = call("begin")["tx"]
         wrap = {"record": {"flag": "bool", "output": outcome}}
+        # Copying the tag into a second field does not handle the Result.
+        unchecked = create(repack, "repack", [outcome], wrap,
+                           ["record", {"flag": ["is_ok", arg], "output": arg}])
+        rejected = call("preview", changes=[unchecked], error=True)
+        assert rejected["error"] == "unchecked_result", rejected
+        assert rejected["location"]["path"] == "/1/output", rejected
+        tx = call("begin")["tx"]
         call("batch", tx=tx, changes=[
             create(repack, "repack", [outcome], wrap,
-                   ["record", {"flag": ["is_ok", arg], "output": arg}]),
+                   ["if", ["is_ok", arg],
+                    ["record", {"flag": True, "output": arg}],
+                    ["record", {"flag": False, "output": arg}]]),
             create(forces, "force", [outcome], "i64", ["unwrap", arg])])
         call("commit", tx=tx)
+        assert call("execute", id=repack, inputs=[[value] for value in payloads])["results"] == wrapped
         assert call("execute", id=forces, args=[{"error": "missing"}], error=True)["error"] == "variant"
     for opt in (0, 2):
         binary = root / f"reading-{opt}"
@@ -103,9 +114,9 @@ with tempfile.TemporaryDirectory() as work:
 
     program = root / "repack"
     graph("build", db, "--root", repack, "--exe", program)
-    for payload in [{"ok": low}, {"ok": high}, {"error": "missing"}, {"error": "disabled"}]:
+    for payload, wanted in zip(payloads, wrapped):
         output = native(program, json.dumps(payload))
-        assert json.loads(output) == {"flag": "ok" in payload, "output": payload}
+        assert json.loads(output) == wanted
     for invalid in ['{}', '{"ok":1,"error":"disabled"}', '{"ok":true}', '{"error":"invalid"}',
                     '{"error":1}', '{"error":"missing\\u0000"}', '{"error":"\\u', '{"ok": +1}']:
         assert json.loads(native(program, invalid, status=1))["error"] == "argument"
@@ -137,8 +148,11 @@ int main(void) {{
   if (no.ok || no.error != 1) return 3;
   no.value = 100;
   {pack["c_result"]} bad = {pack["c_function"]}(no);
-  if (bad.f_flag || bad.f_output.value || bad.f_output.error != 1) return 4;
+  if (bad.f_flag || bad.f_output.ok || bad.f_output.value || bad.f_output.error != 1) return 4;
   {read["c_result"]} yes = {read["c_function"]}(input, 2);
+  yes.error = no.error;
+  {pack["c_result"]} good = {pack["c_function"]}(yes);
+  if (!good.f_flag || !good.f_output.ok || good.f_output.value != 42 || good.f_output.error) return 5;
   printf("%lld\\n", (long long){unwrap["c_function"]}(yes));
   return 0;
 }}
