@@ -142,6 +142,7 @@ def cases(call):
     candidates = [create("bad", ["i64"], "i64", expr) for expr in unhandled]
     candidates += [
         create("ignore", [outcome], "i64", 0),
+        create("channel", ["i64"], {"array": outcome, "length": 1}, ["array", parse]),
         create("mask", ["i64"], outcome, ["let", parse, ["ok", "i64", 0]]),
         create("status", ["i64"], response, read),
         create("erase", ["i64"], response, ["let", read, ["if", success, local, local]]),

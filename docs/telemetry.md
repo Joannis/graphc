@@ -40,6 +40,11 @@ or returns a record inside `ok` with `count`, `min`, `max`, `sum`, `mean` and
 than or equal to the threshold. The 16 MiB input limit and six-digit bound keep
 even a sum of one reading per byte within signed 64-bit range.
 
+The report [matches each Result](agents.md#handle-fallible-graphc-calls)
+before adding it to the channel array. For example, the single row `2,0`
+produces one measurement with a mean of zero on channel 2 and an explicit
+`empty` error on each of the other three channels.
+
 ## What gets checked
 
 | Unit | Behavior |

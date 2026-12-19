@@ -55,6 +55,7 @@ def reference(raw, threshold):
 
 def inputs():
     yield SAMPLE.encode(), 10
+    yield b"2,0\n", 0  # One real zero reading and three empty channels.
     yield (Path(examples) / "readings.csv").read_bytes(), 10
     for data in [b"", b"\n\n\r\n", b"\r", b"0,1\r", b"1,5\r\n2,-6\r\n1,4",
                  b"0,-7\n0,-2\n3,000010\n3,-000000", b"1,2\r\r\n1,3\r4\n\r\n",

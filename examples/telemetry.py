@@ -122,7 +122,17 @@ def summary():
 def main_body():
     scanned = ["fold", 16777216, ["input_length"], ["literal", STATE, INITIAL],
                invoke(STEP, LOCAL, ["byte", INDEX], A)]
-    channels = [invoke(SUMMARY, ["at", field(LOCAL, "channels"), i]) for i in range(4)]
+
+    # Each channel reports independently. Handle empty channels here so
+    # one missing stream never hides the other three measurements.
+    def channel(index):
+        reading = invoke(SUMMARY, ["at", field(LOCAL, "channels"), index])
+        return ["match", reading, "summary", {
+            "ok": ["ok", EMPTY, ["ref", "summary"]],
+            "error": ["error", CHANNEL, ["ref", "summary"]],
+        }]
+
+    channels = [channel(i) for i in range(4)]
     return ["let", invoke(FINISH, scanned, A, False),
             ["record", {"valid": field(LOCAL, "valid"), "blank": field(LOCAL, "blank"),
                         "invalid": field(LOCAL, "invalid"), "threshold": A,
