@@ -66,6 +66,28 @@ original query so that unrelated operations, including optimized signed
 division by a constant, retain their existing solver behavior. The solver
 limits apply to each check and each check is counted.
 
+## Counterexample selection
+
+The [profile test](../../tests/Integration/pgo.py) compares a product
+with a candidate that agrees on every training input. Finding a
+counterexample is enough to reject that candidate. Reusing the
+refutation also requires the first counterexample in unsigned
+lexicographic order. A solver may initially pick a large assignment.
+
+Try zeroing up to eight consecutive bits of the argument tuple, starting
+at the most significant end. Keep the chosen prefix fixed. Accept a zero
+block only if the current model satisfies it or the solver supplies a
+satisfying model. If the block cannot be zero, choose its bits in order,
+fixing a one only after proving that a zero is impossible. A block can
+cross an argument boundary. Its significance follows the same tuple
+order as individual bits.
+
+Use the original selection deadline and count every probe. An
+inconclusive probe leaves a valid, noncanonical counterexample that must
+be recomputed on the next request. The recorded witness order stays
+`unsigned-lex-v3`. The [witness tests](../../tests/Verification/witnesses.py)
+compare signed and Boolean tuples with an independent minimum.
+
 ## Evidence and validation
 
 The [query versions](../../cmake/QueryVersions.cmake) include the

@@ -51,18 +51,28 @@ bool canonicalize(Context &ctx, z3::solver &solver, const Terms &args, z3::model
     return status == z3::unsat;
   solver.add(smaller);
 
-  // Maintain a satisfying model for the chosen prefix. A zero in this
-  // model needs no probe. A one is permanent only after ruling out zero.
-  for (unsigned end = width; end > 0; --end) {
-    auto zero = tuple.extract(end - 1, end - 1) == z.bv_val(0, 1);
-    if (model.eval(zero, true).is_true()) {
+  // Keep a satisfying model for the chosen prefix. Try a whole zero byte
+  // first so small witnesses do not need a separate check for each high
+  // bit. An impossible zero byte says nothing about which bit must be one.
+  auto chooseZero = [&](unsigned end, unsigned size) {
+    auto zero = tuple.extract(end - 1, end - size) == z.bv_val(0, size);
+    auto result = model.eval(zero, true).is_true() ? z3::sat : probe(zero);
+    if (result == z3::sat)
       solver.add(zero);
-      continue;
-    }
-    status = probe(zero);
+    else if (result == z3::unsat && size == 1)
+      solver.add(!zero);
+    return result;
+  };
+  for (unsigned end = width; end > 0;) {
+    unsigned size = end < 8 ? end : 8;
+    status = chooseZero(end, size);
     if (status == z3::unknown)
       return false;
-    solver.add(status == z3::sat ? zero : !zero);
+    if (status == z3::unsat && size > 1)
+      for (unsigned i = 0; i < size; ++i)
+        if (chooseZero(end - i, 1) == z3::unknown)
+          return false;
+    end -= size;
   }
   return true;
 }

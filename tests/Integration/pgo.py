@@ -94,11 +94,15 @@ def main(tools, root):
         wrong, effect = observed["excluded"]
         assert wrong["source"] == ids["wrong"] and wrong["verification"]["status"] == "disproven"
         witness = wrong["verification"]["details"]["counterexample"]
+        # All rows with first argument zero agree. The first unsigned
+        # tuple that distinguishes the two products is (1, 0).
+        assert witness["canonical"] and witness["args"] == [1, 0], witness
         assert witness["args"] not in inputs and witness["left"] != witness["right"]
         assert effect["source"] == ids["effect"] and effect["reason"] == "profile"
         again = profile()
         assert again["stats"]["jit_links"] == 3 and again["stats"]["compilation_executions"] == 0
-        assert again["stats"]["solver_checks"] == 0 and again["samples"] == 21
+        assert again["excluded"] == observed["excluded"]
+        assert again["stats"]["solver_checks"] == 0 and again["samples"] == 21, again["stats"]
         assert again["profile"]["workload"] == report["workload"]
         req = dict(profile=report, digest=observed["digest"])
         result = call("optimize", id=source, request=req)
