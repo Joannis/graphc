@@ -8,7 +8,9 @@ import secrets
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
+import time
 
 
 def chrome():
@@ -16,6 +18,32 @@ def chrome():
     if path.exists():
         return str(path)
     return shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+
+
+def stop_browser(process):
+    # Terminating every child at once can interrupt Chrome's own shutdown.
+    # The browser may finish before a helper closes its profile. Wait for
+    # the dedicated session's entire process group before removing files.
+    if process.poll() is None:
+        process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=5)
+    for action in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, action)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                os.killpg(process.pid, 0)
+                time.sleep(0.02)
+        except ProcessLookupError:
+            return
+    raise RuntimeError("browser helper did not exit")
 
 
 def in_browser(directory, program, timeout=30, assets=None):
@@ -55,14 +83,15 @@ def in_browser(directory, program, timeout=30, assets=None):
             self.send_response(204)
             self.end_headers()
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with tempfile.TemporaryDirectory(dir=directory, prefix="browser-") as profile, \
+            ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
-        thread.start()
         url = f"http://127.0.0.1:{server.server_port}{endpoint}"
         command = [chrome(), "--headless=new", "--disable-background-networking", "--no-first-run",
-                   "--no-default-browser-check", f"--user-data-dir={directory / 'profile'}", url]
+                   "--no-default-browser-check", f"--user-data-dir={profile}", url]
         process = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        thread.start()
         try:
             reply = results.get(timeout=timeout)
             assert "value" in reply, reply
@@ -70,10 +99,4 @@ def in_browser(directory, program, timeout=30, assets=None):
         finally:
             server.shutdown()
             thread.join(timeout=3)
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGTERM)
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait(timeout=5)
+            stop_browser(process)
