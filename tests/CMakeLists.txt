@@ -272,6 +272,9 @@ set_tests_properties(api.pgo PROPERTIES TIMEOUT 180)
 add_test(NAME api.tensor COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/tensor.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.tensor PROPERTIES TIMEOUT 180)
+add_test(NAME api.replica_listener COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/replica_listener.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.replica_listener PROPERTIES TIMEOUT 180)
 add_test(NAME api.deployment COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/deployment.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.deployment PROPERTIES TIMEOUT 180)

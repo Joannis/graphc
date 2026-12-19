@@ -75,7 +75,7 @@ Object problem(std::string_view code) { return {{"ok", false}, {"error", code}};
 // No peer input is passed to the privileged control callback. Expose only
 // the action and the committed event counters, never server control handles,
 // private state, graph diagnostics, compilation statistics or unrelated bytes.
-Value submit(const LiveServer::Dispatch &event, const Value &request) {
+Value submitEvent(const LiveServer::Dispatch &event, const Value &request) {
   if (!request.find("event") ||
       request.object().size() != 1u + bool(request.find("request_id")) +
                                      bool(request.find("input")) +
@@ -96,6 +96,21 @@ Value submit(const LiveServer::Dispatch &event, const Value &request) {
   if (auto *output = answer.find("output"))
     result["output"] = *output;
   return result;
+}
+
+Value submitReplica(const LiveServer::Dispatch &invoke, const Value &request) {
+  if (!request.find("decision") || !request.find("args") ||
+      request.object().size() != 2u + bool(request.find("input")))
+    throw Error("field", "expected a decision, args and optional input");
+  auto answer = invoke(request);
+  Object response{{"ok", true},
+                  {"member", answer.at("member")},
+                  {"decision", answer.at("decision")},
+                  {"epoch", answer.at("epoch")},
+                  {"result", answer.at("result")}};
+  if (auto *output = answer.find("output"))
+    response["output"] = *output;
+  return response;
 }
 } // namespace
 
@@ -252,7 +267,7 @@ struct LiveServer::Impl {
         std::async(std::launch::async, [slot, line = std::move(line), dispatch]() -> Value {
           try {
             auto request = parseJSON(line);
-            return slot ? submit(dispatch, request) : dispatch(request);
+            return dispatch(request);
           } catch (const Error &error) {
             return slot ? Value(problem(error.code)) : diagnostic(error);
           }
@@ -447,22 +462,26 @@ Value LiveServer::initialState() {
   }
   return parseJSON(popFrame(impl->input));
 }
-int LiveServer::run(const Value &active, Dispatch control, Dispatch event) {
+Value LiveServer::run(Protocol protocol, const Value &active, Dispatch control,
+                      Dispatch event) {
   Object ready = active.object();
   ready["event"] = "listening";
-  ready["format"] = "graphc.live-listener/1";
+  ready["format"] =
+      protocol == Protocol::Replica ? "graphc.replica/1" : "graphc.live-listener/1";
   ready["host"] = "127.0.0.1";
   ready["port"] = impl->port;
   ready["listener"] = impl->metrics();
   std::cout << json(ready) << std::endl;
   try {
-    impl->serve(control, event);
+    auto submit = protocol == Protocol::Replica ? submitReplica : submitEvent;
+    impl->serve(control, [submit, event = std::move(event)](const Value &request) {
+      return submit(event, request);
+    });
   } catch (...) {
     if (impl->result.valid())
       impl->result.wait();
     throw;
   }
-  std::cout << json(Object{{"event", "drained"}, {"listener", impl->metrics()}}) << std::endl;
-  return 0;
+  return Object{{"event", "drained"}, {"listener", impl->metrics()}};
 }
 } // namespace graphc

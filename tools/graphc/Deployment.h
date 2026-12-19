@@ -61,6 +61,7 @@ Object recover(Local &, const Path &, const Path &key, Digest proposal);
 Object prepare(Local &, const Path &, const Path &key, Digest proposal,
                const SessionOptions &, bool audit);
 Object activate(Local &, const Path &, Digest decision, const SessionOptions &);
+Object serving(Local &, std::optional<Digest> decision, const SessionOptions &);
 Object run(Local &, Digest decision, const SessionOptions &, const Value &args);
 
 inline void require(bool test, std::string_view reason) {

@@ -351,7 +351,9 @@ int liveCLI(int argc, char **argv) {
       }
       return event(request);
     };
-    return server->run(current, dispatch, network);
+    auto drained = server->run(LiveServer::Protocol::Events, current, dispatch, network);
+    std::cout << json(drained) << std::endl;
+    return 0;
   }
   while (true) {
     try {

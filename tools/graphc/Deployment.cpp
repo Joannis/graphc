@@ -1,5 +1,6 @@
 #include "Deployment.h"
 #include "../Options.h"
+#include "LiveServer.h"
 #include <iostream>
 
 namespace graphc::deploy {
@@ -13,7 +14,9 @@ Array usage() {
           "graphc deploy recover CONTROL DIR --fleet FILE --sign KEY --proposal ID",
           "graphc deploy activate NODE DIR --fleet FILE --decision ID [options]",
           "graphc deploy status LOCAL --fleet FILE",
-          "graphc deploy run NODE --fleet FILE --decision ID [options] < request.json"};
+          "graphc deploy run NODE --fleet FILE --decision ID [options] < request.json",
+          "graphc deploy serve NODE --fleet FILE --decision ID --listen 127.0.0.1:PORT "
+          "[--clients N] [--io-ms N] [--drain-ms N] [options]"};
 }
 
 Value command(int argc, char **argv) {
@@ -23,11 +26,12 @@ Value command(int argc, char **argv) {
   auto op = std::string_view(argv[2]);
   bool propose = op == "propose", prepare = op == "prepare", commit = op == "commit",
        recover = op == "recover", activate = op == "activate", run = op == "run",
-       status = op == "status";
-  if (!propose && !prepare && !commit && !recover && !activate && !run && !status)
+       status = op == "status", serve = op == "serve";
+  LiveServer::Options endpoint;
+  if (!propose && !prepare && !commit && !recover && !activate && !run && !serve && !status)
     throw Error("usage", invalid);
   Path home(pathArgument(argv[3])), directory, key;
-  if (!run && !status)
+  if (!run && !serve && !status)
     directory = pathArgument(argv[4]);
   const char *fleetFile = nullptr, *health = nullptr;
   std::optional<Digest> release, proposal, decision, previous;
@@ -56,7 +60,7 @@ Value command(int argc, char **argv) {
       release = Digest::parse(next());
     else if (flag == "--proposal" && (prepare || commit || recover) && !proposal)
       proposal = Digest::parse(next());
-    else if (flag == "--decision" && (activate || run) && !decision)
+    else if (flag == "--decision" && (activate || run || serve) && !decision)
       decision = Digest::parse(next());
     else if (flag == "--audit" && prepare && !audit)
       audit = true;
@@ -66,14 +70,17 @@ Value command(int argc, char **argv) {
       if (!pos || pos == std::string_view::npos ||
           !ready.emplace(item.substr(0, pos), Digest::parse(item.substr(pos + 1))).second)
         throw Error("usage", "expected a distinct member=receipt per --ready");
-    } else if (prepare || activate || run)
+    } else if (serve && endpoint.take(i, argc, argv))
+      continue;
+    else if (prepare || activate || run || serve)
       collectOption(common, i, argc, argv);
     else
       throw Error("usage", invalid);
   }
   if (!fleetFile || (propose && (!release || !observed || !health)) ||
       ((prepare || propose || commit || recover) && key.empty()) ||
-      ((prepare || commit || recover) && !proposal) || ((activate || run) && !decision))
+      ((prepare || commit || recover) && !proposal) ||
+      ((activate || run || serve) && !decision) || (serve && endpoint.listen.empty()))
     throw Error("usage", invalid);
   bool verbose = false;
   auto options = launchOptions(int(common.size()), common.data(), 1, &verbose);
@@ -104,6 +111,21 @@ Value command(int argc, char **argv) {
     return deploy::prepare(local, directory, key, *proposal, options, audit);
   if (activate)
     return deploy::activate(local, directory, *decision, options);
+  if (serve) {
+    auto info = serving(local, *decision, options);
+    LiveServer listener(endpoint);
+    auto control = [&](const Value &request) -> Value {
+      if (request != Value(Object{{"status", true}}))
+        throw Error("field", "expected status, pause or drain");
+      return serving(local, {}, options);
+    };
+    auto invoke = [&](const Value &request) -> Value {
+      auto args = request.object();
+      args.erase("decision");
+      return deploy::run(local, digest(request, "decision"), options, std::move(args));
+    };
+    return listener.run(LiveServer::Protocol::Replica, info, control, invoke);
+  }
   std::string line;
   if (!readFrame(std::cin, line))
     throw Error("usage", "expected an invocation on stdin");

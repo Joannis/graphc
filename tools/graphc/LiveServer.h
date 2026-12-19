@@ -4,8 +4,8 @@
 #include <memory>
 
 namespace graphc {
-// A launch-only loopback endpoint. The wire exposes typed events and their
-// own output. All generation control stays on the operator's stdin.
+// Loopback only. Public requests and responses are filtered separately
+// for each wire protocol. All service control stays on the operator's stdin.
 class LiveServer {
 public:
   struct Options {
@@ -17,7 +17,8 @@ public:
   explicit LiveServer(Options options);
   ~LiveServer();
   Value initialState();
-  int run(const Value &active, Dispatch control, Dispatch event);
+  enum class Protocol { Events, Replica };
+  Value run(Protocol protocol, const Value &active, Dispatch control, Dispatch event);
 
 private:
   struct Impl;

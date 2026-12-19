@@ -182,23 +182,39 @@ Object activate(Local &local, const Path &directory, Digest id,
   return result;
 }
 
-Object run(Local &local, Digest id, const SessionOptions &options, const Value &args) {
-  for (auto &[key, _] : args.object())
-    require(key == "input" || key == "args", "unknown invocation field");
-  auto member = local.member();
+namespace {
+Decision active(Local &local, std::optional<Digest> expected) {
+  (void)local.member();
   auto head = local.journal.head("active");
-  if (!head || digest(head->payload, "decision") != id)
+  if (!head || (expected && digest(head->payload, "decision") != *expected))
     throw Error("conflict", "requested decision is not active");
   // No network or remote CAS dependency on the execution path. Re-open
   // the retained decision and its exact quorum under the local fleet pins.
-  auto decision = Decision::open(local.fleet, local.home, id);
+  auto decision = Decision::open(local.fleet, local.home, digest(head->payload, "decision"));
   require(head->payload == decision.describe() && decision.proposal.epoch == head->serial,
           "inconsistent active replica");
+  localReadiness(local, decision.proposal);
+  return decision;
+}
+} // namespace
+
+Object serving(Local &local, std::optional<Digest> id, const SessionOptions &options) {
+  auto decision = active(local, id);
+  Installed installed(local, options, decision.proposal.bundle);
+  auto result = decision.describe();
+  result["member"] = local.member();
+  result["stats"] = statistics(installed.engine);
+  return result;
+}
+
+Object run(Local &local, Digest id, const SessionOptions &options, const Value &args) {
+  for (auto &[key, _] : args.object())
+    require(key == "input" || key == "args", "unknown invocation field");
+  auto decision = active(local, id);
   auto &proposal = decision.proposal;
-  localReadiness(local, proposal);
   Installed installed(local, options, proposal.bundle);
   auto result = installed.invoke(options, args);
-  result["member"] = member;
+  result["member"] = local.member();
   result["decision"] = id.hex();
   result["release"] = proposal.bundle.id.hex();
   result["epoch"] = proposal.epoch;

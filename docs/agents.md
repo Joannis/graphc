@@ -528,6 +528,15 @@ and `recover` to re-export a committed decision after interruption.
 The transfer directory can be disconnected after activation.
 See [RFC 0132](rfcs/0132-deployment.md) for role separation and commands.
 
+### Keep replicas online through activation
+
+Start `graphc deploy serve` with the current decision and an explicit
+loopback listener. Each client sends a JSON line with the desired
+decision, arguments and optional input. On `conflict`, check whether
+another member is still serving that decision. A new generation can be
+activated without dropping existing connections.
+See [RFC 0133](rfcs/0133-replica-listener.md).
+
 ### Check event sequences
 
 Use `graph.verify_temporal` on a pure reducer or live step with `request.initial`.

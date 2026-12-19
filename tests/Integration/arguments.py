@@ -41,6 +41,7 @@ with tempfile.TemporaryDirectory() as work:
     assert version["async_format"] == "graphc.async/1"
     assert version["release_format"] == "graphc.release/1"
     assert version["fleet_format"] == "graphc.fleet/1"
+    assert "graphc.replica/1" in run(cli, "deploy", "--help")["listener"]
     assert version["tensor_format"] == "graphc.tensor/1"
     assert version["application_format"] == "graphc.app/1"
     assert version["application_adapters"] == "graphc.adapters/1"

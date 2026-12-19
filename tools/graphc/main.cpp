@@ -202,6 +202,10 @@ Value help(std::string_view command = {}) {
     result["scope"] = "Operator-selected local directories and pinned fleet. Transfer signed "
                       "records separately between sites. Run reads a JSON object with args "
                       "and optional input on stdin.";
+    result["listener"] = "Serve graphc.replica/1 to trusted loopback clients only. "
+                         "Send decision, args and optional input in each JSON line. "
+                         "Use status, pause or drain on operator stdin. "
+                         "Activation is a separate operator command.";
   }
   if (command == "call")
     result["comparison"] = "Use graph.equivalence with id and target or a from commit. "
