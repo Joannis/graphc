@@ -742,6 +742,41 @@ TEST_F(SemanticLibrary, ParametricProofIsSharedButInstancesHaveIndependentEviden
   EXPECT_EQ(warm.events("solver_check"), 0u);
 }
 
+TEST_F(SemanticLibrary, GenericReviewIdentifiesTheFailedRepresentativeContract) {
+  Object data{{"request",
+               Object{{"id", members.back().id.str()}, {"declaration", identityFamily()}}}};
+  auto proposal = api.call("stdlib.generalize", data);
+  ASSERT_TRUE(proposal.at("accepted").boolean());
+  auto family = NodeID::parse(proposal.at("generic").string());
+  auto tx = api.call("graph.begin").at("tx");
+  api.call("graph.batch", Object{{"tx", tx}, {"changes", proposal.at("changes")}});
+  ASSERT_TRUE(api.call("graph.commit", Object{{"tx", tx}}).at("ok").boolean());
+
+  Engine initial(store, store.head());
+  registerVerification(initial, Target::native(), runner);
+  ASSERT_EQ(decode(initial.run("generic_theorem", family).bytes).at("status"),
+            Value("proven"));
+  auto check = [&](bool pre, bool post, std::string_view expected) {
+    auto changed = store.begin();
+    changed.put(makeContract(law, subject, pre, post));
+    for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+      Engine engine(store, changed.preview(), mode);
+      registerVerification(engine, Target::native(), runner);
+      try {
+        (void)engine.run("generic_theorem", family);
+        FAIL() << "changed representative inherited the original proof";
+      } catch (const Error &error) {
+        EXPECT_EQ(error.code, "unsupported");
+        EXPECT_EQ(error.node, law.str());
+        EXPECT_NE(std::string_view(error.what()).find(expected), std::string_view::npos)
+            << error.what();
+      }
+    }
+  };
+  check(true, false, "disproven");
+  check(false, true, "unsupported (empty precondition domain)");
+}
+
 TEST_F(SemanticLibrary, ArithmeticOnElementsCannotBecomeAnEmbeddingProof) {
   Object data{{"request",
                Object{{"id", members.back().id.str()}, {"declaration", identityFamily()}}}};

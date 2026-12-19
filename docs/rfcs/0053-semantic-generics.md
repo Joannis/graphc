@@ -69,6 +69,13 @@ three elements may have a valid proof but cannot supply a one-element
 instance. Resource exhaustion or an unsupported obligation leaves transfer
 unestablished. `smt` revision 9 exports the concrete obligation independently.
 
+When a representative fails verification, the `unsupported` diagnostic
+identifies its contract and reports the verifier status and available
+reason. A proof scoped to a fresh arena also blocks transfer. The
+diagnostic distinguishes these cases during package review, even when the
+failure precedes the ordinary list of obligations. The theorem and
+contract query fingerprints include the [proof rule](../../lib/Verification/Parametric.cpp).
+
 The evidence records the family theorem's artifact and derivation, the
 representative body and claim revisions, and the original proof artifact.
 The instance contract remains independently addressable. New bindings can

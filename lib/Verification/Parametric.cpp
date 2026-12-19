@@ -154,8 +154,16 @@ std::string theorem(Context &ctx, NodeID id, const Value &) {
   Parametric(family).prove(fn, claim.payload);
   auto proof = ctx.query("verify_contract", contract);
   auto checked = decode(proof);
-  require(checked.at("status") == "proven" && !checked.at("details").find("memory_scope"),
-          "generic representative lacks a reusable theorem");
+  auto &details = checked.at("details");
+  if (checked.at("status") != "proven") {
+    auto message = "generic representative contract is " + checked.at("status").string();
+    if (auto *reason = details.find("reason"))
+      message += " (" + reason->string() + ")";
+    throw Error("unsupported", std::move(message), contract.str());
+  }
+  if (details.find("memory_scope"))
+    throw Error("unsupported", "generic representative proof requires a fresh arena",
+                contract.str());
   return encode(Object{{"status", "proven"},
                        {"generic", id.str()},
                        {"revision", node.revision.hex()},
