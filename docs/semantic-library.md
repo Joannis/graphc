@@ -27,8 +27,8 @@ in direct dependencies and locally registered functions can be selected.
 A release lock determines what is installed. A resolution determines which
 specific implementations and evidence a program uses.
 
-The eleven selected 3.0.0 releases expose 157 implementations. Their 609
-obligations comprise 545 worker test suites and 64 formal contracts. GraphC also
+The eleven selected 3.0.0 releases expose 157 implementations. Their 616
+obligations comprise 552 worker test suites and 64 formal contracts. GraphC also
 checks seven generic declarations. Every package exports a
 proved law. For example, `std.time.after` depends on the public
 `std.math.checked_add` theorem. Its time-domain contract and proof inputs
@@ -256,8 +256,8 @@ python3 tests/Integration/semantic_library.py --bin build/dev
 The [SQLite example](../README.md#link-a-native-package) includes four
 discoverable operations with replay tests. Find an operation with no inputs
 that returns a resource. Wire the same handle into a write, read and close.
-Return the read value after cleanup with `result_step`.
-The following queries need no package, operation or implementation names.
+The [checked SQLite command](../examples/native_sqlite/README.md) returns
+a Result and handles failures in both the body and its deferred close.
 
 ```sh
 work=$(mktemp -d)
@@ -267,30 +267,23 @@ build/dev/graphc call "$db" stdlib.find <<'JSON'
 {"params":[],"output":{"record":{"generation":"u64","nonce":"u64"}},
  "external":"native","trust_external":true,"evidence":["unit"]}
 JSON
-build/dev/graphc call "$db" stdlib.compose --policy tested <<'JSON'
-{"request":{
-  "params":["i64"],"output":{"ok":"i64","error":{"enum":["missing"]}},"result_step":2,
-  "external":"native","trust_external":true,"evidence":["unit"],
-  "steps":[
-    {"args":[],"output":{"record":{"generation":"u64","nonce":"u64"}}},
-    {"args":[["step",0],["literal","i64",7],["arg",0]],"output":"bool"},
-    {"args":[["step",0],["literal","i64",7]]},
-    {"args":[["step",0]],"output":"bool"}
-  ]
-}}
-JSON
+PYTHONPATH=examples python3 - <<'PY' | build/dev/graphc call "$db" stdlib.compose --policy tested
+import json
+from native_sqlite.build import composition_request
+print(json.dumps({"request": composition_request()}))
+PY
 ```
 
-Read `steps`, `resolution.manifest.steps` and `obligations`. Each step
-pins unit evidence. The plan checks handle provenance and liveness but
-leaves the live behavior and operator link explicit. The schedule runs
-the release even on a missing row. It flags the unused write and close
-statuses as `unused_external_result`. The [authored command](../examples/native_sqlite/build.py)
-also checks those statuses. To build this plan under the tested policy,
-stage its `changes` with a wrapper test and a recording of all four
-calls. Grant exactly the four operations on the new
-entry at link and launch. The [integration test](../tests/Integration/native_bindings.py)
-walks through this process and checks a fresh build against a warm build.
+The [request](../examples/native_sqlite/build.py) identifies the
+allowed operations and resource states through its recovery policy.
+The planner chooses implementations by signature and evidence, checks
+the write before scheduling the read and releases the ticket even when
+the body fails. Error codes 10, 20 and 30 identify write, read and
+close failures in this caller. Inspect `steps`, `resolution.manifest.steps`
+and `obligations`. Replay tests exercise the selected branches. Live
+execution needs separate operator approval, a pinned adapter and the
+four grants. The [integration test](../tests/Integration/checked_composition.py)
+stages the changes and runs the linked executable in its own process.
 
 For packages with [declared resource protocols](rfcs/0068-resource-lifetimes.md), include
 all cleanup in the schedule or select a helper that owns the complete
@@ -325,18 +318,22 @@ Inspect `semantic_obligations` and the separate trust, proof and link
 requirements. See [RFC 0078](rfcs/0078-checked-composition.md).
 
 With the sibling GraphPkg workspace built, run the [Rally query](../examples/rally_query.py)
-in a temporary checked project. It uses the service's SQLite policy and
-seven replay cases. The second command also trusts the local adapter
-approved for Rally and runs a standalone binary against a private database.
+in a temporary checked project. It composes a connection, a checked
+single-row query and a deferred close. The service's SQLite rules cover
+seven operations, allowing a second step to detect duplicate rows.
+Ten replay cases distinguish zero, missing and duplicate rows, failed
+reads and simultaneous cleanup failures. The second command trusts the
+local adapter approved for Rally and runs a standalone binary against a
+private database.
 
 ```sh
 python3 examples/rally_query.py
 python3 examples/rally_query.py --live
 ```
 
-The live example records both player scores and a missing row, deletes
-the fixture database, then replays all three queries. A separate
-[pure task group](../examples/rally_margin) consumes only the returned
+The live example records both player scores, a missing row and a stored
+zero. It deletes the fixture database and replays all four queries. A
+separate [pure task group](../examples/rally_margin) consumes only the returned
 values. It proves a bound on the margin using a projection of the score
 validator's contract. The SQLite calls still rely on the approved
 adapter and the recorded scenarios. Run the package build and live

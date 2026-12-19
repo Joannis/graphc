@@ -756,6 +756,12 @@ region fills.
 
 ## Use the standard library
 
+New projects use the checked 3.x releases. [Handle a Result](docs/agents.md#handle-fallible-graphc-calls)
+with `try` or `match`, return it intact, or guard a projection with `is_ok`.
+An unchecked call fails at type checking. For example, a division by zero
+produces `{"error":"division_by_zero"}` and zero divided by three produces
+`{"ok":0}`. Older lock files keep their selected releases.
+
 The [eleven standard packages](docs/stdlib.md) provide collection algorithms,
 Unicode strings, binary codecs, JSON, arithmetic and statistics, I/O, time,
 test helpers, TCP actions, HTTP messages and [resource lifetime policies](docs/stdlib.md#resource-lifetimes). Each package ships as ordinary
@@ -790,7 +796,7 @@ and checks the result for both orderings of the input limits.
 
 Use `request.recovery` to [generate error handling and cleanup](docs/semantic-library.md#generate-error-handling-and-cleanup)
 for a Result-valued composition. The [Rally query](examples/rally_query.py)
-selects seven SQLite operations, checks the handle lifetimes and
+composes a checked single-row query with connection cleanup and
 preserves the first error if cleanup also fails. Its live mode requires
 an approved local adapter. Replay uses recorded calls.
 
@@ -878,10 +884,12 @@ python3 examples/native_sqlite/build.py --bin build/dev "$work/sql"
 ```
 
 The command opens a private in-memory database, writes and reads an
-integer, closes the database and prints `42`. A [resource link](docs/rfcs/0068-resource-lifetimes.md)
+integer, closes the database and prints `{"ok":42}`. A [resource link](docs/rfcs/0068-resource-lifetimes.md)
 checks the `using` scope. The graph attempts to close on a failed write
 or a missing row as well. A failed close prevents the command from
-reporting success. Try removing a grant to
+reporting success. The [checked wrappers](examples/native_sqlite/README.md)
+return a typed error for a missing row, statement failure or failed close.
+A stored zero returns `{"ok":0}`. Try removing a grant to
 see `capability_denied`. Inspect `links.json` for operator choices and
 `resolution.json` for the resulting pins. To relink the same graph,
 provide the reviewed link file again.

@@ -10,24 +10,6 @@ from pathlib import Path
 from native_bindings import Client, kv, program, run, save
 
 
-def request():
-    handle = ["step", 0]
-    key = ["literal", "i64", 7]
-    return {
-        "external": "native",
-        "trust_external": True,
-        "params": ["i64"],
-        "output": {"ok": "i64", "error": "i64"},
-        "evidence": ["unit"],
-        "recovery": kv.recovery_policy(),
-        "steps": [
-            {"args": [], "defer": {"error": 30}},
-            {"args": [handle, key, ["arg", 0]], "error": 10},
-            {"args": [handle, key], "error": 20},
-        ],
-    }
-
-
 def run_checks(root, tools, cc):
     cli = tools / "graphc"
     kv.build(cli, cc, root)
@@ -41,7 +23,7 @@ def run_checks(root, tools, cc):
         for name, tag in (("put", "result"), ("get", "result"), ("close", "false")):
             item = call("stdlib.describe", capability="sqlite." + name)["items"][0]
             assert item["failure"] == tag, item
-        req = request()
+        req = kv.composition_request()
         plan = call("stdlib.compose", request=req)
         assert plan["status"] == "compatible", plan
         ref = plan["resolution"]

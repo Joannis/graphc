@@ -189,6 +189,25 @@ def recovery_policy():
     }
 
 
+def composition_request():
+    """Ask the planner to map failed writes, reads and closes to distinct integer codes."""
+    handle = ["step", 0]
+    key = ["literal", "i64", 7]
+    return {
+        "external": "native",
+        "trust_external": True,
+        "params": ["i64"],
+        "output": {"ok": "i64", "error": "i64"},
+        "evidence": ["unit"],
+        "recovery": recovery_policy(),
+        "steps": [
+            {"args": [], "defer": {"error": 30}},
+            {"args": [handle, key, ["arg", 0]], "error": 10},
+            {"args": [handle, key], "error": 20},
+        ],
+    }
+
+
 def round_trip(exports, value):
     handle = ["ref", "database"]
     close_error = ["error", "i64", ["literal", RESULT["error"], "close"]]

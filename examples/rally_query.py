@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SQL = "SELECT n FROM score WHERE k=?1"
 NAMES = ("open", "prepare", "bind_int", "step", "column_int", "finalize", "close")
 OPS = ["sqlite." + name for name in NAMES]
+# A second step must report DONE to establish that there was exactly one row.
+TRACE = [*OPS[:5], "sqlite.step", *OPS[5:]]
+GRANTS = {op: TRACE.count(op) for op in OPS}
 
 
 def read(path):
@@ -49,18 +52,9 @@ def request(packages):
                 "defer": {"capability": "db.sqlite.close", "error": -2},
             },
             {
-                "capability": "db.sqlite.prepare",
-                "args": [db, ["literal", {"string": 56}, SQL]],
-                "expect": 0,
-                "defer": {"capability": "db.sqlite.finalize", "args": [db], "expect": 0},
+                "capability": "db.sqlite.query_int_by",
+                "args": [db, ["literal", {"string": 56}, SQL], ["arg", 0]],
             },
-            {
-                "capability": "db.sqlite.bind_int",
-                "args": [db, ["literal", "i64", 1], ["arg", 0]],
-                "expect": 0,
-            },
-            {"capability": "db.sqlite.step", "args": [db], "expect": 100},
-            {"capability": "db.sqlite.column_int", "args": [db, ["literal", "i64", 0]]},
         ],
     }
 
@@ -69,20 +63,25 @@ def fixtures(packages, entry):
     native = read(packages / "db.sqlite/package.json")["native"]
     caps = {k: native["operations"][k]["interface"] for k in OPS}
     ticket = {"generation": 1, "nonce": 59}
-    args = [[], [ticket, SQL], [ticket, 1, 1], [ticket], [ticket, 0], [ticket], [ticket]]
-    # Each row specifies exactly which calls the worker must see.
+    args = [[], [ticket, SQL], [ticket, 1, 1], [ticket], [ticket, 0], [ticket], [ticket], [ticket]]
+    # None omits a call entirely. The transcript must finish the statement
+    # and close the handle even if an earlier operation has failed.
     for values, expected in (
-        ([ticket, 0, 0, 100, {"ok": 8}, 0, True], {"ok": 8}),
-        ([ticket, 1, None, None, None, 21, False], {"error": 1}),
-        ([ticket, 0, 25, None, None, 0, True], {"error": 25}),
-        ([ticket, 0, 0, 101, None, 0, True], {"error": 101}),
-        ([ticket, 0, 0, 100, {"error": 20}, 5, False], {"error": 20}),
-        ([ticket, 0, 0, 100, {"ok": 8}, 5, False], {"error": 5}),
-        ([ticket, 0, 0, 100, {"ok": 8}, 0, False], {"error": -2}),
+        ([ticket, 0, 0, 100, {"ok": 8}, 101, 0, True], {"ok": 8}),
+        ([ticket, 0, 0, 100, {"ok": 0}, 101, 0, True], {"ok": 0}),
+        ([ticket, 1, None, None, None, None, 21, False], {"error": 1}),
+        ([ticket, 0, 25, None, None, None, 0, True], {"error": 25}),
+        ([ticket, 0, 0, 101, None, None, 0, True], {"error": 101}),
+        ([ticket, 0, 0, 100, {"error": 20}, None, 5, False], {"error": 20}),
+        ([ticket, 0, 0, 100, {"ok": 8}, 100, 0, True], {"error": -1}),
+        ([ticket, 0, 0, 100, {"ok": 8}, 10, 0, True], {"error": 10}),
+        ([ticket, 0, 0, 100, {"ok": 8}, 101, 5, False], {"error": 5}),
+        ([ticket, 0, 0, 100, {"ok": 8}, 101, 0, False], {"error": -2}),
     ):
+        assert len(values) == len(args) == len(TRACE)
         calls = [
             {"case": 0, "name": op, "args": params, "result": value}
-            for op, params, value in zip(OPS, args, values)
+            for op, params, value in zip(TRACE, args, values)
             if value is not None
         ]
         replay = {"format": "graphc.replay/1", "capabilities": caps, "calls": calls}
@@ -113,7 +112,7 @@ def run(work, cli, packages, sources, live):
         return json.loads(proc.stdout)
 
     graph("init", "--template", "command", "--checked", "--name", "rally.query")
-    graph("add", "db.sqlite@^3.0.0", "--packages", sources)
+    graph("add", "db.sqlite@^4.0.0", "--packages", sources)
     plan = graph(
         "call",
         ".graphc/graph.sqlite",
@@ -124,9 +123,11 @@ def run(work, cli, packages, sources, live):
     )
     if plan["status"] != "compatible":
         raise RuntimeError(plan["obligations"])
-    assert [s["key"] for s in plan["steps"]] == ["db." + k for k in OPS]
+    assert [s["key"] for s in plan["steps"]] == [
+        "db.sqlite.open", "db.sqlite.query_int_by", "db.sqlite.close"
+    ]
     assert not any(o["code"] == "unused_external_result" for o in plan["obligations"])
-    assert plan["semantic_obligations"]["max_calls"] == dict.fromkeys(OPS, 1)
+    assert plan["semantic_obligations"]["max_calls"] == GRANTS
     manifest = plan["resolution"]["manifest"]
     entry = plan["entry"]
     tests = list(fixtures(packages, entry))
@@ -163,7 +164,7 @@ def run(work, cli, packages, sources, live):
 
     # Operator inputs for this local example. Only use a trusted checkout.
     binding = read(packages / "demo/adapters.json")["bindings"]["db.sqlite"]
-    binding["grants"] = dict.fromkeys(OPS, 1)
+    binding["grants"] = GRANTS
     approval = work / "approval.json"
     write(
         approval,
@@ -180,12 +181,12 @@ def run(work, cli, packages, sources, live):
     database = work / "rally.sqlite"
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE score(k INTEGER PRIMARY KEY,n INTEGER)")
-        db.execute("INSERT INTO score VALUES(1,8),(2,5)")
+        db.execute("INSERT INTO score VALUES(1,8),(2,5),(4,0)")
     db.close()
     grants = [arg for key in OPS for arg in ("--grant", key)]
     # This private fixture has no concurrent writer. The service uses a
     # single transaction when taking its live two-player snapshot.
-    cases = (("1", {"ok": 8}), ("2", {"ok": 5}), ("3", {"error": 101}))
+    cases = (("1", {"ok": 8}), ("2", {"ok": 5}), ("3", {"error": 101}), ("4", {"ok": 0}))
     for key, expected in cases:
         recording = work / f"score-{key}.json"
         result = subprocess.run(
@@ -210,8 +211,9 @@ def run(work, cli, packages, sources, live):
     for key, expected in cases:
         replay = checked("run", "--replay", work / f"score-{key}.json", "--", key)
         assert replay["result"] == expected
-        scores.append(json.dumps(replay["result"]))
+        scores.append(replay["result"])
     assert not database.exists()
+    summary["scores"] = scores
     # A pure group receives two completed Results. No database ticket,
     # adapter, path or grant enters the task graph.
     project = work / "margin"
@@ -224,9 +226,10 @@ def run(work, cli, packages, sources, live):
         (scores[2], scores[0], {"error": 101}),
         (scores[2], scores[2], {"error": -4}),
     ):
-        outcome = graph("run", *flags, "--locked", "--", home, away)
+        arguments = [json.dumps(home), json.dumps(away)]
+        outcome = graph("run", *flags, "--locked", "--", *arguments)
         assert outcome["result"] == expected and not outcome["stats"]["external_calls"]
-        standalone = subprocess.check_output([margin["binary"], home, away], timeout=15)
+        standalone = subprocess.check_output([margin["binary"], *arguments], timeout=15)
         assert json.loads(standalone) == expected
         margins.append(outcome["result"])
     summary["margin"] = {
@@ -242,24 +245,33 @@ def run(work, cli, packages, sources, live):
         assert again["artifact"] == build["artifact"] and again["native"] == build["native"]
         assert again["semantic_obligations"] == build["semantic_obligations"]
         summary[name] = {
-            key: again["stats"].get(key, 0)
+            key: again["stats"][key]
             for key in (
+                "query_reused",
                 "test_executions",
+                "solver_checks",
                 "compilation_executions",
+                "external_calls",
                 "external_replayed",
-                "obligation_summary_executions",
-                "obligation_summary_reused",
-                "obligation_walks",
             )
         }
+        for key in ("obligation_summary_executions", "obligation_summary_reused", "obligation_walks"):
+            summary[name][key] = again["stats"].get(key, 0)
+        assert summary[name]["external_calls"] == 0
     for key in (
         "test_executions",
+        "solver_checks",
         "compilation_executions",
         "external_replayed",
         "obligation_summary_executions",
+        "obligation_walks",
     ):
         assert summary["warm"][key] == 0
+    assert summary["warm"]["query_reused"] > 0
     assert summary["warm"]["obligation_summary_reused"] > 0
+    assert summary["fresh"]["query_reused"] == 0
+    assert summary["fresh"]["compilation_executions"] > 0
+    assert summary["fresh"]["external_replayed"] > 0
     assert summary["fresh"]["obligation_walks"] > 0
     assert summary["fresh"]["obligation_summary_reused"] == 0
     assert summary["fresh"]["test_executions"] >= len(tests)
