@@ -5,6 +5,7 @@
 namespace graphc {
 // A portable program snapshot contains graph data only. It never contains
 // query records, object code, worker trust settings or branch history.
+Digest archiveDigest(const Snapshot &snapshot);
 Digest writeArchive(const Snapshot &snapshot, const std::filesystem::path &destination);
 
 enum class ImportMode { Empty, Compose };

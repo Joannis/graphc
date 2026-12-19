@@ -69,6 +69,7 @@ Array topics() {
           "service",
           "native",
           "adapter_conformance",
+          "release",
           "flow",
           "tasks",
           "async",
@@ -518,6 +519,17 @@ Value describe(const SessionOptions &options, const Value &args) {
                       "derive memory, input, output and inherited call requirements. Declare "
                       "direct external interfaces. Inspect inferred in graph.preview."}};
   }
+  if (topic == "release")
+    return Object{
+        {"format", "graphc.release-plan/1"},
+        {"workflow",
+         "Call graph.release_plan with a committed function id under the launch policy. "
+         "Pin review, snapshot, artifact and evidence. Only the operator CLI can sign, "
+         "transfer and activate a release. Treat the producer as trusted for executable "
+         "objects and evidence unless independently checked."},
+        {"scope",
+         "Native worker programs without provider grants. The policy covers the graph. "
+         "Source application policies and native service adapters require separate checks."}};
   if (topic == "adapter_conformance")
     return Object{
         {"format", "graphc.adapter-plan/1"},

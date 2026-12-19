@@ -507,6 +507,17 @@ the intended policy. Inspect query reuse and executions separately.
 The MCP server cannot sign batches or grant trust. See
 [RFC 0130](rfcs/0130-analysis-exchange.md).
 
+### Review a release
+
+Use `graph.release_plan` on a committed function to review the selected
+native closure, evidence and operator policy. The release identifies
+the full graph, including metadata. Keep `review`, `entry`, `artifact`
+and `evidence` together. An operator can then use `graphc release pack`
+with `--if-review`. On receipt `graphc release verify` checks the pinned
+program and signed evidence under local policy. Add `--audit` for a
+fresh comparison before ingesting the batch. See
+[RFC 0131](rfcs/0131-release-bundles.md).
+
 ### Check event sequences
 
 Use `graph.verify_temporal` on a pure reducer or live step with `request.initial`.
@@ -1378,6 +1389,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.adequacy | Check a [contract relation](#challenge-a-specification) against an optional `intent`. Inspect the admitted witnesses independently of body verification. |
 | graph.discover_invariants | Infer [loop or intermediate facts](#discover-inductive-or-intermediate-facts) for `id`. Inspect `established` before using any proposed changes. |
+| graph.release_plan | [Review a committed native program](#review-a-release) and return its exact artifact, evidence and transfer pins. |
 | graph.validate_translation | Compare [LLVM IR](#validate-the-lowering), [CPU objects](#require-a-reviewed-cpu-object), [linked WebAssembly](#check-linked-webassembly) and [device kernels](#check-gpu-code) with the graph for `id`. The CPU stages accept an optional `triple`. Inspect `modules` and any counterexample. |
 | graph.verify_temporal | Check [event sequences](#check-event-sequences) from `request.initial`. Inspect the event alphabet and fairness assumptions. |
 | graph.information_flow | Inspect [classifications and policy sources](#trace-classifications-through-packages) reachable from a function `id`. |

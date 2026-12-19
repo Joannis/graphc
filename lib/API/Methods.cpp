@@ -829,6 +829,11 @@ const std::vector<Method> &methods() {
        "Return replayable safety failures or a repeating event cycle. See topic temporal.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.release_plan",
+       "Review an immutable program, operator policy, evidence and executable object set. "
+       "No signing or deployment authority. See topic release.",
+       {"id"},
+       {"branch", "snapshot", "verbose"}},
       {"graph.adapter_plan",
        "Pin a checked replay test for a supervised native command probe. No live execution. "
        "See topic adapter_conformance.",

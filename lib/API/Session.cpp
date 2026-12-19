@@ -4,6 +4,7 @@
 #include "Library.h"
 #include "Structural.h"
 #include "graphc/API/JSON.h"
+#include "graphc/API/Release.h"
 #include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/Tensor.h"
 #include "graphc/Packages/Native.h"
@@ -201,6 +202,8 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
                        op == "graph.validate_translation" ? selectedTarget(options, args)
                                                           : options.target,
                        options.runner, options.solver);
+  if (op == "graph.release_plan")
+    return release::plan(engine, options, id(args)).describe(engine, flag(args, "verbose"));
   if (op == "graph.adapter_plan") {
     (void)packages::installed(engine.view());
     auto plan = packages::adapterPlan(engine, id(args));
@@ -622,7 +625,7 @@ Value Session::call(std::string_view op, const Value &args) {
   }
   if (!api::analysisQuery(op).empty() || op == "graph.information_flow" ||
       op == "graph.adapter_plan" || op == "graph.compile" || op == "graph.verify" ||
-      op == "graph.counterexamples" || op == "graph.smt") {
+      op == "graph.release_plan" || op == "graph.counterexamples" || op == "graph.smt") {
     Engine engine(store, snapshot, options.cache);
     return api::run(engine, options, op, args);
   }

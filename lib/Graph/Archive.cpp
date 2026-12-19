@@ -58,17 +58,21 @@ struct Writer {
   Stream file;
   detail::Hasher hash{"snapshot-file"};
   size_t remaining = MaxSize;
+  Writer() = default;
   explicit Writer(const Path &dest)
       : staging(dest.parent_path() / (".graphc-" + NodeID::random().str() + ".tmp")),
         file(openFile(staging, true)) {}
-  ~Writer() { unlink(staging.c_str()); }
+  ~Writer() {
+    if (!staging.empty())
+      unlink(staging.c_str());
+  }
   void put(std::string_view data, bool content = true) {
     if (data.size() > remaining)
       throw Error("limit", "snapshot file exceeds 4 GiB");
     remaining -= data.size();
     if (content)
       hash.update(data);
-    if (std::fwrite(data.data(), 1, data.size(), file.get()) != data.size())
+    if (file && std::fwrite(data.data(), 1, data.size(), file.get()) != data.size())
       ioError();
   }
   void frame(std::string_view data) {
@@ -77,9 +81,13 @@ struct Writer {
     put(word(data.size()));
     put(data);
   }
-  Digest publish(const Path &destination) {
+  Digest finish() {
     auto checksum = hash.finish();
     put(bytes(checksum), false);
+    return checksum;
+  }
+  Digest publish(const Path &destination) {
+    auto checksum = finish();
     if (std::fflush(file.get()) || fsync(fileno(file.get())) || std::fclose(file.release()))
       ioError();
     // Never replace an existing file or expose a partially written snapshot.
@@ -140,12 +148,10 @@ struct Reader {
     return digest;
   }
 };
-} // namespace
 
-Digest writeArchive(const Snapshot &snapshot, const Path &destination) {
+void serialize(Writer &writer, const Snapshot &snapshot) {
   if (snapshot.size() > MaxNodes)
     throw Error("limit", "too many nodes in snapshot file");
-  Writer writer(destination);
   const auto &nodes = snapshot.nodes();
   bool annotated = std::ranges::any_of(
       nodes, [](const auto &entry) { return !entry.second->expressionIDs.empty(); });
@@ -157,6 +163,18 @@ Digest writeArchive(const Snapshot &snapshot, const Path &destination) {
     writer.frame(node->canonical());
     writer.frame(encode(node->bindingData()));
   }
+}
+} // namespace
+
+Digest archiveDigest(const Snapshot &snapshot) {
+  Writer writer;
+  serialize(writer, snapshot);
+  return writer.finish();
+}
+
+Digest writeArchive(const Snapshot &snapshot, const Path &destination) {
+  Writer writer(destination);
+  serialize(writer, snapshot);
   return writer.publish(destination);
 }
 

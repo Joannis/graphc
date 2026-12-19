@@ -47,7 +47,7 @@ find_package(Threads REQUIRED)
 add_library(graphc_query lib/Query/Query.cpp lib/Query/Cache.cpp lib/Query/Index.cpp lib/Query/Parallel.cpp)
 target_link_libraries(graphc_query PUBLIC graphc_graph PRIVATE SQLite::SQLite3 Threads::Threads)
 
-add_library(graphc_exchange lib/Cache/Exchange.cpp lib/Cache/Directory.cpp lib/Cache/Signing.cpp)
+add_library(graphc_exchange lib/Cache/Attestation.cpp lib/Cache/Exchange.cpp lib/Cache/Directory.cpp lib/Cache/Signing.cpp)
 target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 GraphC::Sodium)
 
 add_library(graphc_semantics lib/Semantics/Type.cpp lib/Semantics/Collections.cpp lib/Semantics/Function.cpp
@@ -188,7 +188,7 @@ add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
 add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sources.cpp
-  lib/API/Session.cpp lib/API/Differentiation.cpp lib/API/Optimization.cpp lib/API/Async.cpp lib/API/Tensor.cpp lib/API/Live.cpp lib/API/LiveStore.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
+  lib/API/Session.cpp lib/API/Release.cpp lib/API/Differentiation.cpp lib/API/Optimization.cpp lib/API/Async.cpp lib/API/Tensor.cpp lib/API/Live.cpp lib/API/LiveStore.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/Packages.cpp lib/API/Workspace.cpp lib/API/WorkspaceGraph.cpp lib/API/WorkspaceFiles.cpp
   lib/Packages/Conformance.cpp
   lib/API/SourceBuild.cpp lib/API/Application.cpp lib/API/ApplicationSource.cpp lib/API/ApplicationBuild.cpp
@@ -217,7 +217,7 @@ add_custom_command(OUTPUT "${graphc_standard}"
   VERBATIM)
 target_sources(graphc_api PRIVATE lib/API/Standard.cpp "${graphc_standard}")
 target_include_directories(graphc_api PRIVATE "${PROJECT_BINARY_DIR}/generated")
-add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/LiveServer.cpp tools/graphc/Cache.cpp
+add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/LiveServer.cpp tools/graphc/Cache.cpp tools/graphc/Release.cpp
   tools/graphc/Standard.cpp tools/graphc/Application.cpp tools/Project.cpp
   tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp tools/graphc/Certificate.cpp tools/graphc/Packages.cpp)
 target_include_directories(graphc PRIVATE "${PROJECT_BINARY_DIR}/generated")

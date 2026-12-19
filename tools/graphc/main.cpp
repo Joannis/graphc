@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "Build.h"
+#include "Release.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
@@ -106,6 +107,11 @@ Value help(std::string_view command = {}) {
       {"snapshot", Array{"graphc snapshot export DB NEW_FILE [--module UUID] [view]",
                          "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] "
                          "[--compose] [--allow-spec-changes] [options]"}},
+      {"release",
+       Array{"graphc release pack DB DIR --sign KEY --root UUID --if-review DIGEST [view] "
+             "[options]",
+             "graphc release show DIR RELEASE --trust WORKER",
+             "graphc release verify DIR RELEASE --trust WORKER [--audit] [options]"}},
       {"cache",
        Array{"graphc cache keygen NEW_KEY",
              "graphc cache export DB DIR --sign KEY [--target TRIPLE] [--module "
@@ -194,7 +200,7 @@ Value help(std::string_view command = {}) {
   bool authoring = command == "session" || command == "call" || command == "apply" ||
                    command == "preview" || command == "package";
   bool pinned = command == "build" || command == "run" || command == "verify" ||
-                command == "snapshot" || command == "cache";
+                command == "snapshot" || command == "cache" || command == "release";
   if (pinned || command == "smt" || command == "certificate" || command == "package")
     result["view"] = "--branch NAME | --branch=NAME | --snapshot N";
   if (authoring || pinned) {
@@ -205,7 +211,7 @@ Value help(std::string_view command = {}) {
       flags.emplace_back("--live-store DB");
     if (command == "session" || command == "call" || command == "package")
       flags.emplace_back("--packages FILE");
-    if (command == "cache")
+    if (command == "cache" || command == "release")
       std::erase(flags, Value("--no-cache"));
     result["options"] = std::move(flags);
   }
@@ -294,6 +300,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"task_format", TaskFormat},
                   {"async_format", AsyncPlan::Format},
                   {"tensor_format", tensor::Format},
+                  {"release_format", exchange::format(exchange::Role::Release)},
                   {"workspace_format", PackageWorkspace::Format},
                   {"test_bytes_format", PackageWorkspace::BytesFormat},
                   {"application_format", ApplicationHost::Format},
@@ -343,6 +350,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
     return packageCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "stdlib")
     return standardCommand(argc, argv);
+  if (argc >= 2 && std::string_view(argv[1]) == "release")
+    return release::command(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "cache")
     return cacheCommand(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "demo")
@@ -365,7 +374,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
       "usage",
       "graphc version | tools | init [DIR] | demo DB | run DB | build DB | verify DB | "
       "session DB | live DB | async DB | call DB "
-      "METHOD | preview DB | apply DB | smt | snapshot | cache | package | stdlib");
+      "METHOD | preview DB | apply DB | smt | snapshot | cache | release | package | stdlib");
 }
 } // namespace
 
