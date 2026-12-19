@@ -320,6 +320,17 @@ changes, commit, and execute `entry` with `[4.0,7.0]` for
 for directional derivatives. See [differentiation semantics](rfcs/0086-forward-differentiation.md)
 for tangent precision, branches and invalidation.
 
+### Run a GPU kernel
+
+Use `graph.describe` topic `gpu` to get an example function and inputs.
+Call `graph.compile` with `emit` set to `gpu_mlir`, `metal` or `wgsl`.
+On macOS run `graph.execute` with `device: "metal_checked"` and
+`inputs: [[6,7],[-3,4]]`. Check the returned accelerator observation for
+device, kernel digest and CPU comparison. Use `metal` to omit the integer
+comparison. Floating kernels always require CPU agreement.
+The [GPU kernel ABI](rfcs/0087-gpu-kernels.md) documents WebGPU buffers
+and the supported pure subset.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

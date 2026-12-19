@@ -1,4 +1,5 @@
 #include "../Query/Index.h"
+#include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/Compiler.h"
 #include <algorithm>
 #include <array>
@@ -134,6 +135,7 @@ std::string emitObject(std::string_view text, NodeID id, const Target &target) {
 void registerCompiler(Engine &engine, const Target &target) {
   target.validate();
   registerSemantics(engine);
+  registerAccelerator(engine);
   engine.define("mlir", GRAPHC_MLIR_VERSION,
                 Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 11}},
                 [](Context &ctx, NodeID id, const Value &) {

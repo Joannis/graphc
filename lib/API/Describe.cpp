@@ -47,11 +47,11 @@ Object taskHelp() {
 } // namespace
 
 Array topics() {
-  return {"overview", "function",       "types",    "expressions", "contract", "test",
-          "policy",   "module",         "example",  "input",       "constant", "batch",
-          "layout",   "capabilities",   "refactor", "equivalence", "memory",   "packages",
-          "stdlib",   "service",        "native",   "flow",        "tasks",    "callbacks",
-          "generics", "differentiation"};
+  return {"overview", "function",        "types",    "expressions", "contract", "test",
+          "policy",   "module",          "example",  "input",       "constant", "batch",
+          "layout",   "capabilities",    "refactor", "equivalence", "memory",   "packages",
+          "stdlib",   "service",         "native",   "flow",        "tasks",    "callbacks",
+          "generics", "differentiation", "gpu"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -68,6 +68,23 @@ Value describe(const SessionOptions &options, const Value &args) {
                        "are runtime observations. Query fields:[tasks] for the declaration.";
     return help;
   }
+  if (topic == "gpu")
+    return Object{
+        {"payload",
+         Object{{"interface", Object{{"params", Array{"i32", "i32"}}, {"result", "i32"}}},
+                {"effects", Array{}},
+                {"body", Array{"mul", Array{"arg", 0}, Array{"arg", 1}}}}},
+        {"emit", Array{"gpu_mlir", "metal", "wgsl"}},
+        {"device", Array{"cpu", "metal", "metal_checked"}},
+        {"inputs", Array{Array{6, 7}, Array{-3, 4}}},
+        {"contract", "One independent lane per row. Pure homogeneous i32, u32 or f32 scalar "
+                     "inputs and result, arithmetic, bits, comparisons, selection, lets and "
+                     "acyclic calls. CPU agreement mandatory for f32. No device performance "
+                     "or numeric proof is inferred from host evidence."},
+        {"workflow", "Select emit in graph.compile. For live Metal on macOS pass device to "
+                     "graph.execute. metal_checked requires all CPU results to agree. "
+                     "No implicit fallback. WGSL uses one u32 storage column per argument "
+                     "and a result buffer last, with 64 threads per group."}};
   if (topic == "differentiation")
     return Object{
         {"payload",

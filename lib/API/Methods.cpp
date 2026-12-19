@@ -332,16 +332,32 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["description"] = "Pin public_interface from graph.exports when using entry.";
   }
   if (key == "emit")
-    result["enum"] = Array{"object", "mlir", "llvm_ir"};
+    result["enum"] = Array{"object", "mlir", "llvm_ir", "gpu_mlir", "metal", "wgsl"};
+  if (key == "device")
+    result["enum"] = Array{"cpu", "metal", "metal_checked"};
   if (key == "triple") {
     result["enum"] = Target::triples();
     result["description"] = "Compilation target. Defaults to the session target.";
   }
   if (key == "query")
-    result["enum"] = Array{"type_check",    "mlir",         "llvm_ir",         "compile",
-                           "reproduce",     "run_test",     "verify_contract", "verify_proof",
-                           "smt",           "check_module", "fixture",         "type_layout",
-                           "constant_value"};
+    result["enum"] = Array{"type_check",
+                           "mlir",
+                           "llvm_ir",
+                           "compile",
+                           "reproduce",
+                           "run_test",
+                           "verify_contract",
+                           "verify_proof",
+                           "smt",
+                           "check_module",
+                           "fixture",
+                           "type_layout",
+                           "constant_value",
+                           "gpu_mlir",
+                           "metal",
+                           "wgsl",
+                           "specialization",
+                           "check_derivative"};
   if (key == "expected")
     result["type"] = Array{"boolean", "number", "array", "object", "string"};
   if (key == "data" || key == "input" || key == "expected_output") {
@@ -798,7 +814,8 @@ const std::vector<Method> &methods() {
        view({"id"}, true)},
       {"graph.compile",
        "Compile one function and its dependencies or all functions. Return object hashes "
-       "and task schedule identities, or select mlir or llvm_ir for one id or public entry.",
+       "and task schedule identities, or select mlir, llvm_ir, gpu_mlir, metal or wgsl for "
+       "one id or public entry.",
        {},
        view({"id", "entry", "expect_interface", "emit", "triple", "verbose"}, true)},
       {"graph.input",
@@ -818,10 +835,10 @@ const std::vector<Method> &methods() {
        "further bytes. Supply input inline or input_digest from graph.input. External calls "
        "require replay or live=true with host grants. Live calls can have side effects. "
        "Use stream with one initial state and input or ordered stream.fixtures for chunked "
-       "I/O.",
+       "I/O. Use device metal or metal_checked for pure row kernels. See topic gpu.",
        {},
        view({"id", "entry", "expect_interface", "args", "inputs", "input", "input_digest",
-             "live", "replay", "memory_bytes", "stream", "verbose"})},
+             "live", "replay", "memory_bytes", "stream", "verbose", "device"})},
       {"graph.output",
        "Retrieve up to 32768 bytes at an offset by digest from the last graph.execute in "
        "this session. Data is UTF-8 or a hex object.",

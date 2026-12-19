@@ -2,6 +2,7 @@
 #include "../Verification/Assertions.h"
 #include "Internal.h"
 #include "Structural.h"
+#include "graphc/Lowering/Accelerator.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
@@ -268,8 +269,9 @@ Value explain(Engine &engine, const Value &args) {
   auto query = text(args, "query", defaultQuery);
   if (query.empty() ||
       (query != defaultQuery && !(kind == NodeKind::Contract && query == "smt") &&
-       !(kind == NodeKind::Function && (query == "type_check" || query == "mlir" ||
-                                        query == "llvm_ir" || query == "reproduce"))))
+       !(kind == NodeKind::Function &&
+         (query == "type_check" || query == "mlir" || query == "llvm_ir" ||
+          acceleratorFormat(query) || query == "reproduce"))))
     throw Error("query", "no such built-in query for this node kind", target.str());
   auto inspection = engine.explain(query, target);
   auto fields = header(engine.view());

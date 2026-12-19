@@ -11,6 +11,12 @@ Value Session::execute(const Value &args) {
   outputs.clear();
   streamOutput.reset();
   auto runner = options.runner;
+  auto device = api::text(args, "device", "cpu");
+  if (device != "cpu" && device != "metal" && device != "metal_checked")
+    throw Error("device", "expected cpu, metal or metal_checked");
+  if (device != "cpu" && (args.find("input") || args.find("input_digest") ||
+                          args.find("stream") || args.find("replay") || args.find("live")))
+    throw Error("device", "Metal execution takes pure argument rows only");
   if (auto *budget = args.find("memory_bytes")) {
     auto amount = budget->unsignedInteger();
     if (amount > runner.memoryBytes)
@@ -115,6 +121,19 @@ Value Session::execute(const Value &args) {
       cases.emplace_back(row.array());
   } else {
     cases.emplace_back(args.at("args").array());
+  }
+
+  if (device != "cpu") {
+    Object observation;
+    auto values =
+        runner.executeMetal(engine, subject, cases, device == "metal_checked", observation);
+    result["accelerator"] = std::move(observation);
+    if (inputs)
+      result["results"] = std::move(values);
+    else
+      result["result"] = std::move(values.front());
+    result["stats"] = statistics(engine, api::flag(args, "verbose"));
+    return result;
   }
 
   std::vector<std::string> captured;

@@ -93,6 +93,9 @@ struct Runner {
   // Borrow non-contiguous rows, including arrays nested inside a JSON
   // request. The runner retains no references after this call returns.
   using Row = std::reference_wrapper<const Array>;
+  // Compiler-generated shaders only. Floating-point rows always require CPU agreement.
+  Array executeMetal(Engine &, NodeID, std::span<const Row>, bool compare,
+                     Object &observation) const;
   Array executeRows(Engine &engine, NodeID subject, std::span<const Row> cases,
                     std::string *entryObject = nullptr, const Input *input = nullptr,
                     std::vector<std::string> *outputs = nullptr,

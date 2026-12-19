@@ -3,6 +3,7 @@
 #include "Internal.h"
 #include "Library.h"
 #include "Structural.h"
+#include "graphc/Lowering/Accelerator.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Component.h"
@@ -34,14 +35,17 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
     return unit;
   };
   if (emit != "object") {
-    if (emit != "mlir" && emit != "llvm_ir")
-      throw Error("emit", "expected object, mlir or llvm_ir");
+    bool gpu = acceleratorFormat(emit);
+    if (gpu && args.find("triple"))
+      throw Error("target", "CPU triple does not select a GPU architecture");
+    if (emit != "mlir" && emit != "llvm_ir" && !gpu)
+      throw Error("emit", "expected object, mlir, llvm_ir, gpu_mlir, metal or wgsl");
     auto subject = root ? *root : selectedFunction(engine, args);
     auto result = engine.run(emit, subject);
     if (result.bytes.size() > 512 * 1024)
       throw Error("limit", "IR exceeds the response limit");
     return describeUnit(subject, {{"id", subject.str()},
-                                  {"target", target.triple},
+                                  {"target", gpu ? emit : target.triple},
                                   {"format", emit},
                                   {"ir", std::move(result.bytes)},
                                   {"resolutions", std::move(selected)},

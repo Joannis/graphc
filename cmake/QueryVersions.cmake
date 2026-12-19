@@ -34,6 +34,9 @@ graphc_query_version(graphc_semantics TYPE 12 ${graph} ${types} lib/Semantics/Ch
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
 graphc_query_version(graphc_semantics MODULE 6 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
+set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/Accelerator.cpp)
+graphc_query_version(graphc_compiler GPU 1 ${gpu})
+graphc_query_version(graphc_compiler SHADER 1 ${gpu})
 graphc_query_version(graphc_compiler MLIR 10 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler OBJECT 5 ${abi} lib/Lowering/Codegen.cpp)
@@ -75,6 +78,7 @@ graphc_query_version(graphc_verification EQUIVALENCE 5 ${symbolic}
 graphc_query_version(graphc_verification SMT 12 ${symbolic}
   lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
+  tools/graph-runner/Metal.mm lib/Runtime/Accelerator.cpp
   tools/graph-runner/Filter.h tools/graph-runner/Filter.cpp tools/graph-runner/Transfers.h
   tools/graph-runner/Tasks.h lib/Runtime/TaskRuntime.h lib/Runtime/Tasks.c
   lib/Runtime/Memory.h lib/Runtime/Memory.c)

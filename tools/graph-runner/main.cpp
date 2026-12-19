@@ -543,9 +543,40 @@ template <class T> T unwrap(llvm::Expected<T> expected) {
 }
 } // namespace
 
-int main() {
+#ifdef __APPLE__
+graphc::Value executeMetal(const graphc::Value &request);
+#endif
+
+int main(int argc, char **argv) {
   try {
     restrictWorker();
+    if (argc == 2 && std::string_view(argv[1]) == "--metal") {
+#ifdef __APPLE__
+      std::string bytes;
+      char buffer[8192];
+      for (;;) {
+        auto n = read(STDIN_FILENO, buffer, sizeof(buffer));
+        if (n < 0 && errno == EINTR)
+          continue;
+        if (!n)
+          break;
+        if (n < 0 || bytes.size() + size_t(n) > 1024 * 1024)
+          throw Error("protocol", "invalid accelerator request");
+        bytes.append(buffer, size_t(n));
+      }
+      auto request = decode(bytes);
+      if (request.at("worker") != implementation ||
+          request.at("format") != "graphc.metal/1" || request.object().size() != 4)
+        throw Error("protocol", "accelerator implementation mismatch");
+      auto result = executeMetal(request).object();
+      result["worker"] = implementation;
+      sendReply(encode(result));
+#else
+      throw Error("device_unavailable", "Metal execution requires macOS");
+#endif
+    }
+    if (argc != 1)
+      throw Error("protocol", "unexpected worker arguments");
     execute();
   } catch (const Error &error) {
     fail(error);

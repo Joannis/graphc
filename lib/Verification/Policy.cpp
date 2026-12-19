@@ -84,7 +84,7 @@ Value statistics(const Engine &engine, bool verbose) {
     executed += s.executions;
     reused += s.reused;
     hits += s.memoryHits;
-    if (name == "compile")
+    if (name == "compile" || name == "metal" || name == "wgsl")
       compilations += s.executions;
     if (name == "type_check" || name == "type_layout" || name == "constant_value" ||
         name == "check_module" || name == "verify_contract" || name == "verify_proof" ||

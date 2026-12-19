@@ -62,7 +62,7 @@ target_link_libraries(graphc_dialect PUBLIC GraphC::MLIR graphc_graph)
 
 add_library(graphc_abi lib/Lowering/ABI.cpp)
 target_link_libraries(graphc_abi PUBLIC graphc_graph)
-add_library(graphc_compiler lib/Lowering/Materialize.cpp lib/Lowering/Lower.cpp
+add_library(graphc_compiler lib/Lowering/Accelerator.cpp lib/Lowering/Materialize.cpp lib/Lowering/Lower.cpp
   lib/Lowering/Codegen.cpp lib/Lowering/Units.cpp lib/Lowering/Catalog.cpp)
 target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE graphc_dialect)
 add_dependencies(graphc_compiler GraphCSemIncGen)
@@ -97,7 +97,7 @@ file(READ lib/Runtime/FrameCommand.c GRAPHC_FRAME_COMMAND_C)
 configure_file(cmake/Hosts.h.in generated/Hosts.h @ONLY)
 add_library(graphc_wire lib/API/JSON.cpp lib/API/Parse.cpp)
 target_link_libraries(graphc_wire PUBLIC graphc_graph PRIVATE GraphC::LLVM)
-add_library(graphc_runtime lib/Runtime/Input.cpp lib/Runtime/Output.cpp lib/Runtime/Fixture.cpp
+add_library(graphc_runtime lib/Runtime/Accelerator.cpp lib/Runtime/Input.cpp lib/Runtime/Output.cpp lib/Runtime/Fixture.cpp
   lib/Runtime/Capabilities.cpp lib/Runtime/Broker.cpp lib/Runtime/Process.cpp
   lib/Runtime/Runner.cpp lib/Runtime/Stream.cpp lib/Runtime/Reply.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp
   lib/Runtime/Library.cpp)
@@ -109,6 +109,13 @@ set_target_properties(graphc_memory PROPERTIES C_STANDARD 11 C_EXTENSIONS OFF)
 add_executable(graph-runner tools/graph-runner/main.cpp tools/graph-runner/Filter.cpp lib/Runtime/Tasks.c)
 target_link_libraries(graph-runner PRIVATE graphc_memory)
 target_link_libraries(graph-runner PRIVATE graphc_abi GraphC::LLVM)
+if(APPLE)
+  enable_language(OBJCXX)
+  target_sources(graph-runner PRIVATE tools/graph-runner/Metal.mm)
+  set_source_files_properties(tools/graph-runner/Metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  set_target_properties(graph-runner PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
+  target_link_libraries(graph-runner PRIVATE "-framework Metal" "-framework Foundation")
+endif()
 if(GRAPHC_SECCOMP)
   target_compile_definitions(graph-runner PRIVATE GRAPHC_SECCOMP)
   target_compile_definitions(graphc_runtime PRIVATE GRAPHC_SECCOMP)
