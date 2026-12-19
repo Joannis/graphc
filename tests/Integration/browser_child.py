@@ -34,15 +34,21 @@ def stop_browser(process):
         except ProcessLookupError:
             pass
         process.wait(timeout=5)
-    for action in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, action)
-            deadline = time.monotonic() + 2
-            while time.monotonic() < deadline:
-                os.killpg(process.pid, 0)
-                time.sleep(0.02)
-        except ProcessLookupError:
-            return
+    # Probe first so normally exiting helpers have time to shut down.
+    # Darwin can report EPERM while the last member is being reaped.
+    # Retry a read-only probe in that window. A persistent failure still
+    # fails the test, as does a group that outlives the final deadline.
+    for action in (0, signal.SIGTERM, signal.SIGKILL):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(process.pid, action)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                pass
+            action = 0
+            time.sleep(0.02)
     raise RuntimeError("browser helper did not exit")
 
 
