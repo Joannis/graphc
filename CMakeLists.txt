@@ -35,6 +35,7 @@ add_library(graphc_graph
   lib/Graph/Database.cpp
   lib/Graph/Expressions.cpp
   lib/Graph/Graph.cpp
+  lib/Graph/Journal.cpp
   lib/Graph/Pages.cpp
   lib/Graph/Search.cpp
   lib/Graph/Store.cpp
@@ -179,7 +180,7 @@ add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
 add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sources.cpp
-  lib/API/Session.cpp lib/API/Differentiation.cpp lib/API/Optimization.cpp lib/API/Async.cpp lib/API/Live.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
+  lib/API/Session.cpp lib/API/Differentiation.cpp lib/API/Optimization.cpp lib/API/Async.cpp lib/API/Live.cpp lib/API/LiveStore.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/Packages.cpp lib/API/Workspace.cpp lib/API/WorkspaceGraph.cpp lib/API/WorkspaceFiles.cpp
   lib/Packages/Conformance.cpp
   lib/API/SourceBuild.cpp lib/API/Application.cpp lib/API/ApplicationSource.cpp lib/API/ApplicationBuild.cpp

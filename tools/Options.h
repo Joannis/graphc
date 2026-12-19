@@ -58,7 +58,7 @@ inline void collectOption(std::vector<char *> &common, int &index, int argc, cha
   std::string_view flag(argv[index]);
   common.push_back(argv[index]);
   if ((flag == "--policy" || flag == "--policy-file" || flag == "--capabilities" ||
-       flag == "--packages" || numericOption(flag)) &&
+       flag == "--packages" || flag == "--live-store" || numericOption(flag)) &&
       index + 1 < argc)
     common.push_back(argv[++index]);
 }
@@ -74,13 +74,16 @@ struct MCPOptions : ProjectOptions {
 
 inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verbose = nullptr,
                                     MCPOptions *mcp = nullptr, bool allowGrants = false,
-                                    bool allowPackages = false) {
+                                    bool allowPackages = false, bool allowLive = false) {
   SessionOptions options{Runner::sibling(argv[0])};
   bool selectedPolicy = false;
   for (int i = first; i < argc; ++i) {
     std::string_view flag(argv[i]);
     if (flag == "--verbose" && verbose)
       *verbose = true;
+    else if (flag == "--live-store" && (mcp || allowLive) && options.liveStore.empty() &&
+             i + 1 < argc)
+      options.liveStore = pathArgument(argv[++i]);
     else if (flag == "--structured-only" && mcp)
       mcp->structuredOnly = true;
     else if (flag == "--db" && mcp && mcp->database.empty() && i + 1 < argc)

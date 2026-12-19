@@ -166,3 +166,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0118 — Continuous verified optimization](rfcs/0118-continuous-optimization.md)
 - [0119 — Asynchronous task trees](rfcs/0119-async-runtime.md)
 - [0120 — Verified additions to a package export](rfcs/0120-export-refinement.md)
+- [0121 — Durable live state and response recovery](rfcs/0121-durable-live-state.md)

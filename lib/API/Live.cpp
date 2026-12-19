@@ -1,4 +1,4 @@
-#include "Internal.h"
+#include "Live.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Input.h"
 #include "graphc/Verification/Library.h"
@@ -7,26 +7,6 @@
 // The supervisor owns portable value state, never a pointer into an executable
 // or arena. A generation is immutable. Workers live for one invocation.
 namespace graphc::api {
-struct LiveCode {
-  Snapshot graph;
-  NodeID entry;
-  Signature sig;
-  std::string branch;
-  std::optional<NodeID> checker;
-  std::optional<Digest> checkerBinding;
-  Runner::ObjectPins pins;
-  Digest digest;
-};
-
-struct LiveInstance {
-  std::shared_ptr<const LiveCode> code;
-  Value state;
-  uint64_t generation, sequence;
-};
-
-namespace {
-constexpr size_t MaxInstances = 16;
-
 Object describeLive(std::string_view handle, const LiveInstance &live, bool verbose) {
   auto &code = *live.code;
   Object result{{"format", "graphc.live/1"},
@@ -38,6 +18,10 @@ Object describeLive(std::string_view handle, const LiveInstance &live, bool verb
                 {"snapshot", code.graph.digest().hex()},
                 {"code", code.digest.hex()},
                 {"state", live.state}};
+  if (live.head) {
+    result["checkpoint"] = live.checkpoint;
+    result["head"] = live.head->hex();
+  }
   if (code.checker)
     result["state_check"] = code.checker->str();
   if (verbose) {
@@ -47,6 +31,9 @@ Object describeLive(std::string_view handle, const LiveInstance &live, bool verb
   }
   return result;
 }
+
+namespace {
+constexpr size_t MaxInstances = 16;
 
 void checkStep(const Signature &sig) {
   if (sig.parameters.size() != 2 || sig.hasCollections() || sig.effects.memory ||
@@ -119,8 +106,9 @@ std::shared_ptr<const LiveCode> prepare(Engine &engine, const SessionOptions &op
                         migration ? Value(migration->str()) : Value{},
                         options.target.identity(), options.runner.identity(),
                         options.policy.value(), std::move(objects), std::move(proofs)}));
-  return std::make_shared<const LiveCode>(LiveCode{
-      snapshot, entry, sig, std::move(branch), checker, binding, std::move(pins), digest});
+  return std::make_shared<const LiveCode>(LiveCode{snapshot, entry, sig, std::move(branch),
+                                                   checker, binding, std::move(pins), digest,
+                                                   migration});
 }
 
 uint64_t next(uint64_t n) {
@@ -134,7 +122,21 @@ uint64_t next(uint64_t n) {
 namespace graphc {
 Value Session::live(std::string_view op, const Value &args) {
   using namespace api;
-  bool start = op == "graph.live_start", verbose = flag(args, "verbose");
+  auto journal = [&]() -> Journal & {
+    if (options.liveStore.empty())
+      throw Error("checkpoint", "durable state requires --live-store DB at launch");
+    if (!liveJournal)
+      liveJournal = std::make_shared<Journal>(options.liveStore.string());
+    return *liveJournal;
+  };
+  if (args.find("checkpoint"))
+    Journal::checkKey(text(args, "checkpoint"));
+  if (op == "graph.live_history")
+    return liveHistory(journal(), args);
+  bool resume = op == "graph.live_resume", rebind = flag(args, "rebind");
+  bool start = op == "graph.live_start" || resume, verbose = flag(args, "verbose");
+  if (rebind && !args.find("if_head"))
+    throw Error("field", "rebinding a checkpoint requires if_head");
   if (!options.target.isNative())
     throw Error("target", "live steps require the native target");
   if (start && instances.size() >= MaxInstances)
@@ -146,11 +148,39 @@ Value Session::live(std::string_view op, const Value &args) {
     if (slot == instances.end())
       throw Error("instance", "unknown or closed live instance");
     before = slot->second;
-    if (op == "graph.live_status")
-      return describeLive(handle, *before, true);
+    bool stale = before->head && !journal().current(before->checkpoint, *before->head);
+    if (op == "graph.live_status") {
+      auto result = describeLive(handle, *before, true);
+      if (before->head)
+        result["stale"] = stale;
+      return result;
+    }
+    if (stale && op != "graph.live_stop")
+      throw Error("conflict", "checkpoint was advanced by another writer, resume it");
+    if (op == "graph.live_receipt" || (op == "graph.live_step" && before->head)) {
+      if (!args.find("request_id"))
+        throw Error("field", "a durable event requires a unique request_id");
+      if (auto prior = readReceipt(journal(), *before, args, outputs)) {
+        streamOutput.reset();
+        (*prior)["found"] = true;
+        return std::move(*prior);
+      }
+      if (op == "graph.live_receipt")
+        return Object{{"found", false}};
+    } else if (args.find("request_id"))
+      throw Error("checkpoint", "request_id requires a persistent checkpoint");
     if (args.at("generation").unsignedInteger() != before->generation ||
         args.at("sequence").unsignedInteger() != before->sequence)
       throw Error("conflict", "stale generation or sequence, inspect graph.live_status");
+    if (op == "graph.live_checkpoint") {
+      if (before->head)
+        throw Error("checkpoint", "instance already has a checkpoint");
+      auto after = std::make_shared<LiveInstance>(*before);
+      after->checkpoint = text(args, "checkpoint");
+      publishLive(journal(), *after, "checkpoint");
+      slot->second = after;
+      return describeLive(handle, *after, true);
+    }
     if (op == "graph.live_stop") {
       auto result = describeLive(handle, *before, verbose);
       result["closed"] = true;
@@ -173,8 +203,9 @@ Value Session::live(std::string_view op, const Value &args) {
     engine.event("jit_link");
     auto &state = answer.at("state");
     checkState(engine, options.runner, code, state);
-    auto after = std::make_shared<const LiveInstance>(
-        LiveInstance{before->code, state, before->generation, next(before->sequence)});
+    auto after = std::make_shared<LiveInstance>(
+        LiveInstance{before->code, state, before->generation, next(before->sequence),
+                     before->checkpoint, before->head});
     auto result = describeLive(handle, *after, verbose);
     result["action"] = answer.at("action");
     result["stats"] = statistics(engine, verbose);
@@ -187,8 +218,17 @@ Value Session::live(std::string_view op, const Value &args) {
       auto digest = output.digest();
       staged.emplace(digest, std::move(output));
     }
-    // No action, bytes or new state is published on a guard, timeout or
-    // failed post-state check. Stale retries cannot execute a second time.
+    // Commit the state and receipt before giving the host any bytes. A
+    // second process that raced this step must also win the same head CAS.
+    if (after->head) {
+      auto receipt = eventReceipt(*after, args, answer.at("action"),
+                                  input ? result.at("input") : Value{});
+      auto bytes = staged.empty() ? std::string_view{} : staged.begin()->second.bytes();
+      publishLive(journal(), *after, "step", receipt, bytes);
+      result["replayed"] = false;
+      result["receipt"] = std::move(receipt);
+      result["head"] = result["receipt_head"] = after->head->hex();
+    }
     outputs.swap(staged);
     streamOutput.reset();
     slot->second = std::move(after);
@@ -199,17 +239,28 @@ Value Session::live(std::string_view op, const Value &args) {
     throw Error("operation", "unknown live operation");
   if (args.find("if_review") && flag(args, "preview"))
     throw Error("field", "choose preview or if_review");
-  auto branch = text(args, "branch", start ? "main" : before->code->branch);
+  std::optional<Journal::Record> checkpoint;
+  if (resume)
+    checkpoint = readCheckpoint(journal(), args);
+  else if (start && args.find("checkpoint") && journal().head(text(args, "checkpoint")))
+    throw Error("conflict", "checkpoint already exists, use graph.live_resume");
+  const auto &activation = resume ? checkpoint->payload : args;
+  auto branch = text(activation, "branch", start ? "main" : before->code->branch);
   auto graph = args.find("snapshot") ? store.snapshot(args.at("snapshot").integer())
+               : resume              ? store.snapshot(activation.at("commit").integer())
                                      : store.head(branch);
+  if (resume && graph.digest().hex() != activation.at("snapshot").string())
+    throw Error("checkpoint", "committed graph differs from the checkpoint snapshot");
   (void)packages::installed(graph);
-  auto entry = args.find("id") ? id(args) : before->code->entry;
+  auto entry = start || args.find("id") ? id(activation) : before->code->entry;
   auto sig = readSignature(graph, entry, true);
   checkStep(sig);
   auto &stateType = sig.parameters[1];
   std::optional<NodeID> migration, checker;
-  if (args.find("state_check"))
-    checker = id(args, "state_check");
+  if (resume && activation.find("migration"))
+    migration = id(activation, "migration");
+  if (activation.find("state_check"))
+    checker = id(activation, "state_check");
   else if (before)
     checker = before->code->checker;
   if (before) {
@@ -251,20 +302,39 @@ Value Session::live(std::string_view op, const Value &args) {
       before->code->checkerBinding != code->checkerBinding)
     throw Error("incompatible_reload", "state check implementation or dependencies changed",
                 checker->str());
-  Value state = start ? args.at("state") : before->state;
-  if (migration) {
+  if (resume && !rebind && activation.at("code") != code->digest.hex())
+    throw Error(
+        "checkpoint",
+        "runtime, policy, verification or object binding changed, review before rebind");
+  Value state = start ? activation.at("state") : before->state;
+  // Recovery retains the migration's binding. It must not apply it twice.
+  if (migration && !resume) {
     state = options.runner.execute(engine, *migration, Array{state}, nullptr, nullptr,
                                    nullptr, &code->pins);
     engine.event("jit_link");
   }
   checkState(engine, options.runner, *code, state);
-  auto after = std::make_shared<const LiveInstance>(
-      LiveInstance{code, std::move(state), start ? 1 : next(before->generation),
-                   start ? 0 : before->sequence});
+  auto after = std::make_shared<LiveInstance>(LiveInstance{
+      code, std::move(state), start ? 1 : next(before->generation),
+      start ? 0 : before->sequence, start ? text(args, "checkpoint") : before->checkpoint,
+      start ? std::nullopt : before->head});
+  if (resume) {
+    after->generation = activation.at("generation").unsignedInteger();
+    after->sequence = activation.at("sequence").unsignedInteger();
+    if (rebind)
+      after->generation = next(after->generation);
+    after->head = checkpoint->digest;
+    if (!journal().current(after->checkpoint, *after->head))
+      throw Error("conflict", "checkpoint changed while recovering");
+  }
   bool preview = flag(args, "preview");
   auto result = describeLive(handle, *after, true);
   result["ok"] = true;
-  result["status"] = start ? "started" : preview ? "preview" : "reloaded";
+  result["status"] = rebind    ? "rebound"
+                     : resume  ? "resumed"
+                     : start   ? "started"
+                     : preview ? "preview"
+                               : "reloaded";
   result["stats"] = statistics(engine, verbose);
   result["obligations"] = report.evidence.size() + report.analyses.size();
   if (!report.analyses.empty())
@@ -284,8 +354,15 @@ Value Session::live(std::string_view op, const Value &args) {
       result["active"] = describeLive(handle, *before, false);
       return result;
     }
+  }
+  if (!after->checkpoint.empty() && (!resume || rebind)) {
+    publishLive(journal(), *after, rebind ? "rebind" : start ? "start" : "reload");
+    result["head"] = after->head->hex();
+    result["checkpoint"] = after->checkpoint;
+  }
+  if (before)
     slot->second = std::move(after);
-  } else if (!instances.emplace(handle, std::move(after)).second)
+  else if (!instances.emplace(handle, std::move(after)).second)
     throw Error("instance", "live instance collision");
   return result;
 }

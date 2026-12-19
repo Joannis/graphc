@@ -13,7 +13,7 @@ class Lease;
 class Database {
 public:
   std::mutex mutex;
-  enum class Mode { Store, CacheReader };
+  enum class Mode { Store, CacheReader, Journal };
   explicit Database(const std::string &path, Mode mode = Mode::Store);
   void execute(const char *sql) const;
   sqlite3 *get() const { return handle.get(); }

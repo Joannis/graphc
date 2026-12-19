@@ -689,6 +689,16 @@ Inspect `compatibility.added_guarantees` separately from affected bodies
 in an upgrade preview. A new proof carries its own preconditions. Existing
 imports still pin full descriptors. See [RFC 0120](rfcs/0120-export-refinement.md).
 
+### Recover event state
+
+Launch with `--live-store DB` for one trusted application's private journal.
+Set `checkpoint` on `graph.live_start` and supply a unique `request_id` per
+step. Reopen with `graph.live_resume`. Compare the original event using
+`graph.live_receipt` or retry it unchanged. The outer counters are current,
+the receipt counters belong to the successful step. Use `graph.live_history`
+for restart and upgrade metadata. [RFC 0121](rfcs/0121-durable-live-state.md)
+describes the trust boundary and explicit rebind.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

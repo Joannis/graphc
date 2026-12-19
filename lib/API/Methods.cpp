@@ -62,9 +62,9 @@ std::string_view fieldType(std::string_view key) {
       key == "bytes" || key == "if_base" || key == "min_size" || key == "min_count" ||
       key == "expect" || key == "memory_bytes")
     return "integer";
-  if (key == "webgpu" || key == "wasm" || key == "verbose" || key == "preview" ||
-      key == "summary_only" || key == "live" || key == "verify" || key == "include_lock" ||
-      key == "trust_external" || key == "locked" || key == "checked")
+  if (key == "rebind" || key == "webgpu" || key == "wasm" || key == "verbose" ||
+      key == "preview" || key == "summary_only" || key == "live" || key == "verify" ||
+      key == "include_lock" || key == "trust_external" || key == "locked" || key == "checked")
     return "boolean";
   if (key == "state" || key == "event" || key == "body" || key == "expected" ||
       key == "predicate" || key == "input" || key == "expected_output" || key == "data" ||
@@ -111,6 +111,10 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["minimum"] = 1;
     result["maximum"] = key == "limit" ? 100 : 256;
   }
+  if (key == "checkpoint" || key == "request_id")
+    result["pattern"] = "^[a-zA-Z0-9._:-]{1,128}$";
+  if (key == "if_head")
+    result["pattern"] = "^[0-9a-f]{64}$";
   if (key == "generation")
     result["minimum"] = 1;
   if (key == "offset" || key == "sequence")
@@ -890,7 +894,25 @@ const std::vector<Method> &methods() {
        "Activate a verified committed (Event, State) -> {action, state} function. Provide "
        "typed state and optionally a pure state_check UUID. See topic live.",
        {"id", "state"},
-       {"state_check", "branch", "snapshot", "verbose"}},
+       {"state_check", "branch", "snapshot", "verbose", "checkpoint"}},
+      {"graph.live_checkpoint",
+       "Attach a new durable journal name to an active session. Requires --live-store.",
+       {"instance", "generation", "sequence", "checkpoint"},
+       {}},
+      {"graph.live_resume",
+       "Reverify and recover the last committed checkpoint. Explicit rebind requires "
+       "if_head.",
+       {"checkpoint"},
+       {"if_head", "snapshot", "rebind", "verbose"}},
+      {"graph.live_history",
+       "Read checkpoint metadata newest first, optionally starting at serial from.",
+       {"checkpoint"},
+       {"from", "limit"}},
+      {"graph.live_receipt",
+       "Recover a committed response without executing it. Optionally compare event and "
+       "input.",
+       {"instance", "request_id"},
+       {"event", "input"}},
       {"graph.live_status",
        "Inspect the current generation, state and next sequence for one live instance.",
        {"instance"},
@@ -899,7 +921,7 @@ const std::vector<Method> &methods() {
        "Run one event in a worker. Supply the returned generation and sequence. A guard or "
        "failed post-state check discards all changes.",
        {"instance", "generation", "sequence", "event"},
-       {"input", "verbose"}},
+       {"input", "verbose", "request_id"}},
       {"graph.reload",
        "Verify and activate a committed generation between events. Preserve the state or use "
        "a pure migration UUID. Use preview and if_review for an explicit handoff.",

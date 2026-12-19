@@ -319,9 +319,15 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"reload",
          "Use preview=true and pass review as if_review on activation. State changes need an "
          "explicit migration. An existing state_check must be restated when migrating."},
+        {"persistence",
+         "With --live-store DB, set checkpoint on start or attach with "
+         "graph.live_checkpoint. "
+         "Pass request_id with every event. Recover committed responses with "
+         "graph.live_receipt. "
+         "Reopen with graph.live_resume. Inspect generations with graph.live_history."},
         {"scope",
-         "Session-local inline state. Only byte input and output effects. No native handles, "
-         "sockets or task entries. A failed operation retains the active generation."}};
+         "Inline state and byte input and output only. No native handles or task entries. "
+         "A failed operation retains the active generation."}};
   }
   if (topic == "construction")
     return Object{

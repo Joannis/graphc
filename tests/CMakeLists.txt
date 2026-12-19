@@ -1,5 +1,5 @@
 include(GoogleTest)
-add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/ExpressionsTest.cpp Unit/StoreTest.cpp Unit/PagesTest.cpp Unit/SearchTest.cpp Unit/CompilerTest.cpp Unit/LibraryTest.cpp Unit/ComponentTest.cpp Unit/ModuleTest.cpp Unit/SessionTest.cpp Unit/ReplyTest.cpp
+add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/ToolchainTest.cpp Unit/GraphTest.cpp Unit/ExpressionsTest.cpp Unit/StoreTest.cpp Unit/JournalTest.cpp Unit/PagesTest.cpp Unit/SearchTest.cpp Unit/CompilerTest.cpp Unit/LibraryTest.cpp Unit/ComponentTest.cpp Unit/ModuleTest.cpp Unit/SessionTest.cpp Unit/ReplyTest.cpp
   Invalidation/Catalog.cpp Invalidation/Constants.cpp Invalidation/Functions.cpp Invalidation/Layouts.cpp Invalidation/QueryTest.cpp Invalidation/Parallel.cpp Integration/RunnerTest.cpp Verification/TestCases.cpp
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/ObligationSummary.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
@@ -242,6 +242,9 @@ set_tests_properties(api.analysis_policy PROPERTIES TIMEOUT 180)
 add_test(NAME api.adequacy COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/adequacy.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.adequacy PROPERTIES TIMEOUT 180)
+add_test(NAME api.checkpoint COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/checkpoint.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.checkpoint PROPERTIES TIMEOUT 180)
 add_test(NAME api.live COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/live.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.live PROPERTIES TIMEOUT 180)

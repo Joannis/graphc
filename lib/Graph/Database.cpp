@@ -117,6 +117,41 @@ Database::Database(const std::string &path, Mode mode) {
     fail();
   sqlite3_busy_timeout(get(), BusyTimeoutMs);
   execute("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF");
+  if (mode == Mode::Journal) {
+    // Operator-selected data must never be treated as a graph, cache or archive.
+    constexpr int JournalID = 0x47434c31; // GCL1
+    auto file = sqlite3_db_filename(get(), "main");
+    if (!file || !*file)
+      throw Error("journal", "a journal requires a persistent file");
+    if (scalar(*this, "PRAGMA application_id") == 0) {
+      Write write(*this);
+      if (!scalar(*this, "PRAGMA application_id") && !scalar(*this, "PRAGMA user_version") &&
+          !scalar(*this, "SELECT count(*) FROM sqlite_schema"))
+        execute(R"sql(
+          PRAGMA application_id=0x47434c31;
+          PRAGMA user_version=1;
+          CREATE TABLE journal(
+            stream TEXT, serial INTEGER, digest TEXT NOT NULL, request TEXT NOT NULL,
+            header BLOB NOT NULL, attachment BLOB NOT NULL,
+            PRIMARY KEY(stream,serial), UNIQUE(stream,digest),
+            CHECK(serial > 0), CHECK(length(header) <= 1048576),
+            CHECK(length(attachment) <= 16777216)
+          ) STRICT, WITHOUT ROWID;
+          CREATE UNIQUE INDEX receipt ON journal(stream,request) WHERE request <> '';
+          CREATE TABLE heads(
+            stream TEXT PRIMARY KEY, digest TEXT NOT NULL,
+            FOREIGN KEY(stream,digest) REFERENCES journal(stream,digest)
+          ) STRICT, WITHOUT ROWID;
+        )sql");
+      write.commit();
+    }
+    if (scalar(*this, "PRAGMA application_id") != JournalID ||
+        scalar(*this, "PRAGMA user_version") != 1)
+      throw Error("schema", "not a supported GraphC runtime journal");
+    enableWAL(*this);
+    execute("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON");
+    return;
+  }
   if (mode == Mode::CacheReader) {
     // The coordinator already owns a fully initialized store. Readers
     // must never create a file, run migrations or change journal mode.

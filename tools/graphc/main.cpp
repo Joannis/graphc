@@ -63,7 +63,8 @@ Value help(std::string_view command = {}) {
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"async", "graphc async DB --root UUID [--state JSON] [--branch NAME] [--interactive] "
                 "[options]"},
-      {"live", "graphc live DB --root UUID [--state JSON] [--check UUID] [--branch NAME] "
+      {"live", "graphc live DB (--root UUID [--state JSON] [--check UUID] [--branch NAME] "
+               "[--checkpoint NAME] | --resume NAME [--rebind HEAD]) [--live-store DB] "
                "[--follow] [options] < events.jsonl"},
       {"call",
        "graphc call DB graph.METHOD|stdlib.METHOD [--args JSON] [options] [< args.json]"},
@@ -165,9 +166,14 @@ Value help(std::string_view command = {}) {
   }
   if (command == "live") {
     result["options"] = launchFlags(false);
-    result["events"] = "Read initial state from the first line if --state is omitted. Next "
-                       "send {event: VALUE}, {status: true} or {reload: {}}. With --follow, "
-                       "check the branch before each event unless pinned is true.";
+    result["persistence"] =
+        "Use a separate --live-store DB with --checkpoint NAME or --resume NAME. "
+        "Supply a unique request_id per event. Retry the same event or "
+        "read {receipt: ID} to recover committed outputs.";
+    result["events"] =
+        "Read initial state from the first line unless resuming or using --state. Next "
+        "send {event: VALUE}, {status: true} or {reload: {}}. With --follow, "
+        "check the branch before each event unless pinned is true.";
   }
   if (command == "call")
     result["comparison"] = "Use graph.equivalence with id and target or a from commit. "
@@ -184,6 +190,8 @@ Value help(std::string_view command = {}) {
     auto flags = launchFlags(authoring);
     if (command == "session" || command == "call")
       flags.emplace_back("--capabilities FILE");
+    if (command == "session" || command == "call")
+      flags.emplace_back("--live-store DB");
     if (command == "session" || command == "call" || command == "package")
       flags.emplace_back("--packages FILE");
     if (command == "cache")

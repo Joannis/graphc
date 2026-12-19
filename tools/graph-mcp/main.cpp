@@ -225,6 +225,8 @@ int main(int argc, char **argv) {
       flags.emplace_back("--packages FILE");
       flags.emplace_back("--app-native FILE (operator-approved application link objects)");
       flags.emplace_back("--app-adapter-policy FILE (required live probe evidence)");
+      flags.emplace_back(
+          "--live-store DB (allow durable state in a separate runtime journal)");
       flags.emplace_back("--structured-only");
       flags.emplace_back("--tools NAME[,NAME...] (graph.* or stdlib.* methods)");
       std::cout

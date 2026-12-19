@@ -7,6 +7,7 @@
 #include <set>
 
 namespace graphc {
+class Journal;
 namespace api {
 struct LiveInstance;
 struct AsyncInstance;
@@ -70,6 +71,7 @@ struct SessionOptions {
   std::shared_ptr<const packages::Sources> sources{};
   std::optional<PackageWorkspace> workspace{};
   std::optional<ApplicationHost> application{};
+  std::filesystem::path liveStore{};
 };
 
 // Handles are private to a Session. Closing it discards all open transactions.
@@ -92,6 +94,7 @@ private:
   std::map<std::string, std::shared_ptr<api::AsyncInstance>, std::less<>> asynchronous;
   Value async(std::string_view op, const Value &args);
   Value live(std::string_view op, const Value &args);
+  std::shared_ptr<Journal> liveJournal;
   std::map<Digest, Output> outputs;
   std::optional<StreamResult> streamOutput;
   struct ReviewedEdit {

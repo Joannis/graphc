@@ -223,6 +223,10 @@
   children on every return path, including cancellation and timeout.
   Bind the schedule to execution evidence and artifacts. Do not infer
   host resource or timing bounds from a value proof.
+- Keep [live state](rfcs/0121-durable-live-state.md) in a separate
+  operator-granted journal. Verify recovered code and state. Commit
+  the new state and receipt with a single head comparison before exposing
+  an action. A recovered receipt is never an execution.
 - Bind every live socket to one [task](rfcs/0059-service-scheduling.md).
   Retire each worker before recycling its reply. Serialize shared updates,
   isolate private state and charge pending payloads before publication.

@@ -35,7 +35,7 @@ Value oneShot(int argc, char **argv) {
     }
   }
   auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, nullptr,
-                               nullptr, call, call);
+                               nullptr, call, call, call);
   Value args = Object{};
   if (inlineArgs)
     args = parseJSON(inlineArgs);
@@ -191,12 +191,21 @@ int asyncCLI(int argc, char **argv) {
 
 int liveCLI(int argc, char **argv) {
   Object activation;
-  bool follow = false, verbose = false;
+  bool follow = false, verbose = false, resume = false;
   std::vector<char *> common{argv[0]};
   for (int i = 3; i < argc; ++i) {
     std::string_view flag(argv[i]);
     if (flag == "--follow" && !follow) {
       follow = true;
+    } else if (flag == "--checkpoint" || flag == "--resume" || flag == "--rebind") {
+      if (++i == argc ||
+          !activation
+               .emplace(flag == "--rebind" ? "if_head" : "checkpoint", pathArgument(argv[i]))
+               .second)
+        throw Error("usage", "missing or duplicate checkpoint option");
+      resume |= flag == "--resume";
+      if (flag == "--rebind")
+        activation["rebind"] = true;
     } else if (flag == "--root" || flag == "--branch" || flag == "--check" ||
                flag == "--state") {
       if (++i == argc)
@@ -213,13 +222,19 @@ int liveCLI(int argc, char **argv) {
     } else
       collectOption(common, i, argc, argv);
   }
-  auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);
-  if (!activation.contains("id"))
-    throw Error("usage", "graphc live requires --root UUID");
+  auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose,
+                               nullptr, false, false, true);
+  if (resume && (activation.contains("id") || activation.contains("state") ||
+                 activation.contains("branch") || activation.contains("state_check")))
+    throw Error("usage", "--resume restores its own entry, state, branch and checker");
+  if (!resume && (!activation.contains("id") || activation.contains("rebind")))
+    throw Error("usage", "provide --root UUID or --resume NAME [--rebind HEAD]");
+  if (activation.contains("checkpoint") && options.liveStore.empty())
+    throw Error("usage", "a checkpoint requires --live-store DB");
   if (!std::filesystem::is_regular_file(argv[2]))
     throw Error("database", "live requires an existing store");
   std::string line;
-  if (!activation.contains("state")) {
+  if (!resume && !activation.contains("state")) {
     if (!readFrame(std::cin, line))
       throw Error("usage", "provide initial state as the first JSON line or with --state");
     activation["state"] = parseJSON(line);
@@ -227,7 +242,7 @@ int liveCLI(int argc, char **argv) {
   activation["verbose"] = verbose;
   Store store(argv[2]);
   Session session(store, options);
-  auto current = session.call("graph.live_start", activation);
+  auto current = session.call(resume ? "graph.live_resume" : "graph.live_start", activation);
   std::cout << json(current) << std::endl;
   if (!current.at("ok").boolean())
     return 2;
@@ -250,49 +265,68 @@ int liveCLI(int argc, char **argv) {
     refresh();
     return result;
   };
+  auto event = [&](const Value &request) -> Value {
+    auto &object = request.object();
+    if (!request.find("event") || object.size() != 1u + bool(request.find("input")) +
+                                                       bool(request.find("pinned")) +
+                                                       bool(request.find("request_id")))
+      throw Error("field", "expected event with optional request_id, input or pinned");
+    bool pinned = request.find("pinned") && request.at("pinned").boolean();
+    Object body{{"event", request.at("event")}};
+    if (auto *input = request.find("input"))
+      body["input"] = *input;
+    if (bool(request.find("request_id")) != bool(current.find("checkpoint")))
+      throw Error("checkpoint", "supply request_id exactly when running from a checkpoint");
+    if (auto *key = request.find("request_id")) {
+      body["request_id"] = *key;
+      // A retry must recover the committed action before following a
+      // branch that might now have incompatible code or fail verification.
+      if (follow && !pinned) {
+        auto check = body;
+        check["instance"] = handle;
+        auto previous = session.call("graph.live_receipt", check);
+        if (previous.at("found").boolean())
+          return previous;
+      }
+    }
+    Value reloaded;
+    if (follow && !pinned) {
+      auto head = store.headID(current.at("branch").string());
+      if (head != current.at("commit").integer()) {
+        reloaded = change(Object{{"snapshot", head}});
+        if (!reloaded.at("ok").boolean())
+          return reloaded;
+      }
+    }
+    auto step = pins();
+    step.merge(body);
+    auto answer = session.call("graph.live_step", step).object();
+    refresh();
+    if (!reloaded.isNull())
+      answer["reloaded_from"] = reloaded.at("previous");
+    return answer;
+  };
+  auto dispatch = [&](const Value &request) -> Value {
+    if (request.object().size() == 1) {
+      if (auto *reload = request.find("reload"))
+        return change(*reload);
+      if (auto *get = request.find("output"))
+        return session.call("graph.output", *get);
+      if (auto *key = request.find("receipt"))
+        return session.call("graph.live_receipt",
+                            Object{{"instance", handle}, {"request_id", *key}});
+      if (request.find("status") && request.at("status") == true) {
+        refresh();
+        return current;
+      }
+    }
+    return event(request);
+  };
   while (true) {
     try {
       if (!readFrame(std::cin, line))
         break;
-      auto request = parseJSON(line);
-      auto &object = request.object();
-      if (auto *reload = request.find("reload"); reload && object.size() == 1) {
-        std::cout << json(change(*reload)) << std::endl;
-        continue;
-      }
-      if (auto *get = request.find("output"); get && object.size() == 1) {
-        std::cout << json(session.call("graph.output", *get)) << std::endl;
-        continue;
-      }
-      if (object.size() == 1 && request.find("status") && request.at("status") == true) {
-        std::cout << json(current) << std::endl;
-        continue;
-      }
-      if (!request.find("event") ||
-          object.size() != 1u + bool(request.find("input")) + bool(request.find("pinned")))
-        throw Error("field",
-                    "expected event with optional input or pinned, status, reload or output");
-      bool pinned = request.find("pinned") && request.at("pinned").boolean();
-      Value reloaded;
-      if (follow && !pinned) {
-        auto head = store.headID(current.at("branch").string());
-        if (head != current.at("commit").integer()) {
-          reloaded = change(Object{{"snapshot", head}});
-          if (!reloaded.at("ok").boolean()) {
-            std::cout << json(reloaded) << std::endl;
-            continue;
-          }
-        }
-      }
-      auto step = pins();
-      step["event"] = request.at("event");
-      if (auto *input = request.find("input"))
-        step["input"] = *input;
-      auto answer = session.call("graph.live_step", step).object();
-      refresh();
-      if (!reloaded.isNull())
-        answer["reloaded_from"] = reloaded.at("previous");
-      std::cout << json(answer) << std::endl;
+      std::cout << json(dispatch(parseJSON(line))) << std::endl;
     } catch (const Error &error) {
       refresh();
       auto failure = diagnostic(error).object();
@@ -304,7 +338,7 @@ int liveCLI(int argc, char **argv) {
 }
 
 int serveCLI(int argc, char **argv) {
-  auto options = launchOptions(argc, argv, 3, nullptr, nullptr, true, true);
+  auto options = launchOptions(argc, argv, 3, nullptr, nullptr, true, true, true);
   Store store(argv[2]);
   Session session(store, options);
   std::string line;
