@@ -39,6 +39,8 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
   auto selected = library::checkResolutions(engine, options.policy, root, false, {}, backend);
   bool verbose = flag(args, "verbose");
   auto describeUnit = [&](NodeID id, Object unit) {
+    if (acceleratorFormat(emit))
+      unit["layout"] = acceleratorLayout(readSignature(engine.view(), id));
     if (auto schedule = taskSchedule(engine.view(), id); !schedule.isNull())
       unit["tasks"] = describeTasks(schedule);
     return unit;

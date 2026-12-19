@@ -603,7 +603,7 @@ int main(int argc, char **argv) {
       }
       auto request = decode(bytes);
       if (request.at("worker") != implementation ||
-          request.at("format") != "graphc.metal/1" || request.object().size() != 4)
+          request.at("format") != "graphc.metal/2" || request.object().size() != 7)
         throw Error("protocol", "accelerator implementation mismatch");
       auto result = executeMetal(request).object();
       result["worker"] = implementation;

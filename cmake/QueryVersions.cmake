@@ -35,8 +35,8 @@ graphc_query_version(graphc_semantics TYPE 12 ${graph} ${types} lib/Semantics/Ch
 graphc_query_version(graphc_semantics MODULE 7 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
 set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/Accelerator.cpp)
-graphc_query_version(graphc_compiler GPU 1 ${gpu})
-graphc_query_version(graphc_compiler SHADER 1 ${gpu})
+graphc_query_version(graphc_compiler GPU 2 ${gpu})
+graphc_query_version(graphc_compiler SHADER 2 ${gpu})
 graphc_query_version(graphc_compiler MLIR 10 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler WASM 1 ${abi} ${types} ${dialect}

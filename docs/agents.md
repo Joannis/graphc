@@ -345,6 +345,12 @@ comparison. Floating kernels always require CPU agreement.
 The [GPU kernel ABI](rfcs/0087-gpu-kernels.md) documents WebGPU buffers
 and the supported pure subset.
 
+For arrays, records and gradients inspect `layout` in the compile reply.
+Pack consecutive rows per argument, with the result in the last buffer.
+Use `input_words` and `output_words` as strides and compare all floating
+results with the CPU. The [GPU product layout](rfcs/0101-gpu-products.md)
+also covers static folds and indexing.
+
 ### Run a GraphC application in the browser
 
 Configure with `wasm-ld` on PATH. Use `graph.app_obligations` and

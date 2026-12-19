@@ -23,12 +23,22 @@ Value executeMetal(const Value &request) {
     require(!source.empty() && source.size() <= 512 * 1024 && !columns.empty() &&
                 columns.size() <= MaxParameters,
             "invalid Metal program or arity");
-    auto count = columns.front().array().size();
-    require(count > 0 && count <= protocol::MaxCases, "invalid Metal grid size");
+    auto count = request.at("threads").unsignedInteger();
+    auto resultWidth = request.at("output_words").unsignedInteger();
+    auto &widths = request.at("input_words").array();
+    require(count > 0 && count <= protocol::MaxCases && widths.size() == columns.size() &&
+                resultWidth > 0 && resultWidth <= MaxSlots,
+            "invalid Metal grid size");
+    size_t available = MaxSlots;
+    for (size_t i = 0; i < columns.size(); ++i) {
+      auto n = widths[i].unsignedInteger();
+      require(n > 0 && n <= available && columns[i].array().size() == count * n,
+              "inconsistent Metal grid");
+      available -= n;
+    }
     std::vector<std::vector<uint32_t>> words;
     for (auto &column : columns) {
       auto &values = words.emplace_back();
-      require(column.array().size() == count, "inconsistent Metal grid");
       for (auto &raw : column.array()) {
         auto bits = raw.unsignedInteger();
         require(bits <= UINT32_MAX, "invalid Metal word");
@@ -73,15 +83,15 @@ Value executeMetal(const Value &request) {
     id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
     require(encoder != nil, "cannot encode Metal dispatch");
     [encoder setComputePipelineState:pipeline];
-    auto bytes = count * sizeof(uint32_t);
+    auto resultCount = count * resultWidth;
     for (size_t i = 0; i < words.size(); ++i) {
       id<MTLBuffer> buffer = [device newBufferWithBytes:words[i].data()
-                                                 length:bytes
+                                                 length:words[i].size() * sizeof(uint32_t)
                                                 options:MTLResourceStorageModeShared];
       require(buffer != nil, "cannot allocate Metal input");
       [encoder setBuffer:buffer offset:0 atIndex:i];
     }
-    id<MTLBuffer> output = [device newBufferWithLength:bytes
+    id<MTLBuffer> output = [device newBufferWithLength:resultCount * sizeof(uint32_t)
                                                options:MTLResourceStorageModeShared];
     require(output != nil, "cannot allocate Metal result");
     [encoder setBuffer:output offset:0 atIndex:words.size()];
@@ -98,9 +108,9 @@ Value executeMetal(const Value &request) {
     require(command.status == MTLCommandBufferStatusCompleted, "Metal dispatch failed");
     Array results;
     auto values = static_cast<const uint32_t *>(output.contents);
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < resultCount; ++i)
       results.emplace_back(values[i]);
-    return Object{{"format", "graphc.metal/1"},
+    return Object{{"format", "graphc.metal/2"},
                   {"device", device.name.UTF8String},
                   {"threads", count},
                   {"group", uint64_t(width)},

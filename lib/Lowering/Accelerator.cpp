@@ -8,6 +8,7 @@
 #include <mlir/Dialect/MemRef/IR/MemRef.h>
 #include <mlir/Parser/Parser.h>
 #include <set>
+#include <variant>
 
 namespace graphc {
 namespace {
@@ -16,15 +17,62 @@ void require(bool ok, std::string message) {
     throw Error("accelerator", std::move(message));
 }
 
-// The GPU entry denotes one invocation per lane. Only a bounded, total
-// integer fragment permits speculative evaluation of both sides of select.
-// f32 dispatches additionally require a full CPU comparison before release.
+// The outer ABI stores rows of homogeneous, inline numeric products. A
+// kernel can use Boolean predicates internally and static i64 indices for
+// fixed array operations. No runtime i64 values cross the device interface.
+std::vector<Type> leaves(const Type &type) {
+  std::vector<Type> result;
+  auto visit = [&](auto &self, const Type &t) -> void {
+    if (t.scalar()) {
+      result.push_back(t);
+      return;
+    }
+    require((t.kind() == Type::Kind::Array || t.kind() == Type::Kind::Record) &&
+                !t.indirect(),
+            "expected scalar, fixed array or inline record");
+    for (size_t i = 0; i < t.length(); ++i)
+      self(self, t.part(i));
+  };
+  visit(visit, type);
+  return result;
+}
+void checkShape(const Type &t, Type scalar) {
+  for (const auto &element : leaves(t))
+    require(element == scalar, "kernel input and result types must agree");
+}
+
+using Lane = std::variant<std::string, int64_t>;
+using Product = std::vector<Lane>;
+using Variables = std::vector<Product>;
+
+const std::string &ssa(const Lane &value) {
+  auto *variable = std::get_if<std::string>(&value);
+  require(variable != nullptr, "static index used as a dynamic GPU operand");
+  return *variable;
+}
+size_t index(const Product &product, size_t limit) {
+  auto *literal = std::get_if<int64_t>(&product.at(0));
+  require(product.size() == 1 && literal && *literal >= 0 && size_t(*literal) < limit,
+          "expected a statically in-bounds index or fold count");
+  return size_t(*literal);
+}
+Product selectField(const Type &container, Product product, size_t i, Product value = {}) {
+  auto first = product.begin() + container.offset(i);
+  if (value.empty())
+    return Product(first, first + container.part(i).width());
+  require(value.size() == container.part(i).width(), "invalid GPU field width");
+  std::copy(value.begin(), value.end(), first);
+  return product;
+}
+
+// Only total operations permit speculative evaluation of both sides of
+// select. The supervisor compares all f32 results against a CPU worker.
 struct Kernel {
   Context &ctx;
   Type scalar;
   std::string program;
   std::set<NodeID> live{};
-  size_t operations = 0;
+  size_t operations = 0, visits = 0, depth = 0;
   bool floating() const { return scalar == Type::F32; }
   std::string type(const Type &t) const {
     if (t == Type::Bool)
@@ -40,26 +88,46 @@ struct Kernel {
     return result;
   }
 
-  using Variables = std::vector<std::string>;
-  std::string call(const Function &fn, const Variables &arguments) {
+  Product call(const Function &fn, const Variables &arguments) {
     require(live.size() < 32 && live.insert(fn.id).second,
             "recursive or too deep GPU call graph");
     require(fn.sig.effects == Effects{} && fn.sig.capabilities.empty() && !fn.taskGroup,
             "kernel must be pure and free of tasks and host calls");
-    for (auto &t : fn.sig.parameters)
-      type(t);
-    type(fn.sig.result);
     Variables locals;
     auto result = lower(fn.body, arguments, locals);
     live.erase(fn.id);
     return result;
   }
-  size_t visits = 0;
-  std::string lower(const Expr &e, const Variables &args, Variables &locals) {
-    if (++visits > MaxExpressionOperations)
-      throw Error("limit", "expanded GPU kernel exceeds 4096 operations");
+
+  Lane constant(Type t, int64_t raw) {
+    if (t == Type::I64)
+      return raw;
+    if (t == Type::Bool)
+      return variable(raw ? "arith.constant true" : "arith.constant false");
+    auto bits = static_cast<uint32_t>(raw);
+    auto value = floating() ? llvm::formatv("{0:X8}", bits).str()
+                            : std::to_string(std::bit_cast<int32_t>(bits));
+    return variable("arith.constant " + value + " : " + type(t));
+  }
+
+  Product lower(const Expr &e, const Variables &args, Variables &locals) {
+    struct Pop {
+      size_t &d;
+      ~Pop() { --d; }
+    } pop{depth};
+    if (++depth > 128 || ++visits > MaxExpressionOperations)
+      throw Error("limit", "expanded GPU kernel exceeds depth or work limit");
     auto child = [&](size_t i) { return lower(e.inputs.at(i), args, locals); };
-    auto t = type(e.type);
+    auto word = [&](size_t i) {
+      auto value = child(i);
+      require(e.inputs.at(i).type.scalar() && value.size() == 1,
+              "expected scalar GPU operand");
+      return ssa(value[0]);
+    };
+    auto &t = e.type;
+    require(!t.indirect() && (t.scalar() || t.kind() == Type::Kind::Array ||
+                              t.kind() == Type::Kind::Record),
+            "unsupported GPU product");
     switch (e.op) {
     case Op::Argument:
       return args.at(e.number);
@@ -78,25 +146,68 @@ struct Kernel {
       return call(Function::deserialize(ctx.query("type_check", e.target)), actuals);
     }
     case Op::Boolean:
+    case Op::Integer:
+      return {constant(t, e.number)};
     case Op::Constant:
     case Op::Literal: {
-      auto bits = static_cast<uint32_t>(e.literal() ? e.inputs.front().number : e.number);
-      if (e.type == Type::Bool)
-        return variable(bits ? "arith.constant true" : "arith.constant false");
-      auto value = floating() ? llvm::formatv("{0:X8}", bits).str()
-                              : std::to_string(std::bit_cast<int32_t>(bits));
-      return variable("arith.constant " + value + " : " + t);
+      Product result;
+      auto slots = leaves(t);
+      for (size_t i = 0; i < slots.size(); ++i)
+        result.push_back(constant(slots[i], e.inputs.at(i).number));
+      return result;
+    }
+    case Op::Record:
+    case Op::Array: {
+      Product result;
+      for (size_t i = 0; i < e.inputs.size(); ++i) {
+        auto field = child(i);
+        result.insert(result.end(), field.begin(), field.end());
+      }
+      return result;
+    }
+    case Op::Field:
+    case Op::With:
+    case Op::Length:
+    case Op::At:
+    case Op::Put: {
+      const auto &container = e.inputs[0].type;
+      auto product = child(0);
+      if (e.op == Op::Length)
+        return {int64_t(container.length())};
+      auto part = e.op == Op::At || e.op == Op::Put ? index(child(1), container.length())
+                                                    : size_t(e.number);
+      Product value;
+      if (e.op == Op::Put || e.op == Op::With)
+        value = child(e.op == Op::Put ? 2 : 1);
+      return selectField(container, std::move(product), part, std::move(value));
+    }
+    case Op::Fold: {
+      auto count = index(child(0), static_cast<size_t>(e.number) + 1);
+      require(count <= MaxSlots, "GPU fold exceeds 64 unrolled steps");
+      auto state = child(1);
+      for (size_t i = 0; i < count; ++i) {
+        locals.push_back({int64_t(i)});
+        locals.push_back(std::move(state));
+        state = child(2);
+        locals.resize(locals.size() - 2);
+      }
+      return state;
     }
     case Op::If: {
-      auto condition = child(0);
+      auto condition = word(0);
       auto yes = child(1);
       auto no = child(2);
-      return variable("arith.select " + condition + ", " + yes + ", " + no + " : " + t);
+      auto slots = leaves(t);
+      Product result;
+      for (size_t i = 0; i < slots.size(); ++i)
+        result.emplace_back(variable("arith.select " + condition + ", " + ssa(yes.at(i)) +
+                                     ", " + ssa(no.at(i)) + " : " + type(slots[i])));
+      return result;
     }
     case Op::Not: {
-      auto input = child(0);
+      auto input = word(0);
       auto one = variable("arith.constant true");
-      return variable("arith.xori " + input + ", " + one + " : i1");
+      return {variable("arith.xori " + input + ", " + one + " : i1")};
     }
     case Op::Eq:
     case Op::Ne:
@@ -104,16 +215,16 @@ struct Kernel {
     case Op::Le:
     case Op::Gt:
     case Op::Ge: {
-      auto lhs = child(0);
-      auto rhs = child(1);
+      auto lhs = word(0);
+      auto rhs = word(1);
       auto operand = type(e.inputs[0].type);
       std::string pred(name(e.op));
       if (operand == "f32")
         pred = "o" + pred;
       else if (e.op != Op::Eq && e.op != Op::Ne)
         pred = (scalar == Type::I32 ? "s" : "u") + pred;
-      return variable(std::string(operand == "f32" ? "arith.cmpf " : "arith.cmpi ") + pred +
-                      ", " + lhs + ", " + rhs + " : " + operand);
+      return {variable(std::string(operand == "f32" ? "arith.cmpf " : "arith.cmpi ") + pred +
+                       ", " + lhs + ", " + rhs + " : " + operand)};
     }
     case Op::Add:
     case Op::Sub:
@@ -123,14 +234,14 @@ struct Kernel {
     case Op::BitXor:
     case Op::And:
     case Op::Or: {
-      auto lhs = child(0);
-      auto rhs = child(1);
+      auto lhs = word(0);
+      auto rhs = word(1);
       std::string op = e.op == Op::BitAnd || e.op == Op::And ? "andi"
                        : e.op == Op::BitOr || e.op == Op::Or ? "ori"
                        : e.op == Op::BitXor
                            ? "xori"
                            : std::string(name(e.op)) + (floating() ? "f" : "i");
-      return variable("arith." + op + " " + lhs + ", " + rhs + " : " + t);
+      return {variable("arith." + op + " " + lhs + ", " + rhs + " : " + type(t))};
     }
     default:
       throw Error("accelerator",
@@ -138,26 +249,46 @@ struct Kernel {
     }
   }
 
+  // A buffer holds consecutive rows. Materialize the address arithmetic
+  // inside the verified module so that both device languages use it.
+  std::vector<std::string> offsets(size_t width) {
+    auto number = [&](size_t k) {
+      return variable("arith.constant " + std::to_string(k) + " : index");
+    };
+    if (width == 1)
+      return {"%lane"};
+    auto stride = number(width);
+    auto base = variable("arith.muli %lane, " + stride + " : index");
+    std::vector<std::string> result{base};
+    for (size_t i = 1; i < width; ++i) {
+      auto offset = number(i);
+      result.push_back(variable("arith.addi " + base + ", " + offset + " : index"));
+    }
+    return result;
+  }
   std::string module(const Function &fn) {
-    require(!fn.sig.parameters.empty() &&
-                (scalar == Type::I32 || scalar == Type::U32 || scalar == Type::F32),
-            "expected one to eight i32, u32 or f32 inputs and a matching output");
     std::string buffer = "memref<?x" + type(scalar) + ">";
     program = "module attributes {graphc.root = \"" + fn.id.str() + "\", graphc.scalar = \"" +
               std::string(name(scalar)) +
-              "\"} {\ngpu.module @kernels {\ngpu.func @graphc_map(";
+              "\", graphc.output_words = " + std::to_string(fn.sig.result.width()) +
+              " : i64} {\ngpu.module @kernels {\ngpu.func @graphc_map(";
     Variables inputs;
-    for (size_t i = 0; i < fn.sig.parameters.size(); ++i) {
-      require(fn.sig.parameters[i] == scalar, "kernel input and result types must agree");
-      program += "%a" + std::to_string(i) + ": " + buffer + ", ";
-    }
-    program += "%out: " + buffer + ") kernel {\n%lane = gpu.global_id x\n";
     for (size_t i = 0; i < fn.sig.parameters.size(); ++i)
-      inputs.push_back(
-          variable("memref.load %a" + std::to_string(i) + "[%lane] : " + buffer));
+      program += "%a" + std::to_string(i) + ": " + buffer + ", ";
+    program += "%out: " + buffer + ") kernel {\n%lane = gpu.global_id x\n";
+    for (size_t i = 0; i < fn.sig.parameters.size(); ++i) {
+      auto &row = inputs.emplace_back();
+      for (auto &offset : offsets(fn.sig.parameters[i].width()))
+        row.emplace_back(
+            variable("memref.load %a" + std::to_string(i) + "[" + offset + "] : " + buffer));
+    }
     auto value = call(fn, inputs);
-    program +=
-        "memref.store " + value + ", %out[%lane] : " + buffer + "\ngpu.return\n}\n}\n}\n";
+    auto indices = offsets(fn.sig.result.width());
+    require(indices.size() == value.size(), "inconsistent GPU result width");
+    for (size_t i = 0; i < value.size(); ++i)
+      program +=
+          "memref.store " + ssa(value[i]) + ", %out[" + indices[i] + "] : " + buffer + "\n";
+    program += "gpu.return\n}\n}\n}\n";
     return std::move(program);
   }
 };
@@ -174,7 +305,7 @@ mlir::OwningOpRef<mlir::ModuleOp> parse(detail::Session &session, std::string_vi
 
 std::string gpuMLIR(Context &ctx, NodeID id, const Value &) {
   auto fn = Function::deserialize(ctx.query("type_check", id));
-  auto text = Kernel{ctx, fn.sig.result, {}}.module(fn);
+  auto text = Kernel{ctx, acceleratorScalar(fn.sig), {}}.module(fn);
   detail::Session session;
   auto module = parse(session, text, id);
   std::string result;
@@ -276,7 +407,7 @@ struct Shader {
     assign(op, left + " " + symbol + " " + right);
   }
 
-  std::string translate(mlir::gpu::GPUFuncOp kernel) {
+  std::string translate(mlir::gpu::GPUFuncOp kernel, size_t outputWords) {
     auto &block = kernel.getBody().front();
     auto count = block.getNumArguments();
     require(count >= 2 && count <= MaxParameters + 1 && (!web || count <= 8),
@@ -299,7 +430,8 @@ struct Shader {
       source += "@compute @workgroup_size(64)\nfn graphc_map(@builtin(global_invocation_id) "
                 "gid: vec3<u32>) {\n"
                 "  let lane = gid.x;\n  if (lane >= arrayLength(&" +
-                use(block.getArgument(count - 1)) + ")) { return; }\n";
+                use(block.getArgument(count - 1)) + ") / " + std::to_string(outputWords) +
+                "u) { return; }\n";
     else
       source += "  uint lane [[thread_position_in_grid]]) {\n";
     for (auto &op : block)
@@ -314,15 +446,46 @@ std::string shader(Context &ctx, NodeID id, bool web) {
   std::string code;
   module->walk([&](mlir::gpu::GPUFuncOp kernel) {
     require(code.empty(), "expected a single GPU entry");
-    code = Shader(web).translate(kernel);
+    auto width = (*module)->getAttrOfType<mlir::IntegerAttr>("graphc.output_words");
+    require(width && width.getInt() > 0 && width.getInt() <= int64_t(MaxSlots),
+            "invalid GPU result stride");
+    code = Shader(web).translate(kernel, width.getInt());
   });
   require(!code.empty() && code.size() <= 512 * 1024, "invalid or oversized device kernel");
   return code;
 }
 } // namespace
 
+Type acceleratorScalar(const Signature &sig) {
+  require(!sig.parameters.empty() && sig.parameters.size() <= MaxParameters,
+          "expected one to eight GPU inputs");
+  auto slots = leaves(sig.result);
+  require(!slots.empty(), "empty GPU result");
+  Type scalar = slots[0];
+  require(scalar == Type::I32 || scalar == Type::U32 || scalar == Type::F32,
+          "expected i32, u32 or f32 GPU elements");
+  checkShape(sig.result, scalar);
+  size_t total = 0;
+  for (auto &t : sig.parameters) {
+    checkShape(t, scalar);
+    total += t.width();
+  }
+  require(total <= MaxSlots, "GPU input exceeds 64 words per row");
+  return scalar;
+}
+
+Object acceleratorLayout(const Signature &sig) {
+  auto scalar = acceleratorScalar(sig);
+  Array widths;
+  for (auto &t : sig.parameters)
+    widths.emplace_back(t.width());
+  return {{"format", "graphc.kernel/2"},        {"interface", sig.value()},
+          {"scalar", scalar.value()},           {"input_words", std::move(widths)},
+          {"output_words", sig.result.width()}, {"requires_cpu_check", scalar == Type::F32}};
+}
+
 void registerAccelerator(Engine &engine) {
-  Object env{{"mlir", LLVM_VERSION_STRING}, {"abi", 1}};
+  Object env{{"mlir", LLVM_VERSION_STRING}, {"abi", 2}};
   engine.define("gpu_mlir", GRAPHC_GPU_VERSION, env, gpuMLIR);
   engine.define(
       "metal", GRAPHC_SHADER_VERSION, env,
