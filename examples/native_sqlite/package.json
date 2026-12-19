@@ -1,7 +1,7 @@
 {
   "format": "graphc.package/2",
   "name": "example.sqlite",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "module": "73000000-0000-4000-8000-000000000001",
   "dependencies": {},
   "native": {
@@ -12,7 +12,8 @@
     "assumptions": [
       "Trust the operator-selected adapter and system SQLite 3 implementation.",
       "Each open creates an independent in-memory database with fixed statements.",
-      "Native allocations are outside the GraphC arena budget."
+      "Native allocations, synchronization and SQLite initialization are outside the GraphC arena and replay.",
+      "Open failure aborts before issuing a handle. A failed close consumes the handle and signals the native host."
     ],
     "operations": {
       "sqlite.open": {
@@ -21,23 +22,50 @@
           "result": {"record": {"generation": "u64", "nonce": "u64"}}
         },
         "ownership": {"mode": "create", "resource": "database"},
-        "effects": ["heap.allocate", "memory.write", "random.read"]
+        "effects": ["heap.allocate", "memory.read", "memory.write", "random.read", "clock.read", "process.synchronize"],
+        "wrapper": {
+          "format": "graphc.wrapper/1",
+          "function": "sqlite.open",
+          "inline": true,
+          "outcome": "handle",
+          "calls": ["getentropy", "sqlite3_close", "sqlite3_exec", "sqlite3_libversion_number", "sqlite3_open_v2", "strcmp"]
+        }
       },
       "sqlite.put": {
         "interface": {
           "params": [{"record": {"generation": "u64", "nonce": "u64"}}, "i64", "i64"],
-          "result": "bool"
+          "result": {
+            "ok": {"enum": ["stored"]},
+            "error": {"enum": ["missing", "prepare", "bind", "step", "column_type", "finalize", "close"]}
+          }
         },
         "ownership": {"mode": "borrow", "resource": "database"},
-        "effects": ["heap.allocate", "memory.write"]
+        "effects": ["heap.allocate", "memory.read", "memory.write", "process.synchronize"],
+        "wrapper": {
+          "format": "graphc.wrapper/1",
+          "function": "sqlite.put",
+          "inline": true,
+          "outcome": "result",
+          "calls": ["sqlite3_bind_int64", "sqlite3_finalize", "sqlite3_libversion_number", "sqlite3_prepare_v2", "sqlite3_step", "strcmp"]
+        }
       },
       "sqlite.get": {
         "interface": {
           "params": [{"record": {"generation": "u64", "nonce": "u64"}}, "i64"],
-          "result": {"ok": "i64", "error": {"enum": ["missing"]}}
+          "result": {
+            "ok": "i64",
+            "error": {"enum": ["missing", "prepare", "bind", "step", "column_type", "finalize", "close"]}
+          }
         },
         "ownership": {"mode": "borrow", "resource": "database"},
-        "effects": ["heap.allocate", "memory.read"]
+        "effects": ["heap.allocate", "memory.read", "memory.write", "process.synchronize"],
+        "wrapper": {
+          "format": "graphc.wrapper/1",
+          "function": "sqlite.get",
+          "inline": true,
+          "outcome": "result",
+          "calls": ["sqlite3_bind_int64", "sqlite3_column_int64", "sqlite3_column_type", "sqlite3_finalize", "sqlite3_libversion_number", "sqlite3_prepare_v2", "sqlite3_step", "strcmp"]
+        }
       },
       "sqlite.close": {
         "interface": {
@@ -45,7 +73,14 @@
           "result": "bool"
         },
         "ownership": {"mode": "release", "resource": "database"},
-        "effects": ["memory.write"]
+        "effects": ["memory.write", "process.synchronize"],
+        "wrapper": {
+          "format": "graphc.wrapper/1",
+          "function": "sqlite.close",
+          "inline": true,
+          "outcome": "release",
+          "calls": ["graphc_native_release_failed", "sqlite3_close"]
+        }
       }
     }
   }

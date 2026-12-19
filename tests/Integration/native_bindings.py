@@ -55,7 +55,7 @@ def published(root, tools, cc):
     assert binding["sha256"] == receipt["bindings"]["kv"]["sha256"]
     assert str(root) not in json.dumps(receipt)
     assert linked["stats"]["external_calls"] == 0
-    assert receipt["bindings"]["kv"]["package_version"] == "1.0.0"
+    assert receipt["bindings"]["kv"]["package_version"] == "2.0.0"
     with Client(tools / "graph-mcp", app, "--structured-only") as client:
         call = client.call
         desc = call("describe", topic="native")
@@ -74,7 +74,22 @@ def published(root, tools, cc):
         )
         replay = kv.transcript(42)
         checked = call("execute", id=entry, args=[42], replay=replay)
-        assert checked["result"] == 42 and checked["stats"]["external_replayed"] == 4
+        assert checked["result"] == {"ok": 42} and checked["stats"]["external_replayed"] == 4
+        # A failed write skips the read. All returned branches close exactly once.
+        for index, result, failure in (
+            (1, {"error": "step"}, "step"),
+            (2, {"error": "missing"}, "missing"),
+            (2, {"error": "column_type"}, "column_type"),
+            (3, False, "close"),
+        ):
+            failed = kv.transcript(42)
+            rows = failed["calls"]
+            rows[index]["result"] = result
+            if index == 1:
+                rows.pop(2)
+            observed = call("execute", id=entry, args=[42], replay=failed)
+            assert observed["result"] == {"error": failure}
+            assert observed["stats"]["external_replayed"] == len(rows)
         replay["calls"][1]["args"][-1] = 100
         assert (
             call("execute", id=entry, args=[42], replay=replay, error=True)["error"]
@@ -89,12 +104,13 @@ def published(root, tools, cc):
         assert stats["external_calls"] == 0 and report["link_executions"] == 1
         if name != "optimized":
             assert report["native"] == receipt and report["artifact"] == linked["artifact"]
-            assert stats["external_replayed"] == (8 if flags else 0)
-            assert stats["test_executions"] == (5 if flags else 0)
+            # Four wrapper cases and four complete or short-circuited round trips.
+            assert stats["external_replayed"] == (19 if flags else 0)
+            assert stats["test_executions"] == (8 if flags else 0)
         if name == "warm":
             assert stats["compilation_executions"] == 0
-        for n in (42, -(2**63), 2**63 - 1):
-            assert program(exe, *kv.GRANTS, str(n)) == n
+        for n in (0, 42, -(2**63), 2**63 - 1):
+            assert program(exe, *kv.GRANTS, str(n)) == {"ok": n}
         for grants in [
             [],
             kv.GRANTS[2:],
@@ -164,6 +180,43 @@ def published(root, tools, cc):
     return app, config, full["exports"]
 
 
+def sqlite_faults(root, cli, cc, app):
+    """Run real SQLite failures and two injected cleanup failures in linked children."""
+    original = (kv.HERE / "adapter.c").read_text()
+    approved = json.loads((root / "resource-links.json").read_text())
+    for name, old, new in (
+        ("open", "CREATE TABLE kv", "CREATE TABLE"),
+        ("prepare", "INTO kv VALUES", "INTO unknown_table VALUES"),
+        ("bind", "stmt, 2, call->arguments[3]", "stmt, 3, call->arguments[3]"),
+        ("step", "v INTEGER NOT NULL", "v INTEGER NOT NULL CHECK (v < 0)"),
+        ("missing", "WHERE k = ?1", "WHERE k <> ?1"),
+        ("column_type", "SELECT v FROM", "SELECT CAST(v AS TEXT) FROM"),
+        ("finalize", "sqlite3_finalize(stmt)", "failed(sqlite3_finalize(stmt))"),
+        ("close", "sqlite3_close(object)", "failed(sqlite3_close(object))"),
+    ):
+        assert old in original, name
+        source = original.replace(old, new)
+        if name in ("finalize", "close"):
+            # Release the real object, then simulate an error from the native call.
+            source = (
+                "#include <sqlite3.h>\n"
+                "static int failed(int rc) { return rc == SQLITE_OK ? SQLITE_IOERR : rc; }\n"
+                + source
+            )
+        path = root / ("fault-" + name + ".c")
+        path.write_text(source)
+        links = copy.deepcopy(approved)
+        links["bindings"]["kv"].update(kv.adapter(cc, path, path.with_suffix(".o")))
+        selected = save(path.with_suffix(".json"), links)
+        exe = path.with_suffix("")
+        linked = run(root, cli, "build", app, "--native", selected, "--exe", exe)
+        assert not linked["stats"]["test_executions"]
+        if name == "open":
+            program(exe, *kv.GRANTS, "42", error="capability_failed")
+        else:
+            assert program(exe, *kv.GRANTS, "42") == {"error": name}
+
+
 def reject_links(root, cli, app, original):
     def reject(expected, *, remove=(), document=None, **changes):
         config = copy.deepcopy(original)
@@ -224,6 +277,10 @@ def reject_links(root, cli, app, original):
     reject_package(lambda v: v["operations"].pop("sqlite.put"))
     reject_package(lambda v: v["operations"]["sqlite.put"]["interface"].update(result="u8"))
     reject_package(lambda v: v["operations"].update(extra=v["operations"]["sqlite.open"]))
+    reject_package(lambda v: v["operations"]["sqlite.put"].pop("wrapper"))
+    reject_package(lambda v: v["operations"]["sqlite.get"]["wrapper"].update(inline=False))
+    reject_package(lambda v: v["operations"]["sqlite.close"]["wrapper"].update(outcome="handle"))
+    reject_package(lambda v: v["operations"]["sqlite.open"]["wrapper"]["calls"].append("strcmp"))
 
 
 def semantic_native(root, tools, config):
@@ -277,15 +334,22 @@ def semantic_native(root, tools, config):
     ref = ["step", 0]
     selector = {"external": "native", "trust_external": True, "evidence": ["unit"]}
     opened = {"params": [], "output": handle, "args": []}
-    put = {"params": [handle, "i64", "i64"], "output": "bool", "args": [ref, key, value]}
+    put = {
+        "params": [handle, "i64", "i64"],
+        "output": kv.CAPS["sqlite.put"]["result"],
+        "args": [ref, key, value],
+    }
     get = {"params": [handle, "i64"], "output": result, "args": [ref, key]}
     close = {"params": [handle], "output": "bool", "args": [ref]}
     request = {**selector, "params": ["i64"], "output": result, "steps": [opened, put, get]}
+    # Exercise historical links with an open and a returned write Result.
+    # Only the checked schedule below may read after a successful write.
     replay = copy.deepcopy(kv.transcript(42))
-    replay["calls"].pop()
-    del replay["capabilities"]["sqlite.close"]
+    replay["calls"] = replay["calls"][:2]
     selected = copy.deepcopy(config)
-    del selected["bindings"]["kv"]["grants"]["sqlite.close"]
+    for name in ("sqlite.get", "sqlite.close"):
+        del replay["capabilities"][name]
+        del selected["bindings"]["kv"]["grants"][name]
     option = save(root / "plan-links.json", selected)
     with Client(
         tools / "graph-mcp", app, *spec, "--structured-only", "--capabilities", providers
@@ -317,8 +381,13 @@ def semantic_native(root, tools, config):
         ):
             rejected = call("stdlib.find", request={**find, **change})
             assert not rejected["items"] and rejected["excluded"]
+        # Check the status so the invalid subsequent use reaches the ownership checker.
+        after_close = get | {
+            "when": ["step", 1],
+            "otherwise": ["literal", result, {"error": "close"}],
+        }
         for steps, output, reason in [
-            ([opened, close, get], result, "handle_not_live"),
+            ([opened, close, after_close], result, "handle_not_live"),
             (
                 [opened, {**get, "args": [["literal", handle, kv.HANDLE], key]}],
                 result,
@@ -330,31 +399,54 @@ def semantic_native(root, tools, config):
             assert bad["status"] == "unknown" and not bad["changes"], bad
             failure = bad["obligations"][0]
             assert failure["code"] == "native_ownership" and failure["detail"]["reason"] == reason
-        scoped = request | {"steps": [opened, put, get, close], "result_step": 2}
+        reopened = opened | {"when": ["step", 1], "otherwise": ref}
         for mode in ("native", "replay"):
-            stale = scoped | {"result_step": 0, "output": handle, "external": mode}
+            stale = request | {
+                "steps": [opened, close, reopened],
+                "result_step": 0,
+                "output": handle,
+                "external": mode,
+            }
             bad = call("stdlib.compose", request=stale)
             assert bad["status"] == "unknown" and not bad["changes"], bad
             assert bad["obligations"][0]["detail"]["reason"] == "resource_lifetime"
-        unclosed = request | {"result_step": 1, "output": "bool"}
+        unclosed = request | {
+            "steps": [opened, put, opened],
+            "result_step": 1,
+            "output": put["output"],
+        }
         bad = call("stdlib.compose", request=unclosed)
         assert not bad["changes"]
         assert bad["obligations"][0]["detail"]["reason"] == "unreleased_resource"
+        # A registered Result or fallible close can never be discarded by
+        # switching to plain dataflow or to replay-only candidate discovery.
+        for mode in ("native", "replay"):
+            for unchecked in (request, request | {"steps": [opened, get, close], "result_step": 1}):
+                bad = call("stdlib.compose", request=unchecked | {"external": mode})
+                assert bad["status"] == "unknown" and not bad["changes"], bad
+                issue = bad["obligations"][0]
+                assert issue["code"] == "unverified_candidate"
+                assert issue["detail"]["error"] == "unchecked_result"
+        scoped = request | {
+            "steps": [opened | {"defer": {**close, "error": "close"}}, put, get],
+            "recovery": kv.recovery_policy(),
+        }
+        legacy = request | {"steps": [opened, put], "output": put["output"]}
         plans = {}
         for mode in ("native", "replay", "scoped"):
             closing = mode == "scoped"
-            criteria = scoped if closing else request | {"external": mode}
+            criteria = scoped if closing else legacy | {"external": mode}
             recording = kv.transcript(42) if closing else replay
+            expected = {"ok": 42} if closing else {"ok": "stored"}
             plan = call("stdlib.compose", request=criteria)
             assert plan["status"] == "compatible", plan
-            names = ["sqlite.open", "sqlite.put", "sqlite.get"]
+            names = ["sqlite.open", "sqlite.put"]
             if closing:
-                names.append("sqlite.close")
+                names.extend(["sqlite.get", "sqlite.close"])
                 assert plan["result_step"] == 2 and plan["package_resources_checked"]
-                unused = [
-                    o["step"] for o in plan["obligations"] if o["code"] == "unused_external_result"
-                ]
-                assert unused == [1, 3]
+                report = plan["semantic_obligations"]
+                assert report["package_resources_checked"] and report["peak_live"] == 1
+                assert not any(o["code"] == "unused_external_result" for o in plan["obligations"])
             assert [step["key"] for step in plan["steps"]] == names
             assert all(len(s["evidence"]) == 1 for s in plan["resolution"]["manifest"]["steps"])
             obligations = [v["code"] for v in plan["obligations"]]
@@ -369,7 +461,7 @@ def semantic_native(root, tools, config):
                 tx=tx,
                 subject=plan["entry"],
                 args=[42],
-                expected={"ok": 42},
+                expected=expected,
                 replay=recording,
             )
             call("commit", tx=tx)
@@ -377,16 +469,24 @@ def semantic_native(root, tools, config):
             assert pinned["replayed"] and not pinned["changes"]
             assert pinned["stats"]["test_executions"] == 0
             checked = call("execute", id=plan["entry"], args=[42], replay=recording)
-            assert checked["result"] == {"ok": 42}
+            assert checked["result"] == expected
             assert checked["stats"]["external_replayed"] == len(names)
             plans[mode] = plan["entry"]
     build = [cli, "build", app, *policy, "--native", option, "--root"]
     denied = root / "replay-only"
     run(root, *build, plans["replay"], "--exe", denied, error="capability_denied")
     assert not denied.exists()
-    for mode, links, grants in (
-        ("native", option, kv.GRANTS[:-2]),
-        ("scoped", root / "resource-links.json", kv.GRANTS),
+    resources = json.loads((root / "resource-links.json").read_text())
+    protected = resources | {
+        "format": "graphc.obligation-links/1",
+        "entry": plans["scoped"],
+        "policy": report["policy"],
+        "obligations": scoped["recovery"],
+    }
+    checked_links = save(root / "checked-links.json", protected)
+    for mode, links, grants, expected in (
+        ("native", option, kv.GRANTS[:4], {"ok": "stored"}),
+        ("scoped", checked_links, kv.GRANTS, {"ok": 113}),
     ):
         reports = []
         command = [cli, "build", app, *policy, "--native", links, "--root", plans[mode]]
@@ -395,7 +495,7 @@ def semantic_native(root, tools, config):
             report = run(root, *command, "--exe", exe, *flags)
             reports.append((report["native"], report["artifact"]))
             assert report["stats"]["external_calls"] == 0
-            assert program(exe, *grants, "113") == {"ok": 113}
+            assert program(exe, *grants, "113") == expected
         assert reports[0] == reports[1]
 
 
@@ -419,7 +519,7 @@ def upgrades(root, cli, original, config):
     module = kv.identity("app.module")
     export = {
         "target": kv.identity("main"),
-        "interface": {"params": ["i64"], "result": "i64"},
+        "interface": {"params": ["i64"], "result": kv.RESULT},
         "effects": [],
         "capabilities": kv.CAPS,
     }
@@ -430,7 +530,7 @@ def upgrades(root, cli, original, config):
     projected = [cli, "build", "--module", module, *policy, "--native"]
     linked = run(project, *projected, grants, "--exe", "lookup")
     assert linked["native"] == before["native"] and linked["module"] == module
-    assert program(project / "lookup", *kv.GRANTS, "17") == 17
+    assert program(project / "lookup", *kv.GRANTS, "17") == {"ok": 17}
     local = copy.deepcopy(config)
     binding = local["bindings"]["kv"]
     del binding["package"], binding["digest"]
@@ -465,7 +565,7 @@ def upgrades(root, cli, original, config):
         return [cli, "package", "update", app, "--packages", catalog, *spec], release["digest"]
 
     # Even an identical graph gets a new package pin with a new release.
-    next_version = {**kv.MANIFEST, "version": "1.0.1"}
+    next_version = {**kv.MANIFEST, "version": "2.0.1"}
     update, pin = package(next_version, root / "package.sqlite")
     assert run(root, *update)["ok"]
     unapproved = root / "unapproved"
@@ -478,12 +578,12 @@ def upgrades(root, cli, original, config):
     assert before["artifact"] == after["artifact"]
     assert before["native"]["digest"] != after["native"]["digest"]
     assert after["stats"]["test_executions"] == after["stats"]["compilation_executions"] == 0
-    assert program(root / "upgraded", *kv.GRANTS, "1234") == 1234
+    assert program(root / "upgraded", *kv.GRANTS, "1234") == {"ok": 1234}
 
     # Changing the assumptions in both the manifest and the applicability
     # record preserves every function. It still needs independent review.
     changed = copy.deepcopy(kv.MANIFEST)
-    changed["version"] = "1.1.0"
+    changed["version"] = "2.1.0"
     changed["native"]["assumptions"].append("May write to a temporary file.")
     graph = kv.package_graph()
     graph["changes"][0]["args"]["payload"]["external"] = changed["native"]
@@ -508,12 +608,14 @@ def lifetimes(root, cli, app, config, exports):
         ["assert", call("close", handle), ["let", call("open"), call("get", ["local", 1], 7)]],
     ]
     flipped = ["with", handle, "nonce", ["add", ["field", handle, "nonce"], ["literal", "u64", 1]]]
+    first = ["local", 0]
+    retry_missing = ["if", ["is_ok", first], first, call("get", ["local", 1], 7)]
     cases = {
         "stale": (stale, "native_resource"),
         "forged": (["let", call("open"), call("get", flipped, 7)], "native_resource"),
         "double": (["let", call("open"), ["let", call("open"), get]], "native_resource_limit"),
         "calls": (
-            ["let", call("open"), ["let", get, call("get", ["local", 1], 7)]],
+            ["let", call("open"), ["let", get, retry_missing]],
             "capability_limit",
         ),
         "bypass": (
@@ -700,7 +802,7 @@ def standalone(root, cli, cc, app):
             "record",
             {
                 "temperature": ["external", name, ["arg", 0]],
-                "value": ["call", kv.identity("main"), ["arg", 1]],
+                "value": checked_lookup(["arg", 1]),
             },
         ],
     )
@@ -852,6 +954,16 @@ def standalone(root, cli, cc, app):
             }
 
 
+def checked_lookup(value):
+    # Scalar-only clients explicitly fail the activation after database cleanup.
+    answer = ["local", 0]
+    return [
+        "let",
+        ["call", kv.identity("main"), value],
+        ["assert", ["is_ok", answer], ["unwrap", answer]],
+    ]
+
+
 def memory_interop(root, cli, app):
     # The graph can hold a loan across the call. Only a scalar length goes
     # to SQLite. Looking up the final byte still needs the live view.
@@ -861,7 +973,7 @@ def memory_interop(root, cli, app):
         "effects": ["memory"],
         "capabilities": kv.CAPS,
     }
-    length = ["call", kv.identity("main"), ["length", ["arg", 0]]]
+    length = checked_lookup(["length", ["arg", 0]])
     body = ["let", length, ["at", ["arg", 0], ["sub", ["local", 0], 1]]]
     change = kv.create("last", signature, body)
     data = {"hex": "00ff1c"}
@@ -917,7 +1029,7 @@ def native_service(root, tools, app, exports):
                 expr = ["if", on(tag), result, expr]
             return expr
 
-        respond = step(["call", kv.identity("main"), ["byte", 0]], action("close", peer))
+        respond = step(checked_lookup(["byte", 0]), action("close", peer))
         entry["body"] = ["record", {"action": respond, "state": ["arg", 1]}]
         tx = call("begin")["tx"]
         fn = call("create", tx=tx, name="service", kind="function", payload=entry)["id"]
@@ -1021,6 +1133,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         root = Path(work) / "sqlite"
         app, config, exports = published(root, tools, args.cc)
+        sqlite_faults(root, tools / "graphc", args.cc, app)
         reject_links(root, tools / "graphc", app, config)
         semantic_native(root, tools, config)
         upgrades(root, tools / "graphc", app, config)
@@ -1031,7 +1144,7 @@ def main():
         # A linked command no longer needs the project, registry or adapter object.
         detached = (root / "lookup").rename(Path(work) / "detached")
         shutil.rmtree(root)
-        assert program(detached, *kv.GRANTS, "1001") == 1001
+        assert program(detached, *kv.GRANTS, "1001") == {"ok": 1001}
         print("Native package, standalone service, replay and resource checks passed")
 
 

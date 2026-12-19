@@ -10,24 +10,6 @@ from pathlib import Path
 from native_bindings import Client, kv, program, run, save
 
 
-def policy():
-    start = {"kind": "DB", "state": "Open", "capacity": 1, "overflow": "reject"}
-    use = {"kind": "DB", "from": "Open"}
-
-    def operation(effect, **fields):
-        return {"format": "graphc.operation/1", "effect": effect, **fields}
-
-    return {
-        "format": "graphc.obligations/1",
-        "operations": {
-            "sqlite.open": operation("lifecycle", start=start),
-            "sqlite.put": operation("irreversible", use=use, must_check=True),
-            "sqlite.get": operation("read", use=use),
-            "sqlite.close": operation("lifecycle", use=use | {"finish": "close"}),
-        },
-    }
-
-
 def request():
     handle = ["step", 0]
     key = ["literal", "i64", 7]
@@ -37,7 +19,7 @@ def request():
         "params": ["i64"],
         "output": {"ok": "i64", "error": "i64"},
         "evidence": ["unit"],
-        "recovery": policy(),
+        "recovery": kv.recovery_policy(),
         "steps": [
             {"args": [], "defer": {"error": 30}},
             {"args": [handle, key, ["arg", 0]], "error": 10},
@@ -122,7 +104,7 @@ def run_checks(root, tools, cc):
         ):
             replay = kv.transcript(42)
             rows = replay["calls"]
-            rows[1]["result"] = put
+            rows[1]["result"] = {"ok": "stored"} if put else {"error": "step"}
             rows[3]["result"] = close
             if not put:
                 rows.pop(2)
@@ -151,7 +133,7 @@ def run_checks(root, tools, cc):
         "format": "graphc.obligation-links/1",
         "entry": entry,
         "policy": report["policy"],
-        "obligations": policy(),
+        "obligations": kv.recovery_policy(),
     }
     options = [cli, "build", app, "--policy", "tested", "--root", entry, "--native"]
     denied = root / "denied"
@@ -176,7 +158,7 @@ def run_checks(root, tools, cc):
         "format": "graphc.app/2",
         "entry": entry,
         "kind": "command",
-        "obligations": policy(),
+        "obligations": kv.recovery_policy(),
     }
     save(project / "graphc.app.json", descriptor)
     save(project / "graph.json", {"changes": plan["changes"]})
