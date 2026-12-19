@@ -1015,9 +1015,10 @@ const std::vector<Method> &methods() {
        "Compile one function and its dependencies or all functions. Return object hashes "
        "and task schedule identities, or select mlir, llvm_ir, gpu_mlir, metal, wgsl, wasm "
        "or webgpu "
-       "for one id or public entry.",
+       "for one id or public entry. Tensor ids accept wasm or webgpu with concrete shapes.",
        {},
-       view({"id", "entry", "expect_interface", "emit", "triple", "verbose"}, true)},
+       view({"id", "entry", "expect_interface", "emit", "triple", "verbose", "shapes"},
+            true)},
       {"graph.input",
        "Stage a session input from bytes (total size) and data (first chunk). Continue with "
        "upload, offset and data. Or reuse output_digest from graph.execute. Optionally pin "

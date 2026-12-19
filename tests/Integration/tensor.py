@@ -1,5 +1,6 @@
 """Shape specialization, exact tiling, deterministic contraction and reviewed placement."""
 import argparse
+import json
 from copy import deepcopy
 from pathlib import Path
 import random
@@ -8,7 +9,7 @@ import tempfile
 
 from flow import create, a, b
 from live import edit
-from service import Client
+from service import Client, run
 from specializations import stage
 
 def tensor(name, inputs, steps, outputs):
@@ -89,6 +90,11 @@ def main(tools, root, require_gpu):
         call("execute", id=dense, args=args, tx=tx, error=True)
         call("abort", tx=tx)
         saved = call("execute", id=dense, args=args, if_plan=pin)
+        cli = [tools / "graphc", "run", db, "--root", dense, *flags, "--device", "cpu"]
+        cli_args = ["--", *(json.dumps(arg) for arg in args)]
+        assert run(root, *cli, "--if-plan", pin, *cli_args)["results"] == saved["results"]
+        run(root, *cli, "--if-plan", "0"*64, *cli_args, error="stale_plan")
+        run(root, *cli, "--shapes", "[]", *cli_args, error="usage")
         assert saved["results"] == [dict(type="f32", shape=[2, 2], values=demo["expected"])]
         assert saved["executed_calls"] == 24 and saved["executed_grids"] == 4
         assert saved["stats"]["jit_links"] == 4 and saved["cpu_compared"] == 0

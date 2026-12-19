@@ -52,11 +52,13 @@ Value help(std::string_view command = {}) {
       {"build", "graphc build [DB] [--target TRIPLE] [--root UUID | --entry NAME] [--out "
                 "NEW_DIR | --library NEW_DIR | --wasm NEW_DIR | --webgpu NEW_DIR | "
                 "[--service] [--native FILE] --exe "
-                "NEW_FILE] [--expect-interface DIGEST] [--module UUID] [view] [options]"},
+                "NEW_FILE] [--shapes JSON] [--expect-interface DIGEST] [--module UUID] "
+                "[view] [options]"},
       {"run", "graphc run [DB] [--root UUID | --entry NAME] [--expect-interface DIGEST] "
               "[--module UUID] [view] "
               "[options] [--capabilities FILE [--record NEW_FILE] | --replay FILE] [--stdin] "
-              "[--stream [--lines] [--chunk-bytes N]] [--stdout] [-- ARG ...]"},
+              "[--stream [--lines] [--chunk-bytes N]] [--stdout] [--device NAME] [--if-plan "
+              "DIGEST] [-- ARG ...]"},
       {"verify", "graphc verify DB [--target TRIPLE] [--module UUID] [view] [options]"},
       {"certificate", "graphc certificate DB CONTRACT NEW_FILE [view] [--no-cache] "
                       "[--solver-ms N] [--solver-rlimit N]"},
@@ -139,7 +141,7 @@ Value help(std::string_view command = {}) {
   if (command == "build")
     result["wasm"] = "Use graphc build --wasm --locked for a project or graphc build DB "
                      "--root UUID --wasm NEW_DIR. Use --webgpu in place of --wasm for a "
-                     "checked GPU batch.";
+                     "checked GPU batch. Supply --shapes JSON for a symbolic tensor root.";
   if (command == "build")
     result["service"] = "Use graphc build [DB] --service --exe NEW_FILE for a TCP event "
                         "handler. DB defaults to the current project in this mode. "

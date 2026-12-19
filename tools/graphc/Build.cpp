@@ -1,8 +1,10 @@
 #include "Build.h"
+#include "../../lib/API/Internal.h"
 #include "../../lib/API/SourceBuild.h"
 #include "../Project.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Lowering/Tensor.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Executable.h"
@@ -228,7 +230,33 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (build.expectedInterface &&
       (exports.names.empty() || *build.expectedInterface != exports.digest))
     throw Error("interface_mismatch", "public interface does not match the pinned digest");
-  if (run || build.entry || build.executable || build.wasm)
+  bool tensors = build.root && library::is(engine.view().at(*build.root), tensor::Format);
+  if ((build.shapes && !(tensors && build.wasm)) ||
+      ((build.device || build.plan) && !(run && tensors)))
+    throw Error("usage", "--shapes requires a browser tensor build, --device and --if-plan "
+                         "require a tensor run");
+  if (tensors && run) {
+    if (build.standardInput || build.standardOutput || options.grants || build.replay ||
+        build.streaming || build.record)
+      throw Error("usage", "tensor execution takes only shaped arguments");
+    Object request{
+        {"id", build.root->str()}, {"args", std::move(arguments)}, {"verbose", read.verbose}};
+    if (build.device)
+      request["device"] = build.device;
+    if (build.plan)
+      request["if_plan"] = build.plan;
+    auto result = api::runTensor(store, engine.view(), options, request, true).object();
+    if (result.contains("results") && !result.contains("ok"))
+      result["ok"] = true;
+    read.view.describe(result, source);
+    return result;
+  }
+  if (tensors) {
+    if (!build.wasm)
+      throw Error("usage", "select --wasm or --webgpu for a tensor build");
+    read.requirePolicy = true;
+  }
+  if (!tensors && (run || build.entry || build.executable || build.wasm))
     build.root = !build.root && !exports.names.empty()
                      ? exports.resolve(build.entry)
                      : selectEntry(engine.view(), build.root, build.entry);
@@ -374,19 +402,25 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       throw Error("policy", "native object reproduction does not cover a WebAssembly build");
     if (read.requirePolicy && options.policy.requiresTranslation())
       throw Error("policy", "CPU translation validation does not cover WebAssembly");
-    auto module =
-        build.webgpu ? linkWebGPU(engine, *build.root) : linkWebAssembly(engine, *build.root);
-    Object result{{"ok", true},
-                  {"entry", build.root->str()},
-                  {"browser", build.output->string()},
-                  {"target", build.webgpu ? "webgpu" : "wasm32-unknown-unknown"},
-                  {"snapshot", engine.view().digest().hex()},
-                  {"units", module.manifest.at("objects").object().size()},
-                  {"artifact", module.manifest.at(build.webgpu ? "bundle" : "sha256")},
-                  {"bytes", module.bytes.size()},
-                  {"resolutions", std::move(resolutions)},
-                  {"link_executions", 1},
-                  {"stats", statistics(engine, read.verbose)}};
+    std::optional<Value> shapes;
+    if (build.shapes)
+      shapes = parseJSON(build.shapes);
+    auto module = tensors ? linkBrowserTensor(engine, *build.root,
+                                              shapes ? &*shapes : nullptr, build.webgpu)
+                  : build.webgpu ? linkWebGPU(engine, *build.root)
+                                 : linkWebAssembly(engine, *build.root);
+    Object result{
+        {"ok", true},
+        {"entry", build.root->str()},
+        {"browser", build.output->string()},
+        {"target", build.webgpu ? "webgpu" : "wasm32-unknown-unknown"},
+        {"snapshot", engine.view().digest().hex()},
+        {"units", module.manifest.at("objects").object().size()},
+        {"artifact", module.manifest.at((build.webgpu || tensors) ? "bundle" : "sha256")},
+        {"bytes", module.bytes.size()},
+        {"resolutions", std::move(resolutions)},
+        {"link_executions", tensors ? module.manifest.at("kernels") : Value(1)},
+        {"stats", statistics(engine, read.verbose)}};
     if (read.requirePolicy)
       options.policy.identify(result, "verified_policy");
     read.view.describe(result, source);

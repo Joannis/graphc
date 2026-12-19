@@ -70,6 +70,7 @@ struct BuildSelection {
   bool library = false;
   bool wasm = false;
   bool webgpu = false;
+  const char *shapes = nullptr, *device = nullptr, *plan = nullptr;
   const char *native = nullptr;
   const char *probe = nullptr;
   const char *adapterPolicy = nullptr;
@@ -98,7 +99,13 @@ struct ReadOptions {
         if (triple || i + 1 == argc || !*argv[i + 1] || *argv[i + 1] == '-')
           throw Error("usage", "expected one --target TRIPLE");
         triple = argv[++i];
-      } else if (build && flag == "--service" && !build->service)
+      } else if (build && flag == "--shapes" && !build->shapes && i + 1 < argc)
+        build->shapes = argv[++i];
+      else if (build && flag == "--device" && !build->device && i + 1 < argc)
+        build->device = argv[++i];
+      else if (build && flag == "--if-plan" && !build->plan && i + 1 < argc)
+        build->plan = argv[++i];
+      else if (build && flag == "--service" && !build->service)
         build->service = true;
       else if (build && flag == "--probe" && i + 1 < argc && !build->probe)
         build->probe = pathArgument(argv[++i]);

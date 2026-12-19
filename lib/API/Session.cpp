@@ -5,6 +5,7 @@
 #include "Structural.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Lowering/Accelerator.h"
+#include "graphc/Lowering/Tensor.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/WebAssembly.h"
@@ -63,8 +64,30 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
   registerVerification(engine, target, options.runner, options.solver);
   std::optional<NodeID> root;
   auto emit = text(args, "emit", "object");
-  if (args.find("id") || args.find("entry") || emit != "object")
-    root = selectedFunction(engine, args);
+  bool tensors = args.find("id") && library::is(engine.view().at(id(args)), tensor::Format);
+  if (tensors) {
+    if ((emit != "webgpu" && emit != "wasm") || args.find("tx"))
+      throw Error("emit",
+                  "tensor bundles require a committed tensor id and emit wasm or webgpu");
+    if (options.policy.requiresTranslation() ||
+        options.policy.global().contains(Requirement::Reproduce))
+      throw Error("policy", "native release evidence cannot cover a browser tensor program");
+    if (args.find("triple"))
+      throw Error("target", "browser outputs cannot select a CPU triple");
+    auto report = verify(engine, options.policy, options.jobs);
+    if (!report.ok()) {
+      auto failure = report.value(engine).object();
+      boundReport(failure, Object{});
+      failure["status"] = "rejected";
+      return failure;
+    }
+    root = id(args);
+  } else {
+    if (args.find("shapes"))
+      throw Error("field", "shapes require a tensor environment");
+    if (args.find("id") || args.find("entry") || emit != "object")
+      root = selectedFunction(engine, args);
+  }
   std::optional<std::string_view> backend;
   bool webgpu = emit == "webgpu";
   if (webgpu)
@@ -86,7 +109,10 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
     if (args.find("triple"))
       throw Error("target", "browser outputs cannot select a CPU triple");
     auto subject = root ? *root : selectedFunction(engine, args);
-    auto module = webgpu ? linkWebGPU(engine, subject) : linkWebAssembly(engine, subject);
+    auto module = tensors  ? linkBrowserTensor(engine, subject, args.find("shapes"), webgpu)
+                  : webgpu ? linkWebGPU(engine, subject)
+                           : linkWebAssembly(engine, subject);
+    auto links = tensors ? module.manifest.at("kernels").unsignedInteger() : 1;
     if (module.bytes.size() > 512 * 1024 || json(module.manifest).size() > 128 * 1024)
       throw Error("limit", "use graphc build --" + std::string(emit) + " for large modules");
     return Object{{"id", subject.str()},
@@ -96,7 +122,7 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
                   {"encoding", "base64"},
                   {"module", llvm::encodeBase64(module.bytes)},
                   {"adapter", browserAdapter()},
-                  {"link_executions", 1},
+                  {"link_executions", links},
                   {"resolutions", std::move(selected)},
                   {"stats", statistics(engine, verbose)}};
   }

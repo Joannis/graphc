@@ -69,7 +69,7 @@ target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE
 add_dependencies(graphc_compiler GraphCSemIncGen)
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  lib/Runtime/Browser.mjs lib/Runtime/BrowserGPU.mjs lib/Runtime/Browser.html lib/Runtime/BrowserWorker.mjs
+  lib/Runtime/Browser.mjs lib/Runtime/BrowserGPU.mjs lib/Runtime/BrowserTensor.mjs lib/Runtime/Browser.html lib/Runtime/BrowserWorker.mjs
   include/graphc/Semantics/Storage.h lib/Runtime/Memory.h lib/Runtime/Memory.c
   lib/Runtime/TaskRuntime.h lib/Runtime/Tasks.c lib/Runtime/TaskCommand.c
   lib/Runtime/MemoryCommand.c lib/Runtime/Net.c lib/Runtime/Service.c lib/Runtime/Scheduler.c
@@ -98,7 +98,8 @@ file(READ lib/Runtime/Frame.c GRAPHC_FRAME_C)
 file(READ lib/Runtime/FrameCommand.c GRAPHC_FRAME_COMMAND_C)
 file(READ lib/Runtime/Browser.mjs GRAPHC_BROWSER_JS)
 file(READ lib/Runtime/BrowserGPU.mjs GRAPHC_BROWSER_GPU)
-string(APPEND GRAPHC_BROWSER_JS "\n${GRAPHC_BROWSER_GPU}")
+file(READ lib/Runtime/BrowserTensor.mjs GRAPHC_BROWSER_TENSOR)
+string(APPEND GRAPHC_BROWSER_JS "\n${GRAPHC_BROWSER_GPU}\n${GRAPHC_BROWSER_TENSOR}")
 file(READ lib/Runtime/Browser.html GRAPHC_BROWSER_HTML)
 file(READ lib/Runtime/BrowserWorker.mjs GRAPHC_BROWSER_WORKER)
 configure_file(cmake/Hosts.h.in generated/Hosts.h @ONLY)

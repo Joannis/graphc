@@ -28,13 +28,20 @@ button:disabled { opacity:.6; }
 <p id="error" role="alert"></p>
 <pre id="result" aria-live="polite" hidden></pre>
 <script type="module">
-let webgpu = false
+let webgpu = false, tensor = false
 const el = id => document.getElementById(id)
 const show = x => JSON.stringify(x, (_,v) => typeof v === "bigint" ? v.toString() : v, 2)
 try {
   const manifest = await (await fetch("./manifest.json")).json()
   webgpu = manifest.format === "graphc.webgpu/1"
-  if (webgpu) {
+  tensor = manifest.format === "graphc.tensor-browser/1"
+  if (tensor) {
+    document.title = "GraphC · Tensors"
+    el("backend").textContent = manifest.target === "webgpu" ?
+      "WebGPU tensors · checked against WebAssembly" : "WebAssembly tensors"
+    el("input-label").textContent = "Tensor arguments (shape and row-major values)"
+    el("run").textContent = "Run program"
+  } else if (webgpu) {
     document.title = "GraphC · WebGPU"
     el("backend").textContent = "WebGPU · checked against WebAssembly"
     el("input-label").textContent = "Batch of argument arrays (1–256 rows)"
@@ -68,7 +75,7 @@ el("call").onsubmit = event => {
     worker.onmessage = event => finish(event.data)
     worker.onerror = event => finish({error:event.message})
     timer = setTimeout(() => finish({error:"Execution deadline reached"}), 10000)
-    worker.postMessage({args, webgpu, input:el("data").value})
+    worker.postMessage({args, webgpu, tensor, input:el("data").value})
   } catch (error) { finish({error:String(error)}) }
 }
 </script>

@@ -728,6 +728,16 @@ plan. Inspect cached dependencies with `graph.explain` and
 `request: {"shapes": [[2,3], [3,2], [2]]}`.
 See [tensor semantics and limits](rfcs/0124-tensor-programs.md).
 
+### Build a browser tensor application
+
+Use the tensor example's id and shapes with `graph.compile` and
+`emit: "webgpu"` or `"wasm"`. Keep `manifest.bundle` for the reviewed
+artifact. For a directory use
+`graphc build DB --root UUID --shapes '[[2,3],[3,2],[2]]' --webgpu NEW_DIR`.
+Serve locally, enter the same argument array and run the program.
+WebGPU compares every lane with the linked WebAssembly reference.
+See [browser tensor bundles](rfcs/0125-browser-tensors.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

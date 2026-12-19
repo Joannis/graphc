@@ -1,4 +1,5 @@
 #include "Plan.h"
+#include "graphc/Lowering/Tensor.h"
 #include <set>
 
 namespace graphc::library {
@@ -29,8 +30,10 @@ std::set<NodeID> closure(const Snapshot &snapshot, NodeID root,
       continue;
     if (auto source = origins.find(subject); source != origins.end())
       pending.insert(pending.end(), source->second.begin(), source->second.end());
-    for (auto edge : snapshot.at(subject).dependencies)
-      if (edge.kind == DependencyKind::Implementation)
+    const auto &node = snapshot.at(subject);
+    for (auto edge : node.dependencies)
+      if (edge.kind == DependencyKind::Implementation ||
+          (edge.kind == DependencyKind::Interface && is(node, tensor::Format)))
         pending.push_back(edge.target);
   }
   return result;

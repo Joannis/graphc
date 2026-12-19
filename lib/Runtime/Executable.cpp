@@ -6,6 +6,7 @@
 #include "graphc/API/JSON.h"
 #include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/GuardCodes.h"
+#include "graphc/Lowering/Tensor.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Module.h"
@@ -250,6 +251,78 @@ BrowserModule linkWebGPU(Engine &engine, NodeID entry) {
   return linked;
 }
 
+BrowserModule linkBrowserTensor(Engine &engine, NodeID entry, const Value *shapes,
+                                bool webgpu) {
+  auto &graph = engine.view();
+  auto &node = graph.at(entry);
+  Object request;
+  if (shapes)
+    request["shapes"] = *shapes;
+  auto lowered = engine.run("tensor_layout", entry, request);
+  auto layout = decode(lowered.bytes);
+  Array concrete, inputs, outputs;
+  for (auto &input : node.payload.at("inputs").array())
+    concrete.push_back(input.at("shape"));
+  auto plan = tensor::specialize(graph, node.payload, shapes ? shapes->array() : concrete);
+  if (plan.value() != layout)
+    throw Error("stale_plan", "tensor layout differs from the graph", entry.str());
+
+  auto &table = layout.at("buffers").array();
+  for (size_t i = 0; i < plan.inputs; ++i)
+    inputs.push_back(table.at(i));
+  for (size_t i : plan.outputs)
+    outputs.push_back(table.at(i));
+  auto target = webgpu ? "webgpu" : "wasm32-unknown-unknown";
+  std::string programs;
+  Array kernels;
+  Object objects;
+  constexpr size_t limit = 16 * 1024 * 1024, maxDescription = 4 * 1024 * 1024;
+  size_t description = 0;
+  for (auto kernel : tensor::kernels(node.payload)) {
+    auto part = webgpu ? linkWebGPU(engine, kernel) : linkWebAssembly(engine, kernel);
+    description += json(part.manifest).size();
+    if (description > maxDescription || part.bytes.size() > limit - programs.size())
+      throw Error("limit", "browser tensor kernels exceed bundle limits", entry.str());
+    auto &linked = part.manifest.at("objects").object();
+    objects.insert(linked.begin(), linked.end());
+    kernels.emplace_back(std::move(part.manifest));
+    programs += part.bytes;
+  }
+  auto count = kernels.size();
+  auto header = json(Object{{"entry", entry.str()},
+                            {"target", target},
+                            {"layout", std::move(layout)},
+                            {"kernels", std::move(kernels)}});
+  if (header.size() > maxDescription || header.size() + 8 + programs.size() > limit)
+    throw Error("limit", "browser tensor program exceeds bundle limits", entry.str());
+  std::string data = "GCT\1";
+  for (int shift = 24; shift >= 0; shift -= 8)
+    data.push_back(static_cast<char>((header.size() >> shift) & 255));
+  data += header;
+  data += programs;
+
+  Digest digest{
+      llvm::SHA256::hash({reinterpret_cast<const uint8_t *>(data.data()), data.size()})};
+  Object manifest{{"format", TensorBrowserFormat},
+                  {"entry", entry.str()},
+                  {"revision", node.revision.hex()},
+                  {"signature", Object{{"inputs", std::move(inputs)},
+                                       {"outputs", std::move(outputs)},
+                                       {"effects", Array{}}}},
+                  {"target", target},
+                  {"semantics", SemanticsVersion},
+                  {"layout", lowered.output.hex()},
+                  {"objects", std::move(objects)},
+                  {"kernels", count},
+                  {"bytes", data.size()},
+                  {"sha256", digest.hex()},
+                  {"adapter", hash("blob", host::BrowserAdapter).hex()},
+                  {"worker", hash("blob", host::BrowserWorker).hex()},
+                  {"page", hash("blob", browserPage()).hex()}};
+  manifest["bundle"] = hash("tensor/browser/1", encode(manifest)).hex();
+  return {std::move(data), std::move(manifest)};
+}
+
 std::string_view browserAdapter() { return host::BrowserAdapter; }
 std::string_view browserPage() { return host::BrowserPage; }
 
@@ -257,7 +330,9 @@ void publishBrowserModule(const BrowserModule &module, const Path &directory) {
   if (directory.empty() || directory.string().find('\0') != std::string::npos)
     throw Error("file", "invalid browser output directory");
   Workspace staged(std::filesystem::absolute(directory).parent_path());
-  staged.write("app.wasm", module.bytes);
+  auto fileName =
+      module.manifest.at("format") == TensorBrowserFormat ? "kernels.bin" : "app.wasm";
+  staged.write(fileName, module.bytes);
   staged.write("manifest.json", json(module.manifest) + "\n");
   staged.write("graphc.mjs", browserAdapter());
   staged.write("worker.mjs", host::BrowserWorker);
@@ -265,7 +340,7 @@ void publishBrowserModule(const BrowserModule &module, const Path &directory) {
   if (mkdir(directory.c_str(), 0700))
     throw Error("file",
                 "cannot create new browser directory: " + std::string(std::strerror(errno)));
-  for (auto file : {"app.wasm", "manifest.json", "graphc.mjs", "worker.mjs", "index.html"}) {
+  for (auto file : {fileName, "manifest.json", "graphc.mjs", "worker.mjs", "index.html"}) {
     std::error_code ec;
     std::filesystem::create_hard_link(staged.directory / file, directory / file, ec);
     if (ec)
