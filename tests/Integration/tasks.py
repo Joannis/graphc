@@ -375,9 +375,13 @@ def margin(root):
     save(invalid / "tests.json", {"changes": tests})
     for args in ([], ["--no-cache"]):
         failure = run(invalid, "obligations", *args, failed=True)
-        assert failure["diagnostic"]["error"] == "obligation_join", failure
-        assert failure["outstanding"][0]["acquired_by"] == "argument"
-        assert failure["outstanding"][0]["branch"] == "else"
+        # Both ordinary and policy-checked programs must handle the caller's
+        # Result. This is now rejected during type checking, before the
+        # application can construct a join obligation.
+        problem = failure["diagnostics"][0]
+        assert problem["error"] == "unchecked_result", failure
+        assert problem["location"]["field"] == "body", problem
+        assert "every path" in problem["message"], problem
 
 
 def capacity(root):

@@ -89,6 +89,48 @@ TEST(ObligationSummary, EquivalentTransferReusesCallerAndRechecksIndependentLimi
   compare(store, wrong.preview(), rules, "obligation_unknown");
 }
 
+TEST(ObligationSummary, ExpandedVisitPolicySurvivesTransferReuseAndClassifiedLoops) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(helper, unary, a));
+  tx.put(makeFunction(entry, unary, call));
+  auto initial = tx.commit();
+  auto rules = policy();
+  rules["analysis_visits"] = 3;
+  auto first = compare(store, initial, rules);
+  EXPECT_EQ(first.at("analysis_visits"), Value(3));
+  auto edit = store.begin();
+  edit.put(makeFunction(helper, unary, Array{"let", 42, a}));
+  auto changed = edit.commit();
+  compare(store, changed, rules, "obligation_unknown");
+  rules["analysis_visits"] = 5;
+  auto later = compare(store, changed, rules);
+  EXPECT_EQ(later.at("analysis_visits"), Value(5));
+  EXPECT_NE(later.at("policy"), first.at("policy"));
+
+  // The range and seed are public. The first step loads the classified
+  // argument and a second pass is required to establish the fixed point.
+  auto loop = store.begin();
+  loop.put(makeFunction(helper, unary, a));
+  loop.put(makeFunction(entry, unary, Array{"fold", 1, 1, 0, call}));
+  auto current = loop.commit();
+  Object secret{{"labels", Array{"Private"}}};
+  rules["params"] = Array{secret};
+  rules["result"] = secret;
+  rules["analysis_visits"] = 9;
+  auto repeated = compare(store, current, rules);
+  EXPECT_EQ(repeated.at("analysis_visits"), Value(9));
+  rules["analysis_visits"] = 8;
+  compare(store, current, rules, "obligation_unknown");
+  for (int bad : {0, 250001}) {
+    rules["analysis_visits"] = bad;
+    for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+      Engine engine(store, current, mode);
+      (void)check(engine, rules, "obligation_policy");
+    }
+  }
+}
+
 TEST(ObligationSummary, ProjectLabelsControlDependenciesAndPendingResults) {
   Store store(":memory:");
   auto tx = store.begin();

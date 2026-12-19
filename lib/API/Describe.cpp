@@ -515,18 +515,27 @@ Value describe(const SessionOptions &options, const Value &args) {
                    "and requires exactly one branch per label. For a variant use "
                    "[match, value, {variant: name}, cases] and [payload, name, field]. "
                    "See topics types and callbacks."},
+        {"failures",
+         "Check every Result from a call, external or parameter along every path. Use "
+         "match or try, return it, or guard unwrap and unwrap_error with is_ok on that "
+         "same value. Check a failure:false Boolean directly. For a record annotated "
+         "failure:status or failure:error, check the selected field for zero before "
+         "reading a payload. Forward a status only under the same annotation."},
         {"statements",
          Array{"[bind, name, value]", "[do, value]", "[ignore_result, result, justification]",
                "[require, test, failure]", "[return_if, test, value]",
                "[try, name, result, failure?]",
                "[using, name, acquire, cleanup, cleanupFailure?]", "[defer, cleanup]",
                "[lease, name, acquire, reusable, release, discard, cleanupFailure?]",
-               "[transaction, beginOK, commitOK, rollback, failure, successTest?]"}},
+               "[transaction, beginOK, commitOK, rollback, failure, successTest?, "
+               "rollbackFailure?]"}},
         {"scope", "Bindings are lexical. try propagates the error or evaluates failure with "
                   "the error bound. Cleanups run in reverse order on normal and early exits. "
                   "using and lease check boolean cleanup. False returns cleanupFailure or "
-                  "traps if omitted. In cleanupFailure, [outcome] names the prior non-owning "
-                  "return. A trap or forced cancellation can skip graph cleanup."},
+                  "traps if omitted. In cleanupFailure, [outcome] names the saved return. "
+                  "An owner is moved into the handler if referenced. With rollbackFailure "
+                  "a transaction checks the boolean rollback result before returning. "
+                  "A trap or forced cancellation can skip graph cleanup."},
         {"lease", "Use [outcome] in reusable to decide whether to release or discard after "
                   "each checked exit. Both finalizers must return bool. Applications "
                   "require checked native lifetimes. For standalone DB builds use "
@@ -880,7 +889,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                  "declares protocol_write, use and max_calls. A supplemental package rule "
                  "requires separate operator approval of the merged policy. "
                  "Inspect stats.obligation_summary_executions and obligation_summary_reused. "
-                 "A reused summary still counts against all path budgets."},
+                 "A reused summary still counts against all path budgets. Optional "
+                 "obligations.analysis_visits sets the traversal budget from 1 to 250000 "
+                 "(default 100000) and reports the count."},
                 {"manifest", "graphc.app.json"},
                 {"lock", "graphc.lock"},
                 {"templates", Array{"command", "service", "tasks"}},

@@ -126,9 +126,16 @@ std::vector<Fact> Boundary::enter(Flow &callee, const Value &params) {
   return read(callee, params.at("flow"));
 }
 
+void Flow::addRevisits(uint64_t n) {
+  if (n > MaxVisits - revisits)
+    throw Error("obligation_unknown", "analysis visit limit exceeded");
+  revisits += static_cast<unsigned>(n);
+}
+
 std::string Boundary::finish(const Flow &callee, const Fact &result) {
   return encode(Object{{"flow", write(callee.state, {&result, 1}, nullptr)},
                        {"peak", callee.peak},
+                       {"revisits", callee.revisits},
                        {"created", callee.created},
                        {"elapsed", callee.state.elapsed},
                        {"calls", callee.state.calls}});
@@ -140,6 +147,7 @@ Fact Boundary::resume(Flow &caller, const Value &transfer) {
     throw Error("obligation_limit", "native call budget exceeded");
   if (elapsed > caller.limit - caller.state.elapsed)
     throw Error("deadline", "path exceeds deadline");
+  caller.addRevisits(transfer.at("revisits").unsignedInteger());
   caller.state.calls += calls;
   caller.state.elapsed += elapsed;
   caller.peak = std::max(caller.peak, count(transfer.at("peak")));

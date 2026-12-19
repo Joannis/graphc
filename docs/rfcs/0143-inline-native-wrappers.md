@@ -34,6 +34,10 @@ wrapper signature and the native operation's ownership.
 | release | Retires the ticket and returns a fallible Boolean |
 | infallible | Returns an ordinary value and supplies an explicit `reason` |
 
+Handle creation and release must directly forward the provider reply and
+all positional arguments. A successful replay of a close cannot justify
+replacing the actual return value with true.
+
 For each operation the package checker and the final link walk actual
 dispatch sites. Only one function identity with the declared name and
 inline marker may dispatch it. This includes raw calls added by a
@@ -58,11 +62,13 @@ dispatch site identities. The containing activation supplies synchronous
 scratch space. Standalone wrapper entries remain callable. Native code
 runs across the worker ABI with the same grants.
 
-The closure rejects cycles, nesting beyond eight levels, more than 128
+The closure rejects cycles of inline edges, nesting beyond eight levels,
+more than 128
 distinct wrappers or over 16 MiB of serialized checked bodies. Expanded
 wrapper occurrences cost at most 131,072 result slots and 4 MiB of literal
 data per compiled function. Both production and reproduction use this
-path. MLIR query 12, object query 6 and the target identity identify the
+path. A cycle through an ordinary call retains the runtime call-depth
+guard. MLIR query 12, object query 6 and the target identity identify the
 new lowering. The object catalog follows inline edges transitively,
 including changes to constants and layouts and removal of the marker.
 Propagation stops after rebuilding the first ordinary caller unless that
@@ -73,6 +79,8 @@ caller's public interface changed.
 In a `using` or `lease` failure arm, `[outcome]` references the pending
 non-owning return. Check it explicitly when both the body and cleanup can
 fail. An owner already dropped on the failed path cannot be recovered.
+[RFC 0145](0145-required-failure-handling.md) extends the form with an
+explicit move or drop of a saved owner.
 Application obligation summary 3 accepts a saved Result propagated on
 one path and handled on another. It checks the success path of an
 assertion under its guard and retains the guard's information-flow labels.

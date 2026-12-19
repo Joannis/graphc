@@ -240,7 +240,10 @@ Snapshot seed(Store &store, bool paged, bool nested) {
     tx.put(makeType(L, small));
   }
   tx.put(shared(F, {}, Object{{"ok", "i64"}, {"error", ref}}, Array{"ok", ref, 42}));
-  tx.put(makeFunction(G, scalar, Array{"unwrap", call}));
+  tx.put(makeFunction(G, scalar,
+                      Array{"let", call,
+                            Array{"assert", Array{"is_ok", Array{"local", 0}},
+                                  Array{"unwrap", Array{"local", 0}}}}));
   tx.put(makeFunction(H, scalar, Array{"call", G.str()}));
   tx.put(makeFunction(R, scalar, Array{"unwrap", Array{"ok", ref, 7}}));
   tx.put(makeFunction(S, scalar, Array{"call", R.str()}));

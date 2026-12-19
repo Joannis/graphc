@@ -40,7 +40,7 @@ def edited(call):
         "block",
         ["defer", ["emit_text", "Q"]],
         ["using", "handle", trace("A", 65), ["let", ["emit", ["ref", "handle"]], c], failure],
-        ["transaction", start, commit, rollback, failure],
+        ["transaction", start, commit, rollback, ["if", ["is_ok", d], failure, d]],
         ["defer", ["emit_text", "D"]],
         ["try", "value", trace("T", d)],
         ["return_if", ["eq", value, -1], failure],
@@ -86,6 +86,17 @@ def edited(call):
     ]
     changes = [
         create("transaction", ["bool"] * 3 + [result], result, transaction),
+        create(
+            "transaction_status", ["bool", "bool", "i64"], "i64",
+            ["block", ["transaction", True, a, trace("R", b), -2,
+                       ["eq", ["outcome"], 0], -3], ["return", c]],
+        ),
+        create(
+            "transaction_owner", ["bool", "bool"], "bytes",
+            ["block", ["transaction", True, a, b, ["bytes_literal", "commit"],
+                       True, ["bytes_literal", "rollback"]],
+             ["return", ["bytes_literal", "success"]]],
+        ),
         create("nested", ["i64"], "i64", nested),
         create("echo", ["i64"], "bytes", echo),
         create(
@@ -111,7 +122,7 @@ def edited(call):
             result,
             [
                 "block",
-                ["transaction", True, True, ["emit_text", "R"], failure],
+                ["transaction", True, True, ["emit_text", "R"], ["if", ["is_ok", a], failure, a]],
                 ["try", "value", a],
                 ["return", ok],
             ],
@@ -229,10 +240,19 @@ def execute(call, ids):
     yes, no, failure = {"ok": 17}, {"error": False}, {"error": True}
     check("transaction", [True, True, True, yes], yes, "ABTEDCAQ")
     check("transaction", [False, True, True, yes], failure, "ABAQ")
+    check("transaction", [False, True, True, no], no, "ABAQ")
     check("transaction", [True, False, True, yes], failure, "ABTEDCRAQ")
     check("transaction", [True, True, False, yes], failure, "ABTEDCAQ")
     check("transaction", [True, True, True, no], no, "ABTDRAQ")
     check("transaction", [True, True, True, {"ok": -1}], failure, "ABTDRAQ")
+    check("transaction_status", [True, False, 0], 0, "")
+    check("transaction_status", [False, True, 0], -2, "R")
+    check("transaction_status", [False, False, 0], -3, "R")
+    check("transaction_status", [True, True, 17], 17, "R")
+    check("transaction_status", [True, False, 17], -3, "R")
+    for start, rolled_back, value in [(True, False, b"success"), (False, True, b"commit"),
+                                       (False, False, b"rollback")]:
+        check("transaction_owner", [start, rolled_back], {"hex": value.hex()})
     check("recover", [no], no, "R")
     check("recover", [yes], yes)
     check("scope", [True, False], {"hex": ""}, "R")

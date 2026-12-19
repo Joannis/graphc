@@ -1,3 +1,4 @@
+#include "../../lib/Library/Dataflow.h"
 #include "../TestStore.h"
 #include "graphc/API/Session.h"
 #include "graphc/Packages/Native.h"
@@ -15,6 +16,52 @@ const Runner runner{GRAPHC_RUNNER};
 const auto subject = NodeID::named("library identity");
 const auto law = NodeID::named("library identity law");
 const auto fixture = NodeID::named("library identity example");
+
+TEST(NativePackage, ComposedStatusRetainsItsHandlingObligation) {
+  Store store(":memory:");
+  auto predicate = NodeID::named("checked predicate");
+  auto pipeline = NodeID::named("sequential status");
+  auto dataflow = NodeID::named("selected status");
+  auto consumer = NodeID::named("discard status");
+  Signature sig{{Type::I64}, Type::Bool};
+  sig.failure = "false";
+  auto tx = store.begin();
+  tx.put(makeFunction(subject, unary, x));
+  tx.put(makeFunction(predicate, sig, Array{"ge", x, 0}));
+  auto input = tx.commit();
+
+  // The pipeline uses the final step. The schedule keeps an earlier
+  // result live while an independent step runs.
+  Object step{{"args", Array{x}}};
+  Object request{{"params", Array{"i64"}},
+                 {"output", "bool"},
+                 {"result_step", 0},
+                 {"steps", Array{step, step}}};
+  request["steps"] = library::normalizeSteps(request);
+  auto compose = store.begin();
+  compose.put(library::pipeline(input, pipeline, std::array{subject, predicate}));
+  compose.put(library::dataflow(input, dataflow, std::array{predicate, subject}, request));
+  auto snapshot = compose.commit();
+
+  for (auto entry : {pipeline, dataflow}) {
+    EXPECT_EQ(readSignature(snapshot, entry).failure, "false");
+    auto draft = store.begin();
+    draft.put(makeFunction(consumer, unary, Array{"let", Array{"call", entry.str(), x}, 0}));
+    auto unchecked = draft.preview();
+    for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+      Engine engine(store, unchecked, mode);
+      registerVerification(engine, Target::native(), runner);
+      EXPECT_NO_THROW((void)engine.run("type_check", entry));
+      try {
+        (void)engine.run("type_check", consumer);
+        FAIL() << "composed caller discarded a status";
+      } catch (const Error &error) {
+        EXPECT_EQ(error.code, "unchecked_result");
+        EXPECT_EQ(error.node, consumer.str());
+      }
+    }
+  }
+}
 
 TEST(NativePackage, EffectProfileTracksNativeCleanupAndReusesReplay) {
   Store store(":memory:");

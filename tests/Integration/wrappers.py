@@ -32,6 +32,29 @@ def check(root, tools, cc):
         ]:
             diagnostic = agent.call("preview", changes=[fn], error=True)
             assert diagnostic["error"] == label, diagnostic
+        reply = ["external", "probe.tick", a]
+        unchecked = [
+            ["let", reply, ["ok", "i64", 0]],
+            ["ok", "i64", reply],
+            ["let", reply, ["if", ["lt", a, 0], body[2], ["ok", "i64", 0]]],
+            ["let", reply, ["let", local, ["ok", "i64", local]]],
+            ["let", reply, ["ok", "i64", ["if", ["lt", local, 0], 0, local]]],
+            ["let", reply, ["fold", 1, 0, ["ok", "i64", 0],
+                            ["if", ["lt", ["local", 2], 0], ["error", "i64", 1], local]]],
+        ]
+        for expr in unchecked:
+            wrapper = create("unsafe", ["i64"], outcome, expr, inline=True, **flags)
+            rejection = agent.call("preview", changes=[wrapper], error=True)
+            assert rejection["error"] == "unchecked_result", rejection
+            assert rejection["location"]["operation"] == "external", rejection
+        tagged = {"record": {"status": "i64", "value": "i64"}}
+        bad = create("untested", ["i64"], tagged, ["record", {"status": 0, "value": reply}],
+                     inline=True, failure="status", **flags)
+        rejection = agent.call("preview", changes=[bad], error=True)
+        assert rejection["error"] == "unchecked_result", rejection
+        checked = create("forward", ["i64"], tagged, ["record", {"status": reply, "value": a}],
+                         inline=True, failure="status", **flags)
+        agent.call("preview", changes=[checked])
 
     version = kv.graph(cli, "version")
     target = version["target"]

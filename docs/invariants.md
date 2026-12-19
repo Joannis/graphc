@@ -85,7 +85,8 @@
 - Rebind [obligation summaries](rfcs/0080-obligation-summaries.md) to
   the actual aliases and shared state at each call. Charge every use,
   preserve exclusive loans and recheck whole-program budgets even when
-  dependent summaries stay unchanged.
+  dependent summaries stay unchanged. Charge the same [expanded visits](rfcs/0148-obligation-visit-budgets.md)
+  for cached and direct walks, including repeated loop traversals.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
 - Follow every by-value layout declaration to its leaves. Validate the exact
@@ -203,7 +204,14 @@
 - [Inline native wrappers](rfcs/0143-inline-native-wrappers.md) preserve
   call depth, source sites, ownership, permissions and argument order.
   Rebuild every inlined copy on a body change. Bind raw dispatches to
-  the reviewed wrapper in the package and at the final link.
+  the reviewed wrapper in the package and at the final link. Recheck
+  [native imports](rfcs/0147-native-import-coverage.md) on the actual object
+  before accepting a checked provider, even for an otherwise cached build.
+- [Check fallible calls](rfcs/0145-required-failure-handling.md) before
+  accepting a function. Handle or propagate each observation on every path.
+  A test of one call cannot authorize projection from another. Preserve
+  the failure convention through composition and recheck consumers when
+  it changes.
 - A [native package](rfcs/0060-native-package-bindings.md) can declare
   requirements but cannot select an object, linker argument or grant.
   Bind each external site to its package owner. Recheck release pins,
@@ -289,7 +297,9 @@
   rules and resource limit in the resolution receipt.
 - Only a successful creation or explicit retain issues an independent ticket.
   Release consumes one ticket. The last ticket destroys its owner once.
-  No ticket outlives its invocation.
+  No ticket outlives its invocation. A [failed release](rfcs/0142-fallible-release.md)
+  still consumes its ticket. Surface cleanup failure, discard uncertain
+  pooled state and preserve the original outcome for explicit handling.
 - Transfer an idle service descriptor exclusively to one worker step.
   Accept returns only after normal completion and successful reply validation.
   Drop on timeout, cancellation, discard or failed commit. Never cache a

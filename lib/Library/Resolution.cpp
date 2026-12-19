@@ -59,6 +59,7 @@ Node pipeline(const Snapshot &snapshot, NodeID entry, std::span<const NodeID> su
       call.emplace_back(pass(sig.result, callee.parameters[0], Array{"local", 0}));
     }
     sig.result = callee.result;
+    sig.failure = callee.failure;
     sig.effects.memory |= callee.effects.memory;
     sig.effects.input |= callee.effects.input;
     sig.effects.output |= callee.effects.output;

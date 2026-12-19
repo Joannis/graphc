@@ -30,7 +30,8 @@ set(evidence ${guards} include/graphc/Verification/Verification.h include/graphc
   lib/Verification/Observation.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
-graphc_query_version(graphc_semantics TYPE 14 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics TYPE 15 ${graph} ${types} ${sites}
+  lib/Semantics/Failures.h lib/Semantics/Failures.cpp lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h lib/Semantics/Detached.h)
 graphc_query_version(graphc_semantics MODULE 8 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
@@ -63,6 +64,7 @@ graphc_query_version(graphc_verification BEHAVIOR 2 ${symbolic}
   lib/Verification/ExternalTrace.h lib/Verification/ClosedProgram.h lib/Verification/Behavior.cpp)
 graphc_query_version(graphc_verification ADEQUACY 1 ${symbolic} lib/Verification/Adequacy.cpp)
 set(certificate_kernel ${graph} ${types} ${sites} lib/Semantics/Check.cpp lib/Semantics/Detached.h
+  lib/Semantics/Failures.h lib/Semantics/Failures.cpp
   include/graphc/Verification/Certificate.h lib/Proof/Decision.h lib/Proof/Circuit.cpp
   lib/Proof/Checker.cpp lib/Proof/Theorem.cpp)
 graphc_query_version(graphc_verification CERTIFICATE 3 ${certificate_kernel} lib/Verification/Certificates.cpp)
@@ -115,7 +117,7 @@ graphc_query_version(graphc_verification BOUNDS 2 ${graph} ${types}
   lib/Semantics/Check.cpp lib/Library/Bounds.h lib/Library/Bounds.cpp
   lib/Runtime/Memory.h lib/Runtime/Memory.c tools/graph-runner/Transfers.h
   lib/Lowering/Materialize.cpp)
-graphc_query_version(graphc_verification LIBRARY_RESOLUTION 6 ${graph} ${types}
+graphc_query_version(graphc_verification LIBRARY_RESOLUTION 7 ${graph} ${types}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp lib/Library/Resolution.cpp
   lib/Library/Dataflow.h lib/Library/Dataflow.cpp lib/Library/Recovery.cpp)
 graphc_query_version(graphc_verification IMPLICATION 1 ${symbolic}
@@ -140,13 +142,14 @@ endforeach()
 set(fixtures include/graphc/Runtime/Fixture.h lib/Runtime/Fixture.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp)
 graphc_query_version(graphc_runtime WASM_LINK 1 ${abi} include/graphc/Runtime/WebAssembly.h
-  lib/Runtime/Executable.cpp)
+  lib/Runtime/Executable.cpp lib/Runtime/HostProcess.h)
 graphc_query_version(graphc_runtime FIXTURE 1 ${graph} ${fixtures} include/graphc/Semantics/Function.h)
 graphc_query_version(graphc_verification TEST 14 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
   include/graphc/Runtime/Capabilities.h lib/Runtime/Capabilities.cpp lib/Runtime/Buffers.h
-  lib/Runtime/Stream.h lib/Runtime/Stream.cpp lib/Runtime/Broker.h lib/Runtime/Broker.cpp lib/Runtime/Process.h lib/Runtime/Process.cpp
+  lib/Runtime/Stream.h lib/Runtime/Stream.cpp lib/Runtime/Broker.h lib/Runtime/Broker.cpp
+  lib/Runtime/Process.h lib/Runtime/Process.cpp lib/Runtime/HostProcess.h
   include/graphc/API/JSON.h lib/API/Parse.cpp lib/API/JSON.cpp
   lib/Runtime/HostObject.h lib/Runtime/Reply.h lib/Runtime/Reply.cpp
   lib/Verification/Sampling.h lib/Verification/Sampling.cpp)
@@ -154,10 +157,11 @@ graphc_query_version(graphc_verification ADAPTER_PROBE 3 ${types} ${abi}
   include/graphc/Runtime/NativeBinding.h include/graphc/Packages/Native.h
   lib/Packages/AdapterTrust.cpp lib/Packages/Conformance.cpp lib/Packages/Native.cpp
   lib/Packages/Wrappers.cpp lib/Packages/Wrappers.h
+  lib/Runtime/Process.h lib/Runtime/Process.cpp lib/Runtime/HostProcess.h
   lib/Packages/Lifetimes.cpp lib/Runtime/Native.c lib/Runtime/NativeOptions.c
   lib/Runtime/NativeRecord.c lib/Runtime/Hosts.cpp lib/Runtime/Memory.c
   lib/Runtime/Guard.c lib/Runtime/Frame.c lib/Runtime/FrameCommand.c lib/Runtime/MemoryCommand.c)
-graphc_query_version(graphc_verification OBLIGATION_SUMMARY 3 ${graph} ${types} ${sites}
+graphc_query_version(graphc_verification OBLIGATION_SUMMARY 4 ${graph} ${types} ${sites}
   include/graphc/Packages/Native.h include/graphc/Runtime/Protocol.h
   lib/Packages/Classifications.cpp include/graphc/Semantics/Module.h lib/Semantics/Module.cpp
   lib/Packages/Obligations.cpp lib/Packages/ObligationSummary.h lib/Packages/ObligationSummary.cpp)

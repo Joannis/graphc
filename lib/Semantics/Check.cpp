@@ -1,6 +1,7 @@
 #include "../Query/Index.h"
 #include "Body.h"
 #include "Detached.h"
+#include "Failures.h"
 #include "Invariant.h"
 #include "Layouts.h"
 #include "Ownership.h"
@@ -798,6 +799,7 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
     }
     if (fn.sig.effects.memory)
       detail::checkOwnership(fn, &node.payload.at("body"));
+    detail::checkFailures(fn, node.payload.at("body"), wrapper != nullptr);
     return fn.serialize();
   } catch (const Error &e) {
     if (!e.location)
@@ -829,7 +831,9 @@ Function detail::detached(NodeID id, const Value &body, const Bindings &bindings
   Checker checker{sig, nullptr, Scope::Body, resolve};
   checker.bindings = &bindings;
   auto checked = checker.root(body, sig.result, "body");
-  return {id, sig, std::move(checked), std::move(checker.calls)};
+  Function fn{id, sig, std::move(checked), std::move(checker.calls)};
+  detail::checkFailures(fn, body);
+  return fn;
 }
 
 Signature readSignature(Context &ctx, NodeID id, bool asCallee) {

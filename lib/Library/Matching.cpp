@@ -665,6 +665,10 @@ Object Entry::summary() const {
                 {"evidence", evidence->id.str()},
                 {"signature", sig.value()},
                 {"declared_properties", specification->payload.at("properties")}};
+  if (sig.result.kind() == Type::Kind::Result)
+    fields["failure"] = "result";
+  else if (!sig.failure.empty())
+    fields["failure"] = sig.failure;
   if (instance)
     fields["instance"] = *instance;
   return fields;

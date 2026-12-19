@@ -190,7 +190,8 @@ struct Analysis : Flow {
   std::map<NodeID, Function> functions;
   std::set<NodeID> active;
   std::optional<State> thenFailure;
-  unsigned visits = 0;
+  unsigned visits = 0, visitLimit = MaxVisits;
+  bool repeating = false;
   Analysis(Engine &e, const Value &policy, bool direct)
       : driver(&e), operations(policy.at("operations").object()),
         boundaries(policy.find("classifications")), direct(direct) {}
@@ -388,6 +389,11 @@ struct Analysis : Flow {
       edgeBytes += encode(request).size();
       if (edgeBytes > 1024 * 1024)
         throw Error("obligation_width", "obligation trace exceeds the summary budget");
+      // The unparameterized shape already counts each first traversal
+      // of this call. A repeated fold step must pay for it again.
+      if (context && repeating)
+        addRevisits(
+            decode(context->query("obligation_shape", id)).at("visits").unsignedInteger());
       auto bytes = context ? context->query("obligation_summary", id, request)
                            : driver->run("obligation_summary", id, request).bytes;
       return boundary.resume(*this, decode(bytes));
@@ -475,7 +481,10 @@ struct Analysis : Flow {
       index.tags = range.tags;
       scope.locals.push_back(index);
       scope.locals.push_back(seed);
+      bool outer = repeating;
+      repeating |= iteration != 0;
       auto step = eval(expr.inputs[2], scope, depth + 1);
+      repeating = outer;
       scope.locals.resize(size);
       ordinary(step);
       if (state.live != entry.live || state.pending != entry.pending ||
@@ -492,8 +501,12 @@ struct Analysis : Flow {
   }
 
   Fact eval(const Expr &expr, Frame &scope, unsigned depth) try {
-    if (++visits > MaxVisits || depth > MaxDepth)
-      reject("obligation_unknown", "analysis budget exceeded");
+    if (++visits > visitLimit)
+      reject("obligation_unknown", "analysis visit limit exceeded");
+    if (depth > MaxDepth)
+      reject("obligation_unknown", "analysis depth limit exceeded");
+    if (!direct && repeating)
+      addRevisits(1);
     auto child = [&](size_t i) { return eval(expr.inputs.at(i), scope, depth + 1); };
     auto op = expr.op;
     Fact f;
@@ -745,12 +758,13 @@ struct Analysis : Flow {
 
   Object run(NodeID entry, const Value &v) {
     fields(v, {"format", "params", "result", "operations", "deadline_ms", "input_labels",
-               "classifications", "behavior"});
+               "classifications", "behavior", "analysis_visits"});
     require(v.at("format") == (boundaries ? ClassifiedObligations : Obligations),
             "wrong obligations format");
     auto sig = readSignature(driver->view(), entry);
     auto marks = signature(v, sig);
     limit = bound(v, "deadline_ms", MaxDeadline);
+    visitLimit = bound(v, "analysis_visits", MaxVisits, DefaultVisits);
     input = labels(v, "input_labels");
     // All direct and transitive byte reads observe the same stream.
     if (boundaries)
@@ -781,11 +795,16 @@ struct Analysis : Flow {
         pending(f, {"argument", 0, {}, {}});
       args.push_back(std::move(f));
     }
-    if (!direct)
-      driver->run("obligation_shape", entry);
-    else
+    if (!direct) {
+      auto shape = decode(driver->run("obligation_shape", entry).bytes);
+      visits = static_cast<unsigned>(shape.at("visits").unsignedInteger());
+      if (visits > visitLimit)
+        reject("obligation_unknown", "analysis visit limit exceeded");
+    } else
       driver->event("obligation_walk");
     auto result = call(entry, sig, std::move(args), 0);
+    if (revisits > visitLimit - visits)
+      reject("obligation_unknown", "analysis visit limit exceeded");
     compatible(result, marks.result, "entry result");
     if (result.status && !result.test && state.pending.contains(result.status) &&
         !state.pending.at(result.status).ticket)
@@ -808,6 +827,8 @@ struct Analysis : Flow {
                   {"acquisition_sites", created},
                   {"reserved_ms", state.elapsed},
                   {"max_calls", std::move(counts)}};
+    if (v.find("analysis_visits"))
+      report["analysis_visits"] = visits + revisits;
     Object trusted;
     for (auto &[key, rule] : rules)
       if (!rule.clears.empty())

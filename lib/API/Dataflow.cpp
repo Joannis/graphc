@@ -53,7 +53,8 @@ struct Skeleton {
 bool candidateFailure(const Error &error) {
   return error.code == "composition" || error.code == "type" || error.code == "ownership" ||
          error.code == "borrow" || error.code == "moved" || error.code == "lifetime" ||
-         error.code == "arity" || error.code == "unsupported" || error.code == "test";
+         error.code == "arity" || error.code == "unchecked_result" ||
+         error.code == "unsupported" || error.code == "test";
 }
 } // namespace
 

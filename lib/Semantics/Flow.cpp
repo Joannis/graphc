@@ -15,6 +15,7 @@ void require(bool condition, std::string message) {
 struct Slot {
   enum Kind { Raw, Hidden, Named, Success, Failure, Outcome, Case } kind;
   std::string_view label{}, tag{};
+  bool *referenced = nullptr;
 };
 struct Scope {
   std::vector<Slot> slots;
@@ -31,7 +32,7 @@ struct Scope {
     require(a.size() == (output ? 1 : payload ? 3 : 2), "invalid reference");
     uint64_t index = raw ? a[1].unsignedInteger() : 0;
     for (size_t i = 0; i < slots.size(); ++i) {
-      auto [kind, label, tag] = slots[slots.size() - i - 1];
+      auto [kind, label, tag, referenced] = slots[slots.size() - i - 1];
       if (raw) {
         if (kind != Slot::Raw)
           continue;
@@ -41,6 +42,8 @@ struct Scope {
         }
       } else if (output ? kind != Slot::Outcome : label.empty() || label != a[1].string())
         continue;
+      if (referenced)
+        *referenced = true;
       Value value = Array{"local", i};
       if (payload) {
         require(kind == Slot::Case, "payload requires a variant branch");
@@ -370,9 +373,14 @@ struct Expander {
     if (onFailure) {
       Value failed;
       if (transfer) {
-        scope.add(Slot::Hidden);
-        failed = Array{"let", Array{"drop", Array{"local", 0}},
-                       expression(*onFailure, scope, depth + 2, true)};
+        // A handler may need to check a tagged owner before disposing
+        // of it. Transfer into a fresh lexical binding only if requested.
+        // Otherwise preserve eager disposal before allocating a fallback.
+        bool referenced = false;
+        scope.slots.push_back({Slot::Outcome, {}, {}, &referenced});
+        auto handler = expression(*onFailure, scope, depth + 2, true);
+        failed = Array{"let", Array{referenced ? "move" : "drop", Array{"local", 0}},
+                       std::move(handler)};
       } else {
         // A failed cleanup may coincide with a failed body. Let the
         // handler examine the saved value and resolve both obligations.
@@ -479,12 +487,12 @@ struct Expander {
           Array{"if", Array{"is_ok", Array{"local", 0}}, tail(), std::move(failure)}};
     }
     if (op == "transaction") {
-      require(a.size() == 5 || a.size() == 6,
+      require(a.size() >= 5 && a.size() <= 7,
               "transaction needs begin, commit, rollback and a failure value");
       auto start = expr(1), failed = expr(4, transfer);
       auto body = tail();
       scope.add(Slot::Outcome);
-      auto success = a.size() == 6 ? expr(5) : Value(Array{"is_ok", Array{"local", 0}});
+      auto success = a.size() >= 6 ? expr(5) : Value(Array{"is_ok", Array{"local", 0}});
       scope.slots.back().kind = Slot::Hidden;
       scope.add(Slot::Hidden);
       auto commit = expr(2), rollback = expr(3);
@@ -498,10 +506,18 @@ struct Expander {
         aborted = Array{"let", Array{"drop", Array{"local", 2}}, expr(4, true)};
       } else
         aborted = expr(4);
-      auto decision = Array{
-          "if", Array{"if", Array{"local", 0}, std::move(commit), false}, take(1, transfer),
-          Array{"let", std::move(rollback),
-                Array{"if", Array{"local", 1}, std::move(aborted), take(2, transfer)}}};
+      Value resolved = Array{"if", Array{"local", 1}, std::move(aborted), take(2, transfer)};
+      if (a.size() == 7) {
+        auto rollbackFailure = expr(6, transfer);
+        if (transfer)
+          rollbackFailure =
+              Array{"let", Array{"drop", Array{"local", 2}}, std::move(rollbackFailure)};
+        resolved =
+            Array{"if", Array{"local", 0}, std::move(resolved), std::move(rollbackFailure)};
+      }
+      auto decision =
+          Array{"if", Array{"if", Array{"local", 0}, std::move(commit), false},
+                take(1, transfer), Array{"let", std::move(rollback), std::move(resolved)}};
       return Array{"if", std::move(start),
                    Array{"let", std::move(body),
                          Array{"let", std::move(success), std::move(decision)}},

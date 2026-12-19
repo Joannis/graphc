@@ -93,6 +93,17 @@ void WrapperSites::check(const Node &node, const Signature &sig, const std::stri
     throw Error("native_wrapper",
                 "raw operation outside its checked inline wrapper: " + operation,
                 node.id.str());
+  // An owner cannot be fabricated, and a failed release cannot be
+  // converted to success. Both must expose the exact provider reply.
+  if (outcome == "release" || outcome == "handle") {
+    Array direct{"external", operation};
+    for (size_t i = 0; i < sig.parameters.size(); ++i)
+      direct.emplace_back(Array{"arg", i});
+    if (node.payload.at("body") != Value(std::move(direct)))
+      throw Error("native_wrapper",
+                  "forward the handle or release result directly: " + operation,
+                  node.id.str());
+  }
   bool result = sig.result.kind() == Type::Kind::Result;
   bool matches = outcome == "result"    ? result
                  : outcome == "status"  ? sig.failure == "error" || sig.failure == "status"

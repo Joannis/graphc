@@ -88,10 +88,20 @@ set_tests_properties(api.project PROPERTIES TIMEOUT 420)
 add_test(NAME acceptance.service COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/service.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.service PROPERTIES TIMEOUT 420)
-add_test(NAME acceptance.wrappers COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wrappers.py --bin $<TARGET_FILE_DIR:graphc>
-  --cc ${CMAKE_C_COMPILER})
-set_tests_properties(acceptance.wrappers PROPERTIES TIMEOUT 180)
+set(runtime_error_flags)
+if(GRAPHC_SANITIZE)
+  list(APPEND runtime_error_flags --sanitize)
+endif()
+add_test(NAME acceptance.runtime_errors COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/runtime_errors.py --bin $<TARGET_FILE_DIR:graphc>
+  --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER} ${runtime_error_flags})
+set_tests_properties(acceptance.runtime_errors PROPERTIES TIMEOUT 180)
+foreach(suite native_imports wrappers)
+  add_test(NAME acceptance.${suite} COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/Integration/${suite}.py --bin $<TARGET_FILE_DIR:graphc>
+    --cc ${CMAKE_C_COMPILER})
+  set_tests_properties(acceptance.${suite} PROPERTIES TIMEOUT 180)
+endforeach()
 add_test(NAME acceptance.native_bindings COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/native_bindings.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})
@@ -163,6 +173,9 @@ set_tests_properties(collections.nested PROPERTIES TIMEOUT 180)
 add_test(NAME acceptance.packages COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/packages.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.packages PROPERTIES TIMEOUT 240)
+add_test(NAME acceptance.stdlib_errors COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/stdlib_errors.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.stdlib_errors PROPERTIES TIMEOUT 600)
 add_test(NAME acceptance.standard_library COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/standard_library.py --bin $<TARGET_FILE_DIR:graphc>)
 # Builds the catalog twice (including a serial uncached verification),
@@ -333,6 +346,9 @@ set_tests_properties(api.nested_flow PROPERTIES TIMEOUT 180)
 add_test(NAME api.callbacks COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/callbacks.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.callbacks PROPERTIES TIMEOUT 180)
+add_test(NAME api.checked_errors COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/checked_errors.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.checked_errors PROPERTIES TIMEOUT 180)
 add_test(NAME api.flow COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/flow.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.flow PROPERTIES TIMEOUT 180)

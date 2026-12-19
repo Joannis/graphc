@@ -265,8 +265,10 @@ void Flow::append(const Value &step, NodeID subject, const Signature &callee) {
     call = Array{"if", std::move(condition), std::move(call), std::move(other)};
   }
   calls.emplace_back(std::move(call));
-  if (!recovering && results.size() == resultStep)
+  if (!recovering && results.size() == resultStep) {
     signature.result = callee.result;
+    signature.failure = callee.failure;
+  }
   results.push_back(callee.result);
   signature.effects.memory |= callee.effects.memory;
   signature.effects.input |= callee.effects.input;

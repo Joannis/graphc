@@ -38,6 +38,9 @@ def run_checks(root, tools, cc):
         call = agent.call
         schemas = {s["name"]: s["inputSchema"] for s in agent.rpc("tools/list", {})["tools"]}
         assert "recovery" in schemas["stdlib.compose"]["properties"]["request"]["properties"]
+        for name, tag in (("put", "result"), ("get", "result"), ("close", "false")):
+            item = call("stdlib.describe", capability="sqlite." + name)["items"][0]
+            assert item["failure"] == tag, item
         req = request()
         plan = call("stdlib.compose", request=req)
         assert plan["status"] == "compatible", plan

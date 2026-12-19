@@ -387,7 +387,8 @@ Value Catalog::compose(std::string_view op, const Value &request) {
       // Another statically eligible connection can use a different transfer,
       // provider interface or generic instance. Keep searching in that case.
       if (error.code != "composition" && error.code != "type" && error.code != "ownership" &&
-          error.code != "unsupported" && error.code != "arity" && error.code != "test")
+          error.code != "unsupported" && error.code != "arity" && error.code != "test" &&
+          error.code != "unchecked_result")
         throw;
       proposal = blocked("unverified_candidate", diagnostic(error));
     }

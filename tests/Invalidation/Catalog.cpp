@@ -180,6 +180,42 @@ TEST(Catalog, NativeWrappersPropagateOnlyThroughInlinedCallEdges) {
   EXPECT_THROW(build(bad, UnitOutput::Object), Error);
 }
 
+TEST(Catalog, FailureAnnotationInvalidatesADiscardingCallerInWarmAndFreshBuilds) {
+  TemporaryStore tmp;
+  Store store(tmp.file);
+  (void)seed(store, 1024);
+  Signature status{{Type::I64}, Type::Bool};
+  const Value produces = Array{"ge", x, 0};
+  const Value call = Array{"call", leaf.str(), x};
+  auto tx = store.begin();
+  tx.put(makeFunction(leaf, status, produces));
+  tx.put(makeFunction(parent, unary, Array{"let", call, 0}));
+  Engine first(store, tx.commit());
+  ASSERT_EQ(build(first, UnitOutput::Object).size(), 2u);
+
+  auto edit = store.begin();
+  status.failure = "false";
+  edit.put(makeFunction(leaf, status, produces));
+  auto changed = edit.commit();
+  for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+    Engine engine(store, changed, mode);
+    try {
+      (void)build(engine, UnitOutput::Object);
+      FAIL() << "unchecked caller survived annotation change";
+    } catch (const Error &error) {
+      EXPECT_EQ(error.code, "unchecked_result");
+      EXPECT_EQ(error.node, parent.str());
+      ASSERT_TRUE(error.location);
+    }
+  }
+
+  auto repair = store.begin();
+  repair.put(makeFunction(parent, unary, Array{"if", call, 0, -1}));
+  auto latest = repair.commit();
+  Engine warm(store, latest), fresh(store, latest, CacheMode::Disabled);
+  EXPECT_EQ(build(warm, UnitOutput::Object), build(fresh, UnitOutput::Object));
+}
+
 TEST(Catalog, ObjectBytesCheckedWhenFetchedAndCorruptedDirectoryRejected) {
   TemporaryStore tmp;
   Store store(tmp.file);

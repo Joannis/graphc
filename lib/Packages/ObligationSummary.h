@@ -6,7 +6,8 @@
 namespace graphc::packages::obligations {
 using Labels = std::set<std::string>;
 using Id = unsigned;
-inline constexpr unsigned MaxVisits = 100000, MaxDepth = 192, MaxDeadline = 3600000;
+inline constexpr unsigned DefaultVisits = 100000, MaxVisits = 250000;
+inline constexpr unsigned MaxDepth = 192, MaxDeadline = 3600000;
 struct Mark {
   std::string unit;
   Labels tags;
@@ -44,6 +45,9 @@ struct Flow {
   State state;
   Labels pc, input;
   unsigned next = 0, limit = MaxDeadline, peak = 0, created = 0;
+  // Visits beyond the structural expansion, due to classification fixed points.
+  unsigned revisits = 0;
+  void addRevisits(uint64_t n);
 };
 
 // One rename table per side of a call. Give arguments and reachable

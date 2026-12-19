@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 
-from native_bindings import kv, program, run, save
+from native_bindings import Client, kv, program, run, save
 from transport import install
 
 
@@ -60,6 +60,18 @@ def compile_member(root, cli):
     save(member / "adapter.json", recipe)
     approved = run(root, *command)
     assert approved["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+
+    # A wrapper must not hide a failed release even when the recorded
+    # fixture only exercises a successful close.
+    close = next(c["args"]["payload"] for c in functions
+                 if c["args"]["id"] == kv.identity("sqlite.close"))
+    close["body"] = ["let", close["body"], True]
+    save(member / "graph.json", {"changes": functions})
+    for cache in ([], ["--no-cache"]):
+        with Client(cli.with_name("graph-mcp"), None, "--project", root, *cache) as agent:
+            failure = agent.call("package_preview", error=True)
+            assert failure["error"] == "native_wrapper", failure
+            assert "sqlite.close" in failure["message"], failure
 
 
 def rejected(root, command, symbol):

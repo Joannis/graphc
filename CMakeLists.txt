@@ -51,7 +51,7 @@ add_library(graphc_exchange lib/Cache/Attestation.cpp lib/Cache/Exchange.cpp lib
 target_link_libraries(graphc_exchange PUBLIC graphc_query PRIVATE SQLite::SQLite3 GraphC::Sodium)
 
 add_library(graphc_semantics lib/Semantics/Type.cpp lib/Semantics/Collections.cpp lib/Semantics/Function.cpp
-  lib/Semantics/Check.cpp lib/Semantics/Ownership.cpp lib/Semantics/Functions.cpp lib/Semantics/Module.cpp
+  lib/Semantics/Check.cpp lib/Semantics/Failures.cpp lib/Semantics/Ownership.cpp lib/Semantics/Functions.cpp lib/Semantics/Module.cpp
   lib/Semantics/Flow.cpp lib/Semantics/Tasks.cpp)
 target_link_libraries(graphc_semantics PUBLIC graphc_query PRIVATE GraphC::LLVM)
 
@@ -140,6 +140,8 @@ endif()
 if(GRAPHC_SANITIZE)
   target_compile_definitions(graph-runner PRIVATE GRAPHC_SANITIZED)
   target_compile_definitions(graphc_runtime PRIVATE GRAPHC_SANITIZED)
+  set_source_files_properties(lib/Packages/NativeImports.cpp PROPERTIES
+    COMPILE_DEFINITIONS GRAPHC_SANITIZED)
 endif()
 add_dependencies(graphc_runtime graph-runner)
 
@@ -156,7 +158,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Library/Matching.cpp lib/Library/Compatibility.cpp lib/Library/Plan.cpp lib/Library/Dataflow.cpp
   lib/Library/Recovery.cpp
   lib/Packages/Manifest.cpp lib/Packages/Resolve.cpp lib/Packages/Package.cpp
-  lib/Packages/AdapterTrust.cpp lib/Packages/Wrappers.cpp
+  lib/Packages/AdapterTrust.cpp lib/Packages/Wrappers.cpp lib/Packages/NativeImports.cpp
   lib/Packages/Upgrade.cpp lib/Packages/Native.cpp lib/Packages/Lifetimes.cpp lib/Packages/Classifications.cpp lib/Packages/Obligations.cpp lib/Packages/ObligationSummary.cpp
   lib/Verification/Policy.cpp lib/Verification/Requirements.cpp lib/Verification/AnalysisPolicy.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
@@ -213,7 +215,7 @@ add_custom_command(OUTPUT "${graphc_standard}"
   COMMAND "${Python3_EXECUTABLE}" -B -m stdlib.generate "${graphc_standard}"
   DEPENDS stdlib/__init__.py stdlib/generate.py stdlib/graph.py stdlib/numeric.py stdlib/collections.py
           stdlib/encoding.py stdlib/strings.py stdlib/services.py stdlib/json.py stdlib/net.py
-          stdlib/resources.py
+          stdlib/resources.py stdlib/checked.py
           stdlib/http.py stdlib/http_head.py stdlib/http_syntax.py stdlib/http_body.py stdlib/http_response.py
           stdlib/coverage.py stdlib/json_lines.py stdlib/specializations.py stdlib/composition.py stdlib/generics.py
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

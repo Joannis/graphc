@@ -914,6 +914,12 @@ A cache hit still charges the caller for time, calls and live resources.
 Use `graphc obligations --no-cache` to compare with a direct walk.
 The optional `stats.obligation_walks` also counts diagnostic replays.
 
+The default application analysis budget is 100,000 expanded expressions.
+For a larger application set `obligations.analysis_visits` explicitly
+(up to 250,000), review the policy and inspect
+`semantic_obligations.analysis_visits` on success. A summary hit consumes
+the same budget as a direct traversal. See [RFC 0148](rfcs/0148-obligation-visit-budgets.md).
+
 - Branch on fallible statuses. Handle Result with `try` or `match`, or
   return it. In `each` over a collection of Results, handle the element
   and the accumulator independently. For deliberate exceptions use
@@ -957,9 +963,26 @@ Inspect `graph.describe` with topic `native` for the declaration fields.
 A wrapper or a transport callback still depends on the reviewed provider.
 Inspect the adapter trust report before allowing live calls.
 
-In a cleanup failure arm use `["outcome"]` to match a prior non-owning
-Result. If an operation and its close both fail, handle both outcomes
-explicitly. An owner dropped during cleanup cannot be recovered.
+In a cleanup failure arm use `["outcome"]` to inspect the saved return
+value. Handle the operation and its close even if both fail. For a saved
+owner, move it once to forward its error or drop it before replacing it.
+An arm that never refers to the owner releases it automatically.
+
+### Handle fallible GraphC calls
+
+Inspect `failure` in semantic discovery. For a Result use `try` to
+propagate or `match` to handle both arms. A fallible Boolean requires
+a decision on true or false. A tagged record requires a zero check
+on its named `status` or `error` field before accessing the payload.
+Bind the call once. A check on another invocation does not apply.
+See [required handling](rfcs/0145-required-failure-handling.md) and
+[checked standard releases](rfcs/0144-checked-standard-library.md).
+
+Use the optional rollback failure arm when a transaction can fail to
+roll back. For example, a handler returning HTTP codes can select
+`["transaction", beginOK, commitOK, rollbackOK, 503, ["eq", ["outcome"], 303], 503]`
+where each operation is a Boolean expression. A 303 is possible only
+on the successful commit path.
 
 ### Manage native resources
 
