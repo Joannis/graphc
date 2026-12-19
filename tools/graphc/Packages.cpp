@@ -33,9 +33,10 @@ Object compileMember(api::workspace_graph::Files &files,
                     ? "graphc_transport"
                     : host::providerSymbol(contract.at("abi") == BufferedNativeABI,
                                            recipe.at("id").string());
-  auto sha = host::compileAdapter(source, output, includes, symbol, [&](std::string_view bytes) {
-    packages::internal::checkNativeImports(contract, bytes);
-  });
+  auto sha =
+      host::compileAdapter(source, output, includes, symbol, [&](std::string_view bytes) {
+        packages::internal::checkNativeImports(contract, bytes);
+      });
   return Object{{"object", output.string()},
                 {"sha256", sha.hex()},
                 {"libraries", recipe.at("libraries")},
