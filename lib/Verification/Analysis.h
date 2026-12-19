@@ -7,6 +7,7 @@ void checkAnalysis(Engine &, Report &, const AnalysisRule &);
 void registerBehavior(Engine &, SolverOptions);
 void registerAdequacy(Engine &, SolverOptions);
 void registerCertificates(Engine &);
+void registerTransactions(Engine &);
 void registerDistributed(Engine &);
 void registerCrashConsistency(Engine &);
 void registerTemporal(Engine &, SolverOptions);

@@ -31,6 +31,8 @@ def analyses(call, ids, entry):
         ("discover_invariants", entry,
          {"ensures": ["eq", ["result"], ["mul", a, b]], "limit": 1}, "source"),
         ("verify_temporal", entry, {"initial": 2, "events": [1], "invariant": ["eq", a, 2]}, "source"),
+        ("verify_transactions", entry, {"initial":2, "requests":[1]}, "source"),
+        ("verify_transactions", ids["fast"], {"initial":2, "requests":[1], "specification":entry}, "specification"),
         ("verify_distributed", entry, once, "source"),
         ("verify_distributed", ids["fast"], dict(once, specification=entry), "specification"),
         ("verify_crash_consistency", controls["store"], dict(durable, specification=entry), "specification"),

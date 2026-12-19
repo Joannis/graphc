@@ -84,6 +84,7 @@ Array topics() {
           "temporal",
           "information_flow",
           "crash_consistency",
+          "transactions",
           "distributed",
           "certificates"};
 }
@@ -199,6 +200,27 @@ Value describe(const SessionOptions &options, const Value &args) {
                   "Assumes independent, coherent chunks and successful barriers."},
         {"results", "proven within this model, disproven with a trace, unknown at a limit, "
                     "or unsupported."}};
+  if (topic == "transactions")
+    return Object{
+        {"format", "graphc.transactions/1"},
+        {"workflow",
+         "Call graph.verify_transactions on a pure (Request, State) -> State or "
+         "{action, state} handler. Give initial and 1..8 requests. Each index is a "
+         "logical operation. Use clients for per-client ordered sequences, otherwise "
+         "all requests are concurrent."},
+        {"isolation",
+         "serial (one writer, default), optimistic (validate epoch before commit), "
+         "blind (commit a snapshot without conflict detection). Commit must match "
+         "the current sequential result or an optional specification UUID."},
+        {"properties",
+         "invariant on state, transition and covers on first commits. After lost "
+         "replies every retry must leave state unchanged. Actions must also agree "
+         "unless a retry predicate replaces reply equality."},
+        {"bounds",
+         "attempts per request (4), max_faults (1, across rollback, lost reply and "
+         "crash), require_completion (true), max_states, max_transitions, trace_offset. "
+         "A proof assumes atomic durable commit within this finite workload. Limits "
+         "yield unknown."}};
   if (topic == "distributed")
     return Object{
         {"format", "graphc.distributed/1"},

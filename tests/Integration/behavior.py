@@ -154,6 +154,8 @@ def run(tools, root):
         failed = call("app_obligations", locked=True, error=True)
         assert not failed["written"] and failed["diagnostic"]["error"] == "behavior_failed", failed
         assert failed["outstanding"][0]["claim"] == "component"
+        witness = failed["outstanding"][0]["counterexample"]
+        assert witness["actual"] == 42 and witness["args"] == [0]
         assert call("app_test", locked=True, error=True)["error"] == "behavior_failed"
         assert call("app_build", locked=True, error=True)["error"] == "behavior_failed"
         payload["body"] = 42

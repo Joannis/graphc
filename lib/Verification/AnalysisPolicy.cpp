@@ -38,7 +38,7 @@ AnalysisRule AnalysisRule::parse(const Value &value) {
     }
   } else {
     require(op == "graph.verify_temporal" || op == "graph.verify_distributed" ||
-                op == "graph.verify_crash_consistency",
+                op == "graph.verify_crash_consistency" || op == "graph.verify_transactions",
             "unsupported policy analysis: " + op);
     require(!request.isNull() && request.find("initial"),
             "analysis requires an initial state");
@@ -53,7 +53,12 @@ AnalysisRule AnalysisRule::parse(const Value &value) {
                          "recurrently", "response", "fair_events"});
       }
     } else {
-      if (op == "graph.verify_distributed") {
+      if (op == "graph.verify_transactions") {
+        fields(request, {"initial", "requests", "clients", "specification", "isolation",
+                         "max_faults", "attempts", "require_completion", "invariant",
+                         "transition", "retry", "covers", "max_states", "max_transitions"});
+        require(request.find("requests"), "transaction analysis needs requests");
+      } else if (op == "graph.verify_distributed") {
         fields(request, {"initial", "messages", "peers", "observe", "specification",
                          "consistency", "attempts", "copies", "loss", "max_losses",
                          "require_delivery", "window", "max_states", "max_transitions"});
@@ -66,8 +71,10 @@ AnalysisRule AnalysisRule::parse(const Value &value) {
         if (auto *recover = request.find("recover"))
           (void)NodeID::parse(recover->string());
       }
-      require(request.find("specification"), "analysis requires a specification");
-      require(value.find("references"), "pin the specification and any observer closure");
+      if (op != "graph.verify_transactions")
+        require(request.find("specification"), "analysis requires a specification");
+      if (request.find("specification"))
+        require(value.find("references"), "pin the specification and any observer closure");
       for (auto role : {"specification", "observe"}) {
         if (auto *target = request.find(role)) {
           (void)NodeID::parse(target->string());
@@ -145,10 +152,20 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
                       "statement", "closure"})
       if (auto *detail = observation.find(name))
         item[name] = *detail;
-    if (status != required || !result.reusable)
+    if (status != required || !result.reusable) {
+      // Detached app checks may be the only way to inspect an edit that
+      // cannot be admitted. Return a bounded witness with the rejected rule.
+      if (auto *witness = observation.find("counterexample")) {
+        auto size = encode(*witness).size();
+        if (size <= 32 * 1024)
+          item["counterexample"] = *witness;
+        else
+          item["counterexample_bytes"] = size;
+      }
       throw Error("analysis_failed",
                   rule.operation + " requires " + required + " with reusable evidence",
                   rule.id.str());
+    }
     for (auto &[role, expected] : rule.references) {
       auto &actual = observation.at(role);
       if (actual != expected.hex()) {

@@ -897,8 +897,9 @@ static Object behavior(Engine &engine, NodeID entry, const Value &claims,
     fields.try_emplace("op", "graph.verify_behavior");
     auto rule = AnalysisRule::parse(fields);
     require(rule.operation == "graph.verify_behavior" ||
-                rule.operation == "graph.verify_temporal",
-            "expected a behavior or temporal requirement");
+                rule.operation == "graph.verify_temporal" ||
+                rule.operation == "graph.verify_transactions",
+            "expected a behavior, temporal or transaction requirement");
     require(parent.contains(rule.id) && engine.view().at(rule.id).kind == NodeKind::Function,
             "behavior subject is outside the application call graph: " + label);
     Array path;

@@ -418,6 +418,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   detail::registerBehavior(engine, solver);
   detail::registerAdequacy(engine, solver);
   detail::registerCertificates(engine);
+  detail::registerTransactions(engine);
   detail::registerDistributed(engine);
   detail::finite::registerSteps(engine);
   detail::registerCrashConsistency(engine);

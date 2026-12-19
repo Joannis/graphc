@@ -30,7 +30,8 @@ Object analysisResolutions(Engine &engine, const EvidencePolicy &policy,
                            std::string_view query, NodeID subject, const Value &request) {
   Object selected;
   bool translation = query == "validate_translation";
-  bool model = query == "verify_crash_consistency" || query == "verify_distributed";
+  bool model = query == "verify_crash_consistency" || query == "verify_distributed" ||
+               query == "verify_transactions";
   if (!translation && !model && query != "verify_temporal" && query != "verify_behavior" &&
       query != "discover_invariants")
     return {};

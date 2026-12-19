@@ -12,6 +12,7 @@ inline constexpr AnalysisQuery Analyses[] = {
     {"graph.adequacy", "spec_adequacy", true, true},
     {"graph.certificate", "certificate", false, true},
     {"graph.check_certificate", "check_certificate", false, true},
+    {"graph.verify_transactions", "verify_transactions", true, false},
     {"graph.verify_distributed", "verify_distributed", true, false},
     {"graph.verify_crash_consistency", "verify_crash_consistency", true, false},
     {"graph.verify_temporal", "verify_temporal", true, false},

@@ -818,6 +818,11 @@ const std::vector<Method> &methods() {
        "power loss and torn writes.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.verify_transactions",
+       "Explore concurrent snapshots, commits, aborts, crashes and lost replies. Check "
+       "serializability at commit and at-most-once effects. See topic transactions.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.verify_distributed",
        "Explore retries, packet reordering, losses and duplicate delivery against an "
        "exactly-once reference transition and optional replica agreement.",
@@ -835,7 +840,8 @@ const std::vector<Method> &methods() {
        view({"request", "verbose"})},
       {"graph.verify_behavior",
        "Prove a typed postcondition across calls, byte streams and arbitrary inline host "
-       "replies. See topic behavior for observable call order, counts, arguments and results.",
+       "replies. See topic behavior for observable call order, counts, arguments and "
+       "results.",
        {"id", "request"},
        view({"verbose"})},
       {"graph.adequacy",

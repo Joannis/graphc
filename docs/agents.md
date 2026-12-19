@@ -582,6 +582,19 @@ in-range guard. Use `memory_peak` for temporary reservations and
 Expand closed storage helpers via `arena_calls` or query the whole
 supported call closure with `graph.verify_behavior`. See [RFC 0110](rfcs/0110-storage-proofs.md).
 
+### Check concurrent transactions
+
+Ask `graph.verify_transactions` about a pure handler and a finite workload.
+For example, use `{"initial":0,"requests":[1,2],"isolation":"optimistic","max_faults":1}`
+to explore two writers, conflicts and lost acknowledgments. Equal values
+at two positions represent distinct requests. Group sequential operations
+with `clients`. Inspect `complete`, `retry_commits`, `conflicts` and
+`counterexample.trace`. A `retry` predicate can allow a conflict reply
+but a second state change is always a failure. Use a separate typed
+`specification` to check the sequential semantics. A reviewed policy
+must pin its closure via `references.specification`.
+See [RFC 0111](rfcs/0111-transactions.md) for the atomic commit assumption.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

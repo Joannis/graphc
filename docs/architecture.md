@@ -156,3 +156,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0108 — Application behavior over typed call traces](rfcs/0108-application-behavior.md)
 - [0109 — Checked structural recursion on bounded variants](rfcs/0109-structural-induction.md)
 - [0110 — Owned sequence contracts across calls and control flow](rfcs/0110-storage-proofs.md)
+- [0111 — Concurrent commits and retries over typed GraphC handlers](rfcs/0111-transactions.md)
