@@ -334,7 +334,7 @@ Image readImage(const Target &target, const Objects &objects) {
     decoder.add(image, id, bytes);
   for (auto &[name, body] : image)
     for (auto &[pc, op] : body.instructions)
-      if (!op.target.empty() && op.target != "graphc_fail")
+      if (!op.target.empty() && op.target != "graphc_fail" && op.target != "graphc_external")
         require(op.target.starts_with("graphc_fn_") && image.contains(op.target),
                 "call outside the pinned implementation closure");
   return image;

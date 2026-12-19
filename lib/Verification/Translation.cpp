@@ -211,12 +211,15 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       if (browser || !kernel.empty())
         return closedProgram(ctx, root);
       return readProgram(ctx, root, [](const Function &fn) {
-        if (fn.taskGroup || fn.sig.effects.memory || !fn.sig.capabilities.empty() ||
-            fn.sig.hasCollections())
-          throw Error(
-              "unsupported",
-              "CPU validation requires inline values without tasks, memory or adapters",
-              fn.id.str());
+        if (fn.taskGroup || fn.sig.effects.memory || fn.sig.hasCollections())
+          throw Error("unsupported",
+                      "CPU validation requires inline values without tasks or memory",
+                      fn.id.str());
+        for (auto &[name, op] : fn.sig.capabilities)
+          if (op.buffers)
+            throw Error("unsupported",
+                        "buffered adapter outside inline translation model: " + name,
+                        fn.id.str());
       });
     };
     auto left = read(id);
@@ -258,9 +261,17 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       return answer("unsupported", "empty precondition domain");
 
     Translation graph(frame, none, &left.functions);
+    ExternalTrace trace;
+    graph.observe(trace);
     live = domain;
     auto value = slots::pack(graph.eval(source.body, frame.args, nullptr, live));
     auto guard = graph.failureCode();
+    CallEffects calls(z, sig, trace, translated.functions);
+    if (!sig.capabilities.empty()) {
+      report["external_sites"] = trace.size();
+      report["external_model"] = "ordered inline calls with arbitrary valid replies";
+      report["provider_checked"] = false;
+    }
     auto evaluate = [&]() -> LLVMResult {
       if (!kernel.empty()) {
         report["failed_stage"] = "gpu_mlir";
@@ -307,7 +318,8 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       report["modules"] = std::move(units);
       // Pruning only discards paths proven unreachable in the input domain.
       // An inconclusive solver leaves the ordinary expansion limits in force.
-      unsigned allowance = (sig.effects.input || sig.effects.output) ? 256 : 0;
+      unsigned allowance =
+          (sig.effects.input || sig.effects.output || !sig.capabilities.empty()) ? 256 : 0;
       auto unreachable = [&](const Term &path) {
         if (!allowance)
           return false;
@@ -328,8 +340,8 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         return status == z3::unsat;
       };
       auto ir = object ? machine::evaluate(frame, sig, target, candidate, modules, peak,
-                                           unreachable)
-                       : evaluateLLVM(frame, sig, target, candidate, modules);
+                                           calls, unreachable)
+                       : evaluateLLVM(frame, sig, target, candidate, modules, calls);
       if (object) {
         report["machine_code_checked"] = true;
         report["modeled_stack_bytes"] = peak;
@@ -338,6 +350,8 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       return ir;
     };
     auto ir = evaluate();
+    if (!sig.capabilities.empty())
+      ir.unsafe = ir.unsafe || calls.invalid();
     std::optional<Term> expectedByte;
     if (sig.effects.input || sig.effects.output)
       report["effects"] = sig.effects.value();
@@ -373,8 +387,11 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         ir.returned = live;
         ir.failure = guard;
       }
-      auto status =
-          mismatch((live != ir.returned) || (guard != ir.failure) || ir.unsafe || ir.cutoff);
+      auto mismatchControl =
+          (live != ir.returned) || (guard != ir.failure) || ir.unsafe || ir.cutoff;
+      if (!sig.capabilities.empty())
+        mismatchControl = mismatchControl || calls.difference();
+      auto status = mismatch(mismatchControl);
       if (status == z3::unsat)
         status = mismatch(live && ir.returned && value != ir.output);
       if (status == z3::unsat && expectedByte) {
@@ -411,11 +428,23 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     std::optional<Term> offset;
     if (expectedByte)
       offset = ir.bytes->index;
-    bool canonical = selectWitness(ctx, solver, frame, offset, model, options);
+    bool canonical = false;
+    if (trace.empty())
+      canonical = selectWitness(ctx, solver, frame, offset, model, options);
+    else if (!frame.input) {
+      auto variables = frame.args;
+      for (auto &event : trace)
+        variables.push_back(event.result);
+      if (offset)
+        variables.push_back(*offset);
+      canonical = canonicalize(ctx, solver, variables, model, options);
+    }
     if (!canonical)
       ctx.nonReusable();
     auto example = frame.witness(model, sig);
     example["canonical"] = canonical;
+    if (!sig.capabilities.empty())
+      example["replay"] = transcript(sig, trace, model);
     auto selected = [&](const Term &flag) { return model.eval(flag, true).is_true(); };
     if (selected(ir.cutoff) || selected(ir.unsafe) || selected(ir.nanPath)) {
       report["unresolved_input"] = std::move(example);
@@ -435,6 +464,11 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
                     selected(ir.cutoff)
                         ? "LLVM loop budget reached"
                         : "potential poison, undefined arithmetic or unconstrained NaN");
+    }
+    if (!sig.capabilities.empty() && selected(calls.difference())) {
+      calls.describe(example, model);
+      report["counterexample"] = std::move(example);
+      return answer("disproven", "external_call");
     }
     auto describe = [&](const Term &returned, const Term &code, const Term &word) -> Value {
       if (!selected(returned))

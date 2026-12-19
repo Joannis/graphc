@@ -180,3 +180,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0132 — Quorum-gated release deployment and offline activation](rfcs/0132-deployment.md)
 - [0133 — Serve pinned decisions across a rolling activation](rfcs/0133-replica-listener.md)
 - [0134 — Validate worker byte input, static text and captured output](rfcs/0134-byte-validation.md)
+- [0135 — Check ordered external calls through the worker ABI](rfcs/0135-call-validation.md)

@@ -1,6 +1,7 @@
 #include "LLVMExecution.h"
 #include "ScalarFP.h"
 #include "graphc/Lowering/GuardCodes.h"
+#include "graphc/Semantics/Storage.h"
 #include <llvm/ADT/PostOrderIterator.h>
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/IR/Constants.h>
@@ -22,7 +23,7 @@ using Block = llvm::BasicBlock;
 // Every active use of a scalar, including a return, needs a defined lane.
 using Datum = std::vector<std::optional<Term>>;
 using Bindings = std::unordered_map<const V *, Datum>;
-enum class Region { Arguments, Result, Source, Sink, Cursor, Literal };
+enum class Region { Arguments, Result, Source, Sink, Cursor, Literal, Scratch };
 struct Address {
   Region region;
   Term offset;
@@ -33,6 +34,7 @@ struct State {
   Term path;
   Bindings values;
   Addresses pointers{};
+  Datum scratch{};
 };
 [[noreturn]] void reject(std::string message) {
   throw Error("unsupported", "LLVM validation: " + message);
@@ -136,7 +138,9 @@ struct Interpreter {
   std::optional<ByteEffects> captured;
   std::map<const llvm::GlobalVariable *, std::string> literals;
 
-  explicit Interpreter(Inputs &frame) : z(frame.z), input(frame.bytes()) {}
+  CallEffects &calls;
+  Interpreter(Inputs &frame, CallEffects &calls)
+      : z(frame.z), input(frame.bytes()), calls(calls) {}
 
   void load(NodeID id, const std::string &text, const Target &target) {
     llvm::SMDiagnostic diag;
@@ -327,7 +331,7 @@ struct Interpreter {
 
   static void access(const Address &p, llvm::Type *type, unsigned alignment, bool simple) {
     bool word = p.region == Region::Arguments || p.region == Region::Result ||
-                p.region == Region::Cursor;
+                p.region == Region::Cursor || p.region == Region::Scratch;
     expect(simple && type->isIntegerTy() &&
                (type->isIntegerTy(64) || (!word && type->isIntegerTy(8))) &&
                alignment <= (word ? 8u : 1u),
@@ -339,6 +343,8 @@ struct Interpreter {
     access(p, op.getType(), op.getAlign().value(), op.isSimple());
     unsigned bytes = width(op.getType()) / 8;
     switch (p.region) {
+    case Region::Scratch:
+      return lane(s.scratch, slot(p, s.scratch.size()));
     case Region::Arguments:
       return words.at(slot(p, words.size()));
     case Region::Source:
@@ -369,6 +375,9 @@ struct Interpreter {
     access(p, v->getType(), op.getAlign().value(), op.isSimple());
     auto value = lane(read(z, s, v));
     switch (p.region) {
+    case Region::Scratch:
+      s.scratch[slot(p, s.scratch.size())] = value;
+      break;
     case Region::Result: {
       auto lane = slot(p, result.size());
       result[lane] = z3::ite(s.path, value, result[lane]);
@@ -393,6 +402,16 @@ struct Interpreter {
   Datum operation(const I &op, State &s, unsigned depth) {
     auto arg = [&](size_t i) { return read(z, s, op.getOperand(i)); };
     auto word = [&](size_t i) { return lane(arg(i)); };
+    if (auto *alloc = llvm::dyn_cast<llvm::AllocaInst>(&op)) {
+      auto *count = llvm::dyn_cast<llvm::ConstantInt>(alloc->getArraySize());
+      expect(s.scratch.empty() && alloc->isStaticAlloca() && !alloc->isUsedWithInAlloca() &&
+                 !alloc->isSwiftError() && alloc->getAllocatedType()->isIntegerTy(64) &&
+                 alloc->getAlign().value() == 8 && count && count->equalsInt(GC_FRAME_WORDS),
+             "expected one fixed scratch frame");
+      s.scratch.resize(GC_FRAME_WORDS);
+      s.pointers.emplace(alloc, Address{Region::Scratch, z.bv_val(0, 64)});
+      return {};
+    }
     if (auto *gep = llvm::dyn_cast<llvm::GetElementPtrInst>(&op)) {
       auto p = address(s, gep->getPointerOperand());
       auto *type = gep->getSourceElementType();
@@ -433,6 +452,28 @@ struct Interpreter {
         s.path = z.bool_val(false);
         return {};
       }
+      if (fn->getName() == "graphc_external") {
+        expect(fn->isDeclaration() && fn->getReturnType()->isVoidTy() &&
+                   call->arg_size() == 6 && fn->getFunctionType() == call->getFunctionType(),
+               "invalid external declaration");
+        Terms metadata;
+        for (unsigned j = 0; j < 5; ++j) {
+          expect(call->getArgOperand(j)->getType()->isIntegerTy(64),
+                 "invalid external metadata");
+          metadata.push_back(lane(read(z, s, call->getArgOperand(j))));
+        }
+        auto p = address(s, call->getArgOperand(5));
+        expect(p.region == Region::Scratch && fixed(p) == 0,
+               "external call without private scratch");
+        auto &endpoint = calls.resolve(metadata);
+        Terms data;
+        for (size_t j = 0; j < 4 + endpoint.inputs; ++j)
+          data.push_back(lane(s.scratch, j));
+        auto reply = calls.exchange(s.path, endpoint, data);
+        for (size_t j = 0; j < reply.size(); ++j)
+          s.scratch.at(j) = reply[j];
+        return {};
+      }
       auto it = units.find(fn->getName().str());
       if (it == units.end())
         reject("unresolved direct call");
@@ -444,7 +485,9 @@ struct Interpreter {
       Addresses bindings;
       for (auto &a : call->args()) {
         if (a->getType()->isPointerTy()) {
-          bindings.emplace(body->getArg(args.size()), address(s, a));
+          auto p = address(s, a);
+          expect(p.region != Region::Scratch, "scratch passed to a graph function");
+          bindings.emplace(body->getArg(args.size()), std::move(p));
           args.push_back(z.bv_val(0, 64));
         } else {
           width(a->getType());
@@ -559,7 +602,7 @@ struct Interpreter {
           cutoff = cutoff || next.path;
           return;
         }
-        transfers += next.values.size() + next.pointers.size();
+        transfers += next.values.size() + next.pointers.size() + next.scratch.size();
         expect(transfers <= 2 * 1024 * 1024, "state merge budget exceeded");
         Bindings incoming;
         for (auto &phi : to->phis()) {
@@ -572,6 +615,7 @@ struct Interpreter {
         if (inserted)
           return;
         auto &old = it->second;
+        merge(old.scratch, next.scratch, next.path);
         for (auto ptr = old.pointers.begin(); ptr != old.pointers.end();) {
           auto found = next.pointers.find(ptr->first);
           if (found == next.pointers.end()) {
@@ -686,8 +730,9 @@ struct Interpreter {
 } // namespace
 
 LLVMResult evaluateLLVM(Inputs &frame, const Signature &sig, const Target &target,
-                        NodeID root, const std::map<NodeID, std::string> &modules) {
-  Interpreter ir(frame);
+                        NodeID root, const std::map<NodeID, std::string> &modules,
+                        CallEffects &calls) {
+  Interpreter ir(frame, calls);
   for (auto &[id, text] : modules)
     ir.load(id, text, target);
   auto *entry =

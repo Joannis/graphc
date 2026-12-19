@@ -483,6 +483,15 @@ the returned value. Inspect `output_length` or `output_byte` differences
 in the counterexample. An unresolved address bound cannot authorize
 publication. See [RFC 0134](rfcs/0134-byte-validation.md).
 
+### Check adapter calls after compilation
+
+Use CPU translation validation for inline external calls. Check
+`external_sites`, `external_model` and `provider_checked`. On an
+`external_call` mismatch inspect `counterexample.call_index` and
+`lowered_call`, then replay the source transcript using `graph.execute`.
+An adapter still needs its own conformance evidence and permission.
+See [RFC 0135](rfcs/0135-call-validation.md).
+
 ### Check linked WebAssembly
 
 Call `graph.validate_translation` with `request:{"stage":"wasm"}`

@@ -223,8 +223,55 @@ void CPU::store(Address where, unsigned n, const Word &value) {
   }
 }
 
+void CPU::external() {
+  constexpr const char *x86Args[] = {"RDI", "RSI", "RDX", "RCX", "R8", "R9"};
+  Terms metadata;
+  for (unsigned j = 0; j < 5; ++j)
+    metadata.push_back(bits(run.arm ? "X" + std::to_string(j) : x86Args[j]));
+  auto &ep = run.calls.resolve(metadata);
+  auto frame = pointer(read(run.arm ? "X5" : "R9"));
+  int64_t extent = std::max(ep.inputs + 4, ep.outputs) * 8;
+  require(!s.frames.empty() && frame.region == Region::Stack && frame.offset % 8 == 0 &&
+              frame.offset >= sp() &&
+              frame.offset + extent <= s.frames.back().sp - (run.arm ? 0 : 8),
+          "external call frame outside the current stack");
+  Terms args;
+  for (size_t j = 0; j < ep.inputs + 4; ++j)
+    args.push_back(number(load(offset(frame, 8 * j), 64)));
+  auto results = run.calls.exchange(s.path, ep, args);
+  for (size_t j = 0; j < ep.outputs; ++j)
+    store(offset(frame, 8 * j), 64, results[j]);
+
+  // Even a deterministic replay does not specify the volatile registers
+  // left behind by a real C call. Preserve only the platform ABI.
+  s.flags = {};
+  s.division.reset();
+  auto clobber = [&](std::string reg, unsigned width = 64) {
+    auto key = "volatile_" + std::to_string(run.result.instructions) + "_" + reg;
+    write(reg, z.bv_const(key.c_str(), width));
+  };
+  if (run.arm) {
+    for (unsigned j = 0; j < (run.darwin ? 18u : 19u); ++j)
+      clobber("X" + std::to_string(j));
+    write("X30", Address{Region::Link, static_cast<int64_t>(++run.nextLink)});
+    for (unsigned j = 0; j < 32; ++j) {
+      auto reg = "V" + std::to_string(j);
+      if (j < 8 || j >= 16)
+        clobber(reg);
+      clobber("high_" + reg);
+    }
+  } else {
+    for (auto *reg : {"RAX", "RCX", "RDX", "RSI", "RDI", "R8", "R9", "R10", "R11"})
+      clobber(reg);
+    for (unsigned j = 0; j < 16; ++j)
+      clobber("XMM" + std::to_string(j), 128);
+  }
+}
+
 void CPU::enter(const std::string &target) {
   require(sp() % 16 == 0, "unaligned stack at call");
+  if (target == "graphc_external")
+    return external();
   if (target == "graphc_fail") {
     uint64_t reason = 0;
     require(bits(run.arm ? "X0" : "RDI").simplify().is_numeral_u64(reason) &&
@@ -374,7 +421,7 @@ Term CPU::raw(const Term &value) {
 }
 
 LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target, NodeID root,
-                    const Objects &objects, size_t &peak,
+                    const Objects &objects, size_t &peak, symbolic::CallEffects &calls,
                     const std::function<bool(const Term &)> &unreachable) {
   auto image = readImage(target, objects);
   Execution run{image,
@@ -382,6 +429,7 @@ LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target, N
                 !target.triple.starts_with("x86_64"),
                 target.triple.starts_with("arm64-apple-"),
                 frame.z,
+                calls,
                 unreachable,
                 frame.bytes()};
   for (size_t i = 0; i < frame.args.size(); ++i) {

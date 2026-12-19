@@ -106,6 +106,7 @@ struct Execution {
   const Signature &signature;
   bool arm, darwin;
   z3::context &z;
+  symbolic::CallEffects &calls;
   const std::function<bool(const Term &)> &unreachable;
   const symbolic::SymbolicInput *source = nullptr;
   Terms inputs{};
@@ -176,6 +177,7 @@ struct CPU {
   Word load(Address, unsigned bits);
   void store(Address, unsigned bits, const Word &);
   void enter(const std::string &target);
+  void external();
   void leave();
   void jump(int64_t target);
   void branch(const Term &, int64_t target);
@@ -190,5 +192,6 @@ struct CPU {
 };
 
 LLVMResult evaluate(Inputs &, const Signature &, const Target &, NodeID root, const Objects &,
-                    size_t &peak, const std::function<bool(const Term &)> &unreachable);
+                    size_t &peak, symbolic::CallEffects &,
+                    const std::function<bool(const Term &)> &unreachable);
 } // namespace graphc::detail::machine

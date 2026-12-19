@@ -383,6 +383,11 @@ void CPU::x86(const Instruction &i) {
     bool imm = mode == "ri8" || mode == "ri32" || mode == "ri" || mode == "i8" ||
                mode == "i16" || mode == "i32" ||
                (stem == "IMUL" && (mode == "rri" || mode == "rri8" || mode == "rri32"));
+    if (stem == "TEST" &&
+        (mode == "mi8" || mode == "mi32" || mode == "mi" || mode == "mi16")) {
+      logic(number(fetch(0, n)) & immediate(i.imm(5), n));
+      return;
+    }
     if (stem == "CMP" && (mode == "mi8" || mode == "mi32" || mode == "mi")) {
       arithmetic(number(fetch(0, n)), immediate(i.imm(5), n), true);
       return;

@@ -1,4 +1,5 @@
 #include "../../lib/Verification/Analysis.h"
+#include <bit>
 #include <gtest/gtest.h>
 
 namespace graphc::test {
@@ -176,6 +177,40 @@ TEST(Translation, ByteEffectsCompareObservedContentsAndProveAddressBounds) {
     auto writable = checkIR(target, "private constant", "private global", body, out);
     EXPECT_EQ(writable.at("status"), Value("unsupported"));
   }
+}
+
+TEST(Translation, CallFrameAndOperationIdentityMustMatchTheCheckedOrigin) {
+  Signature sig{{Type::I64}, Type::I64, {}, {{"log.entry", {{Type::I64}, Type::I64}}}};
+  Value body = Array{"external", "log.entry", a};
+  auto target = Target::native();
+  // Keep the native ABI unchanged, corrupting only the payload passed
+  // through the indirect call frame. This must change the observed action.
+  for (auto &failure : {checkIR(target, "store i64 %1,", "store i64 7,", body, sig),
+                        checkMachine(target, "store i64 %1,", "store i64 7,", body, sig)}) {
+    ASSERT_EQ(failure.at("status"), Value("disproven"));
+    EXPECT_EQ(failure.at("reason"), Value("external_call"));
+    auto &example = failure.at("counterexample");
+    EXPECT_EQ(example.at("call_index"), Value(0));
+    EXPECT_EQ(example.at("lowered_call").at("words"), Value(Array{7}));
+    EXPECT_EQ(example.at("replay").at("calls").array().front().at("args"), Value(Array{0}));
+  }
+  // An invalid call frame is outside the broker model. It has no assumed
+  // return value. The original, unmodified module must pass the IR stage.
+  for (auto &failure :
+       {checkIR(target, "i64 1, i64 1, ptr", "i64 2, i64 1, ptr", body, sig),
+        checkMachine(target, "i64 1, i64 1, ptr", "i64 2, i64 1, ptr", body, sig)}) {
+    EXPECT_EQ(failure.at("status"), Value("unsupported"));
+    EXPECT_NE(failure.at("reason").string().find("width"), std::string::npos);
+  }
+  auto before = capabilityKey("log.entry", sig.capabilities.at("log.entry"));
+  uint64_t key = 0;
+  for (unsigned i = 0; i < 8; ++i)
+    key = (key << 8) | before.bytes[i];
+  auto changedKey =
+      checkIR(target, "store i64 " + std::to_string(std::bit_cast<int64_t>(key)),
+              "store i64 0", body, sig);
+  EXPECT_EQ(changedKey.at("status"), Value("unknown"));
+  EXPECT_TRUE(changedKey.find("unresolved_input"));
 }
 
 TEST(Translation, ObjectValidationSeesGuardAndABIChanges) {

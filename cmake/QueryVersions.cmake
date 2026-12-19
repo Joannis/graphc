@@ -57,7 +57,8 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   include/graphc/Verification/Library.h lib/Library/Generics.h lib/Library/Generics.cpp
   lib/Verification/Parametric.cpp)
 graphc_query_version(graphc_verification CONTRACT 17 ${symbolic})
-graphc_query_version(graphc_verification BEHAVIOR 2 ${symbolic} lib/Verification/ClosedProgram.h lib/Verification/Behavior.cpp)
+graphc_query_version(graphc_verification BEHAVIOR 2 ${symbolic}
+  lib/Verification/ExternalTrace.h lib/Verification/ClosedProgram.h lib/Verification/Behavior.cpp)
 graphc_query_version(graphc_verification ADEQUACY 1 ${symbolic} lib/Verification/Adequacy.cpp)
 set(certificate_kernel ${graph} ${types} ${sites} lib/Semantics/Check.cpp lib/Semantics/Detached.h
   include/graphc/Verification/Certificate.h lib/Proof/Decision.h lib/Proof/Circuit.cpp
@@ -76,7 +77,9 @@ graphc_query_version(graphc_verification STATES 1 ${finite} lib/Verification/Tra
 graphc_query_version(graphc_verification TEMPORAL 1 ${symbolic} ${finite} lib/Verification/Temporal.cpp)
 set(machine lib/Verification/Machine.h lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp)
-graphc_query_version(graphc_verification TRANSLATION 6 lib/Verification/ByteEffects.h ${machine} ${symbolic} ${abi}
+graphc_query_version(graphc_verification TRANSLATION 7 ${machine} ${symbolic} ${abi}
+  lib/Verification/ByteEffects.h lib/Verification/CallEffects.h lib/Verification/CallEffects.cpp
+  lib/Verification/ExternalTrace.h
   lib/Verification/ClosedProgram.h lib/Verification/ScalarFP.h lib/Verification/LLVMExecution.h
   lib/Verification/LLVMExecution.cpp lib/Verification/WasmProgram.h lib/Verification/WasmProgram.cpp
   lib/Verification/WasmExecution.cpp lib/Verification/Translation.cpp

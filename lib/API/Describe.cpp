@@ -161,6 +161,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Use request.stage backend to also check relocatable object instructions and "
          "callee-saved registers. The CPU linker and worker remain trusted. "
          "Stage wasm validates the linked pure browser module and its graphc_run ABI."},
+        {"external", "CPU stages compare ordered inline adapter operations, arguments "
+                     "and arbitrary typed replies. A proof does not check or authorize "
+                     "the provider. A mismatching call includes a source replay."},
         {"device",
          "gpu_mlir checks row addresses and results. metal and wgsl also check "
          "unconditional shader source. metal_checked and webgpu check the CPU or "
