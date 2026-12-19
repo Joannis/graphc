@@ -277,7 +277,10 @@
 
 - Check contract adequacy independently of implementation correctness.
   Prove inferred properties before relying on them. A translation result
-  covers its identified LLVM IR, target and domain.
+  covers its identified LLVM IR, target and domain. Use the
+  [arithmetic relaxation](rfcs/0150-solver-portability.md) only to rule
+  out disagreement. Check possible mismatches with the exact encoding
+  before reporting a counterexample.
 - Bind model evidence to the executable closures, event alphabet, fairness,
   atomicity and delivery assumptions in force. Distinguish a closed state
   space from an exhausted exploration budget. Report a counterexample

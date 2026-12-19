@@ -613,6 +613,11 @@ Term Translation::induction(const Expr &expr, const Terms &args, Term &live) {
   phase = "step";
   auto active = path && z3::ult(index, count);
   auto next = at(expr.inputs.at(2), index, state, active);
+  // A fold can retain the previous witness or select the current index.
+  // Keep the predicate as a possible partition of the complete obligation.
+  if (next.is_ite() && ((z3::eq(next.arg(1), state) && z3::eq(next.arg(2), index)) ||
+                        (z3::eq(next.arg(1), index) && z3::eq(next.arg(2), state))))
+    choice = next.arg(0);
   auto preserved = at(*invariant, index + z.bv_val(1, 64), next, active);
   require(active, preserved, "invariant_step", true, *invariant);
 

@@ -47,6 +47,16 @@ TEST(Translation, ChecksRealLoweringsAndCatchesAnArithmeticMutation) {
     EXPECT_EQ(example.at("lowered").at("result"), Value(-1));
   }
 }
+TEST(Translation, PreservesEnclosingOperationsWhenRelaxingDivision) {
+  // A rewritten division must retain the enclosing addition and truncation.
+  // Changing the addition still changes the low byte on every successful path.
+  auto narrowed = Array{"cast", "u8", Array{"add", Array{"div", a, b}, 7}};
+  Signature sig{{Type::I64, Type::I64}, Type::U8};
+  auto target = Target::native();
+  EXPECT_EQ(checkIR(target, {}, {}, narrowed, sig).at("status"), Value("proven"));
+  EXPECT_EQ(checkIR(target, "add i64", "sub i64", narrowed, sig).at("status"),
+            Value("disproven"));
+}
 TEST(Translation, ChecksFailureReasonAndPublicABI) {
   auto target = Target::native();
   auto guard =

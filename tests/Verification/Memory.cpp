@@ -49,6 +49,58 @@ TEST(MemoryProof, SliceBoundsAndAccessThroughAnImmutableCallee) {
   EXPECT_EQ(runner.execute(engine, F, {Object{{"hex", "aa00de"}}, 2}), Value(222));
 }
 
+TEST(MemoryProof, ConditionalIndexChecksBothUpdatesAgainstTheWholePrefix) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  Signature sig{{Type::view(Type::vector(Type::I64))}, Type::I64, memory};
+  // Keep the earliest maximum. Either the previous witness or the new
+  // index must dominate every element in the resulting prefix.
+  Value item = Array{"local", 1}, index = Array{"local", 2}, i = Array{"proof_index"};
+  auto step = [&](const char *op) {
+    Value keep = Array{op, Array{"at", x, local}, item};
+    return Array{"each", x, 0, Array{"if", keep, local, index}};
+  };
+  auto maximum = [&](Value pos, Value count) {
+    Value bounds =
+        Array{"and", Array{"ge", pos, 0}, Array{"le", pos, Array{"sub", count, 1}}};
+    Value valid = Array{"if", Array{"eq", count, 0}, Array{"eq", pos, 0}, bounds};
+    Value present = Array{"and", Array{"ge", i, 0}, Array{"lt", i, count}};
+    Value dominates = Array{"ge", Array{"at", x, pos}, Array{"at", x, i}};
+    return Array{"and", valid, Array{"if", present, dominates, true}};
+  };
+  tx.put(makeFunction(F, sig, step("ge")));
+  tx.put(makeContract(C, F, Array{"gt", length, 0}, maximum(result, length), {}, Object{},
+                      maximum(local, Array{"local", 1})));
+  auto snapshot = tx.commit();
+  auto run = [&](CacheMode mode, bool execute) {
+    Engine engine(store, snapshot, mode);
+    registerVerification(engine, Target::native(), runner);
+    auto law = decode(engine.run("verify_contract", C).bytes);
+    ASSERT_EQ(law.at("status"), Value("proven")) << json(law);
+    EXPECT_EQ(engine.events("solver_check") != 0, execute);
+    EXPECT_EQ(runner.execute(engine, F, {Value(Array{-2, 5, -4, 5})}), 1);
+    replay(engine, C, z3::unsat);
+  };
+  run(CacheMode::Persistent, true);
+  run(CacheMode::Persistent, false);
+  run(CacheMode::Disabled, true);
+
+  auto edit = store.begin();
+  edit.put(makeFunction(F, sig, step("le")));
+  snapshot = edit.commit();
+  for (auto mode : {CacheMode::Persistent, CacheMode::Disabled}) {
+    Engine engine(store, snapshot, mode);
+    registerVerification(engine, Target::native(), runner);
+    auto law = decode(engine.run("verify_contract", C).bytes);
+    ASSERT_EQ(law.at("status"), Value("unknown")) << json(law);
+    EXPECT_NE(engine.events("solver_check"), 0u);
+    const auto &witness = law.at("details").at("counterexample");
+    EXPECT_EQ(witness.at("reason"), Value("invariant_step"));
+    EXPECT_EQ(witness.at("abstract"), Value(true));
+    replay(engine, C, z3::sat);
+  }
+}
+
 TEST(MemoryProof, CanonicalWitnessReplaysAndDistinguishesViewSources) {
   Store store(":memory:");
   auto tx = store.begin();

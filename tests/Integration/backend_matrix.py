@@ -37,6 +37,33 @@ def cases():
             yield create(op + str(n), ["i64"], "i64", [op, a, n], effects=[])
 
 
+def check_conversion(tools, db, original):
+    """The conversion shortcut must preserve guards and recheck concrete disagreements."""
+    flags = ["--solver-ms", "12000"]
+    request = {"stage": "object"}
+    with Client(tools / "graph-mcp", db, *flags) as agent:
+        call = agent.call
+        cast = ["cast", "i64", a]
+        candidates = stage(call, [
+            create("offset", ["f64"], "i64", ["add", cast, 1], effects=[]),
+            create("narrow", ["f64"], "i64", ["cast", "i64", ["cast", "i32", a]], effects=[]),
+        ])
+        warm = call("validate_translation", id=original, request=request)
+        assert warm["status"] == "proven" and warm["stats"]["solver_checks"] == 0
+        for key, x, expected in (("offset", 7.75, {"result": 8}),
+                                 ("narrow", 2147483648.0, {"guard": "numeric"})):
+            changed = dict(request, candidate=candidates[key], requires=["eq", a, ["literal", "f64", x]])
+            proof = call("validate_translation", id=original, request=changed)
+            assert proof["status"] == "disproven", proof
+            example = proof["counterexample"]
+            assert example["args"] == [x] and example["source"] == {"result": int(x)}
+            assert example["lowered"] == expected
+    with Client(tools / "graph-mcp", db, *flags, "--no-cache") as agent:
+        fresh = agent.call("validate_translation", id=original, request=request)
+        assert fresh["status"] == "proven" and fresh["artifact"] == warm["artifact"]
+        assert fresh["stats"]["solver_checks"] > 0 and not fresh["stats"]["query_reused"]
+
+
 def main(tools, root):
     db, mcp = root / "matrix.sqlite", tools / "graph-mcp"
     triples = run(root, tools / "graphc", "version")["targets"]
@@ -54,6 +81,7 @@ def main(tools, root):
                     assert proof["machine_code_checked"] and proof["status"] == "proven", (
                         flags, triple, key, proof)
                     assert proof["stats"]["jit_links"] == 0
+    check_conversion(tools, db, ids["f64toi64"])
 
 
 if __name__ == "__main__":

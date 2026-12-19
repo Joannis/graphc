@@ -337,10 +337,20 @@ SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Functio
     auto same = translation.sameIndex();
     if (!same)
       return check({});
-    auto current = check(same);
-    if (current.status != Status::Proven)
-      return current;
-    return check(!*same);
+    auto split = [&](const Term &guard) {
+      auto current = check(guard);
+      if (current.status != Status::Proven)
+        return current;
+      return check(!guard);
+    };
+    auto result = split(*same);
+    // If the solver exhausted its resources, try one different partition
+    // of the original formula. Never retry a satisfiable abstract checkpoint
+    // or combine cases from different partitions to claim coverage.
+    if (result.status == Status::Unknown && result.details.at("solver") == "unknown" &&
+        translation.indexChoice())
+      return split(*translation.indexChoice());
+    return result;
   } catch (const z3::exception &error) {
     return {Status::Unknown, {{"solver", "error"}, {"reason", error.msg()}}};
   }

@@ -40,6 +40,36 @@ def modules(proof):
     return {entry["id"]: entry["artifact"] for entry in proof["modules"]}
 
 
+def check_conditional(mcp, db, ids, flags):
+    """Distinguish bad results on each optimized x86 return path."""
+    target = {"id": ids["cond"], "triple": "x86_64-pc-linux-gnu"}
+    request = {"stage": "object"}
+    quotient, total = ["div", a, b], ["call", ids["add"], a, b]
+    with Client(mcp, db, *flags, "-O2") as client:
+        call = client.call
+        warm = call("validate_translation", **target, request=request)
+        assert warm["status"] == "proven" and warm["stats"]["solver_checks"] == 0
+        changed = stage(call, [
+            create("wrong_div", ["i64", "i64"], "i64",
+                   ["if", ["lt", a, b], ["add", quotient, 1], total], effects=[]),
+            create("wrong_sum", ["i64", "i64"], "i64",
+                   ["if", ["lt", a, b], quotient, ["add", total, 1]], effects=[]),
+        ])
+        for name, x, y, expected in (("wrong_div", 1, 2, 0), ("wrong_div", -20, -3, 6),
+                                     ("wrong_sum", 7, 3, 10)):
+            domain = ["and", ["eq", a, x], ["eq", b, y]]
+            result = call("validate_translation", **target,
+                          request=dict(request, candidate=changed[name], requires=domain))
+            assert result["status"] == "disproven", result
+            witness = result["counterexample"]
+            assert witness["args"] == [x, y] and witness["source"] == {"result": expected}
+            assert witness["lowered"] == {"result": expected + 1}
+    with Client(mcp, db, *flags, "-O2", "--no-cache") as client:
+        fresh = client.call("validate_translation", **target, request=request)
+        assert fresh["status"] == "proven" and fresh["artifact"] == warm["artifact"]
+        assert fresh["stats"]["solver_checks"] > 0 and not fresh["stats"]["query_reused"]
+
+
 def main(tools, root):
     db, mcp, cli = root / "backend.sqlite", tools / "graph-mcp", tools / "graphc"
     flags = ["--solver-ms", "12000"]
@@ -152,6 +182,7 @@ def main(tools, root):
     rejected = root / "rejected"
     report = command(cli, root, "build", db, *unsupported, "--root", ids["cond"], "--exe", rejected, status=2)
     assert not rejected.exists() and report["diagnostics"][0]["error"] == "analysis_failed"
+    check_conditional(mcp, db, ids, flags)
 
 
 if __name__ == "__main__":

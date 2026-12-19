@@ -171,6 +171,7 @@ public:
     emitted.append(live, count, bytes, std::move(offset), writes);
   }
   const std::optional<Term> &proofIndex() const { return arbitrary; }
+  const std::optional<Term> &indexChoice() const { return choice; }
   std::optional<Term> sameIndex() const {
     if (!checkpoint || !arbitrary)
       return {};
@@ -274,7 +275,7 @@ private:
   bool writer = false;
   bool floating = false;
   std::optional<Checkpoint> checkpoint;
-  std::optional<Term> arbitrary;
+  std::optional<Term> arbitrary, choice;
   size_t calls = 0;
   size_t budget = FormulaSlots;
 };

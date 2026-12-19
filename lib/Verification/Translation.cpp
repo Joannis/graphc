@@ -72,8 +72,11 @@ std::optional<Term> relaxedArithmetic(const Term &query, bool bounds) {
     }
     if (pending)
       continue;
-    auto op = term.decl().decl_kind();
-    auto result = different ? term.update(args) : term;
+    // Only applications reach here. Reapplying the original declaration
+    // preserves operator parameters and also works with Z3 4.8.
+    auto decl = term.decl();
+    auto op = decl.decl_kind();
+    auto result = different ? decl(args) : term;
     if (op == Z3_OP_BSDIV || op == Z3_OP_BUDIV || op == Z3_OP_BSREM || op == Z3_OP_BUREM) {
       auto bits = term.get_sort().bv_size();
       if (bits <= 64) {
@@ -108,6 +111,18 @@ std::optional<Term> relaxedArithmetic(const Term &query, bool bounds) {
         changed = true;
       }
     }
+    if ((op == Z3_OP_FPA_TO_SBV || op == Z3_OP_FPA_TO_UBV) &&
+        term.arg(0).decl().decl_kind() == Z3_OP_FPA_RM_TOWARD_ZERO) {
+      // Preserve the actual range checks, guards and exceptional results.
+      // Equal operands give equal conversions with the same signedness,
+      // source precision, rounding mode and result width.
+      auto sort = term.get_sort();
+      auto name = "rtz_" + std::to_string(op) + "_" +
+                  std::to_string(args[1].get_sort().fpa_sbits()) + "_" +
+                  std::to_string(sort.bv_size());
+      result = z.function(name.c_str(), args[1].get_sort(), sort)(args[1]);
+      changed = true;
+    }
     if ((op == Z3_OP_FPA_DIV || op == Z3_OP_FPA_ADD || op == Z3_OP_FPA_SUB ||
          op == Z3_OP_FPA_MUL) &&
         term.arg(0).decl().decl_kind() == Z3_OP_FPA_RM_NEAREST_TIES_TO_EVEN) {
@@ -118,6 +133,10 @@ std::optional<Term> relaxedArithmetic(const Term &query, bool bounds) {
       // The SMT floating-point sort has one NaN value. Payload bits are
       // already unconstrained separately at every machine operation.
       if (op == Z3_OP_FPA_ADD || op == Z3_OP_FPA_MUL) {
+        // Make a syntactic swap share one comparison in this solver context.
+        // Keep the symbolic ordering for distinct terms with equal values.
+        if (x.id() > y.id())
+          std::swap(x, y);
         auto order = z3::ule(x.mk_to_ieee_bv(), y.mk_to_ieee_bv());
         result = arbitrary(z3::ite(order, x, y), z3::ite(order, y, x));
       } else
@@ -525,13 +544,32 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     z3::solver solver(z, frame.logic(predicate.usesFloat() || graph.usesFloat() ||
                                          ir.floating || !kernel.empty(),
                                      sig.effects.output));
-    auto mismatch = [&](const Term &difference) {
-      auto violation = domain && graph.constraints() && difference;
+    auto mismatch = [&](const Term &difference, bool result = false) {
+      auto active = result ? live && ir.returned && difference : difference;
+      auto violation = domain && graph.constraints() && active;
       if (auto relaxed = relaxedArithmetic(violation, false)) {
-        if (probe(relaxed->simplify()) == z3::unsat)
+        auto excluded = [&](const Term &term) {
+          auto query = term.simplify();
+          // Native division can choose a narrow fast path or a full-width
+          // operation. Expose each guard to congruence without guessing
+          // which path ran. The exact violation implies their disjunction.
+          // Keep floating-point paths together. Adding an exact NaN guard
+          // can put the full floating operation back into a relaxed query.
+          if (object && result && !ir.floating) {
+            auto paths = ir.returned.simplify();
+            if (paths.is_or() && paths.num_args() <= 4) {
+              for (unsigned i = 0; i < paths.num_args(); ++i)
+                if (probe(query && paths.arg(i)) != z3::unsat)
+                  return false;
+              return true;
+            }
+          }
+          return probe(query) == z3::unsat;
+        };
+        if (excluded(*relaxed))
           return z3::unsat;
         if (auto bounded = relaxedArithmetic(violation, true);
-            bounded && !z3::eq(*bounded, *relaxed) && probe(bounded->simplify()) == z3::unsat)
+            bounded && !z3::eq(*bounded, *relaxed) && excluded(*bounded))
           return z3::unsat;
       }
       solver.reset();
@@ -575,15 +613,15 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         report["obligation"] = "result";
         if (sig.result.width() > 2 && sig.effects.memory) {
           for (size_t j = 0; j < sig.result.width(); ++j) {
-            status = mismatch(live && ir.returned &&
-                              slots::slice(value, j, 1) != slots::slice(ir.output, j, 1));
+            status =
+                mismatch(slots::slice(value, j, 1) != slots::slice(ir.output, j, 1), true);
             if (status != z3::unsat) {
               report["lane"] = j;
               break;
             }
           }
         } else
-          status = mismatch(live && ir.returned && value != ir.output);
+          status = mismatch(value != ir.output, true);
       }
       if (status == z3::unsat && expectedByte) {
         report["obligation"] = "output";
