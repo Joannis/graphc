@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as work:
     catalog = run(cli, "--help")
     assert catalog == run(cli, "-h") == run(cli, "help")
     assert set(catalog["commands"]) == {
-        "version", "init", "tools", "demo", "build", "run", "verify", "session", "live", "preview", "apply",
+        "version", "init", "tools", "demo", "build", "run", "verify", "session", "live", "async", "preview", "apply",
         "call", "snapshot", "cache", "smt", "certificate", "package", "stdlib", "add", "install", "test",
         "obligations"}
     for cmd in catalog["commands"]:
@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory() as work:
     assert version["store_schema"] == 7 and version["worker_protocol"] == 13
     assert version["flow_format"] == "graphc.flow/1"
     assert version["task_format"] == "graphc.tasks/1"
+    assert version["async_format"] == "graphc.async/1"
     assert version["application_format"] == "graphc.app/1"
     assert version["application_adapters"] == "graphc.adapters/1"
     assert version["workspace_format"] == "graphc.workspace/1"

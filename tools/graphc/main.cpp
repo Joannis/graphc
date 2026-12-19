@@ -4,6 +4,7 @@
 #include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
 #include "graphc/Packages/Native.h"
+#include "graphc/Runtime/Async.h"
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Semantics/Flow.h"
@@ -272,6 +273,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"package_format", packages::Manifest::Format},
                   {"flow_format", FlowFormat},
                   {"task_format", TaskFormat},
+                  {"async_format", AsyncPlan::Format},
                   {"workspace_format", PackageWorkspace::Format},
                   {"test_bytes_format", PackageWorkspace::BytesFormat},
                   {"application_format", ApplicationHost::Format},
