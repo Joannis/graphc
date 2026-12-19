@@ -11,7 +11,8 @@ target_sources(graphc_tests PRIVATE Invalidation/SemanticLibrary.cpp Invalidatio
 target_sources(graphc_tests PRIVATE Unit/MemoryTest.cpp Verification/Memory.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_memory)
 target_sources(graphc_tests PRIVATE Verification/Composition.cpp Verification/Equivalence.cpp
-  Verification/Translation.cpp Verification/Temporal.cpp Verification/Certificates.cpp)
+  Verification/Translation.cpp Verification/DeviceTranslation.cpp
+  Verification/Temporal.cpp Verification/Certificates.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
 set(graphc_unit_timeout 90)
 if(GRAPHC_SANITIZE)
@@ -193,6 +194,7 @@ add_test(NAME api.variants COMMAND ${Python3_EXECUTABLE}
   --cc ${CMAKE_C_COMPILER})
 set_tests_properties(api.variants PROPERTIES TIMEOUT 180)
 if(GRAPHC_WASM_LD)
+  set(device_browser_options --browser)
   target_sources(graphc_tests PRIVATE Verification/WasmTranslation.cpp)
   add_test(NAME api.wasm_validation COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wasm_validation.py --bin $<TARGET_FILE_DIR:graphc>)
@@ -270,6 +272,9 @@ set_tests_properties(api.pgo PROPERTIES TIMEOUT 180)
 add_test(NAME api.tensor COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/tensor.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.tensor PROPERTIES TIMEOUT 180)
+add_test(NAME api.device_validation COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/device_validation.py --bin $<TARGET_FILE_DIR:graphc> ${device_browser_options})
+set_tests_properties(api.device_validation PROPERTIES TIMEOUT 180)
 add_test(NAME api.gpu COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/gpu.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.gpu PROPERTIES TIMEOUT 180)

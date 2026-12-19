@@ -142,7 +142,10 @@ Value describe(const SessionOptions &options, const Value &args) {
                   "and local 1 is the completed i64 iteration count. Recurrences respect "
                   "each field's integer width. A proven checkpoint may still leave the "
                   "requested exit property unresolved."}};
-  if (topic == "translation")
+  if (topic == "translation") {
+    Array stages;
+    for (auto part : TranslationStages)
+      stages.emplace_back(part);
     return Object{
         {"format", "graphc.translation/1"},
         {"workflow", "Call graph.validate_translation with a function ID to check its "
@@ -156,7 +159,13 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Use request.stage backend to also check relocatable object instructions and "
          "callee-saved registers. The CPU linker and worker remain trusted. "
          "Stage wasm validates the linked browser module and its graphc_run ABI."},
-        {"stages", Array{"llvm_ir", "object", "backend", "wasm"}}};
+        {"device",
+         "gpu_mlir checks row addresses and results. metal and wgsl also check "
+         "unconditional shader source. metal_checked and webgpu check the CPU or "
+         "wasm preflight and shader on successful rows. Binary32 assumes RNE, no "
+         "contraction and preserved subnormals. Device binaries remain unverified."},
+        {"stages", std::move(stages)}};
+  }
   if (topic == "temporal")
     return Object{
         {"format", "graphc.temporal/1"},

@@ -11,6 +11,8 @@ struct BrowserModule {
     size_t offset, length;
   };
   std::map<NodeID, Image> images{};
+  // Re-read the final publication, including nested tensor manifests.
+  std::map<NodeID, Digest> shaderArtifacts() const;
 };
 // A separately tracked link used for validation. Publication performs
 // its own link and compares the resulting bytes with the reviewed ones.

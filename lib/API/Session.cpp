@@ -37,9 +37,13 @@ Object analysisResolutions(Engine &engine, const EvidencePolicy &policy,
       query != "discover_invariants")
     return {};
   std::optional<std::string_view> backend;
-  if (translation && !request.isNull() && request.find("stage") &&
-      request.at("stage") == "wasm")
-    backend = "wasm32-unknown-unknown";
+  if (translation && !request.isNull() && request.find("stage")) {
+    auto &stage = request.at("stage").string();
+    if (stage == "wasm")
+      backend = "wasm32-unknown-unknown";
+    else if (!deviceTranslation(stage).empty())
+      backend = stage == "webgpu" ? "webgpu" : deviceTranslation(stage);
+  }
   auto check = [&](std::string role, NodeID root) {
     auto resolutions = library::checkResolutions(engine, policy, root, false, {}, backend);
     if (!resolutions.empty() || translation)
@@ -91,9 +95,9 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
   ObjectReview review;
   BrowserReview browserReview;
   bool browser = webgpu || emit == "wasm";
-  if (tensors || (browser && options.policy.requiresTranslation()) ||
-      (emit == "object" && (options.policy.requiresObjectValidation() ||
-                            options.policy.requiresTranslation("wasm")))) {
+  std::optional<Digest> approvedKernel;
+  if (tensors || (options.policy.requiresTranslation() &&
+                  (browser || acceleratorFormat(emit) || emit == "object"))) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
       auto failure = report.value(engine).object();
@@ -103,6 +107,8 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
     }
     if (browser)
       browserReview = report.reviewedBrowser(webgpu);
+    else if (acceleratorFormat(emit))
+      approvedKernel = report.reviewedShader(emit, *root);
     else
       review = report.reviewedObjects();
   }
@@ -146,6 +152,9 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
                   "expected object, mlir, llvm_ir, gpu_mlir, metal, wgsl, wasm or webgpu");
     auto subject = root ? *root : selectedFunction(engine, args);
     auto result = engine.run(emit, subject);
+    if (approvedKernel && *approvedKernel != result.output)
+      throw Error("nonreproducible", "device code differs from translation proof",
+                  subject.str());
     if (result.bytes.size() > 512 * 1024)
       throw Error("limit", "IR exceeds the response limit");
     return describeUnit(subject, {{"id", subject.str()},
@@ -246,8 +255,11 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
       throw Error("type", "unexpected subject for " + std::string(op), subject.str());
     auto parameters = analysisParameters(args);
     if (query == "validate_translation" && args.find("triple") && !parameters.isNull() &&
-        parameters.find("stage") && parameters.at("stage") == "wasm")
-      throw Error("target", "browser validation cannot select a CPU triple");
+        parameters.find("stage")) {
+      auto &stage = parameters.at("stage").string();
+      if (stage == "wasm" || !deviceTranslation(stage).empty())
+        throw Error("target", "browser and device validation cannot select a CPU triple");
+    }
     auto resolutions =
         analysisResolutions(engine, options.policy, query, subject, parameters);
     auto artifact = engine.run(query, subject, parameters);

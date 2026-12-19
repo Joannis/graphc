@@ -36,8 +36,8 @@ AnalysisRule AnalysisRule::parse(const Value &value) {
       else {
         fields(request, {"requires", "stage"});
         if (auto *stage = request.find("stage"))
-          require(*stage == "backend" || *stage == "object" || *stage == "llvm_ir" ||
-                      *stage == "wasm",
+          require(std::ranges::find(TranslationStages, stage->string()) !=
+                      TranslationStages.end(),
                   "unknown translation stage");
       }
     }
@@ -141,7 +141,7 @@ bool EvidencePolicy::requiresTranslation(std::string_view stage) const {
 
 static bool machineRule(const AnalysisRule &rule) {
   auto stage = translationStage(rule);
-  return stage == "object" || stage == "backend";
+  return stage == "object" || stage == "backend" || stage == "metal_checked";
 }
 
 bool EvidencePolicy::requiresObjectValidation() const {
@@ -188,9 +188,36 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
                   rule.operation + " requires " + required + " with reusable evidence",
                   rule.id.str());
     }
-    if (translationStage(rule) == "wasm") {
-      require(observation.at("linked_module_checked").boolean(), "missing module validation");
-      auto artifact = Digest::parse(observation.at("linked_module").string());
+    auto stage = translationStage(rule);
+    if (auto kernel = deviceTranslation(stage); !kernel.empty()) {
+      require(observation.at("gpu_mlir_checked").boolean(), "missing GPU module validation");
+      auto check = [&](std::string_view query, std::string_view field) {
+        auto pin = Digest::parse(observation.at(field).string());
+        if (engine.run(query, rule.id).output != pin)
+          throw Error("nonreproducible", "device code differs from translation evidence",
+                      rule.id.str());
+        item[std::string(field)] = pin.hex();
+        return pin;
+      };
+      auto digest = check("gpu_mlir", "gpu_mlir");
+      if (kernel != "gpu_mlir")
+        digest = check(kernel, "kernel");
+      auto [it, inserted] = report.shaders[std::string(stage)].emplace(rule.id, digest);
+      require(inserted || it->second == digest, "inconsistent shader proofs");
+      item["restricted_domain"] = bool(rule.request.find("requires"));
+      item["device_binary_checked"] = false;
+      item["numeric_semantics"] = observation.at("numeric_semantics");
+    }
+    const auto &proof = stage == "metal_checked" || stage == "webgpu"
+                            ? observation.at("reference")
+                            : observation;
+    if (&proof != &observation) {
+      require(proof.at("status") == "proven", "unproven dispatch reference");
+      item["reference"] = proof.at("artifact");
+    }
+    if (stage == "wasm" || stage == "webgpu") {
+      require(proof.at("linked_module_checked").boolean(), "missing module validation");
+      auto artifact = Digest::parse(proof.at("linked_module").string());
       auto [it, inserted] = report.linked.emplace(rule.id, artifact);
       if ((!inserted && it->second != artifact) ||
           engine.run("wasm_link", rule.id).output != artifact)
@@ -198,13 +225,12 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
                     rule.id.str());
       item["linked_module_checked"] = true;
       item["linked_module"] = artifact.hex();
-      item["checked_units"] = observation.at("modules").array().size();
+      item["checked_units"] = proof.at("modules").array().size();
       item["restricted_domain"] = bool(rule.request.find("requires"));
     }
     if (machineRule(rule)) {
-      require(observation.at("machine_code_checked").boolean(),
-              "missing object validation result");
-      const auto &units = observation.at("modules");
+      require(proof.at("machine_code_checked").boolean(), "missing object validation result");
+      const auto &units = proof.at("modules");
       std::set<NodeID> seen;
       for (auto &unit : units.array()) {
         auto id = NodeID::parse(unit.at("id").string());

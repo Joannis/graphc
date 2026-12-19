@@ -101,12 +101,24 @@ std::optional<Runner::ObjectPins> ObjectReview::selection(Engine &engine, NodeID
   return pins;
 }
 
+std::optional<Digest> Report::reviewedShader(std::string_view stage, NodeID subject) const {
+  if (!ok() || target)
+    throw Error("policy", "shader review requires a successful snapshot check");
+  if (!required.requiresTranslation())
+    return {};
+  auto found = shaders.find(std::string(stage));
+  if (found == shaders.end() || !found->second.contains(subject))
+    throw Error("policy", "missing " + std::string(stage) + " translation review",
+                subject.str());
+  return found->second.at(subject);
+}
+
 ObjectReview Report::reviewedObjects() const {
   if (!ok() || target)
     throw Error("policy", "object review requires a successful snapshot check");
-  if (required.requiresTranslation("wasm") && !required.requiresObjectValidation() &&
+  if (required.requiresTranslation() && !required.requiresObjectValidation() &&
       !required.requiresTranslation("llvm_ir"))
-    throw Error("policy", "WebAssembly translation validation does not cover CPU execution");
+    throw Error("policy", "no translation review for CPU execution");
   if (!required.global().contains(Requirement::Reproduce))
     return {false, translations};
   ObjectReview review{true};
@@ -130,13 +142,13 @@ BrowserReview Report::reviewedBrowser(bool webgpu) const {
     return {};
   if (linked.empty())
     throw Error("policy", "CPU translation validation does not cover WebAssembly");
-  if (webgpu)
+  if (webgpu && !shaders.contains("webgpu"))
     throw Error("policy", "WebAssembly validation alone does not check the WebGPU shader");
-  return {true, linked};
+  return {true, linked, webgpu ? shaders.at("webgpu") : Runner::ObjectPins{}};
 }
 
 void BrowserReview::requireEntry(NodeID id) const {
-  if (required && !linked.contains(id))
+  if (required && (!linked.contains(id) || (!shaders.empty() && !shaders.contains(id))))
     throw Error("policy", "missing translation review for this browser entry", id.str());
 }
 
@@ -145,8 +157,12 @@ void BrowserReview::check(const BrowserModule &module) const {
     return;
   if (module.images.empty())
     throw Error("policy", "missing browser entry");
+  auto kernels = shaders.empty() ? Runner::ObjectPins{} : module.shaderArtifacts();
   for (auto &[id, image] : module.images) {
     requireEntry(id);
+    if (!shaders.empty() && kernels.at(id) != shaders.at(id))
+      throw Error("nonreproducible", "published WGSL differs from validated shader",
+                  id.str());
     auto bytes = std::string_view(module.bytes);
     if (image.offset > bytes.size() || image.length > bytes.size() - image.offset ||
         hash("blob", bytes.substr(image.offset, image.length)) != linked.at(id))

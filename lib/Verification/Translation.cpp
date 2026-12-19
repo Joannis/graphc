@@ -1,8 +1,10 @@
 #include "Analysis.h"
 #include "ClosedProgram.h"
+#include "Device.h"
 #include "LLVMExecution.h"
 #include "Machine.h"
 #include "WasmProgram.h"
+#include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include <bit>
 #include <llvm/ADT/APInt.h>
@@ -156,8 +158,10 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     return encode(result);
   }
   bool object = stage == "object", browser = stage == "wasm";
-  if (!object && !browser && stage != "llvm_ir")
-    throw Error("field", "expected translation stage llvm_ir, object, backend or wasm");
+  auto kernel = deviceTranslation(stage);
+  bool checked = stage == "metal_checked" || stage == "webgpu";
+  if (kernel.empty() && !object && !browser && stage != "llvm_ir")
+    throw Error("field", "unknown translation stage, see graph.describe topic translation");
   auto candidate = args.find("candidate") ? NodeID::parse(args.at("candidate").string()) : id;
   Object report{{"format", "graphc.translation/1"},
                 {"candidate", candidate.str()},
@@ -168,6 +172,31 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     report["target"] =
         Object{{"triple", "wasm32-unknown-unknown"}, {"optimization", target.optimization}};
     report["linked_module_checked"] = false;
+  }
+  if (!kernel.empty()) {
+    report["target"] = Object{{"device", stage}};
+    report["device_binary_checked"] = false;
+    report["boundary"] =
+        checked ? "verified reference preflight and device source on successful rows"
+                : "device source without a reference preflight";
+    report["dispatch"] = kernel == "wgsl" ? "padded to 64 lanes" : "one lane per row";
+    if (checked) {
+      auto parameters = args.object();
+      parameters["stage"] = stage == "webgpu" ? "wasm" : "backend";
+      auto bytes = ctx.query("validate_translation", id, parameters);
+      auto reference = decode(bytes).object();
+      auto status = reference.at("status").string();
+      reference["artifact"] = hash("blob", bytes).hex();
+      report["reference"] = std::move(reference);
+      if (status != "proven") {
+        report["status"] = status;
+        report["reason"] = "reference validation failed";
+        report["failed_stage"] = "reference";
+        if (status == "unknown")
+          ctx.nonReusable();
+        return encode(report);
+      }
+    }
   }
   auto answer = [&](std::string status, std::string reason = "") {
     report["status"] = status;
@@ -222,6 +251,16 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     auto value = slots::pack(graph.eval(source.body, frame.args, nullptr, live));
     auto guard = graph.failureCode();
     auto evaluate = [&]() -> LLVMResult {
+      if (!kernel.empty()) {
+        report["failed_stage"] = "gpu_mlir";
+        auto text = ctx.query("gpu_mlir", candidate);
+        report["gpu_mlir"] = hash("blob", text).hex();
+        report["numeric_semantics"] =
+            acceleratorScalar(sig) == Type::F32
+                ? "binary32 RNE, no contraction or subnormal flushing"
+                : "wrapping 32-bit words";
+        return device::evaluateGPU(frame, sig, candidate, text);
+      }
       size_t peak = 0;
       if (browser) {
         auto bytes = ctx.query("wasm_link", candidate);
@@ -266,12 +305,9 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     };
     auto ir = evaluate();
     report["expanded_instructions"] = ir.instructions;
-    // Check guard behavior first. Return values are completely unobservable
-    // on failing executions and may require costly arithmetic to compare.
-    auto control = (live != ir.returned) || (guard != ir.failure) || ir.unsafe || ir.cutoff;
-    auto data = live && ir.returned && value != ir.output;
-    z3::solver solver(
-        z, frame.logic(predicate.usesFloat() || graph.usesFloat() || ir.floating, false));
+    z3::solver solver(z, frame.logic(predicate.usesFloat() || graph.usesFloat() ||
+                                         ir.floating || !kernel.empty(),
+                                     false));
     auto mismatch = [&](const Term &difference) {
       auto violation = domain && graph.constraints() && difference;
       if (auto relaxed = relaxedArithmetic(violation, false)) {
@@ -287,13 +323,39 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       ctx.event("solver_check");
       return solver.check();
     };
-    auto status = mismatch(control);
-    if (status == z3::unsat)
-      status = mismatch(data);
+    auto compare = [&]() {
+      // Only a proven reference can prevent dispatch of a failing row.
+      // Raw shaders must implement the full domain, including every guard.
+      if (checked) {
+        ir.returned = live;
+        ir.failure = guard;
+      }
+      auto status =
+          mismatch((live != ir.returned) || (guard != ir.failure) || ir.unsafe || ir.cutoff);
+      if (status == z3::unsat)
+        status = mismatch(live && ir.returned && value != ir.output);
+      return status;
+    };
+    auto status = compare();
+    if (status == z3::unsat && !kernel.empty() && kernel != "gpu_mlir") {
+      report["gpu_mlir_checked"] = true;
+      report["failed_stage"] = std::string(kernel);
+      auto text = ctx.query(kernel, candidate);
+      report["shader_format"] = std::string(kernel);
+      report["kernel"] = hash("blob", text).hex();
+      ir = device::evaluateShader(frame, sig, text, kernel == "wgsl");
+      report["shader_instructions"] = ir.instructions;
+      status = compare();
+    }
     if (status == z3::unknown)
       return answer("unknown", solver.reason_unknown());
-    if (status == z3::unsat)
+    if (status == z3::unsat) {
+      if (!kernel.empty()) {
+        report["gpu_mlir_checked"] = true;
+        report.erase("failed_stage");
+      }
       return answer("proven");
+    }
 
     auto model = solver.get_model();
     bool canonical = canonicalize(ctx, solver, frame.args, model, options);
@@ -304,6 +366,8 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     auto selected = [&](const Term &flag) { return model.eval(flag, true).is_true(); };
     if (selected(ir.cutoff) || selected(ir.unsafe) || selected(ir.nanPath)) {
       report["unresolved_input"] = std::move(example);
+      if (!kernel.empty())
+        return answer("unknown", "possible unconstrained device NaN");
       if (browser)
         return answer("unknown",
                       selected(ir.cutoff)
@@ -337,7 +401,8 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     return answer("disproven",
                   selected(live != ir.returned || guard != ir.failure) ? "guard" : "result");
   } catch (const Error &e) {
-    if (e.code != "unsupported" && !(browser && e.code == "wasm"))
+    if (e.code != "unsupported" && !(browser && e.code == "wasm") &&
+        !(!kernel.empty() && (e.code == "accelerator" || e.code == "mlir")))
       throw;
     return answer("unsupported", e.what());
   } catch (const z3::exception &e) {

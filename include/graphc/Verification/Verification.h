@@ -3,6 +3,7 @@
 #include "graphc/Runtime/Output.h"
 #include "graphc/Runtime/Runner.h"
 #include "graphc/Verification/Policy.h"
+#include "graphc/Verification/Translation.h"
 
 namespace graphc {
 enum class Status {
@@ -46,6 +47,7 @@ struct BrowserModule;
 struct BrowserReview {
   bool required = false;
   std::map<NodeID, Digest> linked{};
+  Runner::ObjectPins shaders{};
   void check(const BrowserModule &) const;
   void requireEntry(NodeID) const;
 };
@@ -60,6 +62,8 @@ struct Report {
   Array analyses{};
   Runner::ObjectPins translations{};
   std::map<NodeID, Digest> linked{};
+  std::map<std::string, Runner::ObjectPins> shaders{};
+  std::optional<Digest> reviewedShader(std::string_view stage, NodeID id) const;
   ObjectReview reviewedObjects() const;
   BrowserReview reviewedBrowser(bool webgpu) const;
   bool ok() const;

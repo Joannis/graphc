@@ -166,6 +166,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp
   lib/Verification/WasmProgram.cpp lib/Verification/WasmExecution.cpp
+  lib/Verification/Device.cpp lib/Verification/GPUExecution.cpp lib/Verification/Shader.cpp
   lib/Verification/Finite.cpp lib/Verification/Reachability.cpp
   lib/Verification/Transitions.cpp lib/Verification/Temporal.cpp
   lib/Verification/Evaluations.cpp
@@ -181,7 +182,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/StorageRelation.cpp
   lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)
-target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE graphc_certificates GraphC::Z3 GraphC::LLVM)
+target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE graphc_certificates GraphC::Z3 GraphC::LLVM GraphC::MLIR)
 
 add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)

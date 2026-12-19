@@ -484,6 +484,18 @@ to inspect link dependencies. With a matching operator translation rule
 a browser build must reproduce the validated bytes for the entry, or
 for each kernel in a tensor bundle. See [RFC 0128](rfcs/0128-linked-wasm.md).
 
+### Check GPU code
+
+Use `graph.validate_translation` with `request:{"stage":"webgpu"}`
+for a checked WebGPU bundle or `metal_checked` for Metal execution.
+Inspect `reference`, `gpu_mlir`, `kernel`, `numeric_semantics` and any
+`failed_stage`. For raw code use `gpu_mlir`, `metal` or `wgsl`. An
+overflowing input can disprove an unguarded kernel while the guarded
+path remains valid. Under a translation policy include a matching rule
+for every kernel. Keep the per-row reference checks enabled. Device
+compiler and hardware behavior remain assumptions. See
+[RFC 0129](rfcs/0129-device-validation.md).
+
 ### Check event sequences
 
 Use `graph.verify_temporal` on a pure reducer or live step with `request.initial`.
@@ -1355,7 +1367,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.adequacy | Check a [contract relation](#challenge-a-specification) against an optional `intent`. Inspect the admitted witnesses independently of body verification. |
 | graph.discover_invariants | Infer [loop or intermediate facts](#discover-inductive-or-intermediate-facts) for `id`. Inspect `established` before using any proposed changes. |
-| graph.validate_translation | Compare [LLVM IR](#validate-the-lowering), [CPU objects](#require-a-reviewed-cpu-object) and [linked WebAssembly](#check-linked-webassembly) with the graph for `id`. The CPU stages accept an optional `triple`. Inspect `modules` and any counterexample. |
+| graph.validate_translation | Compare [LLVM IR](#validate-the-lowering), [CPU objects](#require-a-reviewed-cpu-object), [linked WebAssembly](#check-linked-webassembly) and [device kernels](#check-gpu-code) with the graph for `id`. The CPU stages accept an optional `triple`. Inspect `modules` and any counterexample. |
 | graph.verify_temporal | Check [event sequences](#check-event-sequences) from `request.initial`. Inspect the event alphabet and fairness assumptions. |
 | graph.information_flow | Inspect [classifications and policy sources](#trace-classifications-through-packages) reachable from a function `id`. |
 | graph.verify_crash_consistency | Check a [storage plan](#check-crash-consistency) under interrupted writes and recovery. Specify the observation, reference and atomic unit. |

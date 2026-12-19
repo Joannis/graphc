@@ -76,10 +76,12 @@ graphc_query_version(graphc_verification STATES 1 ${finite} lib/Verification/Tra
 graphc_query_version(graphc_verification TEMPORAL 1 ${symbolic} ${finite} lib/Verification/Temporal.cpp)
 set(machine lib/Verification/Machine.h lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp)
-graphc_query_version(graphc_verification TRANSLATION 4 ${machine} ${symbolic} ${abi}
+graphc_query_version(graphc_verification TRANSLATION 5 ${machine} ${symbolic} ${abi}
   lib/Verification/ClosedProgram.h lib/Verification/ScalarFP.h lib/Verification/LLVMExecution.h
   lib/Verification/LLVMExecution.cpp lib/Verification/WasmProgram.h lib/Verification/WasmProgram.cpp
-  lib/Verification/WasmExecution.cpp lib/Verification/Translation.cpp)
+  lib/Verification/WasmExecution.cpp lib/Verification/Translation.cpp
+  lib/Verification/Device.h lib/Verification/Device.cpp lib/Verification/GPUExecution.cpp
+  lib/Verification/Shader.cpp include/graphc/Runtime/Protocol.h include/graphc/Verification/Translation.h)
 graphc_query_version(graphc_verification INVARIANTS 2 ${symbolic} lib/Verification/Invariants.cpp)
 graphc_query_version(graphc_verification GENERIC 1 ${symbolic})
 graphc_query_version(graphc_verification REVERSE_AD 1 ${types} ${graph}

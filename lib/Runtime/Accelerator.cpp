@@ -7,13 +7,15 @@
 namespace graphc {
 Array Runner::executeMetal(Engine &engine, NodeID subject, std::span<const Row> cases,
                            bool compare, Object &observation, const Grid *grid,
-                           const ObjectPins *verified) const {
+                           const ObjectPins *verified,
+                           std::optional<Digest> approvedKernel) const {
   if (cases.empty() || cases.size() > (grid ? protocol::MaxGrid : protocol::MaxCases))
     throw Error("limit",
                 grid ? "Metal grid requires 1..8192 lanes" : "Metal requires 1..256 cases",
                 subject.str());
   auto shader = engine.run("metal", subject);
-  if (grid && shader.output != grid->shader)
+  if ((grid && shader.output != grid->shader) ||
+      (approvedKernel && shader.output != *approvedKernel))
     throw Error("nonreproducible", "device kernel differs from approved plan", subject.str());
   auto sig = readSignature(engine.view(), subject);
   auto layout = acceleratorLayout(sig);
@@ -33,7 +35,7 @@ Array Runner::executeMetal(Engine &engine, NodeID subject, std::span<const Row> 
   auto deadline = std::chrono::steady_clock::now() + timeout;
   if (grid)
     deadline = std::min(deadline, grid->deadline);
-  if (grid || verified || compare || scalar == Type::F32) {
+  if (grid || verified || approvedKernel || compare || scalar == Type::F32) {
     reference =
         grid ? executeGrid(engine, subject, cases, *grid)
              : executeRows(engine, subject, cases, nullptr, nullptr, nullptr, verified);

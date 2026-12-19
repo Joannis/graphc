@@ -174,3 +174,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0126 — Check initial guard failures before nested algebraic laws](rfcs/0126-first-application.md)
 - [0127 — Validate CPU object instructions against typed semantics](rfcs/0127-object-validation.md)
 - [0128 — Validate the linked WebAssembly entry and memory frame](rfcs/0128-linked-wasm.md)
+- [0129 — Validate GPU dialect programs and published device source](rfcs/0129-device-validation.md)

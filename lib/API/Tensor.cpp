@@ -8,6 +8,7 @@ namespace {
 struct Planner {
   Engine &engine;
   const SessionOptions &options;
+  const Report &report;
   tensor::Placement placement{};
   Object objects{}, revisions{}, shaders{}, resolutions{};
   Array devices{}, reasons{};
@@ -67,12 +68,16 @@ struct Planner {
     Runner::ObjectPins eligible;
     try {
       for (auto k : kernels) {
-        eligible.emplace(k, engine.run("metal", k).output);
+        auto pin = report.reviewedShader("metal_checked", k);
+        auto digest = engine.run("metal", k).output;
+        if (pin && *pin != digest)
+          throw Error("nonreproducible", "shader differs from translation proof", k.str());
+        eligible.emplace(k, digest);
         check(k, true);
       }
     } catch (const Error &e) {
       if (request == "auto" && (e.code == "accelerator" || e.code == "stale_profile" ||
-                                e.code == "stale_resolution"))
+                                e.code == "stale_resolution" || e.code == "policy"))
         return cpu(e.what());
       throw;
     }
@@ -136,7 +141,7 @@ Value runTensor(Store &store, const Snapshot &graph, const SessionOptions &optio
     failure["status"] = "rejected";
     return failure;
   }
-  Planner planner{engine, options};
+  Planner planner{engine, options, report};
   planner.select(layout, args);
   auto review = report.reviewedObjects();
   for (auto &[kernel, digest] : planner.placement.units)

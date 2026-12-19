@@ -364,6 +364,43 @@ BrowserModule linkBrowserTensor(Engine &engine, NodeID entry, const Value *shape
   return {std::move(data), std::move(manifest), std::move(images)};
 }
 
+std::map<NodeID, Digest> BrowserModule::shaderArtifacts() const {
+  std::map<NodeID, Digest> result;
+  auto visit = [&](const Object &kernel) {
+    auto entry = NodeID::parse(kernel.at("entry").string());
+    auto digest = hash("blob", kernel.at("shader").string());
+    if (kernel.at("format") != "graphc.webgpu/1" || kernel.at("kernel") != digest.hex() ||
+        !images.contains(entry) || !result.emplace(entry, digest).second)
+      throw Error("nonreproducible", "unexpected browser shader", entry.str());
+  };
+  if (manifest.at("format") == TensorBrowserFormat) {
+    auto data = std::string_view(bytes);
+    if (data.size() < 8 || !data.starts_with("GCT\1"))
+      throw Error("nonreproducible", "invalid tensor browser header");
+    size_t size = 0;
+    for (size_t i = 4; i < 8; ++i)
+      size = (size << 8) | uint8_t(data[i]);
+    if (size > data.size() - 8 || size > 4 * 1024 * 1024)
+      throw Error("nonreproducible", "invalid tensor browser header size");
+    auto header = parseDocument(data.substr(8, size));
+    size_t cursor = 8 + size;
+    for (auto &kernel : header.at("kernels").array()) {
+      visit(kernel.object());
+      auto &image = images.at(NodeID::parse(kernel.at("entry").string()));
+      if (image.offset != cursor || image.length != kernel.at("bytes").unsignedInteger() ||
+          image.length > data.size() - cursor)
+        throw Error("nonreproducible", "invalid tensor module range");
+      cursor += image.length;
+    }
+    if (cursor != data.size())
+      throw Error("nonreproducible", "extra tensor module bytes");
+  } else
+    visit(manifest);
+  if (result.size() != images.size())
+    throw Error("nonreproducible", "missing browser shader");
+  return result;
+}
+
 std::string_view browserAdapter() { return host::BrowserAdapter; }
 std::string_view browserPage() { return host::BrowserPage; }
 

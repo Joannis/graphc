@@ -41,8 +41,8 @@ Value Session::execute(const Value &args) {
     throw Error("arguments", "supply exactly one of args or inputs", subject.str());
   Object result{{"id", subject.str()}};
   std::optional<Runner::ObjectPins> pins;
-  if (options.policy.requiresObjectValidation() ||
-      options.policy.requiresTranslation("wasm")) {
+  std::optional<Digest> kernel;
+  if (options.policy.requiresTranslation()) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
       auto failure = report.value(engine).object();
@@ -50,6 +50,8 @@ Value Session::execute(const Value &args) {
       failure["status"] = "rejected";
       return failure;
     }
+    if (device != "cpu")
+      kernel = report.reviewedShader("metal_checked", subject);
     pins = report.reviewedObjects().selection(engine, subject, options.jobs);
     options.policy.identify(result, "verified_policy");
   }
@@ -149,7 +151,7 @@ Value Session::execute(const Value &args) {
   if (device != "cpu") {
     Object observation;
     auto values = runner.executeMetal(engine, subject, cases, device == "metal_checked",
-                                      observation, nullptr, verified);
+                                      observation, nullptr, verified, kernel);
     result["accelerator"] = std::move(observation);
     if (inputs)
       result["results"] = std::move(values);
