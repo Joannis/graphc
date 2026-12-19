@@ -394,7 +394,8 @@ See [RFC 0092](rfcs/0092-invariants.md).
 ### Validate the lowering
 
 Use `graph.validate_translation` with a function ID to compare its typed
-semantics with its target's LLVM entry and callees. Set `request.candidate`
+semantics with its target's LLVM entry and callees. Use the same optional
+`triple` as `graph.compile` and `graph.explain`. Set `request.candidate`
 to a replacement UUID or `request.requires` to a typed input restriction.
 On disagreement inspect the canonical arguments, source and lowered
 observations. Inspect `modules` for the precise IR artifacts. This checks

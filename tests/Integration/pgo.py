@@ -89,6 +89,13 @@ def main(tools, root):
             execution = call("execute", id=plan["entry"], inputs=rows)
             assert execution["results"] == values and execution["resolutions"]
             assert call("explain", id=plan["manifest"])["cache_status"] == "current"
+        validation = call("validate_translation", id=ids["fast"], request={"candidate": fast["entry"]})
+        assert validation["status"] == "proven" and validation["resolutions"]["candidate"]
+        other = next(x for x in run(root, cli, "version")["targets"] if x != validation["target"]["triple"])
+        for sender, receiver in [(ids["fast"], fast["entry"]), (fast["entry"], ids["fast"])]:
+            rejected = call("validate_translation", id=sender, request={"candidate": receiver},
+                            triple=other, error=True)
+            assert rejected["error"] in ("stale_profile", "profile")
         warm = call("optimize", id=source, request=hot_req)
         assert warm["changes"] == [] and warm["artifact"] == hot["artifact"]
         assert warm["stats"]["query_executions"] == 0
@@ -113,6 +120,10 @@ def main(tools, root):
                 failure = call("execute", tx=tx, id=fast["entry"], args=[7, 6], error=True)
                 assert failure["error"] in ("stale_profile", "profile"), failure
                 if node == source:
+                    # The chosen body and its IR proof are unchanged. The source pin has expired.
+                    stale = call("validate_translation", tx=tx, id=ids["fast"],
+                                 request={"candidate": fast["entry"]}, error=True)
+                    assert stale["error"] in ("stale_profile", "profile")
                     assert call("optimize", tx=tx, id=source, request=hot_req, error=True)["error"] == "stale_profile"
                 if node == ids["fast"]:
                     assert call("execute", tx=tx, id=hot["entry"], args=[1, 2])["result"] == 2

@@ -110,7 +110,10 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
           const Value &args) {
   if (op == "graph.compile")
     return compile(engine, selectedTarget(options, args), options, args);
-  registerVerification(engine, options.target, options.runner, options.solver);
+  registerVerification(engine,
+                       op == "graph.validate_translation" ? selectedTarget(options, args)
+                                                          : options.target,
+                       options.runner, options.solver);
   if (op == "graph.information_flow") {
     auto entry = id(args);
     auto installation = packages::installed(engine.view());
@@ -150,8 +153,22 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     auto subject = id(args);
     if (!supportsAnalysis(query, engine.view().at(subject).kind))
       throw Error("type", "unexpected subject for " + std::string(op), subject.str());
-    auto artifact = engine.run(query, subject, analysisParameters(args));
+    auto parameters = analysisParameters(args);
+    Object resolutions;
+    if (query == "validate_translation") {
+      // The IR proof and the eligibility of a selected implementation have
+      // independent lifetimes. Check both pins even on a reused IR proof.
+      resolutions["source"] = library::checkResolutions(engine, options.policy, subject);
+      if (!parameters.isNull() && parameters.find("candidate")) {
+        auto other = NodeID::parse(parameters.at("candidate").string());
+        if (other != subject)
+          resolutions["candidate"] = library::checkResolutions(engine, options.policy, other);
+      }
+    }
+    auto artifact = engine.run(query, subject, parameters);
     auto result = decode(artifact.bytes).object();
+    if (!resolutions.empty())
+      result["resolutions"] = std::move(resolutions);
     result["id"] = subject.str();
     result["artifact"] = artifact.output.hex();
     result["key"] =

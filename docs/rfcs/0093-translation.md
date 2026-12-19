@@ -29,6 +29,13 @@ overapproximation replaces division on both sides by the same uninterpreted
 function per opcode and precision. Only an unsatisfiable disagreement is
 conclusive. A counterexample must satisfy the exact encoding.
 
+The agent operation accepts the same optional target triple as compilation
+and cache inspection. It checks the source and candidate's resolution
+manifests for that target before retrieving the IR proof. The separate
+`resolutions` field reports the current admissibility checks, which may
+change independently of the IR. An existing IR proof alone cannot grant
+permission to select an implementation.
+
 The query records source and implementation closures, module artifact
 digests, target and solver identity. It makes no claim about later machine
 optimization, object emission, linking or the worker environment. The

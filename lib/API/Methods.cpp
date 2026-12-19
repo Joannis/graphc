@@ -798,9 +798,10 @@ const std::vector<Method> &methods() {
        view({"request", "verbose"})},
       {"graph.validate_translation",
        "Compare graph semantics against the emitted LLVM IR, including frame conversion and "
-       "runtime guard codes. See topic translation.",
+       "runtime guard codes. Choose a CPU triple as for graph.compile. See topic "
+       "translation.",
        {"id"},
-       view({"request", "verbose"})},
+       view({"request", "triple", "verbose"})},
       {"graph.verify_temporal",
        "Check invariants, responses and recurring progress over typed event transitions. "
        "Return replayable safety failures or a repeating event cycle. See topic temporal.",

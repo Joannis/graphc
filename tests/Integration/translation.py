@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 
 from flow import create, trace
-from service import Client
+from service import Client, run
 from specializations import a, b, stage
 
 
@@ -55,6 +55,20 @@ def main(tools, root):
         assert check["stats"]["query_executions"] == 0
         assert {it["id"] for it in check["modules"]} == {ids["add"], ids["cond"]}
         assert call("explain", id=ids["cond"], query="validate_translation")["cache_status"] == "current"
+        targets = run(root, tools / "graphc", "version")["targets"]
+        per_target = {}
+        for triple in targets:
+            cross = call("validate_translation", id=ids["cond"], triple=triple)
+            assert cross["target"]["triple"] == triple and cross["status"] == "proven"
+            assert cross["resolutions"] == {"source": []}
+            assert call("explain", id=ids["cond"], query="validate_translation",
+                        triple=triple)["cache_status"] == "current"
+            raw = call("compile", id=ids["cond"], triple=triple, emit="llvm_ir")
+            module = next(x for x in cross["modules"] if x["id"] == ids["cond"])
+            assert raw["digest"] == module["artifact"]
+            assert not call("validate_translation", id=ids["cond"], triple=triple)["stats"]["solver_checks"]
+            per_target[triple] = cross["artifact"]
+        assert len(set(per_target.values())) == len(targets)
         assert validate("add", candidate=ids["commute"])["status"] == "proven"
         assert validate("add", candidate=ids["small"])["status"] == "incompatible"
         assert validate("add", candidate=ids["sub"], requires=["eq", b, 0])["status"] == "proven"
@@ -84,6 +98,8 @@ def main(tools, root):
         fresh = client.call("validate_translation", id=ids["cond"])
         assert fresh["artifact"] == check["artifact"]
         assert fresh["stats"]["solver_checks"] > 0 and not fresh["stats"]["query_reused"]
+        for triple, artifact in per_target.items():
+            assert client.call("validate_translation", id=ids["cond"], triple=triple)["artifact"] == artifact
     with Client(mcp, db, *flags, "-O2") as client:
         new = client.call("validate_translation", id=ids["cond"])
         assert new["key"] != check["key"] and new["target"]["optimization"] == 2

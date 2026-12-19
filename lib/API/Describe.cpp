@@ -134,7 +134,8 @@ Value describe(const SessionOptions &options, const Value &args) {
     return Object{
         {"format", "graphc.translation/1"},
         {"workflow", "Call graph.validate_translation with a function ID to check its "
-                     "emitted LLVM IR. Supply optional request.candidate to check the "
+                     "emitted LLVM IR. Select a CPU triple as for graph.compile. "
+                     "Supply optional request.candidate to check the "
                      "lowering of a replacement implementation against the original, or "
                      "request.requires to restrict valid inputs."},
         {"scope",
