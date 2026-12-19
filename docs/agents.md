@@ -632,6 +632,15 @@ before staging the single proposed batch. Replay the root resolution
 to recheck its complete dependency graph.
 See [RFC 0114](rfcs/0114-hierarchical-composition.md).
 
+### Repair a disproven contract
+
+Call `graph.repair` with a local function `id`, optionally `tx` and
+`request: {"path":"/1","edits":1,"candidates":96,"attempts":12}`.
+An `expression_id` can replace `path`. Inspect `witnesses`, `search` and,
+if blocked, `policy_rejection`. Only `verified` offers a revision-guarded edit.
+Preview its `changes` with `graph.batch`, then review and commit normally.
+See [RFC 0115](rfcs/0115-counterexample-guided-repair.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

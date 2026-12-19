@@ -160,3 +160,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0112 — Operator-controlled native conformance and trust accounting](rfcs/0112-adapter-conformance.md)
 - [0113 — Export proof coverage and witnessed operations](rfcs/0113-proof-coverage.md)
 - [0114 — Hierarchical composition with checked subplan pins](rfcs/0114-hierarchical-composition.md)
+- [0115 — Counterexample-guided implementation repair](rfcs/0115-counterexample-guided-repair.md)

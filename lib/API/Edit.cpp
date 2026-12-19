@@ -227,6 +227,21 @@ void validateStaged(Store &store, const SessionOptions &options, const Snapshot 
 }
 } // namespace
 
+void api::stageProposal(Transaction &tx, const Array &changes) {
+  if (!tx.branchName().empty() || changes.empty() || changes.size() > 256)
+    throw Error("proposal", "expected a bounded detached proposal");
+  for (const auto &step : changes) {
+    auto &op = step.at("op").string();
+    auto fields = step.at("args").object();
+    if (step.object().size() != 2 || (op != "graph.create" && op != "graph.mutate") ||
+        !fields.contains("id") || !fields.emplace("tx", "").second)
+      throw Error("proposal", "expected a concrete creation or mutation");
+    Value args = std::move(fields);
+    api::validate(op, args);
+    applyOne(tx, op, args);
+  }
+}
+
 std::vector<NodeID> api::stageSources(Transaction &source, const Value &batch) {
   if (!source.branchName().empty())
     throw Error("package_transaction", "expected a detached source graph");

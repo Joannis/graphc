@@ -1,0 +1,120 @@
+"""A sampled edit cannot bypass a proof, a caller, a test or a protected guard."""
+import argparse
+import tempfile
+from pathlib import Path
+
+from semantic_library import ARG, FLAGS, OUT, Client, claim, function, uid, unit
+
+ROOT = uid("sign")
+CORRECT = ["if", ["ge", ARG, 0], 5, 7]
+BUG = ["if", ["lt", ARG, 0], 5, 7]
+
+
+def fixture(call, wrong=BUG, expected=5, extra=()):
+    tx = call("begin")["tx"]
+    changes = [function("sign", wrong), claim("sign", True, ["eq", OUT, CORRECT]),
+               unit("sign", 1, expected), *extra]
+    call("batch", tx=tx, changes=changes)
+    return tx
+
+
+def search(call, tx, **request):
+    return call("repair", id=ROOT, tx=tx, request=request)
+
+
+def positive(call, tx):
+    before = call("verify", tx=tx, id=ROOT, error=True)
+    assert not before["ok"]
+    first = search(call, tx, path="/1")
+    assert first["status"] == "verified" and first["authority"] == "implementation", first
+    assert {x["status"] for x in first["evidence"]} == {"passed", "proven"}
+    assert [w["args"] for w in first["witnesses"]] == [[0], [1]]
+    assert first["search"]["refuted_by_witness"] and first["search"]["policy_checks"] == 1
+    edit, = first["changes"]
+    assert edit["op"] == "graph.mutate" and edit["args"]["id"] == ROOT
+    assert edit["args"]["edits"] == [{"path": "/1", "body": CORRECT[1]}]
+    assert not call("verify", tx=tx, id=ROOT, error=True)["ok"]
+    return first
+
+
+def negative(call):
+    tx = fixture(call)
+    short = search(call, tx, path="/1", attempts=1)
+    assert short["status"] == "unresolved" and short["search"]["limit_reached"]
+    assert not short["changes"] and len(short["witnesses"]) == 2
+    for request in (dict(attempts=0), dict(edits=3), dict(candidates=513), dict(path="/8"),
+                    dict(weaken=True), dict(expression_id=ROOT, path="")):
+        error = call("repair", id=ROOT, request=request, tx=tx, error=True)
+        assert error["error"] in ("field", "path", "range"), error
+    call("abort", tx=tx)
+    tx = fixture(call, ["if", CORRECT[1], 2, 10])
+    assert not search(call, tx)["changes"]
+    double = search(call, tx, edits=2, candidates=256)
+    assert len(double["changes"][0]["args"]["edits"]) == 2
+    assert double["search"]["refuted_by_witness"] > 50
+    call("abort", tx=tx)
+    tx = fixture(call, expected=7)
+    bad = search(call, tx)
+    assert not bad["changes"] and bad["policy_rejection"]["obligation"] == uid("sign/test")
+    call("abort", tx=tx)
+    tx = fixture(call, extra=[function("caller", ["call", ROOT, ARG]), unit("caller", 0, 7)])
+    caller = search(call, tx)
+    assert not caller["changes"] and caller["policy_rejection"]["obligation"] == uid("caller/test")
+    call("abort", tx=tx)
+    tx = fixture(call, ["assert", ["lt", ARG, 0], CORRECT])
+    guard = search(call, tx, path="/1")
+    assert guard["status"] == "unresolved" and not guard["changes"]
+    assert guard["search"]["policy_checks"] == 0
+    call("abort", tx=tx)
+    tx = call("begin")["tx"]
+    call("batch", tx=tx, changes=[function("sign", ARG)])
+    assert search(call, tx)["status"] == "missing_contract"
+    call("abort", tx=tx)
+    tx = fixture(call)
+    call("batch", tx=tx, changes=[function("indirect", ["call", ROOT, ARG])])
+    assert call("repair", tx=tx, id=uid("indirect"), error=True)["error"] == "unsupported"
+    call("abort", tx=tx)
+
+
+def run(binary, db):
+    with Client(binary, db, *FLAGS) as agent:
+        call = agent.call
+        assert call("describe", topic="construction")["repair"]["edits"] == 1
+        tx = fixture(call)
+        first = positive(call, tx)
+        focus = call("expressions", id=ROOT, tx=tx)["items"][1]["expression_id"]
+        warm = search(call, tx, expression_id=focus)
+        for key in ("changes", "candidate", "search", "witnesses", "evidence"):
+            assert warm[key] == first[key], key
+        for counter in ("solver_checks", "test_executions", "compilation_executions"):
+            assert warm["stats"][counter] == 0
+        call("mutate", id=ROOT, tx=tx, body=ARG)
+        assert call("batch", tx=tx, changes=first["changes"], error=True)["error"] == "conflict"
+        call("abort", tx=tx)
+        negative(call)
+    with Client(binary, db, *FLAGS, "--no-cache") as cold:
+        tx = fixture(cold.call)
+        fresh = positive(cold.call, tx)
+        for key in ("changes", "candidate", "search", "witnesses", "evidence"):
+            assert fresh[key] == first[key], key
+        assert fresh["stats"]["test_executions"] and fresh["stats"]["solver_checks"]
+        cold.call("batch", tx=tx, changes=first["changes"])
+        assert search(cold.call, tx)["status"] == "already_proven"
+        assert cold.call("commit", tx=tx)["ok"]
+        assert cold.call("execute", id=ROOT, args=[0])["result"] == 5
+    with Client(binary, db, "--structured-only") as agent:
+        # A normal implementation-only session can use the same flow.
+        call = agent.call
+        tx = call("begin")["tx"]
+        call("mutate", id=ROOT, tx=tx, body=BUG)
+        fixed = search(call, tx, path="/1")
+        assert fixed["status"] == "verified"
+        call("batch", tx=tx, changes=fixed["changes"])
+        assert call("commit", tx=tx)["ok"]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bin", required=True, type=Path)
+    with tempfile.TemporaryDirectory() as work:
+        run(parser.parse_args().bin.resolve() / "graph-mcp", Path(work) / "repair.sqlite")

@@ -76,6 +76,7 @@ Array topics() {
           "differentiation",
           "gpu",
           "wasm",
+          "construction",
           "pgo",
           "live",
           "behavior",
@@ -319,6 +320,16 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Session-local inline state. Only byte input and output effects. No native handles, "
          "sockets or task entries. A failed operation retains the active generation."}};
   }
+  if (topic == "construction")
+    return Object{
+        {"repair",
+         Object{{"path", "/1"}, {"edits", 1}, {"candidates", 96}, {"attempts", 12}}},
+        {"workflow", "Call graph.repair on a local pure function with a failing contract. "
+                     "Optional request.path or expression_id focuses search on a subtree. "
+                     "Inspect witness keys and proposed edits. Preview changes with "
+                     "graph.batch before committing."},
+        {"scope", "Concrete witnesses prune only. The reviewed contracts, tests, protected "
+                  "assertions and launch policy must hold for the proposal."}};
   if (topic == "pgo")
     return Object{
         {"format", "graphc.profile/1"},

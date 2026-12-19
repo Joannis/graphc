@@ -892,6 +892,11 @@ const std::vector<Method> &methods() {
        "objective and minimum_gain_percent. Only proven replacements produce changes.",
        {"id", "request"},
        view({"verbose"})},
+      {"graph.repair",
+       "Propose a verified implementation edit from concrete contract counterexamples. "
+       "Optional request.path or expression_id, candidates, attempts, edits (1 or 2).",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.differentiate",
        "Derive forward or reverse gradients, partials and Jacobian products (JVP or VJP). "
        "Returns ordinary graph changes. See graph.describe topic differentiation.",
@@ -1287,6 +1292,22 @@ Array toolList(const ToolSelection &selection) {
                          {"objective", Object{{"enum", Array{"latency", "hot_path"}}}},
                          {"minimum_gain_percent",
                           Object{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}}}}};
+    else if (method.name == "graph.repair")
+      fields["request"] =
+          Object{{"type", "object"},
+                 {"additionalProperties", false},
+                 {"properties",
+                  Object{{"path", Object{{"type", "string"}}},
+                         {"expression_id", Object{{"type", "string"}, {"format", "uuid"}}},
+                         {"edits", Object{{"enum", Array{1, 2}}, {"default", 1}}},
+                         {"candidates", Object{{"type", "integer"},
+                                               {"minimum", 1},
+                                               {"maximum", 512},
+                                               {"default", 96}}},
+                         {"attempts", Object{{"type", "integer"},
+                                             {"minimum", 1},
+                                             {"maximum", 64},
+                                             {"default", 12}}}}}};
     else if (method.name == "graph.differentiate")
       fields["request"] =
           Object{{"type", "object"},

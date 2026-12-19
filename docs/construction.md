@@ -51,3 +51,4 @@ helpers. None of these metrics certifies the whole service.
 | Milestone | Operation | Acceptance example |
 | --- | --- | --- |
 | 34 | [Hierarchical composition](rfcs/0114-hierarchical-composition.md) | [Solve and replay a ten-operation request](../tests/Integration/hierarchy.py) with shared subgoals, checked examples and a proof at every call boundary. |
+| 35 | [Counterexample-guided repair](rfcs/0115-counterexample-guided-repair.md) | [Reject a partial fix and repair a comparison](../tests/Integration/repair.py) without weakening contracts or breaking callers. |
