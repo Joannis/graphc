@@ -102,6 +102,24 @@ def route_matches():
     return both(same(method, c), same(path, d))
 
 
+def valid_header_cursor():
+    # A caller may advance fields_at to search for duplicates. Reconstruct
+    # every other offset from the bytes and only accept a complete line
+    # boundary. Never subtract from, or index with, an unchecked cursor.
+    cursor = field(b, "fields_at")
+
+    def matches(parsed):
+        bounds = between(cursor, field(parsed, "fields_at"), sub(field(parsed, "body_at"), 2))
+        same_request = eq(["with", parsed, "fields_at", cursor], b)
+        crlf = both(eq(at(a, sub(cursor, 2)), 13), eq(at(a, sub(cursor, 1)), 10))
+        return choose(both(bounds, same_request), crlf, False)
+
+    return let(
+        http("parse", a, MAX_BODY),
+        lambda parsed: choose(["is_ok", parsed], let(["unwrap", parsed], matches), False),
+    )
+
+
 def routes(p):
     data = b"GET /%41?q=1 HTTP/1.1\r\nHost: local\r\nX-Test:  a\tb \r\n\r\n"
     parsed = {
@@ -277,18 +295,33 @@ def checked_http(p):
                 "expected": {"ok": value} if value["start"] >= 0 else {"error": "not_found"}
             }
 
+    wire, request, name = previous["tests"][0]["args"]
+    next_field = bytes.fromhex(wire["hex"]).index(b"X-Test:")
     p.replace(
         "header",
         selected.type,
         choose(
-            status,
+            valid_header_cursor(),
             let(
                 header(),
                 lambda value: selected.check(["ge", field(value, "start"), 0], value, "not_found"),
             ),
             selected.fail("invalid_request"),
         ),
-        "Find the first case-insensitive header. Empty values have a zero-length span. "
-        "A missing header is not_found. Supply the original request bytes.",
+        "Find the first case-insensitive header at or after fields_at. Supply the original "
+        "request bytes and an optional later header line boundary. Distinguish invalid_request "
+        "and not_found from a present empty value.",
         *headers(),
+        case([wire, request | {"fields_at": next_field}, name], {"ok": {"start": 45, "count": 3}}),
+        case([wire, request | {"fields_at": next_field}, "host"], {"error": "not_found"}),
+        *(
+            case([wire, request | change, name], {"error": "invalid_request"})
+            for change in (
+                {"fields_at": -1},
+                {"fields_at": next_field + 1},
+                {"fields_at": request["body_at"]},
+                {"body_at": 200},
+                {"path_end": -1},
+            )
+        ),
     )

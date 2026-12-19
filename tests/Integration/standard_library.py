@@ -81,7 +81,7 @@ ORIGINAL = {
     "std.testing@3.0.0": "8f3d5f597eececc8d369079cdbb67494082051499b45a1e4e1ff4abc2a3fc6bb",
     "std.json@3.0.0": "91de1da0b17e7be00caabe01582392597c0663ee8b816b2a283bce0dc4678ccc",
     "std.net@3.0.0": "f588606cc001fe7cc0e83f1362ea9be0a0631e03caeb9ac05471bff46e4f0129",
-    "std.http@3.0.0": "23e03a51beddc1b81d023794de4de9b29ac2c6f83750fe7464e8effab39bac17",
+    "std.http@3.0.0": "89dfa0e6b141a374c8dacecbadb88b9a029b8ddf18b22c78cf297cf15a81142e",
     "std.resource@3.0.0": "78620ef842d6cfa30905a1290b79653561694b832c1dc87b36dae32d2e447943",
 }
 MIN, MAX = -(2**63), 2**63 - 1

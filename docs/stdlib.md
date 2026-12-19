@@ -240,7 +240,10 @@ through 1 MiB. `http.read_request` uses the input snapshot. In 3.x
 `ok` carries a complete request with offsets into the original bytes.
 `error` carries 0 for an incomplete request, −1 for an invalid limit or
 a positive HTTP status for a protocol failure. `http.header` distinguishes
-`not_found` from a present empty value. Use `http.header`,
+`not_found` from a present empty value. It rechecks the supplied request
+against the bytes and returns `invalid_request` for inconsistent metadata.
+To continue a duplicate search, advance `fields_at` to the next complete
+field after CRLF. The final blank line ends the search. Use `http.header`,
 `http.route`, `http.path`, `http.query` and `http.body` with that
 snapshot. Routes compare the raw path before percent decoding.
 

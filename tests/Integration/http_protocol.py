@@ -175,6 +175,29 @@ def limits(http):
     assert http.execute("header", data, record, "absent")["result"] == {"error": "not_found"}
     incomplete = record | {"status": 0}
     assert http.execute("header", data, incomplete, "x")["result"] == {"error": "invalid_request"}
+    # Never index with a stale request offset. The cursor may move only
+    # to the next complete field or the terminating blank line.
+    invalid = [
+        [data, record | {field: value}, "host"]
+        for field in ("method_end", "path_end", "target_end", "fields_at", "body_at", "length")
+        for value in (-(2**63), -1, 2**63 - 1, len(empty) + 1)
+    ]
+    invalid.extend(
+        [
+            [data, record | {"fields_at": record["fields_at"] + 1}, "host"],
+            [data, record | {"fields_at": record["body_at"] - 1}, "host"],
+            [data, record | {"body_at": record["fields_at"]}, "host"],
+            [data, record | {"target_end": record["method_end"]}, "host"],
+            [binary(empty[:-1]), record, "host"],
+            [binary(empty.replace(b"Host:", b"Host ")), record, "host"],
+        ]
+    )
+    assert http.rows("header", invalid) == [{"error": "invalid_request"}] * len(invalid)
+    later = record | {"fields_at": empty.index(b"X:")}
+    assert http.execute("header", data, later, "x")["result"]["ok"]["count"] == 0
+    assert http.execute("header", data, later, "host")["result"] == {"error": "not_found"}
+    end = record | {"fields_at": record["body_at"] - 2}
+    assert http.execute("header", data, end, "x")["result"] == {"error": "not_found"}
     assert http.execute("route", data, incomplete, "GET", "/", error=True)["error"] == "assertion"
     for bound in [-1, 1048577]:
         assert http.execute("parse", binary(fixed), bound)["result"] == {"error": -1}

@@ -57,6 +57,14 @@ retain only a strict form. Input import, worker interruption, output and
 execution limits, ownership violations and failed assertions remain
 invocation errors. The caller must handle these at the execution boundary.
 
+HTTP request records are ordinary values. A status of 200 alone gives no
+authority to index into a byte view. Header lookup reparses the bounded
+message and compares the supplied metadata before scanning any field. For
+duplicate detection, the caller may advance `fields_at` to a later line
+boundary through the final blank line. The cursor is range checked before
+reading its preceding CRLF. Malformed metadata gives `invalid_request`.
+Each lookup pays for validation, including chunk framing when present.
+
 ## Provider trust
 
 The three file and clock wrappers carry `inline: true`, typed external
