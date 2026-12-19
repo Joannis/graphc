@@ -24,6 +24,7 @@ Value snapshotCommand(int argc, char **argv);
 Value smtCommand(int argc, char **argv);
 Value oneShot(int argc, char **argv);
 int serveCLI(int argc, char **argv);
+int liveCLI(int argc, char **argv);
 } // namespace graphc
 namespace {
 using namespace graphc;
@@ -55,6 +56,8 @@ Value help(std::string_view command = {}) {
       {"verify", "graphc verify DB [--target TRIPLE] [--module UUID] [view] [options]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
+      {"live", "graphc live DB --root UUID [--state JSON] [--check UUID] [--branch NAME] "
+               "[--follow] [options] < events.jsonl"},
       {"call",
        "graphc call DB graph.METHOD|stdlib.METHOD [--args JSON] [options] [< args.json]"},
       {"preview", "graphc preview DB [options] < changes.json"},
@@ -142,6 +145,12 @@ Value help(std::string_view command = {}) {
         "Use --stream --stdin with one initial state argument. A (mut<State>, i64, bool) -> "
         "bool entry receives page number and draining flag. Return true until the last "
         "drain. --lines keeps LF-delimited records intact.";
+  if (command == "live") {
+    result["options"] = launchFlags(false);
+    result["events"] = "Read initial state from the first line if --state is omitted. Next "
+                       "send {event: VALUE}, {status: true} or {reload: {}}. With --follow, "
+                       "check the branch before each event unless pinned is true.";
+  }
   if (command == "call")
     result["comparison"] = "Use graph.equivalence with id and target or a from commit. "
                            "See graph.describe topic equivalence.";
@@ -314,7 +323,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
   throw Error(
       "usage",
       "graphc version | tools | init [DIR] | demo DB | run DB | build DB | verify DB | "
-      "session DB | call DB "
+      "session DB | live DB | call DB "
       "METHOD | preview DB | apply DB | smt | snapshot | cache | package | stdlib");
 }
 } // namespace
@@ -337,6 +346,8 @@ int main(int argc, char **argv) {
         graphc::pathArgument(argv[2]);
       if (op == "session")
         return graphc::serveCLI(argc, argv);
+      if (op == "live")
+        return graphc::liveCLI(argc, argv);
     }
     std::optional<std::string> raw;
     std::optional<int> childStatus;

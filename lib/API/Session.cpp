@@ -207,6 +207,8 @@ Value Session::call(std::string_view op, const Value &args) {
     return package(op, args);
   if (op == "graph.input")
     return receive(args);
+  if (op.starts_with("graph.live_") || op == "graph.reload")
+    return live(op, args);
   if (op == "graph.execute")
     return execute(args);
   if (op == "graph.output") {

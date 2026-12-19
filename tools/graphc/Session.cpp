@@ -91,6 +91,120 @@ Value oneShot(int argc, char **argv) {
   return result;
 }
 
+int liveCLI(int argc, char **argv) {
+  Object activation;
+  bool follow = false, verbose = false;
+  std::vector<char *> common{argv[0]};
+  for (int i = 3; i < argc; ++i) {
+    std::string_view flag(argv[i]);
+    if (flag == "--follow" && !follow) {
+      follow = true;
+    } else if (flag == "--root" || flag == "--branch" || flag == "--check" ||
+               flag == "--state") {
+      if (++i == argc)
+        throw Error("usage", "missing live option value");
+      auto key = flag == "--root"     ? "id"
+                 : flag == "--branch" ? "branch"
+                 : flag == "--check"  ? "state_check"
+                                      : "state";
+      if (!activation
+               .emplace(key,
+                        flag == "--state" ? parseJSON(argv[i]) : Value(pathArgument(argv[i])))
+               .second)
+        throw Error("usage", "duplicate live option");
+    } else
+      collectOption(common, i, argc, argv);
+  }
+  auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);
+  if (!activation.contains("id"))
+    throw Error("usage", "graphc live requires --root UUID");
+  if (!std::filesystem::is_regular_file(argv[2]))
+    throw Error("database", "live requires an existing store");
+  std::string line;
+  if (!activation.contains("state")) {
+    if (!readFrame(std::cin, line))
+      throw Error("usage", "provide initial state as the first JSON line or with --state");
+    activation["state"] = parseJSON(line);
+  }
+  activation["verbose"] = verbose;
+  Store store(argv[2]);
+  Session session(store, options);
+  auto current = session.call("graph.live_start", activation);
+  std::cout << json(current) << std::endl;
+  if (!current.at("ok").boolean())
+    return 2;
+  auto handle = current.at("instance");
+  auto refresh = [&] {
+    current = session.call("graph.live_status", Object{{"instance", handle}});
+  };
+  auto pins = [&] {
+    return Object{{"instance", handle},
+                  {"generation", current.at("generation")},
+                  {"sequence", current.at("sequence")},
+                  {"verbose", verbose}};
+  };
+  auto change = [&](const Value &args) {
+    auto fields = pins();
+    for (auto &[key, value] : args.object())
+      if (!fields.emplace(key, value).second)
+        throw Error("field", "the live host supplies " + key);
+    auto result = session.call("graph.reload", fields);
+    refresh();
+    return result;
+  };
+  while (true) {
+    try {
+      if (!readFrame(std::cin, line))
+        break;
+      auto request = parseJSON(line);
+      auto &object = request.object();
+      if (auto *reload = request.find("reload"); reload && object.size() == 1) {
+        std::cout << json(change(*reload)) << std::endl;
+        continue;
+      }
+      if (auto *get = request.find("output"); get && object.size() == 1) {
+        std::cout << json(session.call("graph.output", *get)) << std::endl;
+        continue;
+      }
+      if (object.size() == 1 && request.find("status") && request.at("status") == true) {
+        std::cout << json(current) << std::endl;
+        continue;
+      }
+      if (!request.find("event") ||
+          object.size() != 1u + bool(request.find("input")) + bool(request.find("pinned")))
+        throw Error("field",
+                    "expected event with optional input or pinned, status, reload or output");
+      bool pinned = request.find("pinned") && request.at("pinned").boolean();
+      Value reloaded;
+      if (follow && !pinned) {
+        auto head = store.headID(current.at("branch").string());
+        if (head != current.at("commit").integer()) {
+          reloaded = change(Object{{"snapshot", head}});
+          if (!reloaded.at("ok").boolean()) {
+            std::cout << json(reloaded) << std::endl;
+            continue;
+          }
+        }
+      }
+      auto step = pins();
+      step["event"] = request.at("event");
+      if (auto *input = request.find("input"))
+        step["input"] = *input;
+      auto answer = session.call("graph.live_step", step).object();
+      refresh();
+      if (!reloaded.isNull())
+        answer["reloaded_from"] = reloaded.at("previous");
+      std::cout << json(answer) << std::endl;
+    } catch (const Error &error) {
+      refresh();
+      auto failure = diagnostic(error).object();
+      failure["active"] = current;
+      std::cout << json(failure) << std::endl;
+    }
+  }
+  return 0;
+}
+
 int serveCLI(int argc, char **argv) {
   auto options = launchOptions(argc, argv, 3, nullptr, nullptr, true, true);
   Store store(argv[2]);

@@ -96,6 +96,31 @@ TEST(Wire, EscapedSurrogatePairsRoundTripAcrossAllUnicodePlanes) {
   }
 }
 
+TEST(Session, LiveWorkerFailureLeavesGenerationAndStateUnchanged) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  const Signature sig{{Type::I64, Type::I64},
+                      Type::record({{"action", Type::I64}, {"state", Type::I64}})};
+  tx.put(makeFunction(NodeID::parse(a), sig,
+                      Array{"record", Object{{"action", x}, {"state", x}}}));
+  tx.put(makeFunction(NodeID::parse(b), Signature{{Type::I64}, Type::I64}, x));
+  (void)tx.commit();
+  Session host(store, {.runner = Runner{"/graphc-tests/no-worker"}});
+  auto started = host.call("graph.live_start", Object{{"id", a}, {"state", 7}});
+  Object handle{{"instance", started.at("instance")}};
+  auto initial = host.call("graph.live_status", handle);
+  auto operation = handle;
+  operation["sequence"] = 0;
+  operation["generation"] = 1;
+  operation["event"] = 13;
+  EXPECT_THROW(host.call("graph.live_step", operation), Error);
+  EXPECT_EQ(host.call("graph.live_status", handle), initial);
+  operation.erase("event");
+  operation["migration"] = b;
+  EXPECT_THROW(host.call("graph.reload", operation), Error);
+  EXPECT_EQ(host.call("graph.live_status", handle), initial);
+}
+
 TEST(Session, ToolSelectionValidatesCatalogAndCompositeOperations) {
   EXPECT_TRUE(ToolSelection{}.all());
   EXPECT_EQ(ToolSelection{}.catalog(), Session::tools());

@@ -356,6 +356,21 @@ objective needs a five percent median improvement. Use `objective:
 Preview and stage the changes to pin the choice. Profiles can contain
 hot input literals. See [profiling and proof boundaries](rfcs/0089-profile-guided-optimization.md).
 
+### Update a running application
+
+Use `graph.describe` topic `live` for a counter. Once committed, pass
+its function ID and initial `state` to `graph.live_start`. Copy the
+returned `instance`, `generation` and `sequence` into `graph.live_step`
+with `event`. Commit a new body and use `graph.reload` with the most
+recent counters and `preview: true`. Apply its `review` as `if_review`
+with the counters from `active`. Use `graph.live_status` to resynchronize
+and `graph.live_stop` to release the instance.
+
+To follow a branch in a running process, use
+`graphc live DB --root UUID --state 0 --follow` and send one line at a
+time, for example `{"event":42}`, `{"status":true}` or `{"reload":{}}`.
+See [hot reload](rfcs/0090-live.md) for pure migrations and failure behavior.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

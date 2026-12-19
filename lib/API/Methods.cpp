@@ -55,19 +55,21 @@ std::string_view fieldType(std::string_view key) {
       key == "evidence" || key == "objectives" || key == "features" ||
       key == "required_effects")
     return "array";
-  if (key == "limit" || key == "offset" || key == "snapshot" || key == "from" ||
-      key == "seed" || key == "cases" || key == "if_source" || key == "depth" ||
-      key == "site" || key == "bytes" || key == "if_base" || key == "min_size" ||
-      key == "min_count" || key == "expect" || key == "memory_bytes")
+  if (key == "generation" || key == "sequence" || key == "limit" || key == "offset" ||
+      key == "snapshot" || key == "from" || key == "seed" || key == "cases" ||
+      key == "if_source" || key == "depth" || key == "site" || key == "bytes" ||
+      key == "if_base" || key == "min_size" || key == "min_count" || key == "expect" ||
+      key == "memory_bytes")
     return "integer";
   if (key == "wasm" || key == "verbose" || key == "preview" || key == "summary_only" ||
       key == "live" || key == "verify" || key == "include_lock" || key == "trust_external" ||
       key == "locked" || key == "checked")
     return "boolean";
-  if (key == "body" || key == "expected" || key == "predicate" || key == "input" ||
-      key == "expected_output" || key == "data" || key == "type" || key == "pattern" ||
-      key == "replacement" || key == "result" || key == "requires" || key == "equivalence" ||
-      key == "output" || key == "ensures" || key == "effects" || key == "evidence_policy")
+  if (key == "state" || key == "event" || key == "body" || key == "expected" ||
+      key == "predicate" || key == "input" || key == "expected_output" || key == "data" ||
+      key == "type" || key == "pattern" || key == "replacement" || key == "result" ||
+      key == "requires" || key == "equivalence" || key == "output" || key == "ensures" ||
+      key == "effects" || key == "evidence_policy")
     return "";
   return "string";
 }
@@ -101,13 +103,16 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["maxItems"] = 8;
   }
   if (key == "id" || key == "subject" || key == "target" || key == "helper_id" ||
-      key == "module" || key == "upload" || key == "expression_id")
+      key == "module" || key == "upload" || key == "expression_id" || key == "instance" ||
+      key == "migration" || key == "state_check")
     result["format"] = "uuid";
   if (key == "limit" || key == "cases") {
     result["minimum"] = 1;
     result["maximum"] = key == "limit" ? 100 : 256;
   }
-  if (key == "offset")
+  if (key == "generation")
+    result["minimum"] = 1;
+  if (key == "offset" || key == "sequence")
     result["minimum"] = 0;
   if (key == "bytes") {
     result["minimum"] = 0;
@@ -362,7 +367,7 @@ Object property(std::string_view key, const ToolSelection &selection) {
                            "check_derivative",
                            "wasm_object",
                            "wasm_bridge"};
-  if (key == "expected")
+  if (key == "expected" || key == "state" || key == "event")
     result["type"] = Array{"boolean", "number", "array", "object", "string"};
   if (key == "data" || key == "input" || key == "expected_output") {
     result["description"] =
@@ -782,6 +787,30 @@ const std::vector<Method> &methods() {
        "Use verbose to include successful results.",
        {},
        view({"id", "module", "policy", "verbose"}, true)},
+      {"graph.live_start",
+       "Activate a verified committed (Event, State) -> {action, state} function. Provide "
+       "typed state and optionally a pure state_check UUID. See topic live.",
+       {"id", "state"},
+       {"state_check", "branch", "snapshot", "verbose"}},
+      {"graph.live_status",
+       "Inspect the current generation, state and next sequence for one live instance.",
+       {"instance"},
+       {}},
+      {"graph.live_step",
+       "Run one event in a worker. Supply the returned generation and sequence. A guard or "
+       "failed post-state check discards all changes.",
+       {"instance", "generation", "sequence", "event"},
+       {"input", "verbose"}},
+      {"graph.reload",
+       "Verify and activate a committed generation between events. Preserve the state or use "
+       "a pure migration UUID. Use preview and if_review for an explicit handoff.",
+       {"instance", "generation", "sequence"},
+       {"id", "state_check", "migration", "branch", "snapshot", "preview", "if_review",
+        "verbose"}},
+      {"graph.live_stop",
+       "Close an instance and return the final state.",
+       {"instance", "generation", "sequence"},
+       {"verbose"}},
       {"graph.profile",
        "Measure pure inputs in a worker. Optional request.candidates, argument, specialize, "
        "minimum_percent and repetitions. See topic pgo. Returns empirical samples.",
@@ -856,8 +885,8 @@ const std::vector<Method> &methods() {
        view({"id", "entry", "expect_interface", "args", "inputs", "input", "input_digest",
              "live", "replay", "memory_bytes", "stream", "verbose", "device"})},
       {"graph.output",
-       "Retrieve up to 32768 bytes at an offset by digest from the last graph.execute in "
-       "this session. Data is UTF-8 or a hex object.",
+       "Retrieve up to 32768 bytes by digest from the latest execution or successful live "
+       "step. Data is UTF-8 or a hex object.",
        {"digest"},
        {"offset"}},
       {"graph.diff",

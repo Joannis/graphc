@@ -51,7 +51,7 @@ Array topics() {
           "policy",   "module",          "example",  "input",       "constant", "batch",
           "layout",   "capabilities",    "refactor", "equivalence", "memory",   "packages",
           "stdlib",   "service",         "native",   "flow",        "tasks",    "callbacks",
-          "generics", "differentiation", "gpu",      "wasm",        "pgo"};
+          "generics", "differentiation", "gpu",      "wasm",        "pgo",      "live"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -84,6 +84,30 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"limits", "Inline types and byte input/output only. No native handles, tasks or "
                    "dynamic storage. "
                    "Use BigInt or decimal strings for large integer arguments."}};
+  if (topic == "live") {
+    Value sum = Array{"add", Array{"arg", 0}, Array{"arg", 1}};
+    return Object{
+        {"format", "graphc.live/1"},
+        {"payload",
+         Object{{"interface",
+                 Object{{"params", Array{"i64", "i64"}},
+                        {"result",
+                         Object{{"record", Object{{"action", "i64"}, {"state", "i64"}}}}}}},
+                {"effects", Array{}},
+                {"body", Array{"record", Object{{"action", sum}, {"state", sum}}}}}},
+        {"state", 0},
+        {"event", 42},
+        {"workflow",
+         "Call graph.live_start with a committed ID and state, then graph.live_step with "
+         "event. Return instance, generation and sequence on steps, graph.reload and "
+         "graph.live_stop. Use graph.live_status to resynchronize."},
+        {"reload",
+         "Use preview=true and pass review as if_review on activation. State changes need an "
+         "explicit migration. An existing state_check must be restated when migrating."},
+        {"scope",
+         "Session-local inline state. Only byte input and output effects. No native handles, "
+         "sockets or task entries. A failed operation retains the active generation."}};
+  }
   if (topic == "pgo")
     return Object{
         {"format", "graphc.profile/1"},

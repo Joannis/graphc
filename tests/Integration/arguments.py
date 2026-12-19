@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as work:
     catalog = run(cli, "--help")
     assert catalog == run(cli, "-h") == run(cli, "help")
     assert set(catalog["commands"]) == {
-        "version", "init", "tools", "demo", "build", "run", "verify", "session", "preview", "apply",
+        "version", "init", "tools", "demo", "build", "run", "verify", "session", "live", "preview", "apply",
         "call", "snapshot", "cache", "smt", "package", "stdlib", "add", "install", "test",
         "obligations"}
     for cmd in catalog["commands"]:
