@@ -404,7 +404,7 @@ Value Session::call(std::string_view op, const Value &args) {
     (void)library::checkResolutions(source, options.policy, id);
     auto request = detail::differentiationRequest(args.find("request") ? args.at("request")
                                                                        : Value(Object{}));
-    auto derivation = source.run("forward_ad", id, request);
+    auto derivation = source.run(detail::differentiationQuery(request), id, request);
     auto nodes = detail::derivatives(id, request, derivation.bytes);
     auto staging = store.scratch(snapshot);
     Array changes;
@@ -424,7 +424,7 @@ Value Session::call(std::string_view op, const Value &args) {
         (void)checked.run("type_check", node.id);
     bool verbose = api::flag(args, "verbose");
     auto plan = decode(derivation.bytes);
-    return Object{{"entry", plan.at("entry")},
+    Object answer{{"entry", plan.at("entry")},
                   {"manifest", nodes.back().id.str()},
                   {"interface", nodes[nodes.size() - 2].payload.at("interface")},
                   {"sources", plan.at("sources")},
@@ -434,6 +434,9 @@ Value Session::call(std::string_view op, const Value &args) {
                   {"changes", std::move(changes)},
                   {"stats", statistics(source, verbose)},
                   {"validation_stats", statistics(checked, verbose)}};
+    if (auto *tape = plan.find("tape"))
+      answer["tape"] = *tape;
+    return answer;
   }
   if (op == "graph.instantiate") {
     (void)packages::installed(snapshot);

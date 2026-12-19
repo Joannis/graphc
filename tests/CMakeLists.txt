@@ -223,6 +223,9 @@ set_tests_properties(api.pgo PROPERTIES TIMEOUT 180)
 add_test(NAME api.gpu COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/gpu.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.gpu PROPERTIES TIMEOUT 180)
+add_test(NAME api.reverse_ad COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/reverse_ad.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.reverse_ad PROPERTIES TIMEOUT 180)
 add_test(NAME api.differentiation COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/differentiation.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.differentiation PROPERTIES TIMEOUT 180)

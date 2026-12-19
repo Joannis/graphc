@@ -320,6 +320,14 @@ changes, commit, and execute `entry` with `[4.0,7.0]` for
 for directional derivatives. See [differentiation semantics](rfcs/0086-forward-differentiation.md)
 for tangent precision, branches and invalidation.
 
+For a scalar loss use `request: {"mode":"reverse"}` to compute all
+partials in one backward sweep. For vector output, use `{"mode":"vjp"}`
+and append a seed of the output shape to the entry arguments.
+For example, the product of two doubles with arguments `[4.0,7.0,2.0]`
+returns `{"value":28.0,"d0":14.0,"d1":8.0}` in VJP mode.
+See [reverse differentiation](rfcs/0099-reverse-ad.md) for limits and
+precision.
+
 ### Run a GPU kernel
 
 Use `graph.describe` topic `gpu` to get an example function and inputs.

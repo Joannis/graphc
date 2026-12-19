@@ -144,3 +144,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0096 — Crash consistency of executable persistence plans](rfcs/0096-crash-consistency.md)
 - [0097 — Retry, ordering and replica consistency](rfcs/0097-distributed.md)
 - [0098 — Portable proof certificates for executable contracts](rfcs/0098-certificates.md)
+- [0099 — Reverse-mode differentiation and vector–Jacobian products](rfcs/0099-reverse-ad.md)

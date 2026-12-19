@@ -872,7 +872,7 @@ const std::vector<Method> &methods() {
        {"id", "request"},
        view({"verbose"})},
       {"graph.differentiate",
-       "Derive a checked forward-mode gradient, partial or Jacobian-vector product. "
+       "Derive forward or reverse gradients, partials and Jacobian products (JVP or VJP). "
        "Returns ordinary graph changes. See graph.describe topic differentiation.",
        {"id"},
        view({"request", "verbose"})},
@@ -1238,8 +1238,8 @@ Array toolList(const ToolSelection &selection) {
     else if (method.name == "graph.differentiate")
       fields["request"] =
           Object{{"type", "object"},
-                 {"description",
-                  "Forward mode, optional partial coordinate. See topic differentiation."}};
+                 {"description", "Mode gradient, reverse, partial (with coordinate), jvp or "
+                                 "vjp. See topic differentiation."}};
     Object schema{{"type", "object"},
                   {"properties", std::move(fields)},
                   {"required", std::move(required)},

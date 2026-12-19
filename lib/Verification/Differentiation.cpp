@@ -326,6 +326,17 @@ std::string derive(Context &ctx, NodeID id, const Value &args) {
                        {"sources", std::move(builder.sources)},
                        {"functions", std::move(builder.generated)}});
 }
+std::string reverse(Context &ctx, NodeID id, const Value &args) {
+  auto request = differentiationRequest(args);
+  require(differentiationQuery(request) == "reverse_ad", "expected reverse or vjp mode");
+  Builder builder{ctx};
+  auto plan = reversePlan(ctx, id, request.at("mode") == "vjp");
+  auto entry = builder.emit(id, plan.sig, std::move(plan.body), request);
+  return encode(Object{{"entry", entry.str()},
+                       {"sources", std::move(plan.sources)},
+                       {"tape", std::move(plan.tape)},
+                       {"functions", std::move(builder.generated)}});
+}
 std::string validate(Context &ctx, NodeID id, const Value &) {
   auto node = ctx.read(id);
   auto &data = node.payload;
@@ -333,7 +344,7 @@ std::string validate(Context &ctx, NodeID id, const Value &) {
           "expected derivative provenance");
   auto source = NodeID::parse(data.at("source").string());
   auto &request = data.at("request");
-  auto result = ctx.query("forward_ad", source, request);
+  auto result = ctx.query(differentiationQuery(request), source, request);
   auto nodes = derivatives(source, request, result);
   require(nodes.back().id == id && nodes.back().revision == node.revision,
           "source or differentiation parameters changed, regenerate the derivative");
@@ -347,6 +358,11 @@ std::string validate(Context &ctx, NodeID id, const Value &) {
 }
 } // namespace
 
+std::string_view differentiationQuery(const Value &request) {
+  auto &mode = request.at("mode");
+  return mode == "reverse" || mode == "vjp" ? "reverse_ad" : "forward_ad";
+}
+
 Value differentiationRequest(const Value &request) {
   if (request.object().empty())
     return Object{{"mode", "gradient"}};
@@ -355,8 +371,9 @@ Value differentiationRequest(const Value &request) {
     require(request.object().size() == 2, "partial takes a coordinate");
     request.at("coordinate").unsignedInteger();
   } else
-    require(request.object().size() == 1 && (mode == "jvp" || mode == "gradient"),
-            "expected mode gradient, partial or jvp");
+    require(request.object().size() == 1 &&
+                (mode == "jvp" || mode == "gradient" || mode == "vjp" || mode == "reverse"),
+            "expected mode gradient, partial, jvp, reverse or vjp");
   return request;
 }
 
@@ -377,6 +394,7 @@ std::vector<Node> derivatives(NodeID source, const Value &request,
 
 void registerDifferentiation(Engine &engine) {
   engine.define("forward_ad", GRAPHC_AD_VERSION, {}, derive);
+  engine.define("reverse_ad", GRAPHC_REVERSE_AD_VERSION, {}, reverse);
   engine.define("check_derivative", GRAPHC_AD_VERSION, {}, validate);
 }
 } // namespace graphc::detail

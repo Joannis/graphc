@@ -144,7 +144,7 @@ target_link_libraries(graph-proof PRIVATE graphc_certificates graphc_wire)
 
 add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Library/Bounds.cpp lib/Library/Generics.cpp lib/Verification/Parametric.cpp
-  lib/Library/Templates.cpp lib/Verification/Specializations.cpp lib/Verification/Differentiation.cpp
+  lib/Library/Templates.cpp lib/Verification/Specializations.cpp lib/Verification/Differentiation.cpp lib/Verification/Reverse.cpp
   lib/Library/Records.cpp lib/Library/Queries.cpp lib/Library/Resolution.cpp
   lib/Library/Matching.cpp lib/Library/Compatibility.cpp lib/Library/Plan.cpp lib/Library/Dataflow.cpp
   lib/Library/Recovery.cpp

@@ -316,15 +316,18 @@ Value describe(const SessionOptions &options, const Value &args) {
                 {"body", Array{"mul", Array{"arg", 0}, Array{"arg", 1}}}}},
         {"requests",
          Array{Object{{"mode", "gradient"}}, Object{{"mode", "partial"}, {"coordinate", 0}},
-               Object{{"mode", "jvp"}}}},
+               Object{{"mode", "jvp"}}, Object{{"mode", "reverse"}},
+               Object{{"mode", "vjp"}}}},
         {"workflow",
          "Call graph.differentiate with a pure function ID and optional request. "
          "Preview the changes, stage with specification access, verify and commit. "
          "Gradient returns value and d0, d1, ... for active argument indices. "
          "Partial takes a zero-based flattened floating coordinate. JVP replaces "
-         "each floating scalar in the interface with {primal,tangent}."},
+         "each floating scalar in the interface with {primal,tangent}. Reverse computes all "
+         "derivatives in one backward sweep. VJP adds a final seed argument with the output "
+         "shape and returns value plus input cotangents."},
         {"semantics",
-         "Forward differentiation of real arithmetic along the executed path, "
+         "Differentiation of real arithmetic along the executed path, "
          "rounded and guarded at source precision. No boundary smoothness claim."}};
   if (topic == "generics")
     return Object{
