@@ -36,8 +36,12 @@ Object analysisResolutions(Engine &engine, const EvidencePolicy &policy,
   if (!translation && !model && query != "verify_temporal" && query != "verify_behavior" &&
       query != "discover_invariants")
     return {};
+  std::optional<std::string_view> backend;
+  if (translation && !request.isNull() && request.find("stage") &&
+      request.at("stage") == "wasm")
+    backend = "wasm32-unknown-unknown";
   auto check = [&](std::string role, NodeID root) {
-    auto resolutions = library::checkResolutions(engine, policy, root);
+    auto resolutions = library::checkResolutions(engine, policy, root, false, {}, backend);
     if (!resolutions.empty() || translation)
       selected.emplace(std::move(role), std::move(resolutions));
   };
@@ -69,18 +73,6 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
     if ((emit != "webgpu" && emit != "wasm") || args.find("tx"))
       throw Error("emit",
                   "tensor bundles require a committed tensor id and emit wasm or webgpu");
-    if (options.policy.requiresTranslation() ||
-        options.policy.global().contains(Requirement::Reproduce))
-      throw Error("policy", "native release evidence cannot cover a browser tensor program");
-    if (args.find("triple"))
-      throw Error("target", "browser outputs cannot select a CPU triple");
-    auto report = verify(engine, options.policy, options.jobs);
-    if (!report.ok()) {
-      auto failure = report.value(engine).object();
-      boundReport(failure, Object{});
-      failure["status"] = "rejected";
-      return failure;
-    }
     root = id(args);
   } else {
     if (args.find("shapes"))
@@ -97,10 +89,11 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
   else if (acceleratorFormat(emit))
     backend = emit;
   ObjectReview review;
-  if (options.policy.requiresObjectValidation() &&
-      (emit == "object" || webgpu || emit == "wasm")) {
-    if (webgpu || emit == "wasm")
-      throw Error("policy", "CPU object translation validation does not cover WebAssembly");
+  BrowserReview browserReview;
+  bool browser = webgpu || emit == "wasm";
+  if (tensors || (browser && options.policy.requiresTranslation()) ||
+      (emit == "object" && (options.policy.requiresObjectValidation() ||
+                            options.policy.requiresTranslation("wasm")))) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
       auto failure = report.value(engine).object();
@@ -108,7 +101,10 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
       failure["status"] = "rejected";
       return failure;
     }
-    review = report.reviewedObjects();
+    if (browser)
+      browserReview = report.reviewedBrowser(webgpu);
+    else
+      review = report.reviewedObjects();
   }
   auto selected = library::checkResolutions(engine, options.policy, root, false, {}, backend);
   bool verbose = flag(args, "verbose");
@@ -126,6 +122,7 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
     auto module = tensors  ? linkBrowserTensor(engine, subject, args.find("shapes"), webgpu)
                   : webgpu ? linkWebGPU(engine, subject)
                            : linkWebAssembly(engine, subject);
+    browserReview.check(module);
     auto links = tensors ? module.manifest.at("kernels").unsignedInteger() : 1;
     if (module.bytes.size() > 512 * 1024 || json(module.manifest).size() > 128 * 1024)
       throw Error("limit", "use graphc build --" + std::string(emit) + " for large modules");
@@ -248,6 +245,9 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     if (!supportsAnalysis(query, engine.view().at(subject).kind))
       throw Error("type", "unexpected subject for " + std::string(op), subject.str());
     auto parameters = analysisParameters(args);
+    if (query == "validate_translation" && args.find("triple") && !parameters.isNull() &&
+        parameters.find("stage") && parameters.at("stage") == "wasm")
+      throw Error("target", "browser validation cannot select a CPU triple");
     auto resolutions =
         analysisResolutions(engine, options.policy, query, subject, parameters);
     auto artifact = engine.run(query, subject, parameters);

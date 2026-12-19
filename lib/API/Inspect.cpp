@@ -277,7 +277,7 @@ Value explain(Engine &engine, const Value &args) {
        !(kind == NodeKind::Function &&
          (query == "type_check" || query == "mlir" || query == "llvm_ir" ||
           query == "profile_binding" || query == "wasm_object" || query == "wasm_bridge" ||
-          acceleratorFormat(query) || query == "reproduce"))))
+          query == "wasm_link" || acceleratorFormat(query) || query == "reproduce"))))
     throw Error("query", "no such built-in query for this node kind", target.str());
   Value parameters;
   if (query == "tensor_layout") {

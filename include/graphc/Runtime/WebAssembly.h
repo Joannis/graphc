@@ -6,7 +6,15 @@ namespace graphc {
 struct BrowserModule {
   std::string bytes;
   Object manifest;
+  // Ranges of the linked WebAssembly modules within the final output.
+  struct Image {
+    size_t offset, length;
+  };
+  std::map<NodeID, Image> images{};
 };
+// A separately tracked link used for validation. Publication performs
+// its own link and compares the resulting bytes with the reviewed ones.
+void registerBrowserLink(Engine &);
 // Explicit final link. Individual target objects remain independently cached.
 BrowserModule linkWebAssembly(Engine &, NodeID);
 BrowserModule linkWebGPU(Engine &, NodeID);

@@ -76,7 +76,10 @@ graphc_query_version(graphc_verification STATES 1 ${finite} lib/Verification/Tra
 graphc_query_version(graphc_verification TEMPORAL 1 ${symbolic} ${finite} lib/Verification/Temporal.cpp)
 set(machine lib/Verification/Machine.h lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp)
-graphc_query_version(graphc_verification TRANSLATION 3 ${machine} ${symbolic} ${abi} lib/Verification/ClosedProgram.h lib/Verification/LLVMExecution.h lib/Verification/LLVMExecution.cpp lib/Verification/Translation.cpp)
+graphc_query_version(graphc_verification TRANSLATION 4 ${machine} ${symbolic} ${abi}
+  lib/Verification/ClosedProgram.h lib/Verification/ScalarFP.h lib/Verification/LLVMExecution.h
+  lib/Verification/LLVMExecution.cpp lib/Verification/WasmProgram.h lib/Verification/WasmProgram.cpp
+  lib/Verification/WasmExecution.cpp lib/Verification/Translation.cpp)
 graphc_query_version(graphc_verification INVARIANTS 2 ${symbolic} lib/Verification/Invariants.cpp)
 graphc_query_version(graphc_verification GENERIC 1 ${symbolic})
 graphc_query_version(graphc_verification REVERSE_AD 1 ${types} ${graph}
@@ -124,6 +127,8 @@ foreach(target graph-runner graphc_runtime)
 endforeach()
 set(fixtures include/graphc/Runtime/Fixture.h lib/Runtime/Fixture.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp)
+graphc_query_version(graphc_runtime WASM_LINK 1 ${abi} include/graphc/Runtime/WebAssembly.h
+  lib/Runtime/Executable.cpp)
 graphc_query_version(graphc_runtime FIXTURE 1 ${graph} ${fixtures} include/graphc/Semantics/Function.h)
 graphc_query_version(graphc_verification TEST 14 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h

@@ -111,7 +111,10 @@ add_library(graphc_runtime lib/Runtime/Tensor.cpp lib/Runtime/Accelerator.cpp li
   lib/Runtime/Library.cpp)
 target_include_directories(graphc_runtime PRIVATE "${PROJECT_BINARY_DIR}/generated")
 if(GRAPHC_WASM_LD)
-  target_compile_definitions(graphc_runtime PRIVATE GRAPHC_WASM_LD="${GRAPHC_WASM_LD}")
+  file(SHA256 "${GRAPHC_WASM_LD}" wasm_linker_identity)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GRAPHC_WASM_LD}")
+  target_compile_definitions(graphc_runtime PRIVATE GRAPHC_WASM_LD="${GRAPHC_WASM_LD}"
+    GRAPHC_WASM_LD_ID="${wasm_linker_identity}")
 endif()
 target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE graphc_wire GraphC::LLVM)
 add_library(graphc_memory STATIC lib/Runtime/Memory.c)
@@ -162,6 +165,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Translation.cpp lib/Verification/LLVMExecution.cpp
   lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp
+  lib/Verification/WasmProgram.cpp lib/Verification/WasmExecution.cpp
   lib/Verification/Finite.cpp lib/Verification/Reachability.cpp
   lib/Verification/Transitions.cpp lib/Verification/Temporal.cpp
   lib/Verification/Evaluations.cpp

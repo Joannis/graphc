@@ -159,13 +159,20 @@ void link(const Workspace &work, bool service, const host::NativePlan *plan) {
 
 } // namespace
 
-BrowserModule linkWebAssembly(Engine &engine, NodeID entry) {
+namespace {
+struct WasmPart {
+  std::string bytes;
+  Digest output;
+};
+template <class Read, class Query>
+BrowserModule linkBrowser(NodeID entry, const Signature &sig, Read read, Query query) {
 #ifndef GRAPHC_WASM_LD
-  (void)engine;
+  (void)sig;
+  (void)read;
+  (void)query;
   throw Error("wasm", "configure GraphC with wasm-ld to link browser modules", entry.str());
 #else
   Workspace work(std::filesystem::temp_directory_path());
-  auto sig = readSignature(engine.view(), entry, true);
   std::set<NodeID> closure;
   std::vector<NodeID> pending{entry};
   while (!pending.empty()) {
@@ -175,7 +182,7 @@ BrowserModule linkWebAssembly(Engine &engine, NodeID entry) {
       continue;
     if (closure.size() > 256)
       throw Error("limit", "browser application exceeds 256 functions", entry.str());
-    for (auto edge : engine.view().at(id).dependencies)
+    for (auto edge : read(id).dependencies)
       if (edge.kind == DependencyKind::Implementation)
         pending.push_back(edge.target);
   }
@@ -183,17 +190,17 @@ BrowserModule linkWebAssembly(Engine &engine, NodeID entry) {
   Object objects;
   size_t budget = 64 * 1024 * 1024;
   for (auto id : closure) {
-    auto obj = engine.run("wasm_object", id);
+    auto obj = query("wasm_object", id);
     if (obj.bytes.size() > budget)
       throw Error("limit", "WebAssembly objects exceed 64 MiB", entry.str());
     budget -= obj.bytes.size();
     auto file = id.str() + ".o";
     work.write(file, obj.bytes);
     objects.emplace(id.str(), Object{{"digest", obj.output.hex()},
-                                     {"revision", engine.view().at(id).revision.hex()}});
+                                     {"revision", read(id).revision.hex()}});
     units += file + "\n";
   }
-  auto bridge = engine.run("wasm_bridge", entry);
+  auto bridge = query("wasm_bridge", entry);
   work.write("bridge.o", bridge.bytes);
   work.write("units.rsp", units);
   // All arguments and file names are fixed or generated from canonical UUIDs.
@@ -228,8 +235,38 @@ BrowserModule linkWebAssembly(Engine &engine, NodeID entry) {
                   {"sha256", checksum.hex()},
                   {"bytes", bytes.size()},
                   {"adapter", hash("blob", host::BrowserAdapter).hex()}};
-  return {bytes.str(), std::move(manifest)};
+  return {bytes.str(), std::move(manifest), {{entry, {0, bytes.size()}}}};
 #endif
+}
+} // namespace
+
+BrowserModule linkWebAssembly(Engine &engine, NodeID entry) {
+  return linkBrowser(
+      entry, readSignature(engine.view(), entry, true),
+      [&](NodeID id) -> const Node & { return engine.view().at(id); },
+      [&](std::string_view kind, NodeID id) { return engine.run(kind, id); });
+}
+
+void registerBrowserLink(Engine &engine) {
+#ifdef GRAPHC_WASM_LD
+  constexpr auto linker = GRAPHC_WASM_LD_ID;
+#else
+  constexpr auto linker = "unavailable";
+#endif
+  engine.define("wasm_link", GRAPHC_WASM_LINK_VERSION,
+                Object{{"target", "wasm32-unknown-unknown"}, {"linker", linker}},
+                [](Context &ctx, NodeID id, const Value &) {
+                  auto module = linkBrowser(
+                      id, readSignature(ctx, id, true),
+                      [&](NodeID node) { return ctx.read(node); },
+                      [&](std::string_view kind, NodeID node) {
+                        auto bytes = ctx.query(kind, node);
+                        auto digest = hash("blob", bytes);
+                        return WasmPart{std::move(bytes), digest};
+                      });
+                  ctx.event("validation_link");
+                  return std::move(module.bytes);
+                });
 }
 
 BrowserModule linkWebGPU(Engine &engine, NodeID entry) {
@@ -276,6 +313,7 @@ BrowserModule linkBrowserTensor(Engine &engine, NodeID entry, const Value *shape
   std::string programs;
   Array kernels;
   Object objects;
+  std::map<NodeID, BrowserModule::Image> images;
   constexpr size_t limit = 16 * 1024 * 1024, maxDescription = 4 * 1024 * 1024;
   size_t description = 0;
   for (auto kernel : tensor::kernels(node.payload)) {
@@ -283,6 +321,7 @@ BrowserModule linkBrowserTensor(Engine &engine, NodeID entry, const Value *shape
     description += json(part.manifest).size();
     if (description > maxDescription || part.bytes.size() > limit - programs.size())
       throw Error("limit", "browser tensor kernels exceed bundle limits", entry.str());
+    images.emplace(kernel, BrowserModule::Image{programs.size(), part.bytes.size()});
     auto &linked = part.manifest.at("objects").object();
     objects.insert(linked.begin(), linked.end());
     kernels.emplace_back(std::move(part.manifest));
@@ -299,6 +338,8 @@ BrowserModule linkBrowserTensor(Engine &engine, NodeID entry, const Value *shape
   for (int shift = 24; shift >= 0; shift -= 8)
     data.push_back(static_cast<char>((header.size() >> shift) & 255));
   data += header;
+  for (auto &[id, image] : images)
+    image.offset += data.size();
   data += programs;
 
   Digest digest{
@@ -320,7 +361,7 @@ BrowserModule linkBrowserTensor(Engine &engine, NodeID entry, const Value *shape
                   {"worker", hash("blob", host::BrowserWorker).hex()},
                   {"page", hash("blob", browserPage()).hex()}};
   manifest["bundle"] = hash("tensor/browser/1", encode(manifest)).hex();
-  return {std::move(data), std::move(manifest)};
+  return {std::move(data), std::move(manifest), std::move(images)};
 }
 
 std::string_view browserAdapter() { return host::BrowserAdapter; }

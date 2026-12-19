@@ -378,7 +378,8 @@ Object property(std::string_view key, const ToolSelection &selection) {
                            "profile_binding",
                            "check_derivative",
                            "wasm_object",
-                           "wasm_bridge"};
+                           "wasm_bridge",
+                           "wasm_link"};
   if (key == "query")
     for (auto analysis : Analyses)
       std::get<Array>(result.at("enum").data).emplace_back(analysis.query);
@@ -819,7 +820,8 @@ const std::vector<Method> &methods() {
        view({"request", "verbose"})},
       {"graph.validate_translation",
        "Compare graph semantics against LLVM IR by default. Use request.stage backend to "
-       "check the CPU object too. Choose a CPU triple as for graph.compile. See topic "
+       "check the CPU object too, or wasm for linked browser code. Choose a CPU triple "
+       "as for graph.compile. See topic "
        "translation.",
        {"id"},
        view({"request", "triple", "verbose"})},

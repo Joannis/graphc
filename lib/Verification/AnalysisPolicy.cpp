@@ -36,8 +36,9 @@ AnalysisRule AnalysisRule::parse(const Value &value) {
       else {
         fields(request, {"requires", "stage"});
         if (auto *stage = request.find("stage"))
-          require(*stage == "backend" || *stage == "object" || *stage == "llvm_ir",
-                  "unknown CPU translation stage");
+          require(*stage == "backend" || *stage == "object" || *stage == "llvm_ir" ||
+                      *stage == "wasm",
+                  "unknown translation stage");
       }
     }
   } else {
@@ -124,17 +125,23 @@ std::set<NodeID> EvidencePolicy::analysisRoots() const {
   return roots;
 }
 
-bool EvidencePolicy::requiresTranslation() const {
-  return std::ranges::any_of(rules, [](const AnalysisRule &rule) {
-    return rule.operation == "graph.validate_translation";
+static std::string_view translationStage(const AnalysisRule &rule) {
+  if (rule.operation != "graph.validate_translation")
+    return {};
+  if (!rule.request.isNull() && rule.request.find("stage"))
+    return rule.request.at("stage").string();
+  return "llvm_ir";
+}
+bool EvidencePolicy::requiresTranslation(std::string_view stage) const {
+  return std::ranges::any_of(rules, [stage](const AnalysisRule &rule) {
+    auto part = translationStage(rule);
+    return !part.empty() && (stage.empty() || stage == part);
   });
 }
 
 static bool machineRule(const AnalysisRule &rule) {
-  if (rule.operation != "graph.validate_translation" || rule.request.isNull())
-    return false;
-  auto *stage = rule.request.find("stage");
-  return stage && (*stage == "object" || *stage == "backend");
+  auto stage = translationStage(rule);
+  return stage == "object" || stage == "backend";
 }
 
 bool EvidencePolicy::requiresObjectValidation() const {
@@ -180,6 +187,19 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
       throw Error("analysis_failed",
                   rule.operation + " requires " + required + " with reusable evidence",
                   rule.id.str());
+    }
+    if (translationStage(rule) == "wasm") {
+      require(observation.at("linked_module_checked").boolean(), "missing module validation");
+      auto artifact = Digest::parse(observation.at("linked_module").string());
+      auto [it, inserted] = report.linked.emplace(rule.id, artifact);
+      if ((!inserted && it->second != artifact) ||
+          engine.run("wasm_link", rule.id).output != artifact)
+        throw Error("nonreproducible", "linked module differs from translation evidence",
+                    rule.id.str());
+      item["linked_module_checked"] = true;
+      item["linked_module"] = artifact.hex();
+      item["checked_units"] = observation.at("modules").array().size();
+      item["restricted_domain"] = bool(rule.request.find("requires"));
     }
     if (machineRule(rule)) {
       require(observation.at("machine_code_checked").boolean(),

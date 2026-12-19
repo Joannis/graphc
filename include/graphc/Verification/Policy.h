@@ -39,7 +39,7 @@ public:
 
   const std::vector<AnalysisRule> &analyses() const { return rules; }
   std::set<NodeID> analysisRoots() const;
-  bool requiresTranslation() const;
+  bool requiresTranslation(std::string_view stage = {}) const;
   bool requiresObjectValidation() const;
   const Requirements &global() const { return checks; }
   const std::map<NodeID, Requirements> &subjects() const { return selected; }

@@ -41,7 +41,8 @@ Value Session::execute(const Value &args) {
     throw Error("arguments", "supply exactly one of args or inputs", subject.str());
   Object result{{"id", subject.str()}};
   std::optional<Runner::ObjectPins> pins;
-  if (options.policy.requiresObjectValidation()) {
+  if (options.policy.requiresObjectValidation() ||
+      options.policy.requiresTranslation("wasm")) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
       auto failure = report.value(engine).object();

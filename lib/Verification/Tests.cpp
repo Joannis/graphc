@@ -7,6 +7,7 @@
 #include "Solver.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Runtime/Protocol.h"
+#include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Storage.h"
 #include "graphc/Verification/Library.h"
 #include "graphc/Verification/Verification.h"
@@ -411,6 +412,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
                           SolverOptions solver) {
   registerCompiler(engine, target);
   registerFixtures(engine);
+  registerBrowserLink(engine);
   detail::registerContracts(engine, solver);
   packages::obligations::registerQueries(engine);
   library::registerQueries(engine, target, solver);

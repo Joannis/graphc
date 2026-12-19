@@ -4,6 +4,7 @@
 #include "Assertions.h"
 #include "graphc/Lowering/Compiler.h"
 #include "graphc/Packages/Package.h"
+#include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Library.h"
 #include "graphc/Verification/Verification.h"
@@ -103,6 +104,9 @@ std::optional<Runner::ObjectPins> ObjectReview::selection(Engine &engine, NodeID
 ObjectReview Report::reviewedObjects() const {
   if (!ok() || target)
     throw Error("policy", "object review requires a successful snapshot check");
+  if (required.requiresTranslation("wasm") && !required.requiresObjectValidation() &&
+      !required.requiresTranslation("llvm_ir"))
+    throw Error("policy", "WebAssembly translation validation does not cover CPU execution");
   if (!required.global().contains(Requirement::Reproduce))
     return {false, translations};
   ObjectReview review{true};
@@ -115,6 +119,40 @@ ObjectReview Report::reviewedObjects() const {
   for (auto &[id, digest] : translations)
     review.check(id, digest);
   return review;
+}
+
+BrowserReview Report::reviewedBrowser(bool webgpu) const {
+  if (!ok() || target)
+    throw Error("policy", "browser review requires a successful snapshot check");
+  if (required.global().contains(Requirement::Reproduce))
+    throw Error("policy", "native object reproduction does not cover WebAssembly");
+  if (!required.requiresTranslation())
+    return {};
+  if (linked.empty())
+    throw Error("policy", "CPU translation validation does not cover WebAssembly");
+  if (webgpu)
+    throw Error("policy", "WebAssembly validation alone does not check the WebGPU shader");
+  return {true, linked};
+}
+
+void BrowserReview::requireEntry(NodeID id) const {
+  if (required && !linked.contains(id))
+    throw Error("policy", "missing translation review for this browser entry", id.str());
+}
+
+void BrowserReview::check(const BrowserModule &module) const {
+  if (!required)
+    return;
+  if (module.images.empty())
+    throw Error("policy", "missing browser entry");
+  for (auto &[id, image] : module.images) {
+    requireEntry(id);
+    auto bytes = std::string_view(module.bytes);
+    if (image.offset > bytes.size() || image.length > bytes.size() - image.offset ||
+        hash("blob", bytes.substr(image.offset, image.length)) != linked.at(id))
+      throw Error("nonreproducible", "published wasm differs from validated module",
+                  id.str());
+  }
 }
 
 Value statistics(const Engine &engine, bool verbose) {
@@ -191,6 +229,8 @@ Value statistics(const Engine &engine, bool verbose) {
     result["queries"] = std::move(queries);
   if (verbose && engine.events("cache_reader"))
     result["parallel_cache_readers"] = engine.events("cache_reader");
+  if (engine.events("validation_link"))
+    result["validation_links"] = engine.events("validation_link");
   if (engine.events("reproduction_compile"))
     result["reproduction_compilations"] = engine.events("reproduction_compile");
   for (auto event : {"type_checks_carried", "objects_carried"})

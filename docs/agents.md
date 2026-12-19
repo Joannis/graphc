@@ -475,6 +475,15 @@ analysis. An example [policy](rfcs/0127-object-validation.md) rule is
 Inspect `checked_units`, `object_set` and `restricted_domain` in the
 verbose verification results.
 
+### Check linked WebAssembly
+
+Call `graph.validate_translation` with `request:{"stage":"wasm"}`
+and a pure inline entry. Inspect `linked_module_checked`, `linked_module`,
+`bridge` and `modules`. Use `graph.explain` with `query:"wasm_link"`
+to inspect link dependencies. With a matching operator translation rule
+a browser build must reproduce the validated bytes for the entry, or
+for each kernel in a tensor bundle. See [RFC 0128](rfcs/0128-linked-wasm.md).
+
 ### Check event sequences
 
 Use `graph.verify_temporal` on a pure reducer or live step with `request.initial`.
@@ -1346,7 +1355,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.adequacy | Check a [contract relation](#challenge-a-specification) against an optional `intent`. Inspect the admitted witnesses independently of body verification. |
 | graph.discover_invariants | Infer [loop or intermediate facts](#discover-inductive-or-intermediate-facts) for `id`. Inspect `established` before using any proposed changes. |
-| graph.validate_translation | Compare [LLVM IR](#validate-the-lowering) and [CPU objects](#require-a-reviewed-cpu-object) with the graph for `id` and optional `triple`. Inspect `modules` and any counterexample. |
+| graph.validate_translation | Compare [LLVM IR](#validate-the-lowering), [CPU objects](#require-a-reviewed-cpu-object) and [linked WebAssembly](#check-linked-webassembly) with the graph for `id`. The CPU stages accept an optional `triple`. Inspect `modules` and any counterexample. |
 | graph.verify_temporal | Check [event sequences](#check-event-sequences) from `request.initial`. Inspect the event alphabet and fairness assumptions. |
 | graph.information_flow | Inspect [classifications and policy sources](#trace-classifications-through-packages) reachable from a function `id`. |
 | graph.verify_crash_consistency | Check a [storage plan](#check-crash-consistency) under interrupted writes and recovery. Specify the observation, reference and atomic unit. |

@@ -330,10 +330,10 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   }
   if (!verified)
     return failure();
-  auto objects = report.reviewedObjects();
+  BrowserReview browserReview;
   std::optional<Runner::ObjectPins> selectedObjects;
   if (!browser && (run || buildApp))
-    selectedObjects = objects.selection(engine, entry, options.jobs);
+    selectedObjects = report.reviewedObjects().selection(engine, entry, options.jobs);
   auto *evidence = selectedObjects ? &*selectedObjects : nullptr;
   auto sig = readSignature(graph, entry);
   Object result{{"ok", true},
@@ -391,10 +391,8 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   }
   files.validate();
   if (browser) {
-    if (objects.reproduce)
-      throw Error("policy", "native object reproduction does not cover WebAssembly");
-    if (options.policy.requiresTranslation())
-      throw Error("policy", "CPU translation validation does not cover WebAssembly");
+    browserReview = report.reviewedBrowser(webgpu);
+    browserReview.requireEntry(entry);
     if (source.service || source.transport || host.compile || !host.links.isNull() ||
         host.approvedPolicy || !sig.capabilities.empty())
       throw Error("wasm",
@@ -403,6 +401,7 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   }
   if (webgpu || (buildApp && browser)) {
     auto module = webgpu ? linkWebGPU(engine, entry) : linkWebAssembly(engine, entry);
+    browserReview.check(module);
     result["artifact"] = module.manifest.at(webgpu ? "bundle" : "sha256");
     if (webgpu) {
       // The exact device program, reference and host are reviewed as a unit.

@@ -1,8 +1,7 @@
 #include "Machine.h"
+#include "ScalarFP.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include <algorithm>
-#include <bit>
-#include <cmath>
 
 namespace graphc::detail::machine {
 namespace {
@@ -311,36 +310,11 @@ Term CPU::floating(const Term &value) {
 }
 Term CPU::truncateFloat(const Term &value, unsigned bits, bool sign) {
   require((bits == 32 || bits == 64) && (run.arm || sign), "unsupported scalar conversion");
-  auto rtz = z3::to_expr(z, Z3_mk_fpa_rtz(z));
-  auto rounded = z3::to_expr(z, Z3_mk_fpa_round_to_integral(z, rtz, value));
-  auto lower = uint64_t(sign) << (bits - 1);
-  auto limit = std::ldexp(1.0, bits - unsigned(sign));
-  auto bound = [&](double x) {
-    auto raw = value.get_sort().fpa_sbits() == 24
-                   ? z.bv_val(std::bit_cast<uint32_t>(float(x)), 32)
-                   : z.bv_val(std::bit_cast<uint64_t>(x), 64);
-    return raw.mk_from_ieee_bv(value.get_sort());
-  };
-  auto integer = z3::to_expr(z, sign ? Z3_mk_fpa_to_sbv(z, rtz, rounded, bits)
-                                     : Z3_mk_fpa_to_ubv(z, rtz, rounded, bits));
-  // With exceptions masked, x86 returns integer indefinite on invalid
-  // conversions. Arm saturates finite and infinite values and maps NaN to 0.
-  auto min = z.bv_val(lower, bits);
-  auto max = run.arm ? z.bv_val((sign ? lower : 0) - 1, bits) : min;
-  return choose(value.mk_is_nan(), run.arm ? immediate(0, bits) : min,
-                choose(rounded < bound(sign ? -limit : 0), min,
-                       choose(rounded >= bound(limit), max, integer)));
+  return symbolic::truncateInteger(value, bits, sign, run.arm).word;
 }
 Term CPU::raw(const Term &value) {
-  auto sort = value.get_sort();
-  unsigned bits = sort.fpa_ebits() + sort.fpa_sbits();
-  auto name = "object_nan_" + std::to_string(run.result.instructions);
-  auto raw = z.bv_const(name.c_str(), bits);
-  auto nan =
-      choose(raw.mk_from_ieee_bv(sort).mk_is_nan(), raw,
-             z.bv_val(uint64_t(bits == 32 ? 0x7fc00000ULL : 0x7ff8000000000000ULL), bits));
-  run.result.nanPath = run.result.nanPath || (s.path && value.mk_is_nan());
-  return choose(value.mk_is_nan(), nan, value.mk_to_ieee_bv());
+  return symbolic::floatBits(value, s.path, run.result.nanPath,
+                             "object_nan_" + std::to_string(run.result.instructions));
 }
 
 LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target, NodeID root,

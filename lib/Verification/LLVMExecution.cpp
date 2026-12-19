@@ -1,4 +1,5 @@
 #include "LLVMExecution.h"
+#include "ScalarFP.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include <llvm/ADT/PostOrderIterator.h>
 #include <llvm/AsmParser/Parser.h>
@@ -183,15 +184,7 @@ struct Interpreter {
   }
 
   Term floatResult(State &s, const Term &value) {
-    // Model every IEEE NaN encoding with an independent symbolic word per
-    // instruction execution. SMT's fp.to_ieee_bv alone leaves NaNs unspecified.
-    auto sort = value.get_sort();
-    unsigned bits = sort.fpa_ebits() + sort.fpa_sbits();
-    auto raw = z.bv_const(("llvm_nan_" + std::to_string(instructions)).c_str(), bits);
-    uint64_t canonical = bits == 32 ? 0x7fc00000ULL : 0x7ff8000000000000ULL;
-    auto nan = z3::ite(raw.mk_from_ieee_bv(sort).mk_is_nan(), raw, z.bv_val(canonical, bits));
-    nanPath = nanPath || (s.path && value.mk_is_nan());
-    return z3::ite(value.mk_is_nan(), nan, value.mk_to_ieee_bv());
+    return floatBits(value, s.path, nanPath, "llvm_nan_" + std::to_string(instructions));
   }
 
   Term floatingOperation(const I &op, const Term &x, const Term &y, State &s) {

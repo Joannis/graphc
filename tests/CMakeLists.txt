@@ -193,6 +193,10 @@ add_test(NAME api.variants COMMAND ${Python3_EXECUTABLE}
   --cc ${CMAKE_C_COMPILER})
 set_tests_properties(api.variants PROPERTIES TIMEOUT 180)
 if(GRAPHC_WASM_LD)
+  target_sources(graphc_tests PRIVATE Verification/WasmTranslation.cpp)
+  add_test(NAME api.wasm_validation COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wasm_validation.py --bin $<TARGET_FILE_DIR:graphc>)
+  set_tests_properties(api.wasm_validation PROPERTIES TIMEOUT 180)
   add_test(NAME api.wasm COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wasm.py --bin $<TARGET_FILE_DIR:graphc>)
   set_tests_properties(api.wasm PROPERTIES TIMEOUT 180)

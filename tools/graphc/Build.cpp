@@ -261,6 +261,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                      ? exports.resolve(build.entry)
                      : selectEntry(engine.view(), build.root, build.entry);
   ObjectReview review;
+  BrowserReview browserReview;
   if (read.requirePolicy) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
@@ -269,7 +270,10 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       read.view.describe(denied, source);
       return denied;
     }
-    review = report.reviewedObjects();
+    if (build.wasm)
+      browserReview = report.reviewedBrowser(build.webgpu);
+    else
+      review = report.reviewedObjects();
   }
   // Both standalone adapters bake the arena budget into the executable.
   // Graph-only exports defer that choice to the eventual caller.
@@ -395,10 +399,6 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     return result;
   }
   if (build.wasm) {
-    if (review.reproduce)
-      throw Error("policy", "native object reproduction does not cover a WebAssembly build");
-    if (read.requirePolicy && options.policy.requiresTranslation())
-      throw Error("policy", "CPU translation validation does not cover WebAssembly");
     std::optional<Value> shapes;
     if (build.shapes)
       shapes = parseJSON(build.shapes);
@@ -406,6 +406,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                                               shapes ? &*shapes : nullptr, build.webgpu)
                   : build.webgpu ? linkWebGPU(engine, *build.root)
                                  : linkWebAssembly(engine, *build.root);
+    browserReview.check(module);
     Object result{
         {"ok", true},
         {"entry", build.root->str()},

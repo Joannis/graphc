@@ -2,6 +2,7 @@
 #include "ClosedProgram.h"
 #include "LLVMExecution.h"
 #include "Machine.h"
+#include "WasmProgram.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include <bit>
 #include <llvm/ADT/APInt.h>
@@ -154,15 +155,20 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     result["checks"] = std::move(checks);
     return encode(result);
   }
-  bool object = stage == "object";
-  if (!object && stage != "llvm_ir")
-    throw Error("field", "expected translation stage llvm_ir, object or backend");
+  bool object = stage == "object", browser = stage == "wasm";
+  if (!object && !browser && stage != "llvm_ir")
+    throw Error("field", "expected translation stage llvm_ir, object, backend or wasm");
   auto candidate = args.find("candidate") ? NodeID::parse(args.at("candidate").string()) : id;
   Object report{{"format", "graphc.translation/1"},
                 {"candidate", candidate.str()},
                 {"target", target.identity()},
                 {"stage", stage},
                 {"machine_code_checked", false}};
+  if (browser) {
+    report["target"] =
+        Object{{"triple", "wasm32-unknown-unknown"}, {"optimization", target.optimization}};
+    report["linked_module_checked"] = false;
+  }
   auto answer = [&](std::string status, std::string reason = "") {
     report["status"] = status;
     if (!reason.empty())
@@ -215,26 +221,50 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     live = domain;
     auto value = slots::pack(graph.eval(source.body, frame.args, nullptr, live));
     auto guard = graph.failureCode();
-    std::map<NodeID, std::string> modules;
-    Array units;
-    size_t remaining = 32 * 1024 * 1024;
-    for (auto &[node, fn] : translated.functions) {
-      auto text = ctx.query(object ? "compile" : "llvm_ir", node);
-      if (text.size() > remaining)
-        return answer("unsupported", "more than 32 MiB of compiler artifacts");
-      remaining -= text.size();
-      units.emplace_back(Object{{"id", node.str()}, {"artifact", hash("blob", text).hex()}});
-      modules.emplace(node, std::move(text));
-    }
-    report["modules"] = std::move(units);
-    size_t peak = 0;
-    auto ir = object ? machine::evaluate(frame, sig, target, candidate, modules, peak)
-                     : evaluateLLVM(frame, sig, target, candidate, modules);
-    if (object) {
-      report["machine_code_checked"] = true;
-      report["modeled_stack_bytes"] = peak;
-      report["boundary"] = "relocatable object with direct symbol resolution";
-    }
+    auto evaluate = [&]() -> LLVMResult {
+      size_t peak = 0;
+      if (browser) {
+        auto bytes = ctx.query("wasm_link", candidate);
+        report["linked_module"] = hash("blob", bytes).hex();
+        report["module_bytes"] = bytes.size();
+        auto bridge = ctx.query("wasm_bridge", candidate);
+        report["bridge"] = hash("blob", bridge).hex();
+        Array units;
+        for (auto &[node, fn] : translated.functions) {
+          auto unit = ctx.query("wasm_object", node);
+          units.emplace_back(
+              Object{{"id", node.str()}, {"artifact", hash("blob", unit).hex()}});
+        }
+        report["modules"] = std::move(units);
+        auto result = wasm::evaluate(frame, sig, bytes, peak);
+        report["linked_module_checked"] = true;
+        report["modeled_stack_bytes"] = peak;
+        report["boundary"] = "linked WebAssembly graphc_run in a fresh browser instance";
+        return result;
+      }
+      std::map<NodeID, std::string> modules;
+      Array units;
+      size_t remaining = 32 * 1024 * 1024;
+      for (auto &[node, fn] : translated.functions) {
+        auto text = ctx.query(object ? "compile" : "llvm_ir", node);
+        if (text.size() > remaining)
+          throw Error("unsupported", "more than 32 MiB of compiler artifacts");
+        remaining -= text.size();
+        units.emplace_back(
+            Object{{"id", node.str()}, {"artifact", hash("blob", text).hex()}});
+        modules.emplace(node, std::move(text));
+      }
+      report["modules"] = std::move(units);
+      auto ir = object ? machine::evaluate(frame, sig, target, candidate, modules, peak)
+                       : evaluateLLVM(frame, sig, target, candidate, modules);
+      if (object) {
+        report["machine_code_checked"] = true;
+        report["modeled_stack_bytes"] = peak;
+        report["boundary"] = "relocatable object with direct symbol resolution";
+      }
+      return ir;
+    };
+    auto ir = evaluate();
     report["expanded_instructions"] = ir.instructions;
     // Check guard behavior first. Return values are completely unobservable
     // on failing executions and may require costly arithmetic to compare.
@@ -274,6 +304,11 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     auto selected = [&](const Term &flag) { return model.eval(flag, true).is_true(); };
     if (selected(ir.cutoff) || selected(ir.unsafe) || selected(ir.nanPath)) {
       report["unresolved_input"] = std::move(example);
+      if (browser)
+        return answer("unknown",
+                      selected(ir.cutoff)
+                          ? "WebAssembly loop expansion limit"
+                          : "possible WebAssembly trap, ABI violation or unconstrained NaN");
       if (object && selected(ir.cutoff))
         return answer("unknown", "machine loop expansion limit");
       if (object)
@@ -302,7 +337,7 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     return answer("disproven",
                   selected(live != ir.returned || guard != ir.failure) ? "guard" : "result");
   } catch (const Error &e) {
-    if (e.code != "unsupported")
+    if (e.code != "unsupported" && !(browser && e.code == "wasm"))
       throw;
     return answer("unsupported", e.what());
   } catch (const z3::exception &e) {

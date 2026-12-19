@@ -42,6 +42,14 @@ struct ObjectReview {
   std::optional<Runner::ObjectPins> selection(Engine &, NodeID root, unsigned jobs) const;
 };
 
+struct BrowserModule;
+struct BrowserReview {
+  bool required = false;
+  std::map<NodeID, Digest> linked{};
+  void check(const BrowserModule &) const;
+  void requireEntry(NodeID) const;
+};
+
 struct Report {
   EvidencePolicy required;
   size_t checked = 0;
@@ -51,7 +59,9 @@ struct Report {
   std::optional<NodeID> target;
   Array analyses{};
   Runner::ObjectPins translations{};
+  std::map<NodeID, Digest> linked{};
   ObjectReview reviewedObjects() const;
+  BrowserReview reviewedBrowser(bool webgpu) const;
   bool ok() const;
   Value value(const Engine &engine, bool verbose = false) const;
 };
