@@ -176,11 +176,16 @@ set_tests_properties(acceptance.packages PROPERTIES TIMEOUT 240)
 add_test(NAME acceptance.stdlib_errors COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/stdlib_errors.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.stdlib_errors PROPERTIES TIMEOUT 600)
+# Give the serial cache-disabled catalog comparison and installed CLI cases
+# independent time limits and private stores. The standalone script runs both.
+add_test(NAME acceptance.standard_library_catalog COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/standard_library.py --bin $<TARGET_FILE_DIR:graphc>
+  --phase catalog)
 add_test(NAME acceptance.standard_library COMMAND ${Python3_EXECUTABLE}
-  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/standard_library.py --bin $<TARGET_FILE_DIR:graphc>)
-# Builds the catalog twice (including a serial uncached verification),
-# then installs all packages and exercises them through the public CLI.
-set_tests_properties(acceptance.standard_library PROPERTIES TIMEOUT 600)
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/standard_library.py --bin $<TARGET_FILE_DIR:graphc>
+  --phase runtime)
+set_tests_properties(acceptance.standard_library_catalog acceptance.standard_library
+  PROPERTIES TIMEOUT 600)
 add_test(NAME acceptance.semantic_library COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/semantic_library.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.semantic_library PROPERTIES TIMEOUT 420)

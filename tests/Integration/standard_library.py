@@ -85,11 +85,32 @@ ORIGINAL = {
     "std.resource@3.0.0": "78620ef842d6cfa30905a1290b79653561694b832c1dc87b36dae32d2e447943",
 }
 MIN, MAX = -(2**63), 2**63 - 1
-FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
+FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "2"]
 
 
 def binary(data):
     return {"hex": data.hex()}
+
+
+def catalog_checks(build, *, uncached):
+    """Compare every release and its dependency verification independently of reuse."""
+    checks = {}
+    for item in build["releases"]:
+        reports = {}
+        for phase in ("verification", "dependencies"):
+            if phase == "dependencies" and not item["manifest"]["dependencies"]:
+                continue
+            check = item[phase]
+            stats = check["stats"]
+            assert check["ok"] and check["policy"] == "tested" and check["obligations"] > 0
+            assert stats["external_calls"] == 0
+            if uncached:
+                assert stats["query_reused"] == 0, (item["digest"], phase, stats)
+                assert stats["test_executions"] > 0 and stats["compilation_executions"] > 0, stats
+            reports[phase] = {k: v for k, v in check.items() if k != "stats"}
+        checks[item["digest"]] = reports
+    assert len(checks) == len(build["releases"]) == build["count"]
+    return checks
 
 
 class Client:
@@ -108,7 +129,9 @@ class Client:
             input=data,
             capture_output=True,
             check=False,
-            timeout=300 if uncached_build else 150,
+            # The serial rebuild verifies all 44 releases and their dependency
+            # graphs without reuse. Leave time for the configured build in CTest.
+            timeout=480 if uncached_build else 150,
         )
         assert proc.returncode == int(bool(error)), (args, proc.stderr[:1500], proc.stdout[:900])
         if error:
@@ -142,7 +165,7 @@ class Client:
         )
         return result
 
-    def install(self):
+    def build_catalog(self, *, compare):
         releases = self.command("stdlib", "list")["releases"]
         assert {lib["manifest"]["name"] for lib in releases} == NAMES
         encodings = self.command("stdlib", "list", "std.encoding")["releases"]
@@ -195,7 +218,7 @@ class Client:
         sources = self.root / "sources.json"
         catalog.mkdir()
         (catalog / "untrusted.gcp").write_bytes(b"not part of this source")
-        built = self.command("stdlib", "build", catalog, "--config", sources, "--jobs", "3")
+        built = self.command("stdlib", "build", catalog, "--config", sources, "--jobs", "2")
         assert built["count"] == len(releases) and built["config"] == json.loads(
             sources.read_text()
         )
@@ -204,17 +227,16 @@ class Client:
             for r in built["releases"]
         }
         assert digests == ORIGINAL, ORIGINAL.items() ^ digests.items()
-        for release in built["releases"]:
-            check = release["verification"]
-            assert check["ok"] and check["policy"] == "tested" and check["obligations"] > 0
-            assert check["stats"]["external_calls"] == 0
-        # The same immutable artifacts must be produced in different caches
-        # and with a different scheduling order. Foreign files are never indexed.
-        fresh = self.command("stdlib", "build", catalog, "--no-cache")
-        assert fresh["index"] == built["index"]
-        for item in fresh["releases"]:
-            stats = item["verification"]["stats"]
-            assert stats["test_executions"] > 0 and stats["query_reused"] == 0
+        checks = catalog_checks(built, uncached=False)
+        if compare:
+            # Compare parallel and serial schedules. Foreign files must stay out of the index.
+            fresh = self.command("stdlib", "build", catalog, "--no-cache")
+            assert fresh["index"] == built["index"]
+            assert catalog_checks(fresh, uncached=True) == checks
+            assert json.loads(sources.read_text()) == built["config"]
+        return catalog, sources, built["config"]
+
+    def install(self, catalog, sources, config):
         manifest = self.root / "app.json"
         manifest.write_text(
             json.dumps(
@@ -233,7 +255,7 @@ class Client:
         assert install["verification"]["stats"]["external_calls"] == 0
         assert install["verification"]["stats"]["external_replayed"] > 0
         assert {x["name"] for x in install["changes"]} == NAMES
-        assert json.loads(sources.read_text()) == built["config"]
+        assert json.loads(sources.read_text()) == config
         sources.unlink()
         catalog.rename(self.root / "offline")
         verified = self.command("verify", self.db, "--policy", "tested")
@@ -598,10 +620,15 @@ def services(client):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", required=True, type=Path)
+    parser.add_argument("--phase", choices=("all", "catalog", "runtime"), default="all")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         client = Client(options.bin / "graphc", Path(work))
-        verified = client.install()
+        catalog = client.build_catalog(compare=options.phase != "runtime")
+        if options.phase == "catalog":
+            print(f"Verified {len(ORIGINAL)} releases with and without caching")
+            return
+        verified = client.install(*catalog)
         rng = random.Random(27317)
         numeric(client, rng)
         collections(client, rng)
