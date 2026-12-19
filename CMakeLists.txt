@@ -185,7 +185,7 @@ add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sou
   lib/API/SourceBuild.cpp lib/API/Application.cpp lib/API/ApplicationSource.cpp lib/API/ApplicationBuild.cpp
   lib/API/Library.cpp lib/API/Coverage.cpp lib/API/Discovery.cpp lib/API/LibraryComparison.cpp
   lib/API/Composition.cpp lib/API/Dataflow.cpp lib/API/Hierarchy.cpp lib/API/Partition.cpp lib/API/Construction.cpp lib/API/Repair.cpp
-  lib/API/Hypotheses.cpp lib/API/Inference.cpp
+  lib/API/Hypotheses.cpp lib/API/Inference.cpp lib/API/Planning.cpp
   lib/API/Generics.cpp lib/API/Improvement.cpp
   lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp
   lib/API/Structural.cpp lib/API/Find.cpp lib/API/Refactor.cpp

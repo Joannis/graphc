@@ -322,6 +322,9 @@ Value describe(const SessionOptions &options, const Value &args) {
   }
   if (topic == "construction")
     return Object{
+        {"plan", "Use stdlib.plan with a typed composition request and example. "
+                 "Inspect planning, changes and obligations. Set construction.max_generated "
+                 "to 0 for reuse only."},
         {"synthesize_spec", "Infer a total bool/i64 contract with graph.synthesize_spec. "
                             "Supply request.intent for an independent postcondition check."},
         {"generalize",

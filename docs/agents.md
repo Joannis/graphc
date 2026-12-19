@@ -652,6 +652,16 @@ contract. Set `replace` for caller edits. Use `bind_contracts` only when
 reviewing changes to formal proof dependencies with specification authority.
 See [RFC 0116](rfcs/0116-specification-synthesis.md).
 
+### Plan a verified program
+
+Send `stdlib.plan` a composition request. For example, combine
+`params: ["i64","i64"]`, `output: "i64"`, `effects: []`,
+`ensures: ["eq",["result"],["add",["mul",["arg",0],["arg",1]],1]]`
+and `test: {"args":[3,4],"expected":13}`. Inspect `planning.rounds`
+and `planning.generated`. Set `construction.max_generated` to zero for
+reuse only. Preview the combined batch before committing. Save its
+`resolution` for replay. See [RFC 0117](rfcs/0117-proof-guided-planning.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

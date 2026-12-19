@@ -534,6 +534,12 @@ const std::vector<Method> &methods() {
        "incompatibilities.",
        {},
        semantic},
+      {"stdlib.plan",
+       "Resolve a checked contract, then attempt proof-guided synthesis only for missing "
+       "pure scalar steps. Requires an example to synthesize. Set request.construction."
+       "max_generated to zero for reuse only.",
+       {},
+       semantic},
       {"stdlib.compose",
        "Plan a bounded typed pipeline and return proposed graph.batch inputs and unresolved "
        "obligations.",
@@ -1170,8 +1176,23 @@ static void semanticFields(Object &fields, std::string_view op) {
       {"description",
        "Assume at least this many fresh arena bytes. Use constraints for upper bounds."}};
   Object extra;
-  if (op == "stdlib.compose" || op == "stdlib.specialize") {
-    if (op == "stdlib.compose") {
+  if (op == "stdlib.compose" || op == "stdlib.specialize" || op == "stdlib.plan") {
+    if (op == "stdlib.plan")
+      extra["construction"] = Object{
+          {"type", "object"},
+          {"additionalProperties", false},
+          {"properties",
+           Object{
+               {"max_generated",
+                Object{{"type", "integer"}, {"minimum", 0}, {"maximum", 6}, {"default", 3}}},
+               {"attempts",
+                Object{
+                    {"type", "integer"}, {"minimum", 1}, {"maximum", 64}, {"default", 12}}},
+               {"candidates", Object{{"type", "integer"},
+                                     {"minimum", 1},
+                                     {"maximum", 512},
+                                     {"default", 96}}}}}};
+    if (op == "stdlib.compose" || op == "stdlib.plan") {
       extra["goals"] =
           Object{{"type", "object"},
                  {"minProperties", 1},

@@ -51,6 +51,7 @@ struct Catalog {
   Value challenges(const Entry &, const Value &request);
   Value inspect(std::string_view op, const Value &args, const Value &request);
   Value compose(std::string_view op, const Value &request);
+  Value plan(const Value &request);
   Value missing(const Value &request, const Value &args);
   Value propose(const Value &request);
   Value generics(const Value &request, const Value &args);

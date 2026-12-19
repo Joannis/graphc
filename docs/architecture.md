@@ -162,3 +162,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0114 — Hierarchical composition with checked subplan pins](rfcs/0114-hierarchical-composition.md)
 - [0115 — Counterexample-guided implementation repair](rfcs/0115-counterexample-guided-repair.md)
 - [0116 — Specification and abstraction synthesis](rfcs/0116-specification-synthesis.md)
+- [0117 — Proof-guided implementation planning](rfcs/0117-proof-guided-planning.md)

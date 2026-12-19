@@ -634,6 +634,8 @@ Value Catalog::run(std::string_view op, const Value &args) {
       return hierarchy(*this, raw);
     if (op == "coverage")
       return coverage(raw, args);
+    if (op == "plan")
+      return plan(raw);
     Value request = normalize(raw, op);
     if (op == "propose")
       return propose(request);
