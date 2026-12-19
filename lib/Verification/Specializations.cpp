@@ -1,4 +1,5 @@
 #include "../Library/Templates.h"
+#include "ClosedProgram.h"
 #include "Symbolic.h"
 
 namespace graphc::library {
@@ -13,18 +14,21 @@ void require(bool ok, std::string message) {
 // instantiations using this concrete callback, independent of shape.
 std::string proveLaw(Context &ctx, NodeID id, const Value &law, SolverOptions options) try {
   using namespace detail::symbolic;
-  auto fn = Function::deserialize(ctx.query("type_check", id));
-  auto t = fn.sig.result;
-  require((t.kind() == Type::Kind::Integer || t.kind() == Type::Kind::Boolean) &&
-              fn.sig == Signature({t, t}, t) && fn.callees.empty() && !fn.taskGroup,
-          "laws require a closed, pure binary operation on integers or booleans");
+  // Inline the actual helper bodies. A callee contract or a successful
+  // specialization of the outer template cannot assume the law under test.
+  auto code = detail::closedProgram(ctx, id);
+  const auto &fn = code.functions.at(id);
+  const auto &t = fn.sig.result;
+  require(fn.sig == Signature({t, t}, t),
+          "laws require a pure binary operation on one discrete inline type");
+  detail::discrete(t);
   require(law == "associative" || law == "commutative" || law == "idempotent",
           "unsupported algebraic law");
   auto count = law == "associative" ? 3 : law == "commutative" ? 2 : 1;
   Signature sig(std::vector<Type>(count, t), t);
   Inputs frame(sig);
   detail::Summaries none;
-  Translation model(frame, none);
+  Translation model(frame, none, &code.functions);
   auto live = frame.valid;
   auto apply = [&](const Term &x, const Term &y) {
     return model.eval(fn.body, {x, y}, nullptr, live);
@@ -49,8 +53,10 @@ std::string proveLaw(Context &ctx, NodeID id, const Value &law, SolverOptions op
   solver.add(frame.valid && model.constraints() && (!live || left != right));
   ctx.event("solver_check");
   auto state = solver.check();
-  Object result{
-      {"law", law}, {"subject", id.str()}, {"revision", ctx.read(id).revision.hex()}};
+  Object result{{"law", law},
+                {"subject", id.str()},
+                {"revision", ctx.read(id).revision.hex()},
+                {"closure", code.closures.at(id).digest.hex()}};
   if (state == z3::sat) {
     auto example = solver.get_model();
     bool canonical = selectWitness(ctx, solver, frame, {}, example, options);
@@ -68,8 +74,17 @@ std::string proveLaw(Context &ctx, NodeID id, const Value &law, SolverOptions op
   } else
     result["status"] = "proven";
   return encode(result);
-} catch (const z3::exception &) {
-  throw Error("unsupported", "algebraic law solver error", id.str());
+} catch (const Error &error) {
+  if (error.code != "unsupported")
+    throw;
+  return encode(Object{{"status", "unsupported"},
+                       {"subject", id.str()},
+                       {"law", law},
+                       {"reason", error.what()}});
+} catch (const z3::exception &error) {
+  ctx.nonReusable();
+  return encode(Object{
+      {"status", "unknown"}, {"subject", id.str()}, {"law", law}, {"reason", error.msg()}});
 }
 
 std::string verifySpecialization(Context &ctx, NodeID id, const Value &) {

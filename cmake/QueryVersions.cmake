@@ -74,8 +74,9 @@ graphc_query_version(graphc_verification REVERSE_AD 1 ${types} ${graph}
 graphc_query_version(graphc_verification AD 3 ${types} ${graph}
   lib/Verification/Differentiation.h lib/Verification/Differentiation.cpp
   include/graphc/Verification/Library.h lib/Library/Records.cpp)
-graphc_query_version(graphc_verification ALGEBRA 1 ${symbolic} lib/Verification/Specializations.cpp)
-graphc_query_version(graphc_verification SPECIALIZATION 1 ${types}
+graphc_query_version(graphc_verification ALGEBRA 2 ${symbolic}
+  lib/Verification/ClosedProgram.h lib/Verification/Specializations.cpp)
+graphc_query_version(graphc_verification SPECIALIZATION 2 ${types}
   lib/Semantics/Flow.cpp lib/Library/Templates.cpp lib/Library/Templates.h
   lib/Library/Records.cpp lib/Verification/Specializations.cpp include/graphc/Verification/Library.h)
 graphc_query_version(graphc_verification LIBRARY_PROFILE 3 ${types} include/graphc/Packages/Native.h

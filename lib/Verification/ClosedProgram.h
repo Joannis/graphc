@@ -4,6 +4,19 @@
 #include <set>
 
 namespace graphc::detail {
+// Check semantic fields. ABI lanes alone cannot distinguish floating
+// payloads from other values that also travel as 64-bit words.
+inline void discrete(const Type &type) {
+  using Kind = Type::Kind;
+  if (type.indirect())
+    throw Error("unsupported", "finite analysis requires inline values");
+  if (type.kind() == Kind::Float || type.kind() == Kind::Range)
+    throw Error("unsupported", "finite analysis requires discrete values");
+  if (!type.scalar() && type.kind() != Kind::Enum)
+    for (size_t i = 0; i < type.length(); ++i)
+      discrete(type.part(i));
+}
+
 // Read an acyclic, pure typed program exclusively through tracked queries.
 // Limit depth along every path, including a shared callee reached twice.
 inline Program closedProgram(Context &ctx, NodeID root) {

@@ -314,6 +314,11 @@ Pass the manifest ID to `graph.explain` to inspect its evidence dependencies.
 [Semantic templates](rfcs/0085-semantic-templates.md) support qualified
 ownership, dimensions, precision, effect bounds and callback laws.
 
+For reductions over records, arrays or variants, inspect `laws[].closure`
+as well as the callback revision. The [law check](rfcs/0107-compound-laws.md)
+includes transitive pure helper bodies. A counterexample to commutativity
+can be replayed by executing both argument orders.
+
 ### Differentiate a numerical function
 
 Use `graph.differentiate` with a function ID to request a scalar loss

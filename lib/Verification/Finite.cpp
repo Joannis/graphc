@@ -47,15 +47,6 @@ void multiply(Array &partial, const Array &factor, size_t limit, std::string key
     }
   partial = std::move(next);
 }
-void discrete(const Type &type) {
-  if (type.indirect())
-    throw Error("unsupported", "finite analysis requires inline values");
-  if (type.kind() == Kind::Float || type.kind() == Kind::Range)
-    throw Error("unsupported", "finite analysis requires discrete values");
-  if (!type.scalar() && type.kind() != Kind::Enum)
-    for (size_t i = 0; i < type.length(); ++i)
-      discrete(type.part(i));
-}
 void supported(const Expr &expr) {
   eachExpression(expr, [](const Expr &node) {
     discrete(node.type);

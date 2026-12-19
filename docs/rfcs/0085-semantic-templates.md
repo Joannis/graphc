@@ -44,6 +44,9 @@ Module projection preserves these records. Verification, compilation and
 execution check reachable manifests. The result `checked` concerns these
 specific obligations. An algorithm's postconditions need their own proofs.
 
+[Revision 2](0107-compound-laws.md) extends the following initial
+scope to compound values and closed helper graphs.
+
 `algebraic_law` (revision 1) uses the existing symbolic evaluator, solver
 budgets and counterexample selection on closed, pure binary integer or
 Boolean operations. Associativity checks both associations on arbitrary

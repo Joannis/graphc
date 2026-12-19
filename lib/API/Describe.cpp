@@ -354,7 +354,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"workflow",
          "Create the operation and callback. Supply id and bindings to "
          "graph.instantiate. Preview and stage changes with specification access. "
-         "Commit rechecks the manifest. Law evidence is specific to the callback. "
+         "Commit rechecks the manifest. Laws cover binary operations on discrete "
+         "inline values and bind the complete pure, acyclic callback closure. "
          "Use stdlib.get_generics for families supporting theorem transfer."}};
   if (topic == "callbacks") {
     Object sequence{{"array", "i64"}, {"length", 3}};

@@ -248,6 +248,9 @@ set_tests_properties(api.reverse_ad PROPERTIES TIMEOUT 180)
 add_test(NAME api.differentiation COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/differentiation.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.differentiation PROPERTIES TIMEOUT 180)
+add_test(NAME api.compound_laws COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/compound_laws.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.compound_laws PROPERTIES TIMEOUT 180)
 add_test(NAME api.specializations COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/specializations.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.specializations PROPERTIES TIMEOUT 180)
