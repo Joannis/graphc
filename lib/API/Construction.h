@@ -12,7 +12,7 @@ public:
   Search(Store &, Engine &, const SessionOptions &, NodeID, const Value &request);
   bool learn(const Evidence &, const Snapshot &);
   bool exhausted() const { return inspected >= candidates || checked >= attempts; }
-  bool propose(const Array &changes);
+  bool propose(const Array &changes, std::optional<NodeID> callSummary = {});
   Object response(std::string_view fallback) const;
 
 private:

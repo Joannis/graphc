@@ -66,20 +66,63 @@ bool Search::reject(const Function &fn, const Snapshot &view) {
   return false;
 }
 
-bool Search::propose(const Array &changes) {
+namespace {
+// An explicit generalization request may rebind the formal dependencies
+// of existing caller contracts. Derive these edges here so callers cannot
+// inject a changed predicate or silently remove earlier requirements.
+Array linkCalls(const Snapshot &before, const Array &changes, NodeID summary) {
+  Array links;
+  for (auto &step : changes) {
+    if (step.at("op") != "graph.mutate")
+      continue;
+    auto caller = id(step.at("args"));
+    for (auto key : obligationsFor(before, caller)) {
+      auto &contract = before.at(key);
+      if (contract.kind != NodeKind::Contract || id(contract.payload, "subject") != caller ||
+          contract.payload.find("projection"))
+        continue;
+      auto payload = contract.payload.object();
+      auto formula = payload.at("contract").object();
+      auto dependencies = formula.at("assumptions").array();
+      dependencies.emplace_back(summary.str());
+      formula["assumptions"] = std::move(dependencies);
+      payload["contract"] = std::move(formula);
+      links.emplace_back(Object{{"op", "graph.mutate"},
+                                {"args", Object{{"id", key.str()},
+                                                {"payload", std::move(payload)},
+                                                {"if_revision", contract.revision.hex()}}}});
+      if (changes.size() + links.size() > 256)
+        throw Error("limit", "linked proposal exceeds a single batch");
+    }
+  }
+  return links;
+}
+} // namespace
+
+bool Search::propose(const Array &changes, std::optional<NodeID> callSummary) {
   if (exhausted() || !proposal.empty())
     return false;
   ++inspected;
   try {
     auto draft = store.scratch(base.view());
     stageProposal(draft, changes);
+    auto initial = draft.preview();
+    authorize(base.view(), initial, Access::Implementation);
+    Array links;
+    if (callSummary) {
+      auto &contract = initial.at(*callSummary);
+      if (contract.kind != NodeKind::Contract || id(contract.payload, "subject") != entry)
+        throw Error("proposal", "expected a summary of the proposed entry");
+      links = linkCalls(base.view(), changes, *callSummary);
+      if (!links.empty())
+        stageProposal(draft, links);
+    }
     Engine candidate(store, draft.preview(), options.cache);
     struct Accumulate {
       Engine &into, &from;
       ~Accumulate() { into.includeStatistics(from); }
     } accumulate{base, candidate};
     auto &view = candidate.view();
-    authorize(base.view(), view, Access::Implementation);
     registerVerification(candidate, options.target, options.runner, options.solver);
     auto fn = Function::deserialize(candidate.run("type_check", entry).bytes);
     if (reject(fn, view)) {
@@ -131,6 +174,7 @@ bool Search::propose(const Array &changes) {
                                    {"reusable", e.reusable}});
     snapshot = view.digest().hex();
     proposal = changes;
+    proposal.insert(proposal.end(), links.begin(), links.end());
     return true;
   } catch (const Error &e) {
     failure = diagnostic(e);

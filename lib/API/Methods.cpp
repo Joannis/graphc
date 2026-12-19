@@ -892,6 +892,17 @@ const std::vector<Method> &methods() {
        "objective and minimum_gain_percent. Only proven replacements produce changes.",
        {"id", "request"},
        view({"verbose"})},
+      {"graph.synthesize_spec",
+       "Infer and verify a total relation for an implementation, optionally constrained by "
+       "request.intent. Returns a separate contract for review.",
+       {"id"},
+       view({"request", "verbose"})},
+      {"graph.generalize",
+       "Lift different literals of tested request.subjects to parameters. Prove a common "
+       "contract and equivalence at every binding. Optional replace, bind_contracts and "
+       "intent.",
+       {"request"},
+       view({"verbose"})},
       {"graph.repair",
        "Propose a verified implementation edit from concrete contract counterexamples. "
        "Optional request.path or expression_id, candidates, attempts, edits (1 or 2).",
@@ -1292,7 +1303,27 @@ Array toolList(const ToolSelection &selection) {
                          {"objective", Object{{"enum", Array{"latency", "hot_path"}}}},
                          {"minimum_gain_percent",
                           Object{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}}}}};
-    else if (method.name == "graph.repair")
+    else if (method.name == "graph.synthesize_spec" || method.name == "graph.generalize") {
+      Object properties{
+          {"intent",
+           Object{{"description",
+                   "Typed postcondition that must follow from the proposed contract."}}}};
+      Array requiredOptions;
+      if (method.name == "graph.generalize") {
+        properties["subjects"] =
+            Object{{"type", "array"},
+                   {"minItems", 2},
+                   {"maxItems", 8},
+                   {"items", Object{{"type", "string"}, {"format", "uuid"}}}};
+        properties["replace"] = Object{{"type", "boolean"}, {"default", false}};
+        properties["bind_contracts"] = Object{{"type", "boolean"}, {"default", false}};
+        requiredOptions.emplace_back("subjects");
+      }
+      fields["request"] = Object{{"type", "object"},
+                                 {"properties", std::move(properties)},
+                                 {"required", std::move(requiredOptions)},
+                                 {"additionalProperties", false}};
+    } else if (method.name == "graph.repair")
       fields["request"] =
           Object{{"type", "object"},
                  {"additionalProperties", false},

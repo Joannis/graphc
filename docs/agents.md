@@ -641,6 +641,17 @@ if blocked, `policy_rejection`. Only `verified` offers a revision-guarded edit.
 Preview its `changes` with `graph.batch`, then review and commit normally.
 See [RFC 0115](rfcs/0115-counterexample-guided-repair.md).
 
+### Infer a contract or extract a shared function
+
+Use `graph.synthesize_spec` with a local function ID and optional
+`request.intent` for an independent constraint on its behavior. Pass the
+`subjects` of a repeated pattern from `stdlib.find_missing_capabilities` to
+`graph.generalize` in its request. Review `bindings`, `equivalences`,
+`ensures` and `evidence`. Default proposals add a helper, tests and a
+contract. Set `replace` for caller edits. Use `bind_contracts` only when
+reviewing changes to formal proof dependencies with specification authority.
+See [RFC 0116](rfcs/0116-specification-synthesis.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

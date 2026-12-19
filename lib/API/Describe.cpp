@@ -322,6 +322,11 @@ Value describe(const SessionOptions &options, const Value &args) {
   }
   if (topic == "construction")
     return Object{
+        {"synthesize_spec", "Infer a total bool/i64 contract with graph.synthesize_spec. "
+                            "Supply request.intent for an independent postcondition check."},
+        {"generalize",
+         "Pass 2..8 tested subjects from stdlib.find_missing_capabilities in "
+         "graph.generalize request.subjects. Request replace only for proven rewrites."},
         {"repair",
          Object{{"path", "/1"}, {"edits", 1}, {"candidates", 96}, {"attempts", 12}}},
         {"workflow", "Call graph.repair on a local pure function with a failing contract. "

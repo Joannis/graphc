@@ -12,9 +12,12 @@ Value creation(const Node &node) {
 
 namespace {
 // Repeated templates are leads, never evidence of equivalence. Abstract
-// integer literals only. Argument indices, types and callees stay fixed.
+// integer and Boolean literals. Argument indices, types and callees stay fixed.
 void abstract(Expr &expr, Array &values) {
-  if (expr.op == Op::Integer) {
+  if (expr.op == Op::Constant ||
+      (expr.op == Op::Literal && expr.type != Type::I64 && expr.type != Type::Bool))
+    return;
+  if (expr.op == Op::Integer || expr.op == Op::Boolean) {
     values.emplace_back(Object{{"type", expr.type.value()}, {"value", expr.number}});
     expr.number = 0;
   }
@@ -83,7 +86,7 @@ Value Catalog::missing(const Value &request, const Value &args) {
     auto fn = Function::deserialize(engine.run("type_check", id).bytes);
     Array literals;
     abstract(fn.body, literals);
-    auto key = hash("library/pattern/1", encode(Array{fn.sig.description(), fn.body.pack()}));
+    auto key = hash("library/pattern/2", encode(Array{fn.sig.description(), fn.body.pack()}));
     groups[key].add(id, std::move(literals));
   }
   Page patterns(args);
