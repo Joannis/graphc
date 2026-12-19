@@ -6,6 +6,11 @@ Agents can [refactor a graph](#refactor-a-graph) or
 LLVM and MLIR handle compilation. A local SQLite store holds immutable program
 revisions and the evidence behind reusable work.
 
+The [language and verification guide](docs/language-and-verification.md)
+maps 16 workflows to MCP operations and runnable examples. Try the
+[completion tracker](#verify-and-reload-a-completion-tracker) to test
+one graph against retries, power loss and a live code change.
+
 The CLI and MCP use JSON to exchange graph data. For example, this function
 body computes an increment once and uses the result twice.
 
@@ -904,7 +909,10 @@ Functions support wrapping signed and unsigned 8-, 16-, 32- and 64-bit
 integers, finite `f32` and `f64` arithmetic, Booleans, comparisons, lazy
 conditionals, assertions, calls, [local values, bounded iteration and bit operations](docs/rfcs/0015-local-values-and-folds.md).
 [Structural types](docs/rfcs/0016-structural-values.md) include arrays, records,
-enumerations and results. Choose a [declared capacity](docs/rfcs/0043-dynamic-values.md)
+enumerations, results and [algebraic variants](docs/rfcs/0082-variants.md).
+Use [callbacks](docs/rfcs/0084-callbacks.md) for higher-order operations
+and [semantic templates](docs/rfcs/0085-semantic-templates.md) for checked
+instantiation. Choose a [declared capacity](docs/rfcs/0043-dynamic-values.md)
 for short inline sequences or [owned storage](docs/rfcs/0047-owned-collections.md)
 for runtime-sized collections. A function can declare [input](docs/rfcs/0017-input-snapshots.md)
 and [output](docs/rfcs/0023-output.md) byte capabilities and
@@ -1048,6 +1056,28 @@ quotient-and-remainder rewrite satisfies the same rounding contract, so the
 budget proof is reusable. The example checks the corrected program against
 Python integer arithmetic on 56 boundary pairs after restarting the server.
 The optional `--db` argument keeps the graph and its history for inspection.
+
+## Verify and reload a completion tracker
+
+Two jobs report completion with bits 1 and 2. Reports can arrive out of
+order, repeat or be lost. The [example](examples/completion.py) creates
+the graph over MCP, challenges a weak contract and reproduces two bugs in
+discarded drafts. It checks the fixed program against explicit models,
+validates its LLVM IR, and updates a running instance between the two
+reports. Expect `live_states` to be `[0, 1, 1, 3]`. State 1 survives the
+code change.
+
+```sh
+work=$(mktemp -d)
+python3 examples/completion.py --bin build/dev --output "$work/tracker"
+```
+
+The example keeps the SQLite graph and `exact.json`. It invokes
+`graph-proof` with the theorem digest from the reviewed snapshot. That
+certificate covers the merge contract. Separate results cover temporal
+progress, delivery, durability and translation. See the
+[workflow and assumptions](docs/language-and-verification.md#completion-tracker)
+for the fault model, browser export and offline checks.
 
 ## Replay contract checks outside GraphC
 
