@@ -215,6 +215,9 @@ set_tests_properties(api.invariants PROPERTIES TIMEOUT 180)
 add_test(NAME api.backend_matrix COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/backend_matrix.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.backend_matrix PROPERTIES TIMEOUT 180)
+add_test(NAME api.program_validation COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/program_validation.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.program_validation PROPERTIES TIMEOUT 180)
 add_test(NAME api.task_validation COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/task_validation.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.task_validation PROPERTIES TIMEOUT 180)

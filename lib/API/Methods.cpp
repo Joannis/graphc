@@ -820,10 +820,11 @@ const std::vector<Method> &methods() {
        view({"request", "verbose"})},
       {"graph.validate_translation",
        "Compare graph semantics against LLVM IR by default. Use request.stage backend to "
-       "check the CPU object too, wasm for linked browser code, metal_checked or webgpu "
-       "for guarded device source. See topic translation.",
+       "check the CPU object too, program to validate all reachable CPU entries, wasm for "
+       "linked browser code, metal_checked or webgpu for guarded device source. "
+       "See topic translation.",
        {"id"},
-       view({"request", "triple", "verbose"})},
+       view({"request", "triple", "verbose"}, true)},
       {"graph.verify_temporal",
        "Check invariants, responses and recurring progress over typed event transitions. "
        "Return replayable safety failures or a repeating event cycle. See topic temporal.",

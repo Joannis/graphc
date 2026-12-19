@@ -257,6 +257,11 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     if (!supportsAnalysis(query, engine.view().at(subject).kind))
       throw Error("type", "unexpected subject for " + std::string(op), subject.str());
     auto parameters = analysisParameters(args);
+    bool program = query == "validate_translation" && !parameters.isNull() &&
+                   parameters.find("stage") && parameters.at("stage") == "program";
+    if (!program && query == "validate_translation" &&
+        (args.find("limit") || args.find("offset")))
+      throw Error("field", "only program translation results have pages");
     if (query == "validate_translation" && args.find("triple") && !parameters.isNull() &&
         parameters.find("stage")) {
       auto &stage = parameters.at("stage").string();
@@ -275,6 +280,13 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
         hash("verification", artifact.identity.hex() + artifact.inputs.hex()).hex();
     result["reusable"] = artifact.reusable;
     result["stats"] = statistics(engine, flag(args, "verbose"));
+    if (program && result.contains("entries")) {
+      auto rows = std::move(std::get<Array>(result.at("entries").data));
+      result.erase("entries");
+      if (!flag(args, "verbose"))
+        result.erase("modules");
+      return paginate(std::move(rows), args, std::move(result));
+    }
     return result;
   }
   if (op == "graph.smt") {

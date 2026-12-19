@@ -509,6 +509,15 @@ per-target evidence. A `task_counterexample` supplies inputs to the
 identified task. The scheduler and its timing still require separate
 checks. See [RFC 0137](rfcs/0137-task-validation.md).
 
+### Audit an entire CPU program
+
+Use `graph.validate_translation` with `request:{"stage":"program"}`.
+Check `coverage`, `gaps` and the paged `items`, ordered with unresolved
+entries first. Request `verbose:true` for the complete object list on
+success. Follow any failed item with the `backend` stage on that ID.
+An operator can require the `program` stage through the ordinary analysis
+policy. See [RFC 0138](rfcs/0138-program-validation.md).
+
 ### Check linked WebAssembly
 
 Call `graph.validate_translation` with `request:{"stage":"wasm"}`

@@ -169,6 +169,11 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     if (key != "candidate" && key != "requires" && key != "stage")
       throw Error("field", "unexpected translation option: " + key);
   auto stage = args.find("stage") ? args.at("stage").string() : "llvm_ir";
+  if (stage == "program") {
+    if (args.object().size() != 1)
+      throw Error("field", "program validation requires the original unrestricted entries");
+    return validateProgram(ctx, id, target);
+  }
   if (stage == "backend") {
     // Each stage checks the graph independently. A later pass may mask a
     // bad earlier translation, and a valid IR may have a bad object.

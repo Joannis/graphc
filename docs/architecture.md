@@ -183,3 +183,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0135 — Check ordered external calls through the worker ABI](rfcs/0135-call-validation.md)
 - [0136 — Validate storage and buffered calls across CPU lowering](rfcs/0136-storage-validation.md)
 - [0137 — Check scheduled channels and compiled task entries](rfcs/0137-task-validation.md)
+- [0138 — Require independent translation evidence for every reachable CPU entry](rfcs/0138-program-validation.md)

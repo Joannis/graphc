@@ -161,6 +161,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Use request.stage backend to also check relocatable object instructions and "
          "callee-saved registers. The CPU linker and worker remain trusted. "
          "Stage wasm validates the linked pure browser module and its graphc_run ABI."},
+        {"program", "Use stage program alone for unrestricted CPU validation of every "
+                    "reachable function. Review coverage and gaps. Page items with limit and "
+                    "offset, unresolved entries first. Request verbose for all object pins."},
         {"tasks", "For a group validate all worker entries and their channel schedule. "
                   "Use the original group with no precondition. Inspect task_group, "
                   "wrappers and scheduler_checked. The scheduler itself remains trusted."},
