@@ -31,6 +31,10 @@ from .graph import (
 )
 
 
+def is_hex_digit(ch):
+    return either(between(ch, 48, 57), between(ch, 65, 70), between(ch, 97, 102))
+
+
 def hex_value(folded):
     if folded:
         # ASCII upper- and lowercase hex letters differ in bit five only.
@@ -186,6 +190,7 @@ def decode64():
 
 def encoding_package(version):
     p = Package("encoding", version)
+    folded = version in ("2.1.0", "2.2.0")
     data, text = view(BYTES), view(TEXT)
     word = ["cast", I64, a]
     high, low = ["lshr", word, 8], ["bit_and", word, 255]
@@ -228,14 +233,14 @@ def encoding_package(version):
         "hex_value",
         [I64],
         I64,
-        hex_value(version == "2.1.0"),
+        hex_value(folded),
         "Decode one ASCII hexadecimal scalar, rejecting other characters.",
         case([65], 10),
         case([102], 15),
         case([48], 0),
-        requires=either(between(a, 48, 57), between(a, 65, 70), between(a, 97, 102)),
+        requires=is_hex_digit(a),
         ensures=between(result, 0, 15),
-        semantic={"version": 2 if version == "2.1.0" else 1},
+        semantic={"version": 2 if folded else 1},
     )
     p.memory(
         "hex_encode",
@@ -314,4 +319,43 @@ def encoding_package(version):
         "Decode padded Base64. Reject whitespace, misplaced padding and nonzero pad bits.",
         *(case([wire], binary(src)) for src, wire in vectors),
     )
+    if version == "2.2.0":
+        add_checked_hex(p)
     return p
+
+
+def add_checked_hex(p):
+    status = {"enum": ["ok", "odd_length", "invalid_digit"]}
+
+    def decoded(label, data):
+        return ["record", {"status": ["literal", status, label], "data": data}]
+
+    def check_pair(valid, i):
+        # Match hex_decode's loop bound in pairs, reading each scalar once.
+        index = mul(2, i)
+        digits = both(let(at(a, index), is_hex_digit), let(at(a, add(index, 1)), is_hex_digit))
+        return choose(valid, digits, False)
+
+    empty = ["alloc", BYTES, 0]
+    p.memory(
+        "hex_decode_checked",
+        [view(TEXT)],
+        {"record": {"status": status, "data": BYTES}},
+        choose(
+            eq(["rem", length(a), 2], 0),
+            choose(
+                fold(["div", length(a), 2], True, check_pair),
+                decoded("ok", call("std.encoding.hex_decode", a)),
+                decoded("invalid_digit", empty),
+            ),
+            decoded("odd_length", empty),
+        ),
+        "Decode ASCII hexadecimal pairs in either case. Check status before using data. "
+        "Both odd_length and invalid_digit return empty bytes.",
+        case(["00aBff"], {"status": "ok", "data": binary(b"\x00\xab\xff")}),
+        case([""], {"status": "ok", "data": binary(b"")}),
+        case(["abc"], {"status": "odd_length", "data": binary(b"")}),
+        case(["00x0"], {"status": "invalid_digit", "data": binary(b"")}),
+        case(["ff0Ｆ"], {"status": "invalid_digit", "data": binary(b"")}),
+        semantic={"terms": ["decoder", "validation"]},
+    )

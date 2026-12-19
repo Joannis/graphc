@@ -142,6 +142,8 @@ def discovery(client):
     assert natural["items"][0]["key"] == "collection.sort"
     assert natural["stats"]["query_executions"] == 0 and natural["stats"]["query_reused"] == 0
     assert "records" not in natural["items"][0]
+    decoder = request(client, "search", {"text": "checked hexadecimal decoder"})
+    assert decoder["items"][0]["key"] == "encoding.hex_decode_checked"
     words = request(client, "select_implementation", {"text": "ordered permutation"})
     assert words["selected"] is None
     assert "typed_requirements_needed" in reasons(words["excluded"][0])
@@ -828,7 +830,8 @@ def package_reuse(mcp, db, sources):
         previous = call("commit", tx=tx)["committed"]
         old_keys, old_objects = observe(client)
         tx = call("begin")["tx"]
-        manifest["dependencies"]["std.encoding"] = "^2.0.0"
+        # Isolate the hex_value implementation change from later added exports.
+        manifest["dependencies"]["std.encoding"] = "2.1.0"
         update = call("package_update", tx=tx, manifest=manifest, preview=False)
         assert update["changes"] == [{"name": "std.encoding", "from": "2.0.0", "to": "2.1.0"}]
         stats = update["verification"]["stats"]

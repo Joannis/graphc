@@ -27,12 +27,15 @@ in direct dependencies and locally registered functions can be selected.
 A release lock determines what is installed. A resolution determines which
 specific implementations and evidence a program uses.
 
-The ten selected 2.x releases expose 133 implementations. Their 374
-obligations comprise 328 worker tests and 46 formal contracts. GraphC also
+The eleven selected 2.x releases expose 139 implementations. Their 425
+obligations comprise 374 worker tests and 51 formal contracts. GraphC also
 checks seven generic declarations. Every package exports a
 proved law. For example, `std.time.after` depends on the public
 `std.math.checked_add` theorem. Its time-domain contract and proof inputs
 remain inspectable through `stdlib.get_evidence` with `verbose: true`.
+
+For a decoder that reports malformed input, search for `checked hexadecimal decoder`
+or request the [`encoding.hex_decode_checked` capability](stdlib.md#decode-untrusted-hex-text).
 
 ## Find an ordered permutation
 

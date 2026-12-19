@@ -26,7 +26,7 @@ def install(cli, db):
     lock = resolved["lock"]
     # Pin a previously released *transitive* dependency in a valid lock.
     # Neither the application manifest nor its direct dependencies change.
-    assert lock["packages"]["std.encoding"]["manifest"]["version"] == "2.1.0"
+    assert lock["packages"]["std.encoding"]["manifest"]["version"] == "2.2.0"
     old = next(
         item
         for item in built["releases"]
@@ -63,7 +63,7 @@ def install(cli, db):
         update = [cli, "package", "update", db, "--packages", sources, *flags]
         preview = command(*update, "--preview")
         proof = preview["compatibility"]
-        assert preview["changes"] == [{"name": "std.encoding", "from": "2.0.0", "to": "2.1.0"}]
+        assert preview["changes"] == [{"name": "std.encoding", "from": "2.0.0", "to": "2.2.0"}]
         assert proof["checked"] == proof["affected"] == len(proof["comparisons"])
         assert proof["stats"]["solver_checks"] > 0
         assert proof["stats"]["test_executions"] == proof["stats"]["jit_links"] == 0

@@ -65,6 +65,7 @@ def releases():
         if verified_operations(p):
             p.manifest["version"] = "2.2.0"
             yield p
+    yield encoding_package("2.2.0")
     for p in (math_package(), collections_package()):
         if p.name == "std.math":
             numeric(p)

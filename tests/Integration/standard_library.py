@@ -7,6 +7,7 @@ import json
 import math
 import random
 import statistics
+import string
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,8 @@ ORIGINAL = {
     # Native lifetime decisions and supervisor action validation.
     "std.resource@2.0.0": "ef139bbc3cd2af652645949e7fb55d75a9c3a311da72dce530680fe1bfc39b41",
     "std.resource@2.1.0": "e5a6c3ea9e91d7d53e15ea8cee06521676b6a1d8970b2ccfa589e0580ea5c6e4",
+    # Checked hexadecimal decoding.
+    "std.encoding@2.2.0": "ccc5037ea858c18f88fa7e5e3d8ee2333e25a55336d057d1e5094ebba1773f63",
 }
 MIN, MAX = -(2**63), 2**63 - 1
 FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
@@ -127,9 +130,18 @@ class Client:
         releases = self.command("stdlib", "list")["releases"]
         assert {lib["manifest"]["name"] for lib in releases} == NAMES
         encodings = self.command("stdlib", "list", "std.encoding")["releases"]
-        assert [x["manifest"]["version"] for x in encodings] == ["1.0.0", "1.1.0", "2.0.0", "2.1.0"]
+        assert [x["manifest"]["version"] for x in encodings] == [
+            "1.0.0",
+            "1.1.0",
+            "2.0.0",
+            "2.1.0",
+            "2.2.0",
+        ]
         assert encodings[0]["exports"] == encodings[1]["exports"]
-        encodings = encodings[2:]
+        previous, current = (release["exports"] for release in encodings[3:])
+        assert current.keys() - previous.keys() == {"hex_decode_checked"}
+        assert all(current[name] == descriptor for name, descriptor in previous.items())
+        encodings = encodings[2:4]
         # Implementation history can advance without changing the public
         # graph signature, capability, specification or contract pins.
         revisions = [release["exports"]["hex_value"].pop("semantic") for release in encodings]
@@ -275,6 +287,30 @@ def collections(client, rng):
     client.call("collections.scale", [MAX], 3, error="assertion")
 
 
+def checked_hex(client):
+    # Exercise both positions of a pair after a valid prefix, including 00x0.
+    rows, expected = [], []
+    for i in range(128):
+        ch = chr(i)
+        for text in ("00" + ch + "0", "000" + ch):
+            rows.append([text])
+            if ch in string.hexdigits:
+                expected.append({"status": "ok", "data": binary(bytes.fromhex(text))})
+            else:
+                expected.append({"status": "invalid_digit", "data": binary(b"")})
+    name = "encoding.hex_decode_checked"
+    warm = client.batch(name, rows, expected)
+    fresh = client.batch(name, rows, expected, "--no-cache")
+    assert warm["memory"] == fresh["memory"]
+    assert warm["stats"]["compilation_executions"] == 0
+    assert fresh["stats"]["compilation_executions"] > 0
+    for value, status in [("x", "odd_length"), ("٠١", "invalid_digit"), ("Ｆ0", "invalid_digit")]:
+        assert client.call(name, value)["result"] == {"status": status, "data": binary(b"")}
+    example = (EXAMPLES / "checked_hex.json").read_bytes()
+    report = client.command("apply", client.db, *FLAGS, data=example)
+    assert report["stats"]["test_cases"] == 4
+
+
 def codecs(client, rng):
     alphabet = "\0 \x7fáλ😸💡e\u0301\ud7ff\ue000\U0010ffff"
     words = ["".join(rng.choices(alphabet, k=n)) for n in range(50)]
@@ -298,8 +334,14 @@ def codecs(client, rng):
     raw = [binary(x) for x in data]
     client.batch("encoding.hex_encode", [[x] for x in raw], [x.hex() for x in data])
     client.batch("encoding.hex_decode", [[x.hex().upper()] for x in data], raw)
-    for value in ["00xf", "af0", "٠١", "0 "]:
+    client.batch(
+        "encoding.hex_decode_checked",
+        [[x.hex()] for x in data],
+        [{"status": "ok", "data": x} for x in raw],
+    )
+    for value in ["00xf", "00x0", "af0", "٠١", "0 "]:
         client.call("encoding.hex_decode", value, error="assertion")
+    checked_hex(client)
     encoded = [base64.b64encode(x).decode() for x in data]
     client.batch("encoding.base64_encode", [[x] for x in raw], encoded)
     client.batch("encoding.base64_decode", [[x] for x in encoded], raw)

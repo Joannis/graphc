@@ -56,8 +56,9 @@ original artifact digests. Use `^2.0.0` to request the semantic releases.
 The new public contract pins for `std.math` and `std.time` change their
 export descriptors. To migrate an application using these packages, install
 the new dependencies in a fresh store and verify the consumer against them.
-Ordinary updates still require the original public descriptors. Within 2.x
-the `std.encoding` 2.0.0 to 2.1.0 upgrade preserves every descriptor.
+Ordinary updates still require the original public descriptors.
+`std.encoding` 2.1.0 preserves every descriptor from 2.0.0, and 2.2.0
+adds only `hex_decode_checked`.
 
 ## Operation families
 
@@ -107,6 +108,25 @@ two big-endian u16 output strategies. The buffered writer needs a fresh
 arena with at least 50 bytes. The direct writer uses no arena storage.
 See [their typed definitions](../stdlib/specializations.py) and the
 [writer contracts](../stdlib/encoding.py).
+
+## Decode untrusted hex text
+
+Use `std.encoding.hex_decode_checked` from `std.encoding@2.2.0` for input
+that may be malformed. It borrows a string and returns an owned record.
+Check `status` before using `data`. Empty input is valid.
+
+| Input | `status` | `data` |
+| --- | --- | --- |
+| `"00aBff"` | `ok` | `{"hex":"00abff"}` |
+| `""` | `ok` | `{"hex":""}` |
+| `"abc"` | `odd_length` | `{"hex":""}` |
+| `"00x0"` | `invalid_digit` | `{"hex":""}` |
+
+Length is checked first, in Unicode scalars. Only ASCII `0-9`, `A-F` and
+`a-f` are accepted. The [example caller](../examples/stdlib/checked_hex.json)
+matches all three statuses and emits bytes only on success. The original
+`hex_decode` still raises an `assertion` for malformed text. See
+[RFC 0083](rfcs/0083-checked-hex-decoding.md) for limits and compatibility.
 
 ## Documents and streams
 
