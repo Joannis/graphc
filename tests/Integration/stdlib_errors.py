@@ -634,7 +634,7 @@ def exercise(cli, mcp, jobs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", required=True, type=Path)
-    parser.add_argument("--jobs", default="3")
+    parser.add_argument("--jobs", default="2")
     args = parser.parse_args()
     tools = args.bin.resolve()
     with tempfile.TemporaryDirectory() as work:

@@ -34,7 +34,7 @@ def run(cwd, *argv, error=None):
         failure = json.loads(raw.stderr)
         assert failure["error"] == error, (argv, failure)
         return failure
-    assert raw.returncode == 0, (argv, raw.stderr[:600], raw.stdout[:300])
+    assert raw.returncode == 0, (argv, raw.stderr[:600], raw.stdout[:2000])
     return json.loads(raw.stdout)
 
 
@@ -222,7 +222,7 @@ def web(binary):
 
 def build(root, tools):
     cli = tools / "graphc"
-    first = run(root, cli, "init")
+    first = run(root, cli, "init", "--jobs", "2")
     db = Path(first["database"])
     assert first["installed"] == 11
     inner = root / "nested"

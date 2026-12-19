@@ -15,16 +15,20 @@ from agent import Client
 from verified import HIGH, LOW, RESULT, all_of, historical_document as document
 
 SPEC = "--allow-spec-changes"
-FLAGS = ("--structured-only", "--jobs", "3", SPEC, "--policy", "tested")
+FLAGS = ("--structured-only", "--jobs", "2", SPEC, "--policy", "tested")
 
 
 def command(*args, data=b""):
-    return json.loads(subprocess.check_output(list(map(str, args)), timeout=180, input=data))
+    try:
+        return json.loads(subprocess.check_output(list(map(str, args)), timeout=180, input=data))
+    except subprocess.CalledProcessError as error:
+        # A rejected review writes its structured diagnostics to stdout.
+        raise AssertionError((args, error.returncode, error.output[:2000])) from error
 
 
 def install(cli, database, root):
     sources = root / "sources.json"
-    built = command(cli, "stdlib", "build", root / "catalog", "--config", sources, "--jobs", "3")
+    built = command(cli, "stdlib", "build", root / "catalog", "--config", sources, "--jobs", "2")
     result = command(
         cli,
         "package",
@@ -60,6 +64,7 @@ def stage(client, program, commit=False):
 def check_document(client):
     spec = document()
     planned = compose(client, spec)
+    assert planned["status"] == "compatible", planned
     assert planned["strategy"] == "dataflow" and not planned["obligations"], planned
     assert [s["key"] for s in planned["steps"]] == [
         "io.small_file",

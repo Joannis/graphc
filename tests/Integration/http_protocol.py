@@ -253,7 +253,8 @@ def main():
     parser.add_argument("--bin", required=True, type=Path)
     tools = parser.parse_args().bin.resolve()
     with tempfile.TemporaryDirectory() as work:
-        initial = json.loads(subprocess.check_output([tools / "graphc", "init", work], timeout=240))
+        initial = json.loads(subprocess.check_output(
+            [tools / "graphc", "init", work, "--jobs", "2"], timeout=240))
         with Client(tools / "graph-mcp", initial["database"], "--structured-only") as client:
             http = Http(client)
             round_trips(http)

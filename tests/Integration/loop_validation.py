@@ -100,16 +100,18 @@ def main(tools, root):
     with Client(mcp, db, *flags) as agent:
         call = agent.call
         first = call("validate_translation", id=ids["plus"], request=mode)
-        assert not first["stats"]["query_executions"]
+        assert first["reusable"] and not first["stats"]["query_executions"], first
         tx = call("begin")["tx"]
         call("mutate", id=ids["plus"], tx=tx, body=["fold", 65537, a, 0,
              ["add", ["local", 0], b]])
         updated = call("validate_translation", id=ids["plus"], request=mode, tx=tx)
-        assert updated["status"] == "proven" and updated["artifact"] != first["artifact"]
+        assert updated["status"] == "proven" and updated["reusable"], updated
+        assert updated["artifact"] != first["artifact"]
         assert updated["stats"]["solver_checks"] and updated["induction"]["limit"] == 65537
         call("commit", tx=tx)
         warm = call("validate_translation", id=ids["plus"], request=mode)
-        assert updated["artifact"] == warm["artifact"] and not warm["stats"]["solver_checks"]
+        assert updated["artifact"] == warm["artifact"]
+        assert not warm["stats"]["solver_checks"] and not warm["stats"]["query_executions"], warm
     with Client(mcp, db, *flags, "--no-cache") as agent:
         fresh = agent.call("validate_translation", id=ids["plus"], request=mode)
         assert fresh["artifact"] == updated["artifact"] and fresh["stats"]["solver_checks"]

@@ -16,7 +16,7 @@ sys.path.insert(0, str(EXAMPLES))
 from agent import Client
 
 SPEC = "--allow-spec-changes"
-FLAGS = ("--structured-only", "--jobs", "3", SPEC)
+FLAGS = ("--structured-only", "--jobs", "2", SPEC)
 LAW = ["sorted", "permutation"]
 VECTOR = {"array": "i32", "length": 3}
 TAGGED = {"array": {"record": {"key": "i32", "tag": "i32"}}, "length": 3}
@@ -52,7 +52,7 @@ def command(*args):
 
 def install(cli, database, root):
     config = root / "sources.json"
-    command(cli, "stdlib", "build", root / "index", "--config", config, "--jobs", "3")
+    command(cli, "stdlib", "build", root / "index", "--config", config, "--jobs", "2")
     result = command(
         cli,
         "package",
@@ -66,7 +66,7 @@ def install(cli, database, root):
         "--policy",
         "tested",
         "--jobs",
-        "3",
+        "2",
     )
     assert result["verification"]["ok"] and result["verification"]["stats"]["external_calls"] == 0
     upgrade = package_reuse(cli.parent / "graph-mcp", root / "consumer.sqlite", config)

@@ -20,7 +20,7 @@ def command(cli, *args, data=None):
 def install(cli, db):
     root = db.parent
     sources = root / "sources.json"
-    built = command(cli, "stdlib", "build", root / "catalog", "--config", sources, "--jobs", "3")
+    built = command(cli, "stdlib", "build", root / "catalog", "--config", sources, "--jobs", "2")
     manifest = example / "report.json"
     resolved = command(cli, "package", "resolve", "--packages", sources, "--manifest", manifest)
     lock = resolved["lock"]
@@ -35,7 +35,7 @@ def install(cli, db):
     lock["packages"]["std.encoding"] = {key: old[key] for key in ("manifest", "digest")}
     pinned = root / "before.lock"
     pinned.write_text(json.dumps(lock))
-    flags = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
+    flags = ["--allow-spec-changes", "--policy", "tested", "--jobs", "2"]
     command(
         cli,
         "package",

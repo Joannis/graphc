@@ -120,8 +120,13 @@ def discovery(base):
     return root, inner
 
 
+def initialize(directory):
+    # Keep parallel review, including on single-CPU sanitizer builders.
+    return json.loads(run(directory, cli, "init", "--jobs", "2"))
+
+
 def bootstrap(base, root, inner):
-    first = json.loads(run(inner, cli, "init", "--jobs", "4"))
+    first = initialize(inner)
     assert first["ok"] and not first["unchanged"] and first["catalog_built"]
     assert first["installed"] == 11 and first["releases"] >= 44
     assert first["verification"]["ok"] and first["verification"]["policy"] == "tested"
@@ -165,7 +170,7 @@ def bootstrap(base, root, inner):
     (clone / ".graphc").mkdir(parents=True)
     copy = clone / ".graphc" / lock.name
     copy.write_bytes(pins)
-    restored = json.loads(run(clone, cli, "init"))
+    restored = initialize(clone)
     assert restored["lock_digest"] == installed["lock_digest"]
     assert restored["verification"]["snapshot"] == first["verification"]["snapshot"]
     assert copy.read_bytes() == pins
@@ -182,7 +187,7 @@ def bootstrap(base, root, inner):
     previous_lock = previous_meta / lock.name
     run(root, cli, "package", "resolve", "--manifest", manifest, "--packages", config,
         "--out", previous_lock)
-    version_two = json.loads(run(historical, cli, "init"))
+    version_two = initialize(historical)
     assert version_two["installed"] == 11 and version_two["releases"] == 33
     old = json.loads(previous_lock.read_text())
     assert version_two["lock_digest"] != first["lock_digest"]
@@ -213,11 +218,11 @@ def bootstrap(base, root, inner):
     metadata = owned / ".graphc"
     metadata.mkdir(parents=True)
     (metadata / lock.name).write_text(json.dumps(old))
-    restored = json.loads(run(owned, cli, "init"))
+    restored = initialize(owned)
     assert restored["installed"] == 11 and restored["releases"] == 27
     previous_index = (metadata / config.name).read_bytes()
     shutil.rmtree(metadata / "catalog")
-    repair = json.loads(run(owned, cli, "init"))
+    repair = initialize(owned)
     assert repair["unchanged"] and repair["catalog_built"]
     assert repair["lock_digest"] == restored["lock_digest"]
     assert (metadata / config.name).read_bytes() == previous_index
@@ -226,14 +231,14 @@ def bootstrap(base, root, inner):
     previous = base / "before resource library"
     (previous / ".graphc").mkdir(parents=True)
     (previous / ".graphc" / lock.name).write_text(json.dumps(old))
-    restored = json.loads(run(previous, cli, "init"))
+    restored = initialize(previous)
     assert restored["installed"] == 10 and restored["releases"] == 26
     for package in ("std.net", "std.http"):
         del old["root"]["dependencies"][package]
         del old["packages"][package]
     original = legacy / ".graphc" / lock.name
     original.write_text(json.dumps(old))
-    restored = json.loads(run(legacy, cli, "init"))
+    restored = initialize(legacy)
     assert restored["installed"] == 8 and restored["releases"] == 24
     assert (
         restored["lock_digest"]
@@ -297,7 +302,7 @@ def upgrade_bootstrap(root, config, lock, existing, current):
     shutil.copytree(config.parent / "catalog", meta / "catalog", dirs_exist_ok=True)
     shutil.copyfile(config, meta / config.name)
     shutil.copyfile(lock, meta / lock.name)
-    restored = json.loads(run(root, cli, "init"))
+    restored = initialize(root)
     assert restored["unchanged"] and restored["installed"] == 11 and not restored["catalog_built"]
 
 

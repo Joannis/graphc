@@ -398,7 +398,7 @@ def main():
     binaries = parser.parse_args().bin
     mcp = binaries / "graph-mcp"
     with tempfile.TemporaryDirectory() as work:
-        db = command(binaries / "graphc", "init", work)["database"]
+        db = command(binaries / "graphc", "init", work, "--jobs", "2")["database"]
         with Client(mcp, db, *FLAGS) as client:
             growth_cases = growth(client)
             writer = writers(client)

@@ -1938,9 +1938,12 @@ the authoring API is outside the query counters.
 
 ## Parallel evaluation
 
-The CLI and MCP launch option `--jobs N` permits 1–16 workers, defaulting to one.
-It applies to multi-unit compilation and to verification, including the publication
-gate. For example, run `graphc verify DB --jobs 4 --verbose`. This setting has no
+The CLI and MCP launch option `--jobs N` permits 1–16 workers. The usual
+default is one. Plain `graphc init` uses four when installing the standard
+library. On a constrained host, use `graphc init --jobs 1` or
+`graphc init --jobs 2` to limit contention during time-bounded proofs.
+The option applies to multi-unit compilation and to verification, including
+the publication gate. For example, run `graphc verify DB --jobs 4 --verbose`. This setting has no
 effect on program semantics. Control it in the parent process to bound concurrency.
 The server continues to read requests serially. A [task group](#run-a-task-group)
 has its own `workers` setting in the graph for runtime concurrency.
