@@ -79,6 +79,12 @@ def main(tools, root):
         for op in ("bad", "partial"):
             r = check("reduce", dict(base, F=ids[op]))
             assert r["status"] == "disproven" and not r["changes"] and "counterexample" in r["laws"][0], r
+            witness = r["laws"][0]["counterexample"]
+            if op == "partial":
+                assert witness["reason"] == "guard"
+                guard = call("execute", id=ids[op], args=witness["args"][:2], error=True)
+                assert guard["error"] == "division"
+                assert check("reduce", dict(base, F=ids[op], N=2))["laws"] == r["laws"]
         for name, binding in (("reduce", dict(base, E=["output"])), ("reduce", dict(base, N=0)),
                               ("reduce", dict(base, N=33)), ("reduce", dict(base, T="bytes")),
                               ("reduce", dict(base, F=ids["echo"])), ("reduce", dict(base, Z=0)),

@@ -738,6 +738,13 @@ Serve locally, enter the same argument array and run the program.
 WebGPU compares every lane with the linked WebAssembly reference.
 See [browser tensor bundles](rfcs/0125-browser-tensors.md).
 
+### Inspect a failed callback law
+
+A generic instantiation can return a guard counterexample on its first
+application. For a binary law, replay the first two witness arguments on
+the indicated callback. An unresolved law still prevents selection.
+See [initial guard checks](rfcs/0126-first-application.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

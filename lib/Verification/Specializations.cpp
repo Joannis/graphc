@@ -34,25 +34,36 @@ std::string proveLaw(Context &ctx, NodeID id, const Value &law, SolverOptions op
     return model.eval(fn.body, {x, y}, nullptr, live);
   };
   auto &x = frame.args[0];
-  auto left = x, right = x;
-  if (law == "idempotent")
-    left = apply(x, x);
-  else {
-    auto &y = frame.args[1];
-    if (law == "commutative") {
-      left = apply(x, y);
+  auto &y = law == "idempotent" ? x : frame.args[1];
+  auto left = apply(x, y), right = x;
+  // A failure in the first application is itself a counterexample to
+  // totality. Try that smaller query before bit-blasting a nested operator
+  // such as (x / y) / z. Only a concrete witness can end the search early.
+  auto makeSolver = [&] {
+    z3::solver solver(frame.z, frame.logic(model.usesFloat(), false));
+    configure(solver, options);
+    return solver;
+  };
+  auto solver = makeSolver();
+  auto state = z3::unknown;
+  if (law != "idempotent" && !model.violation().simplify().is_false()) {
+    solver.add(frame.valid && model.constraints() && !live);
+    ctx.event("solver_check");
+    state = solver.check();
+  }
+  if (state != z3::sat) {
+    if (law == "commutative")
       right = apply(y, x);
-    } else {
+    else if (law == "associative") {
       auto &z = frame.args[2];
-      left = apply(apply(x, y), z);
+      left = apply(left, z);
       right = apply(x, apply(y, z));
     }
+    solver = makeSolver();
+    solver.add(frame.valid && model.constraints() && (!live || left != right));
+    ctx.event("solver_check");
+    state = solver.check();
   }
-  z3::solver solver(frame.z, frame.logic(model.usesFloat(), false));
-  configure(solver, options);
-  solver.add(frame.valid && model.constraints() && (!live || left != right));
-  ctx.event("solver_check");
-  auto state = solver.check();
   Object result{{"law", law},
                 {"subject", id.str()},
                 {"revision", ctx.read(id).revision.hex()},
