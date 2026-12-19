@@ -19,6 +19,7 @@ void validateStep(const Value &step);
 // The same create-only authoring schema used for package sources. Only
 // accept stable identities and a detached graph. Callers must still verify.
 std::vector<NodeID> stageSources(Transaction &, const Value &batch);
+Value differentiation(Store &, const Snapshot &, const SessionOptions &, const Value &);
 Value optimization(Store &, const Snapshot &, const SessionOptions &, const Value &, bool);
 Value workspace(std::string_view operation, const SessionOptions &, const Value &args);
 Value application(std::string_view operation, const SessionOptions &, const Value &args,

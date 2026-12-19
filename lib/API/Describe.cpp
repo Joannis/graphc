@@ -325,7 +325,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Partial takes a zero-based flattened floating coordinate. JVP replaces "
          "each floating scalar in the interface with {primal,tangent}. Reverse computes all "
          "derivatives in one backward sweep. VJP adds a final seed argument with the output "
-         "shape and returns value plus input cotangents."},
+         "shape and returns value plus input cotangents. Add stable: true to the request "
+         "to retain the entry UUID across compatible source edits. Repeat that request "
+         "in the source draft to propose a revision-checked refresh."},
         {"semantics",
          "Differentiation of real arithmetic along the executed path, "
          "rounded and guarded at source precision. No boundary smoothness claim."}};

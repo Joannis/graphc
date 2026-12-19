@@ -1,5 +1,4 @@
 #include "../Library/Templates.h"
-#include "../Verification/Differentiation.h"
 #include "Analyses.h"
 #include "Internal.h"
 #include "Library.h"
@@ -396,48 +395,8 @@ Value Session::call(std::string_view op, const Value &args) {
   auto snapshot = view(args);
   if (op == "graph.profile" || op == "graph.optimize")
     return api::optimization(store, snapshot, options, args, op == "graph.profile");
-  if (op == "graph.differentiate") {
-    (void)packages::installed(snapshot);
-    Engine source(store, snapshot, options.cache);
-    registerVerification(source, options.target, options.runner, options.solver);
-    auto id = api::id(args);
-    (void)library::checkResolutions(source, options.policy, id);
-    auto request = detail::differentiationRequest(args.find("request") ? args.at("request")
-                                                                       : Value(Object{}));
-    auto derivation = source.run(detail::differentiationQuery(request), id, request);
-    auto nodes = detail::derivatives(id, request, derivation.bytes);
-    auto staging = store.scratch(snapshot);
-    Array changes;
-    for (auto &node : nodes) {
-      if (auto *existing = staging.find(node.id)) {
-        if (existing->revision != node.revision)
-          throw Error("conflict", "derivative identity is already in use", node.id.str());
-        continue;
-      }
-      staging.putExact(node);
-      changes.emplace_back(api::stdlib::creation(node));
-    }
-    Engine checked(store, staging.preview(), options.cache);
-    registerSemantics(checked);
-    for (auto &node : nodes)
-      if (node.kind == NodeKind::Function)
-        (void)checked.run("type_check", node.id);
-    bool verbose = api::flag(args, "verbose");
-    auto plan = decode(derivation.bytes);
-    Object answer{{"entry", plan.at("entry")},
-                  {"manifest", nodes.back().id.str()},
-                  {"interface", nodes[nodes.size() - 2].payload.at("interface")},
-                  {"sources", plan.at("sources")},
-                  {"snapshot", snapshot.digest().hex()},
-                  {"request", request},
-                  {"artifact", derivation.output.hex()},
-                  {"changes", std::move(changes)},
-                  {"stats", statistics(source, verbose)},
-                  {"validation_stats", statistics(checked, verbose)}};
-    if (auto *tape = plan.find("tape"))
-      answer["tape"] = *tape;
-    return answer;
-  }
+  if (op == "graph.differentiate")
+    return api::differentiation(store, snapshot, options, args);
   if (op == "graph.instantiate") {
     (void)packages::installed(snapshot);
     const auto &source = snapshot.at(api::id(args));

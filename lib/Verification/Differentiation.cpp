@@ -344,7 +344,8 @@ std::string validate(Context &ctx, NodeID id, const Value &) {
           "expected derivative provenance");
   auto source = NodeID::parse(data.at("source").string());
   auto &request = data.at("request");
-  auto result = ctx.query(differentiationQuery(request), source, request);
+  auto result =
+      ctx.query(differentiationQuery(request), source, derivationParameters(request));
   auto nodes = derivatives(source, request, result);
   require(nodes.back().id == id && nodes.back().revision == node.revision,
           "source or differentiation parameters changed, regenerate the derivative");
@@ -363,9 +364,22 @@ std::string_view differentiationQuery(const Value &request) {
   return mode == "reverse" || mode == "vjp" ? "reverse_ad" : "forward_ad";
 }
 
-Value differentiationRequest(const Value &request) {
-  if (request.object().empty())
-    return Object{{"mode", "gradient"}};
+Value derivationParameters(const Value &request) {
+  auto fields = request.object();
+  fields.erase("stable");
+  return fields;
+}
+
+Value differentiationRequest(const Value &args) {
+  auto fields = args.object();
+  bool stable = false;
+  if (auto *option = args.find("stable")) {
+    stable = option->boolean();
+    fields.erase("stable");
+  }
+  if (fields.empty())
+    fields.emplace("mode", "gradient");
+  Value request = std::move(fields);
   auto &mode = request.at("mode");
   if (mode == "partial") {
     require(request.object().size() == 2, "partial takes a coordinate");
@@ -374,6 +388,8 @@ Value differentiationRequest(const Value &request) {
     require(request.object().size() == 1 &&
                 (mode == "jvp" || mode == "gradient" || mode == "vjp" || mode == "reverse"),
             "expected mode gradient, partial, jvp, reverse or vjp");
+  if (stable)
+    std::get<Object>(request.data).emplace("stable", true);
   return request;
 }
 
@@ -381,11 +397,23 @@ std::vector<Node> derivatives(NodeID source, const Value &request,
                               const std::string &artifact) {
   auto plan = decode(artifact);
   std::vector<Node> nodes;
-  for (auto &fn : plan.at("functions").array())
-    nodes.push_back(functionNode(NodeID::parse(fn.at("id").string()), fn.at("payload")));
-  auto id = NodeID::named("derivative/origin/" + plan.at("entry").string());
+  auto entry = NodeID::parse(plan.at("entry").string());
+  auto published = entry;
+  if (request.find("stable")) {
+    auto key = hash("derivative/stable/1",
+                    encode(Array{source.str(), derivationParameters(request)}));
+    published = NodeID::named("derivative/stable/" + key.hex());
+  }
+  // The root is last in the acyclic emission order. Only it can use a
+  // stable identity. Helpers may be shared by independent derivations.
+  for (auto &fn : plan.at("functions").array()) {
+    auto fnID = NodeID::parse(fn.at("id").string());
+    nodes.push_back(functionNode(fnID == entry ? published : fnID, fn.at("payload")));
+  }
+  require(!nodes.empty() && nodes.back().id == published, "missing derivative entry");
+  auto id = NodeID::named("derivative/origin/" + published.str());
   nodes.push_back(library::record(id, Object{{"format", library::Derivative},
-                                             {"entry", plan.at("entry")},
+                                             {"entry", published.str()},
                                              {"source", source.str()},
                                              {"request", request},
                                              {"artifact", hash("blob", artifact).hex()}}));

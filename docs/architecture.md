@@ -145,3 +145,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0097 — Retry, ordering and replica consistency](rfcs/0097-distributed.md)
 - [0098 — Portable proof certificates for executable contracts](rfcs/0098-certificates.md)
 - [0099 — Reverse-mode differentiation and vector–Jacobian products](rfcs/0099-reverse-ad.md)
+- [0100 — Refreshing derivative entries across compatible edits](rfcs/0100-stable-derivatives.md)

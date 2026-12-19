@@ -1239,7 +1239,8 @@ Array toolList(const ToolSelection &selection) {
       fields["request"] =
           Object{{"type", "object"},
                  {"description", "Mode gradient, reverse, partial (with coordinate), jvp or "
-                                 "vjp. See topic differentiation."}};
+                                 "vjp. Optional stable boolean for refreshable entries. "
+                                 "See topic differentiation."}};
     Object schema{{"type", "object"},
                   {"properties", std::move(fields)},
                   {"required", std::move(required)},

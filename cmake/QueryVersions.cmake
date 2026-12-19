@@ -71,7 +71,7 @@ graphc_query_version(graphc_verification GENERIC 1 ${symbolic})
 graphc_query_version(graphc_verification REVERSE_AD 1 ${types} ${graph}
   lib/Verification/ClosedProgram.h lib/Verification/Differentiation.h
   lib/Verification/Differentiation.cpp lib/Verification/Reverse.cpp)
-graphc_query_version(graphc_verification AD 2 ${types} ${graph}
+graphc_query_version(graphc_verification AD 3 ${types} ${graph}
   lib/Verification/Differentiation.h lib/Verification/Differentiation.cpp
   include/graphc/Verification/Library.h lib/Library/Records.cpp)
 graphc_query_version(graphc_verification ALGEBRA 1 ${symbolic} lib/Verification/Specializations.cpp)

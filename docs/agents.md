@@ -328,6 +328,12 @@ returns `{"value":28.0,"d0":14.0,"d1":8.0}` in VJP mode.
 See [reverse differentiation](rfcs/0099-reverse-ad.md) for limits and
 precision.
 
+To keep the same callable entry across edits, include `"stable":true`
+in the first request. Repeat it with `tx` after editing the source, preview
+and stage all affected derivatives in that draft, then commit. A running
+instance keeps its prior code until reload. See
+[refreshing derivatives](rfcs/0100-stable-derivatives.md).
+
 ### Run a GPU kernel
 
 Use `graph.describe` topic `gpu` to get an example function and inputs.
