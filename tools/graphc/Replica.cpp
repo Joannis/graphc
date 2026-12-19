@@ -1,17 +1,19 @@
+#include "../../lib/Runtime/HostProcess.h"
 #include "Deployment.h"
 #include <fcntl.h>
 #include <unistd.h>
 
 namespace graphc::deploy {
 void syncDirectory(const Path &path) {
-  struct Directory {
-    int fd;
-    ~Directory() {
-      if (fd >= 0)
-        close(fd);
-    }
-  } directory{open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)};
-  if (directory.fd < 0 || fsync(directory.fd) != 0)
+  detail::posix::Descriptor directory(
+      open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+  if (directory.fd < 0)
+    throw Error("deployment_io", "could not open deployment directory");
+  int rc;
+  do {
+    rc = fsync(directory.fd);
+  } while (rc < 0 && errno == EINTR);
+  if (directory.finish() || rc != 0)
     throw Error("deployment_io", "could not persist deployment directory");
 }
 namespace {

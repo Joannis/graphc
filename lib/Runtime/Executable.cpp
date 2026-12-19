@@ -1,5 +1,6 @@
 #include "graphc/Runtime/Executable.h"
 #include "HostObject.h"
+#include "HostProcess.h"
 #include "Hosts.h"
 #include "Native.h"
 #include "ObjectExport.h"
@@ -69,25 +70,14 @@ struct Workspace {
   }
 };
 
-struct Actions {
-  posix_spawn_file_actions_t files;
-  Actions() { check(posix_spawn_file_actions_init(&files)); }
-  ~Actions() { posix_spawn_file_actions_destroy(&files); }
-};
-struct Attributes {
-  posix_spawnattr_t options;
-  Attributes() { check(posix_spawnattr_init(&options)); }
-  ~Attributes() { posix_spawnattr_destroy(&options); }
-};
-
 // Run a fixed host tool with a private working directory. No shell, user
 // scripts or flags from a graph, manifest or adapter declaration.
 void driver(const Workspace &work, std::vector<std::string> arguments,
             [[maybe_unused]] bool instrument, [[maybe_unused]] bool native = true) {
-  Actions actions;
-  Attributes attributes;
-  auto *files = &actions.files;
-  auto *options = &attributes.options;
+  detail::posix::Spawn setup;
+  check(setup.init());
+  auto *files = &setup.files;
+  auto *options = &setup.attributes;
   short flags = POSIX_SPAWN_SETPGROUP;
 #ifdef __APPLE__
   flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
@@ -122,24 +112,23 @@ void driver(const Workspace &work, std::vector<std::string> arguments,
   argv.push_back(nullptr);
   char path[] = "PATH=/usr/bin:/bin", locale[] = "LC_ALL=C", temporary[] = "TMPDIR=.";
   char *env[] = {path, locale, temporary, nullptr};
-  pid_t child;
-  check(posix_spawn(&child, argv.front(), files, options, argv.data(), env));
+  pid_t pid;
+  check(posix_spawn(&pid, argv.front(), files, options, argv.data(), env));
+  detail::posix::Child child(pid, true);
+  check(setup.finish());
   using namespace std::chrono;
   auto deadline = steady_clock::now() + seconds(120);
   int status = 0;
-  while (true) {
-    auto result = waitpid(child, &status, WNOHANG);
-    if (result > 0)
+  while (child.pid > 0) {
+    int rc = child.pollExit(status);
+    if (rc && rc != EINTR)
+      check(rc);
+    if (child.pid <= 0)
       break;
-    if (result < 0 && errno != EINTR)
-      check(errno);
-    if (steady_clock::now() >= deadline) {
-      kill(-child, SIGKILL);
-      while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {
-      }
+    if (steady_clock::now() >= deadline)
       throw Error("link_timeout", "host C driver did not exit in 120 seconds");
-    }
-    poll(nullptr, 0, 5);
+    if (rc != EINTR)
+      check(detail::posix::delay(5));
   }
   if (!WIFEXITED(status) || WEXITSTATUS(status))
     throw Error("link", work.diagnostics());
@@ -427,8 +416,7 @@ void publishBrowserModule(const BrowserModule &module, const Path &directory) {
 }
 
 Digest host::compileAdapter(std::string_view source, const Path &destination,
-                            std::span<const std::string> includes,
-                            const std::string &symbol,
+                            std::span<const std::string> includes, const std::string &symbol,
                             const std::function<void(std::string_view)> &checkImports) {
   auto output = std::filesystem::absolute(destination);
   if (std::filesystem::exists(std::filesystem::symlink_status(output)))
@@ -491,13 +479,7 @@ NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root,
 std::string host::readAdapter(const std::string &path, Digest expected) {
   if (!path.starts_with('/') || path.find('\0') != std::string::npos || path.size() > 4096)
     throw Error("native_links", "expected an absolute adapter object path");
-  struct File {
-    int fd;
-    ~File() {
-      if (fd >= 0)
-        close(fd);
-    }
-  } file{open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC)};
+  detail::posix::Descriptor file(open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
   struct stat info{};
   if (file.fd < 0 || fstat(file.fd, &info) || !S_ISREG(info.st_mode) || info.st_size < 1 ||
       info.st_size > 16 * 1024 * 1024)
@@ -511,6 +493,8 @@ std::string host::readAdapter(const std::string &path, Digest expected) {
       throw Error("native_links", "cannot read adapter object");
     readBytes += static_cast<size_t>(n);
   }
+  if (file.finish())
+    throw Error("native_links", "cannot close adapter object");
   if (llvm::SHA256::hash({reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()}) !=
       expected.bytes)
     throw Error("native_digest", "native adapter SHA-256 does not match");

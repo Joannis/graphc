@@ -2,6 +2,9 @@
 
 import argparse
 import json
+import os
+import resource
+import signal
 import subprocess
 import sys
 import tempfile
@@ -46,7 +49,12 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         db = Path(work) / "stream.sqlite"
 
-        def run(name, data, *flags, raw=False, error=False):
+        def run(name, data, *flags, raw=False, error=False, output=subprocess.PIPE,
+                limit_file=False):
+            def restrict_file():
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (262144, 262144))
+
             child = subprocess.run(
                 [
                     opt.bin / "graphc",
@@ -66,7 +74,9 @@ def main():
                 ],
                 input=data,
                 check=False,
-                capture_output=True,
+                stdout=output,
+                stderr=subprocess.PIPE,
+                preexec_fn=restrict_file if limit_file else None,
                 timeout=60,
             )
             if error:
@@ -177,6 +187,16 @@ def main():
         )
         bulk = bytes(range(256)) * (17 * 4096)
         assert run("echo", bulk, "--chunk-bytes", "1048576", raw=True) == bulk
+        # A failed private spool must never publish an apparently complete
+        # prefix. Failure of the final sink must also reach the CLI caller.
+        assert run("echo", bulk, "--no-cache", raw=True, error=True,
+                   limit_file=True)["error"] == "output"
+        reader, writer = os.pipe()
+        os.close(reader)
+        try:
+            assert run("echo", data, raw=True, error=True, output=writer)["error"] == "output"
+        finally:
+            os.close(writer)
 
 
 if __name__ == "__main__":

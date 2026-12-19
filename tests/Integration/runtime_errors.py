@@ -1,4 +1,4 @@
-"""Check linked commands and isolated C runtime faults, without running graph code here."""
+"""Check linked commands and isolated host/runtime faults without running graph code here."""
 
 import argparse
 import json
@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "examples"))
 from agent import Client
 
 
-def child(command, *, status=0, fault=None, broken=None):
+def child(command, *, status=0, fault=None, broken=None, stdin=subprocess.DEVNULL):
     """Provide a closed pipe reader so the first real write observes EPIPE."""
     streams = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     writer = None
@@ -23,7 +23,7 @@ def child(command, *, status=0, fault=None, broken=None):
         streams[broken] = writer
     try:
         proc = subprocess.run(
-            command, **streams, check=False, stdin=subprocess.DEVNULL, timeout=15,
+            command, **streams, check=False, stdin=stdin, timeout=15,
             env={**os.environ, "GRAPHC_TEST_IO": fault or ""},
         )
     finally:
@@ -35,6 +35,34 @@ def child(command, *, status=0, fault=None, broken=None):
         return json.loads(proc.stderr)["error"] if proc.stderr else None
     assert not proc.stderr, proc
     return proc.stdout
+
+
+def exercise_console(cli, temp):
+    for action in ("version", "help"):
+        assert child([cli, action], broken="stdout", status=1) == "output"
+    session = [cli, "session", temp / "control.sqlite"]
+    assert child(session) == b""
+    # A directory is a valid open descriptor but a read error, never clean EOF.
+    directory = os.open(temp, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        assert child(session, stdin=directory, status=1) == "input"
+    finally:
+        os.close(directory)
+    # A complete-looking prefix followed by EAGAIN on a nonblocking pipe is
+    # neither EOF nor a complete request. Do not execute or reply to it.
+    reader, writer = os.pipe()
+    try:
+        os.set_blocking(reader, False)
+        os.write(writer, b'{"op":"graph.describe","args":{"topic":"flow"}}')
+        assert child(session, stdin=reader, status=1) == "input"
+    finally:
+        os.close(reader)
+        os.close(writer)
+    # Even delivery of a recoverable diagnostic can fail. The session must stop.
+    with tempfile.TemporaryFile() as requests:
+        requests.write(b'{}\n{}\n')
+        requests.seek(0)
+        assert child(session, stdin=requests, broken="stdout", status=1) == "output"
 
 
 def exercise_app(mcp, directory, template):
@@ -65,6 +93,11 @@ def exercise_app(mcp, directory, template):
     program = fresh["binary"]
     assert child([program]) == b"42\n"
     assert child([program], status=3, broken="stdout") == "output"
+    if template == "command":
+        launch = [mcp.with_name("graphc"), "run", "--project", directory, "--locked",
+                  "--standalone"]
+        assert child(launch) == b"42\n"
+        assert child(launch, status=3, broken="stdout") == "output"
     if template == "tasks":
         assert child([program, "--task-stats"], status=3, broken="stderr") is None
 
@@ -96,6 +129,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, required=True)
     parser.add_argument("--cc", required=True)
+    parser.add_argument("--cxx", default=os.environ.get("CXX", "c++"))
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
     command = [
@@ -114,6 +148,12 @@ def main():
             subprocess.run([*command, *flags, source, "-o", binary], check=True, timeout=45)
             return binary
 
+        host = temp / "host"
+        source = Path(__file__).with_name("runtime_host_errors.cpp")
+        subprocess.run([args.cxx, "-std=c++20", *command[2:], source, "-o", host],
+                       check=True, timeout=45)
+        child([host])
+        exercise_console(args.bin.resolve() / "graphc", temp)
         child([build("task")])
         assert child([build("scalar")], status=3) == "result"
         service = build("service")

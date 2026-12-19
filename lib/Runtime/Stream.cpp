@@ -1,8 +1,11 @@
 #include "Stream.h"
+#include "HostProcess.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace graphc {
@@ -25,10 +28,9 @@ StreamExchange::StreamExchange(StreamReader read, StreamOptions settings)
     throw Error(
         "limit",
         "expected a stream reader, a 1..16777216 byte chunk and at most 1 GiB per direction");
-  auto *file = std::tmpfile();
-  if (!file)
+  writer.reset(std::tmpfile());
+  if (!writer)
     throw Error("output", "cannot reserve private stream storage");
-  result.spool = {file, &std::fclose};
 }
 
 std::string StreamExchange::next(Deadline deadline) {
@@ -116,7 +118,8 @@ std::optional<std::string> StreamExchange::accept(std::string_view bytes, Deadli
   if (bytes.size() != length)
     return std::nullopt;
   if (length) {
-    if (std::fwrite(bytes.data(), 1, bytes.size(), result.spool.get()) != bytes.size())
+    if (std::fwrite(bytes.data(), 1, bytes.size(), writer.get()) != bytes.size() ||
+        std::ferror(writer.get()))
       throw Error("output", "cannot buffer stream output");
     result.outputBytes += length;
     output.update(bytes);
@@ -130,8 +133,22 @@ std::optional<std::string> StreamExchange::accept(std::string_view bytes, Deadli
 StreamResult StreamExchange::finish(MemoryReport memory) {
   if (!complete || !draining || !eof)
     throw Error("worker", "stream ended without a final page");
-  if (std::fflush(result.spool.get()))
+  // A full buffered write can leave a sticky error. Validate the backing
+  // length and close the writer before publishing even the first page.
+  if (!writer || std::fflush(writer.get()) || std::ferror(writer.get()))
     throw Error("output", "cannot finalize stream output");
+  int fd = ::fileno(writer.get());
+  struct stat info{};
+  if (fd < 0 || ::fstat(fd, &info) || info.st_size != static_cast<off_t>(result.outputBytes))
+    throw Error("output", "stream output length mismatch");
+  posix::Descriptor reader(::fcntl(fd, F_DUPFD_CLOEXEC, 3));
+  if (reader.fd < 0 || std::fclose(writer.release()))
+    throw Error("output", "cannot close stream output");
+  auto *file = ::fdopen(reader.fd, "rb");
+  if (!file)
+    throw Error("output", "cannot open completed stream output");
+  reader.fd = -1;
+  result.spool = {file, &std::fclose};
   result.memory = memory;
   result.inputDigest = input.finish();
   result.outputDigest = output.finish();
@@ -142,9 +159,11 @@ StreamResult StreamExchange::finish(MemoryReport memory) {
 void StreamResult::read(std::span<char> bytes, size_t offset) const {
   if (!spool || offset > outputBytes || bytes.size() > outputBytes - offset)
     throw Error("range", "invalid stream output window");
+  int fd = ::fileno(spool.get());
+  if (fd < 0)
+    throw Error("output", "invalid stream output descriptor");
   while (!bytes.empty()) {
-    auto n = ::pread(::fileno(spool.get()), bytes.data(), bytes.size(),
-                     static_cast<off_t>(offset));
+    auto n = ::pread(fd, bytes.data(), bytes.size(), static_cast<off_t>(offset));
     if (n < 0 && errno == EINTR)
       continue;
     if (n <= 0)

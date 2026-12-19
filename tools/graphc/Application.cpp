@@ -1,6 +1,8 @@
 #include "Application.h"
+#include "../../lib/Runtime/HostProcess.h"
 #include "../Project.h"
 #include "Build.h"
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <spawn.h>
@@ -16,34 +18,43 @@ namespace fs = std::filesystem;
   throw Error("usage", "invalid application options, see graphc COMMAND --help");
 }
 
-volatile std::sig_atomic_t childPID = 0;
-void forward(int signal) {
-  int saved = errno;
-  auto child = childPID;
-  if (child > 0)
-    ::kill(child, signal);
-  errno = saved;
-}
+// Work on the child only in the supervising thread. A handler can run
+// between waitpid and invalidation of the pid or interrupt another syscall.
+static_assert(std::atomic<int>::is_always_lock_free);
+std::atomic<int> pendingSignal = 0;
+void forward(int signal) { pendingSignal.store(signal); }
+
+struct Relay {
+  struct sigaction term{}, interrupt{};
+  bool hasTerm = false, hasInt = false;
+
+  bool install() {
+    struct sigaction action{};
+    action.sa_handler = forward;
+    if (sigemptyset(&action.sa_mask) || sigaction(SIGTERM, &action, &term))
+      return false;
+    hasTerm = true;
+    hasInt = sigaction(SIGINT, &action, &interrupt) == 0;
+    return hasInt;
+  }
+  bool restore() noexcept {
+    bool first = !std::exchange(hasInt, false) || !sigaction(SIGINT, &interrupt, nullptr);
+    bool second = !std::exchange(hasTerm, false) || !sigaction(SIGTERM, &term, nullptr);
+    return first && second;
+  }
+  ~Relay() { (void)restore(); }
+};
 
 // Keep the driver outside the executable. No shell, graph-supplied argv,
 // inherited project locks or extra protocol wrapper around the child's I/O.
 int launch(std::string path, std::vector<char *> args) {
   args.insert(args.begin(), path.data());
   args.push_back(nullptr);
-  posix_spawn_file_actions_t actions;
-  if (posix_spawn_file_actions_init(&actions))
-    throw Error("process", "cannot create launch actions");
-  struct Cleanup {
-    posix_spawn_file_actions_t &actions;
-    ~Cleanup() { posix_spawn_file_actions_destroy(&actions); }
-  } cleanup{actions};
-  posix_spawnattr_t attr;
-  if (posix_spawnattr_init(&attr))
-    throw Error("process", "cannot create launch attributes");
-  struct Attributes {
-    posix_spawnattr_t &attr;
-    ~Attributes() { posix_spawnattr_destroy(&attr); }
-  } attributes{attr};
+  detail::posix::Spawn setup;
+  if (setup.init())
+    throw Error("process", "cannot create launch actions or attributes");
+  auto &actions = setup.files;
+  auto &attr = setup.attributes;
 #if defined(__APPLE__)
   if (posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT))
     throw Error("process", "cannot isolate child descriptors");
@@ -56,22 +67,30 @@ int launch(std::string path, std::vector<char *> args) {
     throw Error("process", "cannot isolate child descriptors");
 #endif
 #endif
+  Relay relay;
+  if (!relay.install())
+    throw Error("process", "cannot install application signal handlers");
   pid_t pid;
   if (posix_spawn(&pid, path.c_str(), &actions, &attr, args.data(), environ))
     throw Error("process", "cannot launch the linked application");
-  childPID = pid;
-  auto previousTerm = std::signal(SIGTERM, forward);
-  auto previousInt = std::signal(SIGINT, forward);
+  detail::posix::Child child(pid);
+  if (setup.finish())
+    throw Error("process", "cannot release application spawn settings");
   int status = 0;
-  pid_t exited;
-  do {
-    exited = ::waitpid(pid, &status, 0);
-  } while (exited < 0 && errno == EINTR);
-  childPID = 0;
-  std::signal(SIGTERM, previousTerm);
-  std::signal(SIGINT, previousInt);
-  if (exited != pid)
-    throw Error("process", "cannot reap application");
+  while (child.pid > 0) {
+    int rc = child.pollExit(status);
+    if (rc && rc != EINTR)
+      throw Error("process", "cannot reap application");
+    if (child.pid <= 0)
+      break;
+    if (int signal = pendingSignal.exchange(0))
+      if (::kill(child.pid, signal) && errno != ESRCH)
+        throw Error("process", "cannot forward application signal");
+    if (detail::posix::delay(10))
+      throw Error("process", "cannot wait for application");
+  }
+  if (!relay.restore())
+    throw Error("process", "cannot restore application signal handlers");
   if (WIFEXITED(status))
     return WEXITSTATUS(status);
   return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;

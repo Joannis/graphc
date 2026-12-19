@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import contextlib
 import json
+import os
 import select
 import signal
 import socket
@@ -216,6 +217,30 @@ def drain_in_flight(cli, db, journal, ids):
         assert op.read()["event"] == "drained"
 
 
+def control_errors(cli, db, ids):
+    options = ["--root", ids["sum"], "--state", "1"]
+    command = [cli, "live", db, *options, "--listen", "127.0.0.1:0"]
+    directory = os.open(db.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        # A partial control frame and a true read error must terminate the
+        # listener. Only EOF at a frame boundary may detach the operator.
+        for streams in (dict(input=b'{"status":true}'), dict(stdin=directory)):
+            failed = subprocess.run(command, **streams, capture_output=True, timeout=12)
+            assert failed.returncode == 1, failed
+            assert json.loads(failed.stdout)["event"] == "listening", failed
+            assert json.loads(failed.stderr)["error"] == "input", failed
+    finally:
+        os.close(directory)
+    with serve(cli, db, *options) as (op, _, address):
+        op.process.stdin.write(frame({"status": True}))
+        op.process.stdin.close()
+        assert op.read()["state"] == 1
+        with peer(address) as (send, _, _):
+            assert send({"event": 1})["action"] == 2
+        op.process.terminate()
+        assert op.read()["event"] == "drained"
+
+
 def main(tools, root):
     db, journal = root / "graph.db", root / "state.db"
     cli = tools / "graphc"
@@ -227,6 +252,7 @@ def main(tools, root):
             bad = subprocess.run([cli, "live", db, "--root", ids["sum"], "--state", "1", *args],
                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
             assert bad.returncode != 0 and json.loads(bad.stderr)["error"] == "usage"
+        control_errors(cli, db, ids)
         rollover(cli, db, journal, editor, ids)
         frames_and_timeouts(cli, db, journal, editor, ids)
         drain_in_flight(cli, db, journal, ids)

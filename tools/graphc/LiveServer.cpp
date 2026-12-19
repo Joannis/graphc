@@ -1,4 +1,6 @@
 #include "LiveServer.h"
+#include "../../lib/Runtime/HostProcess.h"
+#include "Console.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
@@ -37,15 +39,11 @@ unsigned number(std::string_view text, unsigned min, unsigned max) {
                              std::to_string(max));
   return n;
 }
-struct Descriptor {
-  int fd;
-  explicit Descriptor(int fd) : fd(fd) {}
-  Descriptor(const Descriptor &) = delete;
-  ~Descriptor() { reset(); }
+struct Descriptor : detail::posix::Descriptor {
+  using detail::posix::Descriptor::Descriptor;
   void reset() {
-    if (fd >= 0)
-      ::close(fd);
-    fd = -1;
+    if (finish())
+      throw Error("listen", "cannot close live socket");
   }
   void configure() const {
     int flags = fcntl(fd, F_GETFL);
@@ -60,7 +58,7 @@ struct Peer {
   std::string incoming, outgoing;
   size_t sent = 0;
   Time deadline;
-  explicit Peer(int fd, Time deadline) : socket(fd), deadline(deadline) {
+  explicit Peer(Descriptor fd, Time deadline) : socket(std::move(fd)), deadline(deadline) {
     socket.configure();
   }
 };
@@ -173,14 +171,15 @@ struct LiveServer::Impl {
     if (setsockopt(listener.fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) ||
         bind(listener.fd, reinterpret_cast<sockaddr *>(&address), size) ||
         getsockname(listener.fd, reinterpret_cast<sockaddr *>(&address), &size) ||
+        size != sizeof address || address.sin_family != AF_INET || !address.sin_port ||
         listen(listener.fd, static_cast<int>(options.clients)))
       throw Error("listen", "cannot bind live service");
     port = ntohs(address.sin_port);
     struct sigaction action{};
     action.sa_handler = onSignal;
-    sigemptyset(&action.sa_mask);
-    if (sigaction(SIGINT, &action, nullptr) || sigaction(SIGTERM, &action, nullptr) ||
-        sigaction(SIGHUP, &action, nullptr) || std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+    if (sigemptyset(&action.sa_mask) || sigaction(SIGINT, &action, nullptr) ||
+        sigaction(SIGTERM, &action, nullptr) || sigaction(SIGHUP, &action, nullptr) ||
+        std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
       throw Error("listen", "cannot install live service handlers");
   }
 
@@ -189,7 +188,11 @@ struct LiveServer::Impl {
     auto count = ::read(STDIN_FILENO, bytes, sizeof(bytes));
     if (count < 0 && transient())
       return;
-    if (count <= 0) {
+    if (count < 0)
+      throw Error("input", "cannot read live control stream");
+    if (!count) {
+      if (!input.empty())
+        throw Error("input", "incomplete live control frame");
       admin = false;
       return;
     }
@@ -213,6 +216,11 @@ struct LiveServer::Impl {
             {"paused", paused}};
   }
 
+  static void retire(std::unique_ptr<Peer> &peer) {
+    peer->socket.reset();
+    peer.reset();
+  }
+
   void shutdown() {
     if (drain)
       return;
@@ -227,7 +235,7 @@ struct LiveServer::Impl {
       else if (auto end = p->incoming.find('\n'); end != std::string::npos)
         p->incoming.resize(end + 1);
       else
-        p.reset();
+        retire(p);
     }
   }
 
@@ -256,7 +264,7 @@ struct LiveServer::Impl {
     if (!slot) {
       auto record = response.object();
       record["listener"] = metrics();
-      std::cout << json(record) << std::endl;
+      console::reply(record);
     } else if (peers[slot])
       queue(*peers[slot], response);
   }
@@ -288,7 +296,7 @@ struct LiveServer::Impl {
         if (data.object().size() == 1) {
           if (auto *v = data.find("pause")) {
             paused = v->boolean();
-            std::cout << json(Object{{"ok", true}, {"listener", metrics()}}) << std::endl;
+            console::reply(Object{{"ok", true}, {"listener", metrics()}});
             return;
           }
           if (data.find("drain") && data.at("drain").boolean()) {
@@ -297,8 +305,12 @@ struct LiveServer::Impl {
           }
         }
         start(0, std::move(line), control);
+      } catch (const console::Failure &) {
+        throw;
       } catch (const Error &error) {
-        std::cout << json(diagnostic(error)) << std::endl;
+        if (error.code == "listen")
+          throw;
+        console::reply(diagnostic(error));
       }
       return;
     }
@@ -327,7 +339,7 @@ struct LiveServer::Impl {
           return;
         throw Error("listen", "cannot accept live client");
       }
-      peers[i] = std::make_unique<Peer>(fd, Clock::now() + Ms(options.ioMs));
+      peers[i] = std::make_unique<Peer>(Descriptor(fd), Clock::now() + Ms(options.ioMs));
       ++accepted;
     }
   }
@@ -337,13 +349,13 @@ struct LiveServer::Impl {
     if (!p || executing == i)
       return;
     if (events & (POLLERR | POLLNVAL)) {
-      p.reset();
+      retire(p);
       return;
     }
     if (!p->outgoing.empty()) {
       if (!(events & POLLOUT)) {
         if (events & POLLHUP)
-          p.reset();
+          retire(p);
         return;
       }
       auto count =
@@ -351,14 +363,14 @@ struct LiveServer::Impl {
       if (count < 0 && transient())
         return;
       if (count <= 0) {
-        p.reset();
+        retire(p);
         return;
       }
       p->sent += static_cast<size_t>(count);
       if (p->sent == p->outgoing.size()) {
         ++replies;
         if (drain)
-          p.reset();
+          retire(p);
         else {
           p->outgoing.clear();
           p->deadline = Clock::now() + Ms(options.ioMs);
@@ -374,13 +386,13 @@ struct LiveServer::Impl {
     if (count < 0 && transient())
       return;
     if (count <= 0) {
-      p.reset();
+      retire(p);
       return;
     }
     p->incoming.append(data, static_cast<size_t>(count));
     if (p->incoming.size() > MaxEvent && p->incoming.find('\n') == std::string::npos) {
       ++failed;
-      p.reset();
+      retire(p);
     }
   }
 
@@ -394,7 +406,7 @@ struct LiveServer::Impl {
       for (size_t i = 1; i < peers.size(); ++i) {
         if (peers[i] && (expired || (executing != i && peers[i]->deadline <= now))) {
           ++timeouts;
-          peers[i].reset();
+          retire(peers[i]);
         }
       }
       schedule(control, event);
@@ -446,7 +458,9 @@ struct LiveServer::Impl {
       for (size_t i = 1; i < peers.size(); ++i)
         if (pollers[i].revents)
           transfer(i, pollers[i].revents);
-      if (pollers.back().revents)
+      if (pollers.back().revents & (POLLERR | POLLHUP | POLLNVAL))
+        throw Error("listen", "live listener unavailable");
+      if (pollers.back().revents & POLLIN)
         admit();
     }
   }
@@ -471,7 +485,7 @@ Value LiveServer::run(Protocol protocol, const Value &active, Dispatch control,
   ready["host"] = "127.0.0.1";
   ready["port"] = impl->port;
   ready["listener"] = impl->metrics();
-  std::cout << json(ready) << std::endl;
+  console::reply(ready);
   try {
     auto submit = protocol == Protocol::Replica ? submitReplica : submitEvent;
     impl->serve(control, [submit, event = std::move(event)](const Value &request) {

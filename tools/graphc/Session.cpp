@@ -1,4 +1,5 @@
 #include "../Options.h"
+#include "Console.h"
 #include "LiveServer.h"
 #include "graphc/API/JSON.h"
 #include <csignal>
@@ -9,7 +10,7 @@ namespace graphc {
 namespace {
 Value readArguments() {
   std::string input, line;
-  while (readFrame(std::cin, line)) {
+  while (console::read(line)) {
     if (input.size() + line.size() + 1 > 1024 * 1024)
       throw Error("limit", "request exceeds 1 MiB");
     input += line;
@@ -125,7 +126,7 @@ int asyncCLI(int argc, char **argv) {
     throw Error("database", "async requires an existing store");
   std::string line;
   if (!activation.contains("state")) {
-    if (!readFrame(std::cin, line))
+    if (!console::read(line))
       throw Error("usage", "provide initial state as the first JSON line or with --state");
     activation["state"] = parseJSON(line);
   }
@@ -134,16 +135,16 @@ int asyncCLI(int argc, char **argv) {
   Session session(store, options);
   struct sigaction action{};
   action.sa_handler = interruptAsync;
-  sigemptyset(&action.sa_mask);
-  if (sigaction(SIGTERM, &action, nullptr) || sigaction(SIGINT, &action, nullptr))
+  if (sigemptyset(&action.sa_mask) || sigaction(SIGTERM, &action, nullptr) ||
+      sigaction(SIGINT, &action, nullptr))
     throw Error("async", "cannot install cancellation handlers");
   auto current = session.call("graph.async_start", activation);
   if (!current.find("instance")) {
-    std::cout << json(current) << std::endl;
+    console::reply(current);
     return 2;
   }
   if (interactive || verbose)
-    std::cout << json(current) << std::endl;
+    console::reply(current);
   auto pins = [&] {
     return Object{{"instance", current.at("instance")}, {"sequence", current.at("sequence")}};
   };
@@ -152,7 +153,7 @@ int asyncCLI(int argc, char **argv) {
     try {
       auto args = pins();
       if (interactive) {
-        if (!readFrame(std::cin, line))
+        if (!console::read(line))
           break;
         auto input = parseJSON(line);
         if (input.object().size() != 1)
@@ -176,16 +177,20 @@ int asyncCLI(int argc, char **argv) {
       }
       consumed = current.at("terminal").boolean() && current.at("available").integer() == 0;
       if (interactive || consumed || !current.at("events").array().empty())
-        std::cout << json(current) << std::endl;
+        console::reply(current);
+    } catch (const console::Failure &error) {
+      if (interrupted && error.code == "input")
+        break;
+      throw;
     } catch (const Error &error) {
       if (!interactive || !std::cin.good())
         throw;
-      std::cout << json(diagnostic(error)) << std::endl;
+      console::reply(diagnostic(error));
     }
   }
   auto final = session.call("graph.async_close", pins());
   if (!consumed)
-    std::cout << json(final) << std::endl;
+    console::reply(final);
   auto &status = final.at("status");
   return status == "done" ? 0 : status == "cancelled" ? 130 : status == "timeout" ? 124 : 2;
 }
@@ -246,7 +251,7 @@ int liveCLI(int argc, char **argv) {
   if (server && !resume && !activation.contains("state"))
     activation["state"] = server->initialState();
   if (!resume && !activation.contains("state")) {
-    if (!readFrame(std::cin, line))
+    if (!console::read(line))
       throw Error("usage", "provide initial state as the first JSON line or with --state");
     activation["state"] = parseJSON(line);
   }
@@ -255,7 +260,7 @@ int liveCLI(int argc, char **argv) {
   Session session(store, options);
   auto current = session.call(resume ? "graph.live_resume" : "graph.live_start", activation);
   if (!server || !current.at("ok").boolean())
-    std::cout << json(current) << std::endl;
+    console::reply(current);
   if (!current.at("ok").boolean())
     return 2;
   auto handle = current.at("instance");
@@ -352,19 +357,21 @@ int liveCLI(int argc, char **argv) {
       return event(request);
     };
     auto drained = server->run(LiveServer::Protocol::Events, current, dispatch, network);
-    std::cout << json(drained) << std::endl;
+    console::reply(drained);
     return 0;
   }
   while (true) {
     try {
-      if (!readFrame(std::cin, line))
+      if (!console::read(line))
         break;
-      std::cout << json(dispatch(parseJSON(line))) << std::endl;
+      console::reply(dispatch(parseJSON(line)));
+    } catch (const console::Failure &) {
+      throw;
     } catch (const Error &error) {
       refresh();
       auto failure = diagnostic(error).object();
       failure["active"] = current;
-      std::cout << json(failure) << std::endl;
+      console::reply(failure);
     }
   }
   return 0;
@@ -377,16 +384,18 @@ int serveCLI(int argc, char **argv) {
   std::string line;
   while (true) {
     try {
-      if (!readFrame(std::cin, line))
+      if (!console::read(line))
         break;
       auto request = parseJSON(line);
       auto *args = request.find("args");
       if (request.object().size() != (args ? 2u : 1u))
         throw Error("field", "expected op and optional args");
       auto result = session.call(request.at("op").string(), args ? *args : Value(Object{}));
-      std::cout << json(result) << std::endl;
+      console::reply(result);
+    } catch (const console::Failure &) {
+      throw;
     } catch (const Error &e) {
-      std::cout << json(diagnostic(e)) << std::endl;
+      console::reply(diagnostic(e));
     }
   }
   return 0;

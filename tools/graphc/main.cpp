@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "Build.h"
+#include "Console.h"
 #include "Deployment.h"
 #include "Release.h"
 #include "Selection.h"
@@ -13,7 +14,6 @@
 #include "graphc/Semantics/Flow.h"
 #include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Verification.h"
-#include <llvm/Support/raw_ostream.h>
 #include <sodium.h>
 #include <sqlite3.h>
 #include <string_view>
@@ -401,11 +401,11 @@ int main(int argc, char **argv) {
   try {
     std::string_view op = argc > 1 ? argv[1] : "";
     if (argc == 2 && (graphc::helpFlag(op) || op == "help")) {
-      llvm::outs() << graphc::json(help()) << '\n';
+      graphc::console::reply(help());
       return 0;
     }
     if (argc == 3 && graphc::helpFlag(argv[2])) {
-      llvm::outs() << graphc::json(help(op)) << '\n';
+      graphc::console::reply(help(op));
       return 0;
     }
     bool app = graphc::applicationCommand(argc, argv);
@@ -427,24 +427,17 @@ int main(int argc, char **argv) {
     if (childStatus)
       return *childStatus;
     bool denied = result.find("ok") && !result.at("ok").boolean();
-    if (raw && !denied) {
-      auto &stream = llvm::outs();
-      stream.write(raw->data(), raw->size());
-      stream.flush();
-      if (stream.has_error()) {
-        stream.clear_error();
-        throw graphc::Error("output", "failed to write stdout");
-      }
-    } else {
-      (raw ? llvm::errs() : llvm::outs()) << graphc::json(result) << '\n';
-    }
+    if (raw && denied)
+      return graphc::console::report(result, 2);
+    if (raw)
+      graphc::console::output(*raw);
+    else
+      graphc::console::reply(result);
     return denied ? 2 : 0;
   } catch (const graphc::Error &error) {
-    llvm::errs() << graphc::json(graphc::diagnostic(error)) << '\n';
+    return graphc::console::report(graphc::diagnostic(error), 1);
   } catch (const std::exception &error) {
-    llvm::errs() << graphc::json(
-                        graphc::Object{{"error", "internal"}, {"message", error.what()}})
-                 << '\n';
+    return graphc::console::report(
+        graphc::Object{{"error", "internal"}, {"message", error.what()}}, 1);
   }
-  return 1;
 }

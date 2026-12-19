@@ -2,6 +2,7 @@
 #include "../../lib/API/Internal.h"
 #include "../../lib/API/SourceBuild.h"
 #include "../Project.h"
+#include "Console.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Lowering/Tensor.h"
@@ -39,7 +40,7 @@ size_t readStream(std::span<char> buffer, std::chrono::steady_clock::time_point 
       if (n >= 0)
         return static_cast<size_t>(n);
     }
-    if (ready && errno != EINTR && errno != EAGAIN)
+    if (ready && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)
       throw Error("input", "cannot read stdin");
   }
 }
@@ -53,7 +54,7 @@ Input readInput() {
     if (bytes.size() > MaxInputBytes)
       throw Error("limit", "input exceeds 16 MiB");
   }
-  if (std::cin.bad() || !std::cin.eof())
+  if (std::cin.bad() || !std::cin.eof() || std::ferror(stdin))
     throw Error("input", "failed to read stdin");
   return Input(std::move(bytes));
 }
@@ -320,8 +321,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       if (read.requirePolicy)
         options.policy.identify(result, "verified_policy");
       if (raw)
-        stream.copy(
-            [](std::string_view page) { llvm::outs().write(page.data(), page.size()); });
+        stream.copy(console::output);
       return result;
     }
     sig.validate(arguments);
