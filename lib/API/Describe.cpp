@@ -341,6 +341,11 @@ Value describe(const SessionOptions &options, const Value &args) {
   if (topic == "pgo")
     return Object{
         {"format", "graphc.profile/1"},
+        {"tune",
+         "Use graph.tune with request.windows containing two to four input batches. "
+         "Pass profile options in measure. Replay using profiles instead. After adoption "
+         "pin the current manifest in request.if_revision. Set rollback to restore "
+         "baseline."},
         {"payload",
          Object{{"interface", Object{{"params", Array{"i64", "i64"}}, {"result", "i64"}}},
                 {"effects", Array{}},

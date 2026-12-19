@@ -27,6 +27,8 @@ bool variantDescriptor(const Value &type) {
 }
 
 int requiredSemantics(const Node &node) {
+  if (library::is(node,library::Tuning))
+    return 19;
   if (library::is(node, library::Template) || library::is(node, library::Specialization) ||
       library::is(node, library::Derivative) || library::is(node, library::Optimization))
     return 18;

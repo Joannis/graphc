@@ -21,7 +21,8 @@ constexpr std::pair<std::string_view, K> formats[] = {
     {Generic, K::Operation},        {SelectedResult, K::Environment},
     {Hierarchy, K::Environment},    {CheckedFlow, K::Environment},
     {Template, K::Operation},       {Specialization, K::Environment},
-    {Derivative, K::Environment},   {Optimization, K::Environment}};
+    {Derivative, K::Environment},   {Optimization, K::Environment},
+    {Tuning, K::Environment}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -205,6 +206,16 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     for (auto &claim : data.at("obligations").array())
       edges.push_back({NodeID::parse(claim.string()), D::Contract});
     require(data.at("challenges").array().size() <= 8, "too many challenges");
+  } else if (tag == Tuning) {
+    fields(data,
+           {"format", "entry", "source", "chosen", "profiles", "policy", "environment",
+            "source_binding", "chosen_binding", "epoch", "previous", "binding", "proof"});
+    detail::pgo::checkDecision(data);
+    require(id == detail::pgo::tuningManifest(ref(data, "source")),
+            "expected canonical tuning manifest");
+    edges = {{ref(data, "entry"), D::Implementation}, {ref(data, "source"), D::Environment}};
+    if (data.at("source") != data.at("chosen"))
+      edges.push_back({ref(data, "chosen"), D::Environment});
   } else if (tag == Optimization) {
     fields(data, {"format", "entry", "source", "chosen", "profile", "policy"});
     const auto &row = detail::pgo::select(data.at("profile"), data.at("policy"));

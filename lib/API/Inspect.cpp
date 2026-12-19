@@ -256,7 +256,7 @@ Value explain(Engine &engine, const Value &args) {
   auto target = id(args);
   auto kind = engine.view().at(target).kind;
   auto defaultQuery =
-      library::is(engine.view().at(target), library::Optimization)     ? "check_optimization"
+      library::isOptimization(engine.view().at(target))                ? "check_optimization"
       : library::is(engine.view().at(target), library::Derivative)     ? "check_derivative"
       : library::is(engine.view().at(target), library::Specialization) ? "specialization"
       : TypeDefinition::accepts(engine.view().at(target))              ? "type_layout"

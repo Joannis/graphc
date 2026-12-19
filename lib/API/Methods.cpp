@@ -893,6 +893,12 @@ const std::vector<Method> &methods() {
        "minimum_percent and repetitions. See topic pgo. Returns empirical samples.",
        {"id", "inputs"},
        view({"request", "verbose"})},
+      {"graph.tune",
+       "Verify an optimization cycle on a stable entry. Supply request.windows with two to "
+       "four input batches, profiles for replay, or rollback. Pin if_revision after "
+       "adoption.",
+       {"id", "request"},
+       view({"verbose"})},
       {"graph.optimize",
        "Resolve a profile without remeasuring. Supply request.profile and optional digest, "
        "objective and minimum_gain_percent. Only proven replacements produce changes.",
@@ -1311,6 +1317,27 @@ Array toolList(const ToolSelection &selection) {
                                              {"default", 60}}},
                   {"repetitions",
                    Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 1048576}}}}}};
+    else if (method.name == "graph.tune")
+      fields["request"] =
+          Object{{"type", "object"},
+                 {"additionalProperties", false},
+                 {"properties",
+                  Object{{"windows", Object{{"type", "array"},
+                                            {"minItems", 2},
+                                            {"maxItems", 4},
+                                            {"items", Object{{"type", "array"}}}}},
+                         {"profiles", Object{{"type", "array"},
+                                             {"minItems", 2},
+                                             {"maxItems", 4},
+                                             {"items", Object{{"type", "object"}}}}},
+                         {"rollback", Object{{"type", "boolean"}}},
+                         {"if_revision", Object{{"type", "string"}}},
+                         {"objective", Object{{"enum", Array{"latency", "hot_path"}}}},
+                         {"minimum_gain_percent",
+                          Object{{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}},
+                         {"measure",
+                          Object{{"type", "object"},
+                                 {"description", "Options accepted by graph.profile."}}}}}};
     else if (method.name == "graph.optimize")
       fields["request"] =
           Object{{"type", "object"},

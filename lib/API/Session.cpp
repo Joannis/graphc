@@ -444,6 +444,8 @@ Value Session::call(std::string_view op, const Value &args) {
     return api::inference(store, snapshot, options, args, op == "graph.generalize");
   if (op == "graph.repair")
     return api::repair(store, snapshot, options, args);
+  if (op == "graph.tune")
+    return api::tuning(store, snapshot, options, args);
   if (op == "graph.profile" || op == "graph.optimize")
     return api::optimization(store, snapshot, options, args, op == "graph.profile");
   if (op == "graph.differentiate")

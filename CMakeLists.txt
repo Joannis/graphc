@@ -169,7 +169,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/SymbolicMemory.cpp lib/Verification/SymbolicArena.cpp
   lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
   lib/Verification/Variants.cpp
-  lib/Verification/Equivalence.cpp lib/Verification/Relation.cpp lib/Verification/Optimization.cpp
+  lib/Verification/Equivalence.cpp lib/Verification/Relation.cpp lib/Verification/Optimization.cpp lib/Verification/Tuning.cpp
   lib/Verification/StorageRelation.cpp
   lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)

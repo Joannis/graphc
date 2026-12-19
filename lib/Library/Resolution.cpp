@@ -91,7 +91,7 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
   std::vector<NodeID> manifests;
   for (auto id : snapshot.select({NodeKind::Environment}))
     if (isResolution(snapshot.at(id)) || is(snapshot.at(id), Specialization) ||
-        is(snapshot.at(id), Derivative) || is(snapshot.at(id), Optimization))
+        is(snapshot.at(id), Derivative) || isOptimization(snapshot.at(id)))
       manifests.push_back(id);
   if (manifests.empty())
     return {};
@@ -101,14 +101,14 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
   std::map<NodeID, std::vector<NodeID>> origins;
   for (auto id : manifests) {
     auto &node = snapshot.at(id);
-    if (!is(node, Derivative) && !is(node, Optimization))
+    if (!is(node, Derivative) && !isOptimization(node))
       continue;
     auto &sources = origins[ref(node.payload, "entry")];
     if (!sources.empty())
       throw Error(is(node, Derivative) ? "differentiation" : "profile",
                   "ambiguous transformation provenance", id.str());
     sources.push_back(ref(node.payload, "source"));
-    if (is(node, Optimization))
+    if (isOptimization(node))
       sources.push_back(ref(node.payload, "chosen"));
   }
   auto reachable = root ? closure(snapshot, *root, origins) : std::set<NodeID>{};
@@ -119,7 +119,7 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
     auto entry = ref(data, "entry");
     if (root && !reachable.contains(entry) && *root != manifest)
       continue;
-    if (is(node, Optimization)) {
+    if (isOptimization(node)) {
       if (outputTarget)
         throw Error("stale_profile", "CPU workload cannot authorize another backend",
                     manifest.str());

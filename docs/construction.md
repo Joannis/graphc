@@ -54,3 +54,12 @@ helpers. None of these metrics certifies the whole service.
 | 35 | [Counterexample-guided repair](rfcs/0115-counterexample-guided-repair.md) | [Reject a partial fix and repair a comparison](../tests/Integration/repair.py) without weakening contracts or breaking callers. |
 | 36 | [Specification and abstraction synthesis](rfcs/0116-specification-synthesis.md) | [Lift a repeated constant into a shared argument](../tests/Integration/inference.py), prove original behavior and infer a contract that also covers new bindings. |
 | 37 | [Proof-guided planning](rfcs/0117-proof-guided-planning.md) | [Fill the missing multiplication step](../tests/Integration/planning.py), reuse addition, then verify and replay the whole program. |
+| 38 | [Continuous optimization](rfcs/0118-continuous-optimization.md) | [Revisit a stable entry across five epochs](../tests/Integration/tuning.py), including stale evidence rejection and checked rollback. |
+
+```sh
+ctest --preset dev -R '^api\.(hierarchy|repair|inference|planning|tuning)$'
+```
+
+All five operations produce proposals. The agent reviews the exact batch
+and applies it through a normal transaction. No observations, measurements
+or inferred formulas can change verification authority.

@@ -78,7 +78,7 @@ std::set<NodeID> detail::componentMembers(const Snapshot &source, const Module &
         continue;
       auto kind = source.at(incoming.target).kind;
       const auto &binding = source.at(incoming.target);
-      if (library::is(binding, library::Optimization)) {
+      if (library::isOptimization(binding)) {
         selected.insert(binding.id);
         visit(NodeID::parse(binding.payload.at("source").string()));
         visit(NodeID::parse(binding.payload.at("chosen").string()));

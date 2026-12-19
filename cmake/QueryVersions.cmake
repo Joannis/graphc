@@ -97,8 +97,8 @@ graphc_query_version(graphc_verification LIBRARY_RESOLUTION 6 ${graph} ${types}
   lib/Library/Dataflow.h lib/Library/Dataflow.cpp lib/Library/Recovery.cpp)
 graphc_query_version(graphc_verification IMPLICATION 1 ${symbolic}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp)
-graphc_query_version(graphc_verification PGO 1 ${symbolic} lib/Verification/ClosedProgram.h
-  lib/Verification/Optimization.h lib/Verification/Optimization.cpp
+graphc_query_version(graphc_verification PGO 2 ${symbolic} lib/Verification/ClosedProgram.h
+  lib/Verification/Optimization.h lib/Verification/Optimization.cpp lib/Verification/Tuning.cpp
   lib/Verification/Relation.h lib/Verification/Relation.cpp lib/Library/Records.cpp
   include/graphc/Runtime/Protocol.h)
 graphc_query_version(graphc_verification EQUIVALENCE 5 ${symbolic}

@@ -15,6 +15,7 @@ inline constexpr std::string_view Dataflow = "graphc.resolution/2";
 inline constexpr std::string_view Bounded = "graphc.resolution/3";
 inline constexpr std::string_view Generic = "graphc.generic/1";
 inline constexpr std::string_view Optimization = "graphc.optimization/1";
+inline constexpr std::string_view Tuning = "graphc.optimization/2";
 inline constexpr std::string_view Derivative = "graphc.derivative/1";
 inline constexpr std::string_view Template = "graphc.template/1";
 inline constexpr std::string_view Specialization = "graphc.specialization/1";
@@ -26,6 +27,9 @@ Node generic(const Node &implementation, NodeID contract, const Value &declarati
 
 bool reserved(const Value &payload);
 bool is(const Node &, std::string_view format);
+inline bool isOptimization(const Node &node) {
+  return is(node, Optimization) || is(node, Tuning);
+}
 bool isResolution(const Node &);
 Node record(NodeID, const Value &payload, Value metadata = Object{});
 // A local challenge remembers a question, never a trusted verdict.

@@ -662,6 +662,17 @@ and `planning.generated`. Set `construction.max_generated` to zero for
 reuse only. Preview the combined batch before committing. Save its
 `resolution` for replay. See [RFC 0117](rfcs/0117-proof-guided-planning.md).
 
+### Revisit an optimization
+
+Call `graph.tune` on a pure function. Use
+`request.windows` with two to four batches of argument rows and
+`request.measure` for `graph.profile` options. Use `objective` of
+`latency` or `hot_path`. Save `profiles` to replay without timing.
+Review the returned changes, including any inherited fixtures. On later
+cycles pin the last adopted manifest `revision` in `request.if_revision`.
+For a checked return to baseline, send that pin and `rollback: true`.
+A `hold` makes no change. See [RFC 0118](rfcs/0118-continuous-optimization.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

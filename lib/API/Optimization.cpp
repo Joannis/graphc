@@ -2,6 +2,7 @@
 #include "Library.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
+#include <limits>
 #include <set>
 
 namespace graphc::api {
@@ -264,6 +265,218 @@ Value optimization(Store &store, const Snapshot &snapshot, const SessionOptions 
   const auto &request = args.find("request") ? args.at("request") : Value(Object{});
   auto result = profile ? observe(store, engine, options, subject, request, args.at("inputs"))
                         : apply(store, engine, options, subject, request);
+  result["stats"] = statistics(engine, flag(args, "verbose"));
+  result["snapshot"] = snapshot.digest().hex();
+  return result;
+}
+namespace {
+// Re-establish direct claims and original regression tests on the stable
+// identity. Never relax or overwrite a check already attached to the entry.
+void carryChecks(const Snapshot &snapshot, NodeID subject, NodeID entry, Array &changes) {
+  for (auto key : obligationsFor(snapshot, subject)) {
+    auto &source = snapshot.at(key);
+    if ((source.kind != NodeKind::Contract && source.kind != NodeKind::Test) ||
+        id(source.payload, "subject") != subject)
+      continue;
+    if (source.kind == NodeKind::Contract &&
+        (source.payload.object().size() != 2 ||
+         !source.payload.at("contract").at("assumptions").array().empty()))
+      continue;
+    auto fields = source.payload.object();
+    fields["subject"] = entry.str();
+    auto copy = NodeID::named("pgo/check/1/" + entry.str() + "/" + key.str() + "/" +
+                              source.revision.hex());
+    auto check = source.kind == NodeKind::Test ? testNode(copy, std::move(fields))
+                                               : contractNode(copy, std::move(fields));
+    if (auto *existing = snapshot.find(copy)) {
+      if (existing->revision != check.revision)
+        throw Error("conflict", "tuned regression check differs", copy.str());
+      continue;
+    }
+    if (changes.size() >= 255)
+      throw Error("limit", "tuning requires at most one batch");
+    changes.emplace_back(stdlib::creation(check));
+  }
+}
+
+Object cycle(Store &store, Engine &engine, const SessionOptions &options, NodeID subject,
+             const Value &request) {
+  allowed(request, {"windows", "profiles", "measure", "if_revision", "objective",
+                    "minimum_gain_percent", "rollback"});
+  auto &snapshot = engine.view();
+  auto entry = pgo::tunedEntry(subject), manifestID = pgo::tuningManifest(subject);
+  auto *current = snapshot.find(manifestID), *body = snapshot.find(entry);
+  if (bool(current) != bool(body) || (current && !library::is(*current, library::Tuning)))
+    throw Error("conflict", "tuning identity in use", entry.str());
+  auto *guard = request.find("if_revision");
+  if (bool(current) != bool(guard) ||
+      (current && current->revision != Digest::parse(guard->string())))
+    throw Error("conflict", "pin the current tuning manifest revision", manifestID.str());
+  bool rollback = flag(request, "rollback");
+  auto *samples = request.find("windows"), *observations = request.find("profiles");
+  if (size_t(rollback) + bool(samples) + bool(observations) != 1 ||
+      (!samples && request.find("measure")))
+    throw Error("field", "choose windows with optional measure, profiles, or rollback");
+  if (rollback &&
+      (!current || request.find("objective") || request.find("minimum_gain_percent")))
+    throw Error("field", "rollback needs a current manifest and no selection options");
+  auto generation = current ? current->payload.at("epoch").integer() : 0;
+  if (generation >= std::numeric_limits<int64_t>::max())
+    throw Error("limit", "tuning epoch exhausted");
+  auto binding = engine.run("profile_binding", subject).output.hex();
+  auto env = pgo::environment(options.target, options.runner);
+  if (rollback && (current->payload.at("source_binding") != binding ||
+                   current->payload.at("environment") != env))
+    throw Error("stale_profile", "baseline changed, collect new windows", subject.str());
+  Array profiles, excluded;
+  size_t calls = 0;
+  Value policy;
+  if (!rollback) {
+    auto objective = text(request, "objective", "latency");
+    policy = Object{{"objective", objective},
+                    {"minimum_gain_percent", number(request, "minimum_gain_percent",
+                                                    objective == "latency" ? 5 : 0)}};
+    auto &windows = (samples ? samples : observations)->array();
+    if (windows.size() < 2 || windows.size() > 4)
+      throw Error("range", "expected two to four windows");
+    for (auto &row : windows) {
+      if (samples) {
+        auto measured =
+            observe(store, engine, options, subject,
+                    request.find("measure") ? request.at("measure") : Value(Object{}), row);
+        profiles.push_back(measured.at("profile"));
+        excluded.push_back(measured.at("excluded"));
+        calls += measured.at("timed_calls").unsignedInteger();
+      } else {
+        auto replay = policy.object();
+        replay.emplace("profile", row);
+        // Replay each selected derivation, even on a split decision.
+        (void)apply(store, engine, options, subject, replay);
+        profiles.push_back(row);
+      }
+    }
+  }
+  Object result{{"entry", entry.str()},
+                {"manifest", manifestID.str()},
+                {"changes", Array{}},
+                {"observation", "empirical"},
+                {"timed_calls", calls},
+                {"excluded", std::move(excluded)},
+                {"policy", policy},
+                {"profiles", profiles},
+                {"previous", current ? Value(current->revision.hex()) : Value{}}};
+  Value choice = Object{{"chosen", subject.str()}, {"chosen_binding", binding}};
+  if (!rollback) {
+    auto agreement = pgo::consensus(profiles, policy);
+    if (!agreement) {
+      auto incumbent = current ? entry : subject;
+      (void)library::checkResolutions(engine, options.policy, incumbent);
+      result["entry"] = incumbent.str();
+      result["status"] = "hold";
+      result["epoch"] = generation;
+      result["reason"] = "windows_disagree";
+      return result;
+    }
+    choice = std::move(*agreement);
+  }
+  auto chosen = id(choice, "chosen");
+  if (chosen == entry)
+    throw Error("profile", "a tuning entry cannot select itself", entry.str());
+  (void)library::checkResolutions(engine, options.policy, chosen);
+  auto sig = readSignature(snapshot, chosen, true);
+  Object data{{"format", library::Tuning},
+              {"source", subject.str()},
+              {"chosen", chosen.str()},
+              {"profiles", profiles},
+              {"policy", policy},
+              {"entry", entry.str()},
+              {"environment", env},
+              {"source_binding", binding},
+              {"chosen_binding", choice.at("chosen_binding")},
+              {"epoch", generation + 1},
+              {"previous", result.at("previous")}};
+  auto function = pgo::tunedFunction(data, snapshot.at(chosen).payload, sig);
+  Array changes;
+  if (!body)
+    changes.push_back(stdlib::creation(function));
+  else if (body->revision != function.revision)
+    changes.emplace_back(Object{{"op", "graph.mutate"},
+                                {"args", Object{{"id", entry.str()},
+                                                {"payload", function.payload},
+                                                {"if_revision", body->revision.hex()}}}});
+  bool replaced = !changes.empty();
+  carryChecks(snapshot, subject, entry, changes);
+  auto draft = store.scratch(snapshot);
+  if (!changes.empty())
+    stageProposal(draft, changes);
+  Engine candidate(store, draft.preview(), options.cache);
+  registerVerification(candidate, options.target, options.runner, options.solver);
+  auto proof = candidate.run("profile_equivalence", subject, entry.str());
+  if (!proof.reusable || decode(proof.bytes).at("status") != "proven") {
+    engine.includeStatistics(candidate);
+    result["status"] = "unresolved";
+    result["diagnostic"] = decode(proof.bytes);
+    return result;
+  }
+  data["proof"] = proof.output.hex();
+  data["binding"] = candidate.run("profile_binding", entry).output.hex();
+  engine.includeStatistics(candidate);
+  if (current && current->payload.at("profiles") == profiles &&
+      current->payload.at("policy") == policy &&
+      current->payload.at("binding") == data.at("binding") &&
+      current->payload.at("proof") == data.at("proof")) {
+    data["previous"] = current->payload.at("previous");
+    data["epoch"] = generation;
+  }
+  auto manifest = library::record(manifestID, data);
+  if (!current)
+    changes.push_back(stdlib::creation(manifest));
+  else if (current->revision != manifest.revision)
+    changes.emplace_back(Object{{"op", "graph.mutate"},
+                                {"args", Object{{"id", manifestID.str()},
+                                                {"payload", manifest.payload},
+                                                {"if_revision", current->revision.hex()}}}});
+  if (!current || current->revision != manifest.revision)
+    stageProposal(draft, Array{changes.back()});
+  Engine checked(store, draft.preview(), options.cache);
+  registerVerification(checked, options.target, options.runner, options.solver);
+  auto artifact = checked.run("check_optimization", manifestID);
+  auto report = verify(checked, options.policy, options.jobs);
+  engine.includeStatistics(checked);
+  if (!report.ok()) {
+    result["status"] = "unresolved";
+    result["diagnostic"] = report.value(checked);
+    return result;
+  }
+  result["epoch"] = data.at("epoch");
+  result["chosen"] = chosen.str();
+  result["status"] = changes.empty() ? "unchanged"
+                     : rollback      ? "rolled_back"
+                     : !body         ? "created"
+                     : replaced      ? "updated"
+                                     : "refreshed";
+  result["revision"] = manifest.revision.hex();
+  result["proof"] = decode(artifact.bytes);
+  result["artifact"] = artifact.output.hex();
+  result["candidate"] = checked.view().digest().hex();
+  result["authority"] = "specification";
+  result["authorized"] = options.access == Access::Specification;
+  result["body_changed"] = replaced;
+  result["changes"] = std::move(changes);
+  return result;
+}
+} // namespace
+
+Value tuning(Store &store, const Snapshot &snapshot, const SessionOptions &options,
+             const Value &args) {
+  (void)packages::installed(snapshot);
+  if (!options.target.isNative())
+    throw Error("profile", "a native target is required");
+  Engine engine(store, snapshot, options.cache);
+  registerVerification(engine, options.target, options.runner, options.solver);
+  auto subject = id(args);
+  (void)library::checkResolutions(engine, options.policy, subject);
+  auto result = cycle(store, engine, options, subject, args.at("request"));
   result["stats"] = statistics(engine, flag(args, "verbose"));
   result["snapshot"] = snapshot.digest().hex();
   return result;

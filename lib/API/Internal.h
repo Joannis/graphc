@@ -23,6 +23,7 @@ void stageProposal(Transaction &, const Array &changes);
 Value inference(Store &, const Snapshot &, const SessionOptions &, const Value &, bool);
 Value repair(Store &, const Snapshot &, const SessionOptions &, const Value &);
 Value differentiation(Store &, const Snapshot &, const SessionOptions &, const Value &);
+Value tuning(Store &, const Snapshot &, const SessionOptions &, const Value &);
 Value optimization(Store &, const Snapshot &, const SessionOptions &, const Value &, bool);
 Value workspace(std::string_view operation, const SessionOptions &, const Value &args);
 Value application(std::string_view operation, const SessionOptions &, const Value &args,

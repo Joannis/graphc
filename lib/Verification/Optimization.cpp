@@ -70,6 +70,8 @@ std::string compare(Context &ctx, NodeID id, NodeID candidate, SolverOptions opt
 
 std::string validate(Context &ctx, NodeID id, const Value &env) {
   auto manifest = ctx.read(id);
+  if (manifest.payload.find("format") && manifest.payload.at("format") == library::Tuning)
+    return validateTuning(ctx, id, manifest, env);
   const auto &data = manifest.payload;
   const auto &profile = data.at("profile");
   const auto &row = select(profile, data.at("policy"));
