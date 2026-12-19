@@ -49,6 +49,8 @@ Array Runner::executeMetal(Engine &engine, NodeID subject, std::span<const Row> 
                                {"input_words", layout.at("input_words")},
                                {"output_words", resultWidth},
                                {"columns", std::move(columns)}});
+  if (request.size() > protocol::MaxHeader)
+    throw Error("limit", "accelerator request too large", subject.str());
   std::string_view input[]{request};
   auto reply =
       decode(detail::supervise(detail::ProcessKind::Worker, {binary.string(), "--metal"},

@@ -24,6 +24,13 @@ Destructors perform fallback cleanup after a failure.
   without POLLERR or POLLNVAL. Continue to require a complete reply, EOF,
   successful child exit and final close. Any other shutdown error fails
   the invocation.
+* The [Metal worker](../../tools/graph-runner/main.cpp) reads one request
+  through the supervisor's half-close. Enforce the 1 MiB header limit
+  both before sending and while reading. Check the format and worker pin
+  on every platform. On a host without Metal, reply `device_unavailable`
+  only after these checks. Closing a Unix socket with unread data can
+  reset the connection and discard this diagnostic. Never infer device
+  availability from a failed transfer.
 * For a private process group, observe exit with WNOWAIT, signal any
   remaining members while the leader's identity is pinned, then reap.
   ESRCH permits collection. Darwin can report EPERM when the only member
@@ -62,6 +69,13 @@ Worker frames, ABI, graph storage and ordinary CLI success payloads are
 unchanged. Test, adapter probe and WebAssembly link query stamps include
 the new supervisor helper. Reusing an old receipt cannot establish current
 host I/O success.
+
+The [worker fingerprint](../../cmake/QueryVersions.cmake) covers the
+accelerator client and worker. The request layout stays unchanged.
+The [protocol test](../../tests/Integration/worker.py) sends a Metal
+request larger than the socket send buffer on a host without Metal.
+It requires a complete error reply and a distinct failure for a stale
+worker pin. This checks transport and dispatch without a device launch.
 
 [Runtime checks](../../tests/Integration/runtime_errors.py) exercise fresh
 and warm applications, actual broken pipes and an

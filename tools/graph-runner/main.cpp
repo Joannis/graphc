@@ -602,7 +602,9 @@ int main(int argc, char **argv) {
   try {
     restrictWorker();
     if (argc == 2 && std::string_view(argv[1]) == "--metal") {
-#ifdef __APPLE__
+      // Even an unavailable backend must consume the bounded request through
+      // the supervisor's half-close. Unread input can reset a Unix socket and
+      // discard the error reply. Check the worker pin before reporting support.
       std::string bytes;
       char buffer[8192];
       for (;;) {
@@ -611,7 +613,7 @@ int main(int argc, char **argv) {
           continue;
         if (!n)
           break;
-        if (n < 0 || bytes.size() + size_t(n) > 1024 * 1024)
+        if (n < 0 || bytes.size() + size_t(n) > MaxHeader)
           throw Error("protocol", "invalid accelerator request");
         bytes.append(buffer, size_t(n));
       }
@@ -620,6 +622,7 @@ int main(int argc, char **argv) {
           (request.at("format") != "graphc.metal/2" && request.at("format") != MetalGrid) ||
           request.object().size() != 7)
         throw Error("protocol", "accelerator implementation mismatch");
+#ifdef __APPLE__
       auto result = executeMetal(request).object();
       result["worker"] = implementation;
       sendReply(encode(result));
