@@ -56,11 +56,11 @@ std::string_view fieldType(std::string_view key) {
       key == "evidence" || key == "objectives" || key == "features" ||
       key == "required_effects")
     return "array";
-  if (key == "generation" || key == "sequence" || key == "limit" || key == "offset" ||
-      key == "snapshot" || key == "from" || key == "seed" || key == "cases" ||
-      key == "if_source" || key == "depth" || key == "site" || key == "bytes" ||
-      key == "if_base" || key == "min_size" || key == "min_count" || key == "expect" ||
-      key == "memory_bytes")
+  if (key == "wait_ms" || key == "generation" || key == "sequence" || key == "limit" ||
+      key == "offset" || key == "snapshot" || key == "from" || key == "seed" ||
+      key == "cases" || key == "if_source" || key == "depth" || key == "site" ||
+      key == "bytes" || key == "if_base" || key == "min_size" || key == "min_count" ||
+      key == "expect" || key == "memory_bytes")
     return "integer";
   if (key == "webgpu" || key == "wasm" || key == "verbose" || key == "preview" ||
       key == "summary_only" || key == "live" || key == "verify" || key == "include_lock" ||
@@ -864,6 +864,28 @@ const std::vector<Method> &methods() {
        "Or use a function id with request.ensures. See topic adequacy.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.async_start",
+       "Start a committed, checked graphc.async/1 task tree on isolated workers. "
+       "Supply the environment node id and typed initial state. See topic async.",
+       {"id", "state"},
+       {"branch", "snapshot", "verbose"}},
+      {"graph.async_status",
+       "Inspect a running task group without consuming messages.",
+       {"instance"},
+       {}},
+      {"graph.async_send",
+       "Enqueue a typed external event at the root, returning accepted=false when full.",
+       {"instance", "sequence", "event"},
+       {}},
+      {"graph.async_poll",
+       "Drain emitted messages and inspect completion. Optional wait_ms (0..10000) and "
+       "limit.",
+       {"instance", "sequence"},
+       {"wait_ms", "limit"}},
+      {"graph.async_close",
+       "Cancel outstanding work, reap workers and close one instance.",
+       {"instance", "sequence"},
+       {}},
       {"graph.live_start",
        "Activate a verified committed (Event, State) -> {action, state} function. Provide "
        "typed state and optionally a pure state_check UUID. See topic live.",

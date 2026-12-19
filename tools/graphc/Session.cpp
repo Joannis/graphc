@@ -1,5 +1,6 @@
 #include "../Options.h"
 #include "graphc/API/JSON.h"
+#include <csignal>
 #include <iostream>
 #include <unistd.h>
 
@@ -89,6 +90,103 @@ Value oneShot(int argc, char **argv) {
     if (auto *item = changed.find(key))
       result[key] = *item;
   return result;
+}
+
+namespace {
+volatile std::sig_atomic_t interrupted = 0;
+void interruptAsync(int) { interrupted = 1; }
+} // namespace
+
+int asyncCLI(int argc, char **argv) {
+  Object activation;
+  bool interactive = false, verbose = false;
+  std::vector<char *> common{argv[0]};
+  for (int i = 3; i < argc; ++i) {
+    std::string_view flag(argv[i]);
+    if (flag == "--interactive" && !interactive)
+      interactive = true;
+    else if (flag == "--root" || flag == "--branch" || flag == "--state") {
+      if (++i == argc)
+        throw Error("usage", "missing async option value");
+      auto key = flag == "--root" ? "id" : flag == "--state" ? "state" : "branch";
+      if (!activation
+               .emplace(key,
+                        flag == "--state" ? parseJSON(argv[i]) : Value(pathArgument(argv[i])))
+               .second)
+        throw Error("usage", "duplicate async option");
+    } else
+      collectOption(common, i, argc, argv);
+  }
+  auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose);
+  if (!activation.contains("id"))
+    throw Error("usage", "graphc async requires --root UUID");
+  if (!std::filesystem::is_regular_file(argv[2]))
+    throw Error("database", "async requires an existing store");
+  std::string line;
+  if (!activation.contains("state")) {
+    if (!readFrame(std::cin, line))
+      throw Error("usage", "provide initial state as the first JSON line or with --state");
+    activation["state"] = parseJSON(line);
+  }
+  activation["verbose"] = verbose;
+  Store store(argv[2]);
+  Session session(store, options);
+  struct sigaction action{};
+  action.sa_handler = interruptAsync;
+  sigemptyset(&action.sa_mask);
+  if (sigaction(SIGTERM, &action, nullptr) || sigaction(SIGINT, &action, nullptr))
+    throw Error("async", "cannot install cancellation handlers");
+  auto current = session.call("graph.async_start", activation);
+  if (!current.find("instance")) {
+    std::cout << json(current) << std::endl;
+    return 2;
+  }
+  if (interactive || verbose)
+    std::cout << json(current) << std::endl;
+  auto pins = [&] {
+    return Object{{"instance", current.at("instance")}, {"sequence", current.at("sequence")}};
+  };
+  bool consumed = false;
+  while (!interrupted && !consumed) {
+    try {
+      auto args = pins();
+      if (interactive) {
+        if (!readFrame(std::cin, line))
+          break;
+        auto input = parseJSON(line);
+        if (input.object().size() != 1)
+          throw Error("field", "expected send, poll, status or cancel");
+        if (auto *send = input.find("send")) {
+          args["event"] = *send;
+          current = session.call("graph.async_send", args);
+        } else if (auto *wait = input.find("poll")) {
+          args["wait_ms"] = *wait;
+          current = session.call("graph.async_poll", args);
+        } else if (input.find("status") && input.at("status").boolean()) {
+          args.erase("sequence");
+          current = session.call("graph.async_status", args);
+        } else if (input.find("cancel") && input.at("cancel").boolean())
+          break;
+        else
+          throw Error("field", "expected send, poll, status or cancel");
+      } else {
+        args["wait_ms"] = 100;
+        current = session.call("graph.async_poll", args);
+      }
+      consumed = current.at("terminal").boolean() && current.at("available").integer() == 0;
+      if (interactive || consumed || !current.at("events").array().empty())
+        std::cout << json(current) << std::endl;
+    } catch (const Error &error) {
+      if (!interactive || !std::cin.good())
+        throw;
+      std::cout << json(diagnostic(error)) << std::endl;
+    }
+  }
+  auto final = session.call("graph.async_close", pins());
+  if (!consumed)
+    std::cout << json(final) << std::endl;
+  auto &status = final.at("status");
+  return status == "done" ? 0 : status == "cancelled" ? 130 : status == "timeout" ? 124 : 2;
 }
 
 int liveCLI(int argc, char **argv) {

@@ -673,6 +673,16 @@ cycles pin the last adopted manifest `revision` in `request.if_revision`.
 For a checked return to baseline, send that pin and `rollback: true`.
 A `hold` makes no change. See [RFC 0118](rfcs/0118-continuous-optimization.md).
 
+### Run asynchronous tasks
+
+Use `graph.describe` with `topic: "async"` for a complete task tree.
+Commit its changes, call `graph.async_start` with the tree ID and state
+41, then `graph.async_poll` with the returned instance and sequence and
+`wait_ms: 1000`. Keep the latest sequence and drain until terminal with no
+available events. Expect result 42. Finish with `graph.async_close`.
+Use `graph.async_send` for root mailbox input. See [RFC 0119](rfcs/0119-async-runtime.md)
+for deadlines, cancellation, backpressure and the interactive CLI.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

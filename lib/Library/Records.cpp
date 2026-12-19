@@ -5,6 +5,7 @@
 #include "Generics.h"
 #include "Templates.h"
 #include "graphc/Packages/Native.h"
+#include "graphc/Runtime/Async.h"
 #include <algorithm>
 #include <set>
 
@@ -22,7 +23,7 @@ constexpr std::pair<std::string_view, K> formats[] = {
     {Hierarchy, K::Environment},    {CheckedFlow, K::Environment},
     {Template, K::Operation},       {Specialization, K::Environment},
     {Derivative, K::Environment},   {Optimization, K::Environment},
-    {Tuning, K::Environment}};
+    {Tuning, K::Environment},       {AsyncPlan::Format, K::Environment}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -145,7 +146,11 @@ Node record(NodeID id, const Value &data, Value metadata) try {
       std::ranges::find_if(formats, [&](auto field) { return field.first == tag; });
   if (descriptor == std::end(formats))
     throw Error("library", "unknown semantic library record");
-  if (tag == Capability) {
+  if (tag == AsyncPlan::Format) {
+    for (auto handler : AsyncPlan::parse(data).handlers)
+      edges.push_back({handler, D::Interface});
+    std::sort(edges.begin(), edges.end());
+  } else if (tag == Capability) {
     fields(data, {"format", "key", "version", "description", "terms"});
     require(validCapability(data.at("key").string()), "invalid capability key");
     auto &doc = data.at("description").string();
@@ -361,7 +366,9 @@ void validate(const Snapshot &snapshot) {
       auto canonical = record(id, node.payload);
       require(node.kind == canonical.kind && node.dependencies == canonical.dependencies,
               "inconsistent semantic record edges");
-      if (is(node, Implementation))
+      if (is(node, AsyncPlan::Format))
+        (void)AsyncPlan::parse(node.payload).check(snapshot);
+      else if (is(node, Implementation))
         checkImplementation(snapshot, node);
       else if (is(node, Generic)) {
         auto &impl = link(snapshot, node, "implementation", Implementation);

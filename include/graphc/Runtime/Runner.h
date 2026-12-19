@@ -3,6 +3,7 @@
 #include "graphc/Lowering/Compiler.h"
 #include "graphc/Runtime/Capabilities.h"
 #include "graphc/Runtime/Input.h"
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -72,6 +73,12 @@ struct Runner {
   // When supplied, require a matching digest for every object in the
   // implementation closure before sending the request to the worker.
   using ObjectPins = std::map<NodeID, Digest>;
+  // For concurrent dispatch. Capture a bounded immutable graph and its
+  // checked objects once. Calls retain neither Store nor Engine references.
+  using Prepared =
+      std::function<Value(NodeID, const Array &, std::chrono::steady_clock::time_point,
+                          const std::atomic<bool> &)>;
+  Prepared preparePure(Engine &, std::span<const NodeID> entries, ObjectPins &pins) const;
   // One worker and one arena across bounded chunks. The entry accepts
   // (mut<State>, page: i64, draining: bool) and returns whether to continue.
   StreamResult stream(Engine &, NodeID, const Value &initialState, StreamReader,

@@ -4,7 +4,7 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
   Verification/Input.cpp Verification/Fixtures.cpp Verification/Output.cpp Verification/Structures.cpp Verification/Fold.cpp Verification/Induction.cpp Verification/ProofIndex.cpp Verification/Contracts.cpp Verification/ObligationSummary.cpp Verification/SMT.cpp Verification/Release.cpp Verification/Policy.cpp Verification/Sampling.cpp)
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
-target_sources(graphc_tests PRIVATE Unit/ServiceTest.cpp Unit/NativeTest.cpp Unit/TasksTest.cpp ../lib/Runtime/Tasks.c)
+target_sources(graphc_tests PRIVATE Unit/ServiceTest.cpp Unit/NativeTest.cpp Unit/TasksTest.cpp Unit/AsyncTest.cpp ../lib/Runtime/Tasks.c)
 target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
 target_sources(graphc_tests PRIVATE Unit/PackageTest.cpp)
 target_sources(graphc_tests PRIVATE Invalidation/SemanticLibrary.cpp Invalidation/Bounds.cpp)
@@ -281,6 +281,9 @@ set_tests_properties(api.workspace PROPERTIES TIMEOUT 240)
 add_test(NAME api.application COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/application.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.application PROPERTIES TIMEOUT 300)
+add_test(NAME api.async_runtime COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/async_runtime.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.async_runtime PROPERTIES TIMEOUT 180)
 add_test(NAME api.tasks COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/tasks.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.tasks PROPERTIES TIMEOUT 180)

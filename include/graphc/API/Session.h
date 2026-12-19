@@ -9,7 +9,8 @@
 namespace graphc {
 namespace api {
 struct LiveInstance;
-}
+struct AsyncInstance;
+} // namespace api
 namespace api::stdlib {
 struct Index;
 }
@@ -88,6 +89,8 @@ private:
   std::shared_ptr<const api::stdlib::Index> libraryIndex;
   std::map<std::string, std::unique_ptr<Transaction>, std::less<>> drafts;
   std::map<std::string, std::shared_ptr<const api::LiveInstance>, std::less<>> instances;
+  std::map<std::string, std::shared_ptr<api::AsyncInstance>, std::less<>> asynchronous;
+  Value async(std::string_view op, const Value &args);
   Value live(std::string_view op, const Value &args);
   std::map<Digest, Output> outputs;
   std::optional<StreamResult> streamOutput;

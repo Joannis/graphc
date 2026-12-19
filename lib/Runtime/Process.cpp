@@ -54,6 +54,11 @@ struct Attributes {
   ~Attributes() { posix_spawnattr_destroy(&attr); }
 };
 
+void checkCancellation(const std::atomic<bool> *cancel) {
+  if (cancel && cancel->load())
+    throw Error("cancelled", "worker invocation cancelled");
+}
+
 struct Child {
   pid_t pid = -1;
   bool group = false, tasks = false;
@@ -78,9 +83,10 @@ struct Child {
       }
     }
   }
-  void reap(Clock::time_point deadline) {
+  void reap(Clock::time_point deadline, const std::atomic<bool> *cancel) {
     int status = 0;
     while (true) {
+      checkCancellation(cancel);
       if (group) {
         // Keep the leader waitable until cleanup, so the process group ID
         // cannot be reused between observing exit and killing descendants.
@@ -120,10 +126,14 @@ struct Child {
   }
 };
 
-void waitFor(int fd, short events, Clock::time_point deadline, [[maybe_unused]] pid_t pid) {
+void waitFor(int fd, short events, Clock::time_point deadline, [[maybe_unused]] pid_t pid,
+             const std::atomic<bool> *cancel) {
   pollfd pfd{fd, events, 0};
   while (true) {
+    checkCancellation(cancel);
     auto remaining = ceil<milliseconds>(deadline - Clock::now()).count();
+    if (cancel)
+      remaining = std::min<decltype(remaining)>(remaining, 5);
     if (remaining <= 0)
       throw Error("timeout", "execution worker exceeded wall-clock limit");
 #ifdef __APPLE__
@@ -151,7 +161,8 @@ void waitFor(int fd, short events, Clock::time_point deadline, [[maybe_unused]] 
 
 std::string supervise(ProcessKind kind, std::vector<std::string> command,
                       std::span<const std::string_view> input, Deadline deadline,
-                      size_t limit, const OnCall &onCall) {
+                      size_t limit, const OnCall &onCall, const std::atomic<bool> *cancel) {
+  checkCancellation(cancel);
   if (command.empty() || !command.front().starts_with('/') ||
       (kind != ProcessKind::Worker && onCall))
     throw Error("worker", "invalid child configuration");
@@ -198,7 +209,7 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
   sockets.closeChild();
   auto sendAll = [&](std::string_view bytes) {
     while (!bytes.empty()) {
-      waitFor(fd, POLLOUT, deadline, pid);
+      waitFor(fd, POLLOUT, deadline, pid, cancel);
       ssize_t n = send(fd, bytes.data(), bytes.size(), SendFlags);
       if (n > 0)
         bytes.remove_prefix(static_cast<size_t>(n));
@@ -212,7 +223,7 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
     shutdown(fd, SHUT_WR);
   std::string response;
   while (true) {
-    waitFor(fd, POLLIN, deadline, pid);
+    waitFor(fd, POLLIN, deadline, pid, cancel);
     char buffer[4096];
     ssize_t n = recv(fd, buffer, sizeof(buffer), 0);
     if (n == 0)
@@ -238,7 +249,7 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
        response.starts_with(ProfileMagic)) &&
       kind == ProcessKind::Worker)
     throw Error("worker", "unexpected or truncated worker call");
-  child.reap(deadline);
+  child.reap(deadline, cancel);
   return response;
 }
 } // namespace graphc::detail

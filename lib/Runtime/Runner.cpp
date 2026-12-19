@@ -10,6 +10,7 @@
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/TargetParser/Host.h>
+#include <set>
 
 namespace graphc {
 namespace {
@@ -118,8 +119,9 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      std::vector<std::string> *outputs, ExternalCalls calls,
                      std::vector<MemoryReport> *reports, detail::Broker::Event event,
                      Read read, Resolve signature, Compile compile,
-                     detail::StreamExchange *stream = nullptr,
-                     Measurement *profile = nullptr) {
+                     detail::StreamExchange *stream = nullptr, Measurement *profile = nullptr,
+                     steady_clock::time_point outer = steady_clock::time_point::max(),
+                     const std::atomic<bool> *cancel = nullptr) {
   if (cases.empty() || cases.size() > MaxCases)
     throw Error("limit", "worker requires 1..256 cases", subject.str());
   if (sig.effects.output && !outputs)
@@ -236,7 +238,7 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      {},
                      std::move(arguments.imported)};
   try {
-    auto deadline = steady_clock::now() + runner.timeout;
+    auto deadline = std::min(outer, steady_clock::now() + runner.timeout);
     detail::OnCall onCall;
     if (profile)
       onCall = [&](std::string_view bytes) { return profile->accept(bytes); };
@@ -252,7 +254,7 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
         std::move(command), packet, deadline,
         MaxResponse + (sig.effects.output ? MaxOutputBytes : 0) +
             (memory.collection ? MaxCollectionBytes : 0),
-        onCall);
+        onCall, cancel);
     results =
         parseReply(response, GRAPHC_WORKER_VERSION, cases.size(), sig.result.width(),
                    sig.effects.output ? &captured : nullptr,
@@ -302,6 +304,63 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
   return results;
 }
 } // namespace
+
+Runner::Prepared Runner::preparePure(Engine &engine, std::span<const NodeID> entries,
+                                     ObjectPins &pins) const {
+  struct Unit {
+    Value payload;
+    std::vector<Dependency> dependencies;
+    std::string object;
+    Signature sig;
+  };
+  struct Program {
+    std::map<NodeID, Unit> units;
+    std::set<NodeID> roots;
+  };
+  auto program = std::make_shared<Program>();
+  program->roots.insert(entries.begin(), entries.end());
+  std::set<NodeID> pending = program->roots;
+  size_t remaining = 32 * 1024 * 1024;
+  while (!pending.empty()) {
+    auto id = *pending.begin();
+    pending.erase(pending.begin());
+    if (program->units.contains(id))
+      continue;
+    if (program->units.size() >= 256)
+      throw Error("limit", "prepared program exceeds 256 functions", id.str());
+    const auto &node = engine.view().at(id);
+    auto sig = readSignature(engine.view(), id, true);
+    if (sig.effects != Effects{} || !sig.capabilities.empty() || sig.hasCollections() ||
+        node.payload.find("tasks"))
+      throw Error("unsupported", "expected pure inline functions without nested task groups",
+                  id.str());
+    auto compiled = engine.run("compile", id);
+    auto size = compiled.bytes.size() + encode(node.payload).size();
+    if (size > remaining)
+      throw Error("limit", "prepared program exceeds 32 MiB", id.str());
+    remaining -= size;
+    pins[id] = compiled.output;
+    program->units.emplace(
+        id, Unit{node.payload, node.dependencies, std::move(compiled.bytes), std::move(sig)});
+    for (auto edge : node.dependencies)
+      if (edge.kind == DependencyKind::Implementation)
+        pending.insert(edge.target);
+  }
+  return [runner = *this, code = std::shared_ptr<const Program>(program)](
+             NodeID id, const Array &args, steady_clock::time_point deadline,
+             const std::atomic<bool> &cancel) {
+    if (!code->roots.contains(id))
+      throw Error("worker", "entry outside prepared program", id.str());
+    Runner::Row row(args);
+    auto results = executeClosure(
+        runner, id, code->units.at(id).sig, {&row, 1}, nullptr, nullptr, {}, nullptr,
+        [](std::string_view) {}, [&](NodeID n) -> const Unit & { return code->units.at(n); },
+        [&](NodeID n) { return code->units.at(n).sig; },
+        [&](NodeID n) { return code->units.at(n).object; }, nullptr, nullptr, deadline,
+        &cancel);
+    return std::move(results.front());
+  };
+}
 
 Runner Runner::sibling(const char *argv0) {
   static int anchor;

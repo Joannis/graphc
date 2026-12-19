@@ -63,3 +63,9 @@ ctest --preset dev -R '^api\.(hierarchy|repair|inference|planning|tuning)$'
 All five operations produce proposals. The agent reviews the exact batch
 and applies it through a normal transaction. No observations, measurements
 or inferred formulas can change verification authority.
+
+## Phase D · Production execution
+
+| Milestone | Operation | Acceptance example |
+| --- | --- | --- |
+| 39 | [Asynchronous tasks](rfcs/0119-async-runtime.md) | [Run a cancellable tree](../tests/Integration/async_runtime.py) with isolated workers, timeouts, bounded mailboxes and live input. |

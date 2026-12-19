@@ -1,5 +1,6 @@
 #pragma once
 #include "graphc/Graph/Value.h"
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <span>
@@ -15,5 +16,6 @@ using OnCall = std::function<std::optional<std::string>(std::string_view)>;
 enum class ProcessKind { Worker, TaskWorker, Provider };
 std::string supervise(ProcessKind kind, std::vector<std::string> command,
                       std::span<const std::string_view> input, Deadline deadline,
-                      size_t limit, const OnCall &onCall = {});
+                      size_t limit, const OnCall &onCall = {},
+                      const std::atomic<bool> *cancel = nullptr);
 } // namespace graphc::detail

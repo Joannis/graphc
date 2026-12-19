@@ -1,6 +1,7 @@
 #include "References.h"
 #include "../Semantics/Body.h"
 #include "../Semantics/TypeReferences.h"
+#include "graphc/Runtime/Async.h"
 #include "graphc/Semantics/Flow.h"
 #include "graphc/Semantics/Module.h"
 #include <set>
@@ -149,6 +150,10 @@ struct Resolver {
         bind(*instance, "generic");
       if (auto *claim = field(data, "contract"))
         eachFieldValue(*claim, "assumptions", [&](Value &id) { bind(id); });
+      break;
+    case NodeKind::Environment:
+      if (auto *tag = field(data, "format"); tag && *tag == AsyncPlan::Format)
+        eachFieldValue(data, "handlers", [&](Value &id) { bind(id); });
       break;
     case NodeKind::Module:
       exports(data);

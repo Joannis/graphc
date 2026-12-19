@@ -26,6 +26,7 @@ Value certificateCommand(int argc, char **argv);
 Value oneShot(int argc, char **argv);
 int serveCLI(int argc, char **argv);
 int liveCLI(int argc, char **argv);
+int asyncCLI(int argc, char **argv);
 } // namespace graphc
 namespace {
 using namespace graphc;
@@ -59,6 +60,8 @@ Value help(std::string_view command = {}) {
                       "[--solver-ms N] [--solver-rlimit N]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
+      {"async", "graphc async DB --root UUID [--state JSON] [--branch NAME] [--interactive] "
+                "[options]"},
       {"live", "graphc live DB --root UUID [--state JSON] [--check UUID] [--branch NAME] "
                "[--follow] [options] < events.jsonl"},
       {"call",
@@ -152,6 +155,13 @@ Value help(std::string_view command = {}) {
         "Use --stream --stdin with one initial state argument. A (mut<State>, i64, bool) -> "
         "bool entry receives page number and draining flag. Return true until the last "
         "drain. --lines keeps LF-delimited records intact.";
+  if (command == "async") {
+    result["options"] = launchFlags(false);
+    result["events"] =
+        "Run a verified graphc.async/1 tree until completion. With --interactive "
+        "use one JSON object per line containing send (value), poll (milliseconds), status "
+        "or cancel.";
+  }
   if (command == "live") {
     result["options"] = launchFlags(false);
     result["events"] = "Read initial state from the first line if --state is omitted. Next "
@@ -332,7 +342,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
   throw Error(
       "usage",
       "graphc version | tools | init [DIR] | demo DB | run DB | build DB | verify DB | "
-      "session DB | live DB | call DB "
+      "session DB | live DB | async DB | call DB "
       "METHOD | preview DB | apply DB | smt | snapshot | cache | package | stdlib");
 }
 } // namespace
@@ -355,6 +365,8 @@ int main(int argc, char **argv) {
         graphc::pathArgument(argv[2]);
       if (op == "session")
         return graphc::serveCLI(argc, argv);
+      if (op == "async")
+        return graphc::asyncCLI(argc, argv);
       if (op == "live")
         return graphc::liveCLI(argc, argv);
     }

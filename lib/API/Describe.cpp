@@ -71,6 +71,7 @@ Array topics() {
           "adapter_conformance",
           "flow",
           "tasks",
+          "async",
           "callbacks",
           "generics",
           "differentiation",
@@ -93,6 +94,8 @@ Array topics() {
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "async")
+    return asyncHelp();
   if (topic == "tasks") {
     auto help = taskHelp();
     help["changes"] = app::taskExample();
