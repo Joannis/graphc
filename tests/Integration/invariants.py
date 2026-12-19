@@ -19,9 +19,89 @@ def loop(delta=1):
     return ["fold", bound, a, 0, ["add", s, delta]]
 
 
+def modular(mcp, db):
+    flags = ["--allow-spec-changes", "--solver-ms", "12000"]
+    kinds = ("u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64")
+
+    def lane(t, n):
+        return n if t == "i64" else ["literal", t, n]
+
+    def narrow(t, expr):
+        return expr if t == "i64" else ["cast", t, expr]
+
+    with Client(mcp, db, *flags) as client:
+        call = client.call
+        changes = [
+            create("step" + t, ["i64"], t,
+                   ["fold", bound, a, lane(t, 11), ["add", s, lane(t, 3)]], effects=[])
+            for t in kinds
+        ]
+        mixed = {"record": {"count": "u8", "balance": "i16"}}
+        seed = ["record", {"count": lane("u8", 0), "balance": lane("i16", -2)}]
+        step = ["record", {"count": ["add", ["field", s, "count"], lane("u8", 1)],
+                           "balance": ["sub", ["field", s, "balance"], lane("i16", 5)]}]
+        ids = stage(call, changes + [
+            create("mixed", ["i64"], mixed, ["fold", bound, a, seed, step], effects=[]),
+            create("index", ["i64"], "u16",
+                   ["fold", bound, a, lane("u16", 0), ["cast", "u16", ["add", k, 1]]], effects=[]),
+            create("triangle", ["i64"], "u8",
+                   ["fold", 50, a, lane("u8", 0), ["add", s, narrow("u8", k)]], effects=[]),
+            create("odd", ["u8"], "u8", ["bit_or", a, lane("u8", 1)], effects=[]),
+            create("eachNarrow", ["i64"], "i8",
+                   ["each", ["range", 0, a], lane("i8", 0), ["sub", s, lane("i8", 1)]],
+                   effects=["memory"]),
+        ])
+        for t in kinds:
+            fn = ids["step" + t]
+            discovery = call("discover_invariants", id=fn, request={"requires": pre})
+            assert discovery["status"] == "proven", (t, discovery)
+            def predicted(index):
+                return ["add", lane(t, 11), ["mul", narrow(t, index), lane(t, 3)]]
+
+            assert discovery["invariant"] == ["eq", s, predicted(k)]
+            assert discovery["ensures"] == ["eq", out, predicted(a)]
+            if t == "u8":
+                warm = call("discover_invariants", id=fn, request={"requires": pre})
+                assert warm["artifact"] == discovery["artifact"] and not warm["stats"]["query_executions"]
+                # Expanding the result to i64 cannot undo the modular wrap.
+                wrong = ["eq", ["cast", "i64", out], ["add", 11, ["mul", a, 3]]]
+                refused = call("discover_invariants", id=fn,
+                               request={"requires": pre, "ensures": wrong})
+                assert not refused["established"] and "changes" not in refused, refused
+                assert call("execute", id=fn, args=[100])["result"] == 55
+        odd = call("discover_invariants", id=ids["odd"])
+        assert ["ne", out, lane("u8", 0)] in odd["facts"]
+        # At 17 the product is 272. Truncating before the division would give 8.
+        triangle = call("discover_invariants", id=ids["triangle"],
+                        request={"requires": ["and", ["ge", a, 0], ["le", a, 50]]})
+        total = ["div", ["mul", a, ["sub", a, 1]], 2]
+        assert triangle["ensures"] == ["eq", out, narrow("u8", total)]
+        created = stage(call, triangle["changes"])
+        assert call("verify", id=created["inferred"])["ok"]
+        assert call("execute", id=ids["triangle"], args=[17])["result"] == 136
+
+        for key in ("mixed", "index", "eachNarrow"):
+            discovered = call("discover_invariants", id=ids[key], request={"requires": pre})
+            assert discovered["status"] == "proven", (key, discovered)
+            assert discovered["ensures"] is not True
+            if key == "mixed":
+                assert discovered["invariant"][0] == "and"
+            created = stage(call, discovered["changes"])
+            assert call("verify", id=created["inferred"])["ok"]
+        assert call("execute", id=ids["mixed"], args=[70000])["result"] == {
+            "count": 112, "balance": -22322}
+        assert call("execute", id=ids["index"], args=[70000])["result"] == 4464
+        assert call("execute", id=ids["eachNarrow"], args=[255])["result"] == 1
+    with Client(mcp, db, *flags, "--no-cache") as client:
+        fresh = client.call("discover_invariants", id=ids["stepu8"], request={"requires": pre})
+        assert fresh["artifact"] == warm["artifact"] and fresh["stats"]["solver_checks"] > 0
+        assert not fresh["stats"]["query_reused"]
+
+
 def main(tools, root):
     db = root / "invariants.sqlite"
     mcp = tools / "graph-mcp"
+    modular(mcp, root / "modular.sqlite")
     flags = ["--allow-spec-changes", "--solver-ms", "12000"]
     select = ["if", ["lt", a, b], a, b]
     pair = {"record": {"count": "i64", "value": "i64"}}

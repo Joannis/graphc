@@ -53,6 +53,22 @@ void append(Array &items, Value item) {
     items.emplace_back(std::move(item));
 }
 
+// Counts are always i64. Form recurrences in the accumulator's arithmetic
+// so narrowing and wraparound happen at the same width as the loop step.
+Value convertIndex(const Type &type, Value index) {
+  if (type == Type::I64)
+    return index;
+  return Array{"cast", type.value(), std::move(index)};
+}
+Value numeral(const Type &type, int64_t value) {
+  if (type == Type::I64)
+    return value;
+  return Array{"literal", type.value(), value};
+}
+bool constant(const Type &type, const Value &term, int64_t value) {
+  return term == numeral(type, value) || term == convertIndex(type, value);
+}
+
 // Recover closed forms in the language's *modular* arithmetic. Bounds
 // for conditional increments can overflow, so they also go through the
 // checker. Fields are tried together to allow relations across a record.
@@ -74,11 +90,14 @@ void recurrences(Array &facts, const Type &type, const Value &slot, const Value 
     append(facts, Array{"eq", slot, initial});
     return;
   }
-  if (type != Type::I64)
+  if (type.kind() != Type::Kind::Integer)
     return;
   const Value position = Array{"local", each ? 2 : 1};
-  if (step == Array{"add", position, 1} && initial == Value(0))
-    append(facts, Array{"eq", slot, indexTerm});
+  const auto iteration = convertIndex(type, position);
+  const auto completed = convertIndex(type, indexTerm);
+  if (constant(type, initial, 0) && (step == convertIndex(type, Array{"add", position, 1}) ||
+                                     step == Array{"add", iteration, numeral(type, 1)}))
+    append(facts, Array{"eq", slot, completed});
   auto update = [&](const Value &expr, bool optional) {
     if (!is(expr, "add") && !is(expr, "sub"))
       return;
@@ -87,14 +106,17 @@ void recurrences(Array &facts, const Type &type, const Value &slot, const Value 
     if (a[1] != slot && (!is(expr, "add") || a[2] != slot))
       return;
     bool add = is(expr, "add");
-    Value total = indexTerm;
-    if (delta == position)
-      total = Array{"div", Array{"mul", indexTerm, Array{"sub", indexTerm, 1}}, 2};
-    else if (contains(delta, "local"))
+    Value total = completed;
+    if (delta == iteration) {
+      // The maximum iteration count keeps this product within i64. Divide
+      // before narrowing. Low bits lost before division cannot be recovered.
+      total = convertIndex(
+          type, Array{"div", Array{"mul", indexTerm, Array{"sub", indexTerm, 1}}, 2});
+    } else if (contains(delta, "local"))
       return;
-    else if (delta != Value(1))
-      total = Array{"mul", indexTerm, delta};
-    if (initial != Value(0) || !add)
+    else if (!constant(type, delta, 1))
+      total = Array{"mul", completed, delta};
+    if (!constant(type, initial, 0) || !add)
       total = Array{a[0], initial, total};
     if (!optional)
       append(facts, Array{"eq", slot, total});
@@ -121,9 +143,11 @@ void resultTemplates(Array &candidates, const Function &fn, const Value &root) {
     append(candidates, result);
     append(candidates, Array{"not", result});
   }
-  if (type == Type::I64) {
+  if (numeric) {
+    auto zero = numeral(type, 0);
     for (auto op : {"eq", "ge", "le", "ne"})
-      append(candidates, Array{op, result, 0});
+      if (type.isSigned() || op == std::string_view("eq") || op == std::string_view("ne"))
+        append(candidates, Array{op, result, zero});
   }
   for (size_t i = 0; i < fn.sig.parameters.size(); ++i) {
     if (type != fn.sig.parameters[i])
@@ -254,11 +278,17 @@ std::string discover(Context &ctx, NodeID id, const Value &args, SolverOptions o
     if (loop == &fn.body && goal && !contains(count, "local") && contains(*goal, "result") &&
         is(count, "arg"))
       append(templates, substitute(*goal, result, state, count, indexTerm));
-    if (loop->type == Type::I64) {
-      append(templates, Array{"eq", state, indexTerm});
-      append(templates, Array{"and", Array{"ge", state, 0}, Array{"le", state, indexTerm}});
-      append(templates, Array{"ge", state, 0});
-      append(templates, Array{"le", state, 0});
+    if (loop->type.kind() == Type::Kind::Integer) {
+      auto position = convertIndex(loop->type, indexTerm);
+      append(templates, Array{"eq", state, position});
+      auto upper = Array{"le", state, position};
+      if (loop->type.isSigned()) {
+        auto zero = numeral(loop->type, 0);
+        append(templates, Array{"and", Array{"ge", state, zero}, upper});
+        append(templates, Array{"ge", state, zero});
+        append(templates, Array{"le", state, zero});
+      } else
+        append(templates, upper);
     }
     if (!contains(seed, "local"))
       append(templates, Array{"eq", state, seed});

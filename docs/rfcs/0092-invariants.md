@@ -35,3 +35,24 @@ A discovery may establish a checkpoint without proving a requested exit.
 Return partial facts and no proposed change in that case. Proposals create
 a separate claim. Graph authorization, review and ordinary verification apply
 before acceptance. No discovery result itself counts towards a commit policy.
+
+## Modular recurrence templates
+
+Revision 2 of `discover_invariants` and `invariant_candidate` generates
+typed expressions for all signed and unsigned 8, 16, 32 and 64 bit
+accumulators. It also checks record fields with different widths in the
+same loop. The induction count remains an i64. When a step adds a fixed
+delta, cast the completed iteration count to the accumulator type before
+multiplication. The proposed sum has the same modular arithmetic as the
+original sequence.
+
+For a sum of the loop positions, evaluate `n * (n - 1) / 2` in i64
+before the cast. The maximum legal loop bound keeps this product within
+range. Narrowing the product before division could discard a required bit.
+An optional increment can wrap past its initial value, so proposed order
+bounds still need independent proof.
+
+The [inference test](../../tests/Integration/invariants.py) stages the
+resulting claims, checks the exit relation with the ordinary verifier and
+compares fresh and warm artifacts. It also rejects a widened postcondition
+that loses the original eight-bit wraparound.

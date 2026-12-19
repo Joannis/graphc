@@ -436,7 +436,9 @@ provide optional `request.requires` and `request.ensures`. Use a closed
 `site` from `graph.expressions` to investigate an intermediate result.
 Supply optional typed `hints` and a probe `limit` up to 32. For an outer
 loop, `["local",0]` denotes the accumulator and `["local",1]` the completed
-iteration count. Inspect `facts` and `established`. Preview the returned
+iteration count as an i64. Inferred recurrences preserve integer widths,
+including different widths in one record. Inspect `facts` and
+`established`. Preview the returned
 `changes` or copy the checkpoint into a draft claim and run `graph.verify`.
 See [RFC 0092](rfcs/0092-invariants.md).
 

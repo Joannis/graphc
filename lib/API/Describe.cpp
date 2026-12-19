@@ -129,8 +129,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "and limit. For a function optionally provide requires, ensures or a closed "
          "expression site. Review changes, then preview and verify separately."},
         {"scope", "One unconditional outer fold or each. At a checkpoint local 0 is state "
-                  "and local 1 is the completed iteration count. A proven checkpoint may "
-                  "still leave the requested exit property unresolved."}};
+                  "and local 1 is the completed i64 iteration count. Recurrences respect "
+                  "each field's integer width. A proven checkpoint may still leave the "
+                  "requested exit property unresolved."}};
   if (topic == "translation")
     return Object{
         {"format", "graphc.translation/1"},
