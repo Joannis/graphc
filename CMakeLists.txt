@@ -63,11 +63,12 @@ target_link_libraries(graphc_dialect PUBLIC GraphC::MLIR graphc_graph)
 add_library(graphc_abi lib/Lowering/ABI.cpp)
 target_link_libraries(graphc_abi PUBLIC graphc_graph)
 add_library(graphc_compiler lib/Lowering/Accelerator.cpp lib/Lowering/Materialize.cpp lib/Lowering/Lower.cpp
-  lib/Lowering/Codegen.cpp lib/Lowering/Units.cpp lib/Lowering/Catalog.cpp)
+  lib/Lowering/Codegen.cpp lib/Lowering/WebAssembly.cpp lib/Lowering/Units.cpp lib/Lowering/Catalog.cpp)
 target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE graphc_dialect)
 add_dependencies(graphc_compiler GraphCSemIncGen)
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  lib/Runtime/Browser.mjs lib/Runtime/Browser.html lib/Runtime/BrowserWorker.mjs
   include/graphc/Semantics/Storage.h lib/Runtime/Memory.h lib/Runtime/Memory.c
   lib/Runtime/TaskRuntime.h lib/Runtime/Tasks.c lib/Runtime/TaskCommand.c
   lib/Runtime/MemoryCommand.c lib/Runtime/Net.c lib/Runtime/Service.c lib/Runtime/Scheduler.c
@@ -94,6 +95,9 @@ file(READ lib/Runtime/Guard.c GRAPHC_GUARD_C)
 file(READ lib/Runtime/Command.c GRAPHC_COMMAND_C)
 file(READ lib/Runtime/Frame.c GRAPHC_FRAME_C)
 file(READ lib/Runtime/FrameCommand.c GRAPHC_FRAME_COMMAND_C)
+file(READ lib/Runtime/Browser.mjs GRAPHC_BROWSER_JS)
+file(READ lib/Runtime/Browser.html GRAPHC_BROWSER_HTML)
+file(READ lib/Runtime/BrowserWorker.mjs GRAPHC_BROWSER_WORKER)
 configure_file(cmake/Hosts.h.in generated/Hosts.h @ONLY)
 add_library(graphc_wire lib/API/JSON.cpp lib/API/Parse.cpp)
 target_link_libraries(graphc_wire PUBLIC graphc_graph PRIVATE GraphC::LLVM)
@@ -102,6 +106,9 @@ add_library(graphc_runtime lib/Runtime/Accelerator.cpp lib/Runtime/Input.cpp lib
   lib/Runtime/Runner.cpp lib/Runtime/Stream.cpp lib/Runtime/Reply.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp
   lib/Runtime/Library.cpp)
 target_include_directories(graphc_runtime PRIVATE "${PROJECT_BINARY_DIR}/generated")
+if(GRAPHC_WASM_LD)
+  target_compile_definitions(graphc_runtime PRIVATE GRAPHC_WASM_LD="${GRAPHC_WASM_LD}")
+endif()
 target_link_libraries(graphc_runtime PUBLIC graphc_compiler PRIVATE graphc_wire GraphC::LLVM)
 add_library(graphc_memory STATIC lib/Runtime/Memory.c)
 target_link_libraries(graphc_memory PRIVATE graphc_options)

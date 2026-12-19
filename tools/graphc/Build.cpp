@@ -9,6 +9,7 @@
 #include "graphc/Runtime/Library.h"
 #include "graphc/Runtime/Output.h"
 #include "graphc/Runtime/Service.h"
+#include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Library.h"
@@ -223,7 +224,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (build.expectedInterface &&
       (exports.names.empty() || *build.expectedInterface != exports.digest))
     throw Error("interface_mismatch", "public interface does not match the pinned digest");
-  if (run || build.entry || build.executable)
+  if (run || build.entry || build.executable || build.wasm)
     build.root = !build.root && !exports.names.empty()
                      ? exports.resolve(build.entry)
                      : selectEntry(engine.view(), build.root, build.entry);
@@ -248,7 +249,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (run || build.executable)
     runtimeMemory = options.runner.memoryBytes;
   auto resolutions = library::checkResolutions(
-      engine, options.policy, build.root, run && options.grants.has_value(), runtimeMemory);
+      engine, options.policy, build.root, run && options.grants.has_value(), runtimeMemory,
+      build.wasm ? std::optional<std::string_view>("wasm32-unknown-unknown") : std::nullopt);
   if (run) {
     if (options.grants)
       packages::checkProviderExecution(source, *build.root);
@@ -359,6 +361,27 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       result["output"] = Output(std::move(output)).page();
     if (read.requirePolicy)
       options.policy.identify(result, "verified_policy");
+    return result;
+  }
+  if (build.wasm) {
+    if (requireObjects)
+      throw Error("policy", "native object reproduction does not cover a WebAssembly build");
+    auto module = linkWebAssembly(engine, *build.root);
+    Object result{{"ok", true},
+                  {"entry", build.root->str()},
+                  {"browser", build.output->string()},
+                  {"target", "wasm32-unknown-unknown"},
+                  {"snapshot", engine.view().digest().hex()},
+                  {"units", module.manifest.at("objects").object().size()},
+                  {"artifact", module.manifest.at("sha256")},
+                  {"bytes", module.bytes.size()},
+                  {"resolutions", std::move(resolutions)},
+                  {"link_executions", 1},
+                  {"stats", statistics(engine, read.verbose)}};
+    if (read.requirePolicy)
+      options.policy.identify(result, "verified_policy");
+    read.view.describe(result, source);
+    publishBrowserModule(module, *build.output);
     return result;
   }
   bool materialize = build.output || build.executable;

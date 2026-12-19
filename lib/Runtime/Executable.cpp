@@ -3,7 +3,10 @@
 #include "Hosts.h"
 #include "Native.h"
 #include "ObjectExport.h"
+#include "graphc/API/JSON.h"
+#include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Service.h"
+#include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Semantics/Tasks.h"
 #include <cerrno>
@@ -16,6 +19,7 @@
 #include <llvm/Support/SHA256.h>
 #include <llvm/TargetParser/Triple.h>
 #include <poll.h>
+#include <set>
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -77,7 +81,7 @@ struct Attributes {
 // Run a fixed host tool with a private working directory. No shell, user
 // scripts or flags from a graph, manifest or adapter declaration.
 void driver(const Workspace &work, std::vector<std::string> arguments,
-            [[maybe_unused]] bool instrument) {
+            [[maybe_unused]] bool instrument, [[maybe_unused]] bool native = true) {
   Actions actions;
   Attributes attributes;
   auto *files = &actions.files;
@@ -107,7 +111,8 @@ void driver(const Workspace &work, std::vector<std::string> arguments,
   }
 #endif
 #ifdef __APPLE__
-  arguments.emplace_back("-mmacosx-version-min=14.0");
+  if (native)
+    arguments.emplace_back("-mmacosx-version-min=14.0");
 #endif
   std::vector<char *> argv;
   for (auto &arg : arguments)
@@ -151,6 +156,102 @@ void link(const Workspace &work, bool service, const host::NativePlan *plan) {
 }
 
 } // namespace
+
+BrowserModule linkWebAssembly(Engine &engine, NodeID entry) {
+#ifndef GRAPHC_WASM_LD
+  (void)engine;
+  throw Error("wasm", "configure GraphC with wasm-ld to link browser modules", entry.str());
+#else
+  Workspace work(std::filesystem::temp_directory_path());
+  auto sig = readSignature(engine.view(), entry, true);
+  std::set<NodeID> closure;
+  std::vector<NodeID> pending{entry};
+  while (!pending.empty()) {
+    auto id = pending.back();
+    pending.pop_back();
+    if (!closure.insert(id).second)
+      continue;
+    if (closure.size() > 256)
+      throw Error("limit", "browser application exceeds 256 functions", entry.str());
+    for (auto edge : engine.view().at(id).dependencies)
+      if (edge.kind == DependencyKind::Implementation)
+        pending.push_back(edge.target);
+  }
+  std::string units;
+  Object objects;
+  size_t budget = 64 * 1024 * 1024;
+  for (auto id : closure) {
+    auto obj = engine.run("wasm_object", id);
+    if (obj.bytes.size() > budget)
+      throw Error("limit", "WebAssembly objects exceed 64 MiB", entry.str());
+    budget -= obj.bytes.size();
+    auto file = id.str() + ".o";
+    work.write(file, obj.bytes);
+    objects.emplace(id.str(), Object{{"digest", obj.output.hex()},
+                                     {"revision", engine.view().at(id).revision.hex()}});
+    units += file + "\n";
+  }
+  auto bridge = engine.run("wasm_bridge", entry);
+  work.write("bridge.o", bridge.bytes);
+  work.write("units.rsp", units);
+  // All arguments and file names are fixed or generated from canonical UUIDs.
+  // Leave no WASI, libc or host imports. Guards write a record then trap.
+  driver(work,
+         {GRAPHC_WASM_LD, "--no-entry", "--export=graphc_run", "--export=graphc_status",
+          "--export=__heap_base", "--export-memory", "--strip-all", "--stack-first", "-z",
+          "stack-size=4194304", "--max-memory=67108864", "-o", "app.wasm", "bridge.o",
+          "@units.rsp"},
+         false, false);
+  auto file =
+      llvm::MemoryBuffer::getFile((work.directory / "app.wasm").string(), false, false);
+  if (!file || (*file)->getBufferSize() > 16 * 1024 * 1024 ||
+      !(*file)->getBuffer().starts_with(llvm::StringRef("\0asm\1\0\0\0", 8)))
+    throw Error("wasm", "invalid module or exceeds 16 MiB", entry.str());
+  auto bytes = (*file)->getBuffer();
+  Digest checksum{
+      llvm::SHA256::hash({reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()})};
+  Array reasons;
+  for (auto reason : GuardReasons)
+    reasons.emplace_back(reason);
+  Object manifest{{"format", "graphc.wasm/1"},
+                  {"entry", entry.str()},
+                  {"signature", sig.description()},
+                  {"target", "wasm32-unknown-unknown"},
+                  {"semantics", SemanticsVersion},
+                  {"guards", std::move(reasons)},
+                  {"input_words", sig.inputWidth()},
+                  {"result_words", sig.result.width()},
+                  {"objects", std::move(objects)},
+                  {"bridge", bridge.output.hex()},
+                  {"sha256", checksum.hex()},
+                  {"bytes", bytes.size()},
+                  {"adapter", hash("blob", host::BrowserAdapter).hex()}};
+  return {bytes.str(), std::move(manifest)};
+#endif
+}
+
+std::string_view browserAdapter() { return host::BrowserAdapter; }
+std::string_view browserPage() { return host::BrowserPage; }
+
+void publishBrowserModule(const BrowserModule &module, const Path &directory) {
+  if (directory.empty() || directory.string().find('\0') != std::string::npos)
+    throw Error("file", "invalid browser output directory");
+  Workspace staged(std::filesystem::absolute(directory).parent_path());
+  staged.write("app.wasm", module.bytes);
+  staged.write("manifest.json", json(module.manifest) + "\n");
+  staged.write("graphc.mjs", browserAdapter());
+  staged.write("worker.mjs", host::BrowserWorker);
+  staged.write("index.html", browserPage());
+  if (mkdir(directory.c_str(), 0700))
+    throw Error("file",
+                "cannot create new browser directory: " + std::string(std::strerror(errno)));
+  for (auto file : {"app.wasm", "manifest.json", "graphc.mjs", "worker.mjs", "index.html"}) {
+    std::error_code ec;
+    std::filesystem::create_hard_link(staged.directory / file, directory / file, ec);
+    if (ec)
+      throw Error("file", "cannot publish browser module: " + ec.message());
+  }
+}
 
 Digest host::compileAdapter(std::string_view source, const Path &destination,
                             std::span<const std::string> includes,

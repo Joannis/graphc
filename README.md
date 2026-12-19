@@ -30,8 +30,9 @@ See the [standard library](docs/stdlib.md), [acceptance demos and validation rec
 
 Use CMake 3.25+, Ninja, Python 3.10+ for graph generation and tests, SQLite 3.37+, libsodium, Z3
 with C++ headers (tested with 4.8.12 and 4.16.0) and the **22.1.8**
-LLVM and MLIR development packages with shared libraries and the X86 and AArch64
-backends. The build uses
+LLVM and MLIR development packages with shared libraries and the X86, AArch64 and
+WebAssembly backends. Install `wasm-ld` before configuring to enable [browser builds](docs/rfcs/0088-browser.md).
+The build uses
 LLVM's BLAKE3 implementation. CMake prefers a system GoogleTest 1.14+ and otherwise
 downloads a SHA-256 pinned GoogleTest 1.17.0 archive at configure time. Install
 GoogleTest first for an offline build.

@@ -271,7 +271,8 @@ Value explain(Engine &engine, const Value &args) {
       (query != defaultQuery && !(kind == NodeKind::Contract && query == "smt") &&
        !(kind == NodeKind::Function &&
          (query == "type_check" || query == "mlir" || query == "llvm_ir" ||
-          acceleratorFormat(query) || query == "reproduce"))))
+          query == "wasm_object" || query == "wasm_bridge" || acceleratorFormat(query) ||
+          query == "reproduce"))))
     throw Error("query", "no such built-in query for this node kind", target.str());
   auto inspection = engine.explain(query, target);
   auto fields = header(engine.view());

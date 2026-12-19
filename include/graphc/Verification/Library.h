@@ -36,7 +36,8 @@ Node pipeline(const Snapshot &, NodeID entry, std::span<const NodeID> subjects);
 Digest policyKey(const EvidencePolicy &);
 Array targetObjects(Engine &, NodeID);
 Array checkResolutions(Engine &, const EvidencePolicy &, std::optional<NodeID> root = {},
-                       bool live = false, std::optional<uint64_t> runtimeMemory = {});
+                       bool live = false, std::optional<uint64_t> runtimeMemory = {},
+                       std::optional<std::string_view> outputTarget = {});
 
 // Generate the five bindings for an already typed declaration. Only
 // contract nodes with matching subjects and formulas can back a guarantee.

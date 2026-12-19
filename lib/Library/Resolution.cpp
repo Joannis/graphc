@@ -85,7 +85,8 @@ Array targetObjects(Engine &engine, NodeID subject) {
 
 Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
                        std::optional<NodeID> root, bool live,
-                       std::optional<uint64_t> runtimeMemory) {
+                       std::optional<uint64_t> runtimeMemory,
+                       std::optional<std::string_view> outputTarget) {
   const auto &snapshot = engine.view();
   std::vector<NodeID> manifests;
   for (auto id : snapshot.select({NodeKind::Environment}))
@@ -132,6 +133,10 @@ Array checkResolutions(Engine &engine, const EvidencePolicy &policy,
                                   {"specialization", checked.output.hex()}});
       continue;
     }
+    if (outputTarget && data.at("target").at("triple").string() != *outputTarget)
+      throw Error("stale_resolution",
+                  "pinned target does not authorize " + std::string(*outputTarget),
+                  manifest.str());
     if (live && !readSignature(snapshot, entry).capabilities.empty()) {
       auto *mode = data.at("request").find("external");
       if (!mode || *mode != "live")

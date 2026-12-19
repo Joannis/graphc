@@ -4,6 +4,7 @@
 #include "Internal.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Packages/Native.h"
+#include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
@@ -239,7 +240,8 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
 
   Object policy;
   options.policy.identify(policy);
-  auto review = hash("app-review/1",
+  bool browser = flag(args, "wasm");
+  auto review = hash(browser ? "app-review/wasm/1" : "app-review/1",
                      encode(Array{files.identity().hex(), base.id(), base.digest().hex(),
                                   graph.digest().hex(), entry.str(), digest.hex(), policy,
                                   options.target.identity(), options.runner.identity(),
@@ -285,8 +287,9 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
       checkedPolicy = checkObligations(engine, entry, *rules, outstanding);
     }
     if (verified) {
-      selected = library::checkResolutions(engine, options.policy, entry, false,
-                                           options.runner.memoryBytes);
+      selected = library::checkResolutions(
+          engine, options.policy, entry, false, options.runner.memoryBytes,
+          browser ? std::optional<std::string_view>("wasm32-unknown-unknown") : std::nullopt);
       for (const auto &item : selected)
         if (auto *checked = item.find("semantic_obligations"))
           if (!rules || item.at("entry") != entry.str() ||
@@ -357,7 +360,24 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
       throw Error("conflict", "application graph changed while preparing commit");
   }
   files.validate();
-  if (buildApp)
+  if (browser) {
+    if (evidence)
+      throw Error("policy", "native object reproduction does not cover WebAssembly");
+    if (source.service || source.transport || host.compile || !host.links.isNull() ||
+        host.approvedPolicy || !sig.capabilities.empty())
+      throw Error("wasm",
+                  "browser applications cannot use native adapters, services or host grants");
+    result["target"] = "wasm32-unknown-unknown";
+  }
+  if (buildApp && browser) {
+    auto module = linkWebAssembly(engine, entry);
+    auto directory = files.output / ("web-" + NodeID::random().str());
+    publishBrowserModule(module, directory);
+    result["browser"] = directory.string();
+    result["artifact"] = module.manifest.at("sha256");
+    result["units"] = module.manifest.at("objects").object().size();
+    result["link_executions"] = 1;
+  } else if (buildApp)
     result.merge(app::build(engine, options, lock, entry, source.service, source.transport,
                             files.output, evidence, rules));
   if (run) {

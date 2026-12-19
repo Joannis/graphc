@@ -125,6 +125,8 @@ Value runApplication(int argc, char **argv, std::optional<int> &childStatus) try
       project.project = next();
     else if (flag == "--template" && init)
       put("template", next());
+    else if (flag == "--wasm" && op == "build")
+      put("wasm", true);
     else if (flag == "--checked" && init)
       put("checked", true);
     else if (flag == "--name" && init)
@@ -188,6 +190,8 @@ Value runApplication(int argc, char **argv, std::optional<int> &childStatus) try
   if (approvals.empty() && (!includes.empty() || !libraries.empty()))
     usage();
   bool native = !approvals.empty() || !links.empty();
+  if (args.contains("wasm") && native)
+    usage();
   if (native && op != "build" && !run)
     usage();
   if (run) {

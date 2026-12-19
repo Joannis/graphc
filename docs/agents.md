@@ -331,6 +331,19 @@ comparison. Floating kernels always require CPU agreement.
 The [GPU kernel ABI](rfcs/0087-gpu-kernels.md) documents WebGPU buffers
 and the supported pure subset.
 
+### Run a GraphC application in the browser
+
+Configure with `wasm-ld` on PATH. Use `graph.app_obligations` and
+`graph.app_test` in the project, then `graph.app_preview` with
+`wasm: true`. Pass its review to `graph.app_build` as `if_review` with
+`wasm: true`. Serve the returned `browser` directory on localhost or
+over HTTPS. Import `loadGraphC` from `./graphc.mjs`, await it and call
+the returned function with an argument array. Use the included page
+for interactive inputs. The CLI equivalent for a locked project is
+`graphc build --locked --wasm`. For a database use
+`graphc build DB --root UUID --wasm NEW_DIR`. For inline bytes use
+`graph.compile` with `emit: "wasm"`. See [browser ABI](rfcs/0088-browser.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

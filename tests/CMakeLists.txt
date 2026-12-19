@@ -184,6 +184,11 @@ add_test(NAME api.variants COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/variants.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})
 set_tests_properties(api.variants PROPERTIES TIMEOUT 180)
+if(GRAPHC_WASM_LD)
+  add_test(NAME api.wasm COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wasm.py --bin $<TARGET_FILE_DIR:graphc>)
+  set_tests_properties(api.wasm PROPERTIES TIMEOUT 180)
+endif()
 add_test(NAME api.gpu COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/gpu.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.gpu PROPERTIES TIMEOUT 180)

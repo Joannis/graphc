@@ -3,6 +3,9 @@
 #include <string_view>
 
 namespace graphc::host {
+inline constexpr std::string_view BrowserAdapter = R"grc(@GRAPHC_BROWSER_JS@)grc";
+inline constexpr std::string_view BrowserWorker = R"grc(@GRAPHC_BROWSER_WORKER@)grc";
+inline constexpr std::string_view BrowserPage = R"grc(@GRAPHC_BROWSER_HTML@)grc";
 inline constexpr std::string_view NativeHeader = R"grc(@GRAPHC_NATIVE_H@)grc";
 inline constexpr std::string_view OptionsHeader = R"grc(@GRAPHC_NATIVE_OPTIONS_H@)grc";
 inline constexpr std::string_view TransportHeader = R"grc(@GRAPHC_TRANSPORT_H@)grc";

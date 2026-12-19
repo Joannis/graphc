@@ -51,7 +51,7 @@ Array topics() {
           "policy",   "module",          "example",  "input",       "constant", "batch",
           "layout",   "capabilities",    "refactor", "equivalence", "memory",   "packages",
           "stdlib",   "service",         "native",   "flow",        "tasks",    "callbacks",
-          "generics", "differentiation", "gpu"};
+          "generics", "differentiation", "gpu",      "wasm"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -68,6 +68,22 @@ Value describe(const SessionOptions &options, const Value &args) {
                        "are runtime observations. Query fields:[tasks] for the declaration.";
     return help;
   }
+  if (topic == "wasm")
+    return Object{
+        {"format", "graphc.wasm/1"},
+        {"target", "wasm32-unknown-unknown"},
+        {"workflow",
+         "Use graph.compile with emit=wasm and an id or public entry for a base64 module, "
+         "manifest and ES module adapter. For a project use graph.app_build with wasm=true "
+         "or graphc build --wasm --locked. Serve the resulting directory on localhost or "
+         "HTTPS."},
+        {"host", "No imports. Use await createGraphC(bytes,manifest) from the adapter. "
+                 "Call the returned function with args, optional input Uint8Array and output "
+                 "capacity. "
+                 "Read result and output or catch a guard with code, node and site."},
+        {"limits", "Inline types and byte input/output only. No native handles, tasks or "
+                   "dynamic storage. "
+                   "Use BigInt or decimal strings for large integer arguments."}};
   if (topic == "gpu")
     return Object{
         {"payload",

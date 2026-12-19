@@ -1,5 +1,5 @@
 """Run a local browser application in an isolated profile, without a debug port."""
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
 import os
@@ -18,7 +18,7 @@ def chrome():
     return shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
 
 
-def in_browser(directory, program, timeout=30):
+def in_browser(directory, program, timeout=30, assets=None):
     """Run JS in a separate Chromium process. The script must return a JSON result."""
     endpoint = "/" + secrets.token_hex(16)
     results = queue.Queue()
@@ -35,13 +35,17 @@ def in_browser(directory, program, timeout=30):
             pass
 
         def do_GET(self):
-            if self.path != endpoint:
+            if self.path == endpoint:
+                mime, body = "text/html", application
+            elif assets and self.path in assets:
+                mime, body = assets[self.path]
+            else:
                 return self.send_error(404)
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.send_header("Content-Length", str(len(application)))
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(application)
+            self.wfile.write(body)
 
         def do_POST(self):
             size = int(self.headers.get("Content-Length", 0))
@@ -51,7 +55,7 @@ def in_browser(directory, program, timeout=30):
             self.send_response(204)
             self.end_headers()
 
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
         thread.start()
         url = f"http://127.0.0.1:{server.server_port}{endpoint}"

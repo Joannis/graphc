@@ -36,8 +36,9 @@ Value Session::execute(const Value &args) {
   Object result{{"id", subject.str()}};
   if (auto tasks = taskSchedule(engine.view(), subject); !tasks.isNull())
     result["tasks"] = describeTasks(tasks);
-  auto resolutions = library::checkResolutions(engine, options.policy, subject,
-                                               api::flag(args, "live"), runner.memoryBytes);
+  auto resolutions = library::checkResolutions(
+      engine, options.policy, subject, api::flag(args, "live"), runner.memoryBytes,
+      device == "cpu" ? std::nullopt : std::optional<std::string_view>("metal"));
   if (!resolutions.empty())
     result["resolutions"] = std::move(resolutions);
   std::optional<Input> supplied;

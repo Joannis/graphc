@@ -133,3 +133,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0085 — Checked semantic specialization](rfcs/0085-semantic-templates.md)
 - [0086 — Forward-mode automatic differentiation](rfcs/0086-forward-differentiation.md)
 - [0087 — MLIR GPU kernels and isolated device execution](rfcs/0087-gpu-kernels.md)
+- [0088 — Standalone browser WebAssembly](rfcs/0088-browser.md)

@@ -39,6 +39,8 @@ graphc_query_version(graphc_compiler GPU 1 ${gpu})
 graphc_query_version(graphc_compiler SHADER 1 ${gpu})
 graphc_query_version(graphc_compiler MLIR 10 ${sites} ${types} ${abi} ${dialect} lib/Lowering/Materialize.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
+graphc_query_version(graphc_compiler WASM 1 ${abi} ${types} ${dialect}
+  lib/Lowering/Lower.cpp lib/Lowering/WebAssembly.cpp lib/Lowering/WebAssembly.h)
 graphc_query_version(graphc_compiler OBJECT 5 ${abi} lib/Lowering/Codegen.cpp)
 set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Slots.h

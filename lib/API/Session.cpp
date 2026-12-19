@@ -3,12 +3,15 @@
 #include "Internal.h"
 #include "Library.h"
 #include "Structural.h"
+#include "graphc/API/JSON.h"
 #include "graphc/Lowering/Accelerator.h"
 #include "graphc/Packages/Package.h"
+#include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Component.h"
 #include "graphc/Verification/SMT.h"
 #include <algorithm>
+#include <llvm/Support/Base64.h>
 
 namespace graphc {
 namespace api {
@@ -24,22 +27,45 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
   (void)packages::installed(engine.view());
   registerVerification(engine, target, options.runner, options.solver);
   std::optional<NodeID> root;
-  if (args.find("id") || args.find("entry"))
-    root = selectedFunction(engine, args);
-  auto selected = library::checkResolutions(engine, options.policy, root);
   auto emit = text(args, "emit", "object");
+  if (args.find("id") || args.find("entry") || emit != "object")
+    root = selectedFunction(engine, args);
+  std::optional<std::string_view> backend;
+  if (emit == "wasm")
+    backend = "wasm32-unknown-unknown";
+  else if (acceleratorFormat(emit))
+    backend = emit;
+  auto selected = library::checkResolutions(engine, options.policy, root, false, {}, backend);
   bool verbose = flag(args, "verbose");
   auto describeUnit = [&](NodeID id, Object unit) {
     if (auto schedule = taskSchedule(engine.view(), id); !schedule.isNull())
       unit["tasks"] = describeTasks(schedule);
     return unit;
   };
+  if (emit == "wasm") {
+    if (args.find("triple"))
+      throw Error("target", "wasm always targets wasm32-unknown-unknown");
+    auto subject = root ? *root : selectedFunction(engine, args);
+    auto module = linkWebAssembly(engine, subject);
+    if (module.bytes.size() > 512 * 1024 || json(module.manifest).size() > 128 * 1024)
+      throw Error("limit", "use graphc build --wasm for large modules");
+    return Object{{"id", subject.str()},
+                  {"format", emit},
+                  {"target", "wasm32-unknown-unknown"},
+                  {"manifest", std::move(module.manifest)},
+                  {"encoding", "base64"},
+                  {"module", llvm::encodeBase64(module.bytes)},
+                  {"adapter", browserAdapter()},
+                  {"link_executions", 1},
+                  {"resolutions", std::move(selected)},
+                  {"stats", statistics(engine, verbose)}};
+  }
   if (emit != "object") {
     bool gpu = acceleratorFormat(emit);
     if (gpu && args.find("triple"))
       throw Error("target", "CPU triple does not select a GPU architecture");
     if (emit != "mlir" && emit != "llvm_ir" && !gpu)
-      throw Error("emit", "expected object, mlir, llvm_ir, gpu_mlir, metal or wgsl");
+      throw Error("emit", "expected object, mlir, llvm_ir, gpu_mlir, metal, wgsl or wasm");
     auto subject = root ? *root : selectedFunction(engine, args);
     auto result = engine.run(emit, subject);
     if (result.bytes.size() > 512 * 1024)

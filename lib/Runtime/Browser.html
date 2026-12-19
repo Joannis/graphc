@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GraphC · WebAssembly</title>
+<style>
+:root { color-scheme:light dark; font:16px/1.5 system-ui; }
+body { margin:7vh auto; width:min(92vw,47rem); }
+header { display:flex; align-items:center; justify-content:space-between; }
+h1 { margin:.25rem 0; font-size:2rem; letter-spacing:-.04em; }
+small { opacity:.75; }
+label { font-weight:550; }
+textarea,pre { box-sizing:border-box; width:100%; margin:.5em 0 1.5rem; font:15px/1.5 monospace;
+  border:1px solid #80808075; border-radius:.6rem; padding:1em; overflow-wrap:anywhere; white-space:pre-wrap; }
+pre { background:#8080800d; }
+button { border:0; border-radius:.5rem; font-weight:bold; font-size:1rem;
+  padding:.75rem 1.35rem; background:#126645; color:white; cursor:pointer; }
+button:disabled { opacity:.6; }
+#error { color:light-dark(#a32323,#ffabab); }
+</style></head>
+<body>
+<header><h1>GraphC</h1><small>WebAssembly · local execution</small></header>
+<pre id="signature">Loading application…</pre>
+<form id="call"><label for="args">Arguments <small>JSON array</small></label>
+<textarea id="args" rows="3" spellcheck="false">[]</textarea>
+<div id="bytes" hidden><label for="data">Input <small>UTF-8</small></label>
+<textarea id="data" rows="3"></textarea></div>
+<button id="run" disabled>Run function</button></form>
+<p id="error" role="alert"></p>
+<pre id="result" aria-live="polite" hidden></pre>
+<script type="module">
+const el = id => document.getElementById(id)
+const show = x => JSON.stringify(x, (_,v) => typeof v === "bigint" ? v.toString() : v, 2)
+try {
+  const manifest = await (await fetch("./manifest.json")).json()
+  el("signature").textContent = show(manifest.signature)
+  el("bytes").hidden = !manifest.signature.effects.includes("input")
+  el("run").disabled = false
+} catch (error) {
+  el("error").textContent = "Serve this directory over HTTPS or localhost. " + error
+}
+el("call").onsubmit = event => {
+  event.preventDefault()
+  el("error").textContent = ""
+  el("result").hidden = true
+  let worker, timer
+  function finish(message) {
+    clearTimeout(timer)
+    worker?.terminate()
+    el("run").disabled = false
+    if (message.error) el("error").textContent = message.error
+    else {
+      el("result").textContent = show(message)
+      el("result").hidden = false
+    }
+  }
+  try {
+    const args = JSON.parse(el("args").value)
+    el("run").disabled = true
+    worker = new Worker("./worker.mjs", {type:"module"})
+    worker.onmessage = event => finish(event.data)
+    worker.onerror = event => finish({error:event.message})
+    timer = setTimeout(() => finish({error:"Execution deadline reached"}), 10000)
+    worker.postMessage({args, input:el("data").value})
+  } catch (error) { finish({error:String(error)}) }
+}
+</script>
+</body></html>

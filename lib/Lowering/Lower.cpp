@@ -1,4 +1,5 @@
 #include "MLIR.h"
+#include "WebAssembly.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
@@ -53,6 +54,11 @@ void lowerGuards(mlir::ModuleOp module) {
 std::string lowerMLIR(std::string_view text, NodeID id, const Target &target,
                       bool printLLVMDialect) {
   target.validate();
+  return detail::lowerForLayout(text, id, target.triple, target.layout, printLLVMDialect);
+}
+
+std::string detail::lowerForLayout(std::string_view text, NodeID id, std::string_view triple,
+                                   std::string_view layout, bool printLLVMDialect) {
   detail::Session session;
   session.context.loadDialect<mlir::LLVM::LLVMDialect>();
   mlir::registerBuiltinDialectTranslation(session.context);
@@ -77,8 +83,8 @@ std::string lowerMLIR(std::string_view text, NodeID id, const Target &target,
   auto ir = mlir::translateModuleToLLVMIR(*module, ctx, symbol(id));
   if (!ir)
     throw Error("llvm_ir", session.diagnostics, id.str());
-  ir->setTargetTriple(llvm::Triple(target.triple));
-  ir->setDataLayout(target.layout);
+  ir->setTargetTriple(llvm::Triple(llvm::StringRef(triple)));
+  ir->setDataLayout(llvm::StringRef(layout));
   ir->setSourceFileName("graphc-" + id.str());
   for (auto &fn : *ir)
     if (!fn.isDeclaration())
