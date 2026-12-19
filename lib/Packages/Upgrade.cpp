@@ -18,8 +18,19 @@ void preserve(const std::string &name, const Release &oldRelease, const Module &
     throw Error("package_interface", "changed public module or default entry: " + name);
   for (const auto &[label, descriptor] : previous.exports) {
     auto item = current.exports.find(label);
-    if (item == current.exports.end() ||
-        item->second.description() != descriptor.description())
+    // An additional pinned theorem is a refinement only when every previous
+    // commitment remains byte-identical. Compare the entire descriptor after
+    // removing just the new pins, including any future descriptor fields.
+    auto preserves = [&] {
+      if (item == current.exports.end())
+        return false;
+      auto projected = item->second;
+      std::erase_if(projected.contracts, [&](const auto &pin) {
+        return !descriptor.contracts.contains(pin.first);
+      });
+      return projected.description() == descriptor.description();
+    };
+    if (!preserves())
       throw Error("package_interface", "removed or changed export " + name + "." + label,
                   descriptor.target.str());
   }
@@ -169,6 +180,34 @@ Plan plan(Store &store, const Transaction &current, const Lockfile &lock,
   if (targets.size() > 256)
     throw Error("limit", "at most 256 affected package exports per upgrade");
   EquivalenceChecker checker(store, before, after, {options.solver, options.cache});
+  // All obligations were evaluated under the launcher policy above. Report
+  // the exact new proofs independently of affected implementation bodies.
+  Array additions;
+  if (old) {
+    std::map<NodeID, const Evidence *> proofs;
+    for (auto &item : report.evidence)
+      if (item.kind == NodeKind::Contract && item.status == Status::Proven)
+        proofs.emplace(item.obligation, &item);
+    for (auto &[name, previous] : old->libraries) {
+      if (!next.libraries.contains(name))
+        continue;
+      for (auto &[label, descriptor] : previous.api.exports) {
+        auto &current = next.libraries.at(name).api.exports.at(label);
+        for (auto &[id, pin] : current.contracts) {
+          if (descriptor.contracts.contains(id))
+            continue;
+          if (!proofs.contains(id) || proofs.at(id)->subject != current.target ||
+              after.at(id).revision != pin)
+            throw Error("package_interface", "new export guarantee has no current proof",
+                        id.str());
+          additions.emplace_back(Object{{"export", name + "." + label},
+                                        {"id", id.str()},
+                                        {"revision", pin.hex()},
+                                        {"evidence", proofs.at(id)->output.hex()}});
+        }
+      }
+    }
+  }
   Array comparisons;
   bool ok = true;
   for (const auto &[id, label] : targets) {
@@ -183,6 +222,7 @@ Plan plan(Store &store, const Transaction &current, const Lockfile &lock,
   }
   result["compatibility"] = Object{{"ok", ok},
                                    {"affected", targets.size()},
+                                   {"added_guarantees", std::move(additions)},
                                    {"checked", comparisons.size()},
                                    {"comparisons", std::move(comparisons)},
                                    {"stats", checker.statistics()}};

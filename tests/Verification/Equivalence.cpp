@@ -49,6 +49,27 @@ TEST(Equivalence, ComparesTypedValuesAndRequiresTotalNonemptyDomains) {
   EXPECT_THROW(compare(x, x, unary, Array{"eq", Array{"proof_index"}, 0}), Error);
 }
 
+TEST(Equivalence, CheckedSignedProductRetainsFaultsAndExactInterval) {
+  Signature predicate{{Type::I64}, Type::Bool};
+  for (int64_t factor : std::array<int64_t, 4>{1, 2, 1000000000, INT64_MAX}) {
+    Value product = Array{"mul", x, factor};
+    Value fits =
+        Array{"and", Array{"ge", x, INT64_MIN / factor}, Array{"le", x, INT64_MAX / factor}};
+    Value checked = Array{"eq", Array{"div", product, x}, factor};
+    EXPECT_TRUE(
+        compare(Array{"if", Array{"eq", x, 0}, true, checked}, fits, predicate).proven());
+    EXPECT_EQ(compare(checked, fits, predicate, Array{"eq", x, 0}).status, Status::Disproven);
+  }
+  // Wrong factors, different divisors and negative factors keep division.
+  auto check = [&](Value factor, Value divisor, Value expected, bool result) {
+    auto test = Array{"eq", Array{"div", Array{"mul", x, factor}, divisor}, expected};
+    EXPECT_TRUE(compare(test, result, predicate, Array{"eq", x, 4}).proven());
+  };
+  check(2, x, 3, false);
+  check(2, 1, 2, false);
+  check(-1, x, -1, true);
+}
+
 TEST(Equivalence, NestedMutationsRequireEqualValuesGuardsAndStorageOperations) {
   const auto table = Type::map(Type::string(), Type::vector(Type::I64));
   Signature sig{

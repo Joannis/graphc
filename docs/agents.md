@@ -683,6 +683,12 @@ available events. Expect result 42. Finish with `graph.async_close`.
 Use `graph.async_send` for root mailbox input. See [RFC 0119](rfcs/0119-async-runtime.md)
 for deadlines, cancellation, backpressure and the interactive CLI.
 
+### Review a package refinement
+
+Inspect `compatibility.added_guarantees` separately from affected bodies
+in an upgrade preview. A new proof carries its own preconditions. Existing
+imports still pin full descriptors. See [RFC 0120](rfcs/0120-export-refinement.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

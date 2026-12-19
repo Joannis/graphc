@@ -17,6 +17,28 @@ Term variable(z3::context &z, std::string name, const Type &type) {
   return z.constant(name.c_str(), valueSort(z, type));
 }
 
+// Normalize a common checked-product test after both operands (including
+// the division guard) have been evaluated. For c > 0 and x != 0 the signed
+// quotient wrap(x*c)/x can equal c only when the product is representable.
+// On overflow the wrapped value has either the wrong sign or magnitude
+// strictly below |x|*c. The zero-divisor guard is independent of this equality.
+std::optional<Term> productCheck(const Term &quotient, const Term &factor) {
+  uint64_t bits;
+  if (!factor.is_numeral_u64(bits) || !bits || bits > INT64_MAX || !quotient.is_app() ||
+      quotient.decl().decl_kind() != Z3_OP_BSDIV)
+    return {};
+  auto product = quotient.arg(0), x = quotient.arg(1);
+  if (!product.is_app() || product.decl().decl_kind() != Z3_OP_BMUL ||
+      product.num_args() != 2 || !z3::eq(product.arg(0), x) ||
+      !z3::eq(product.arg(1), factor))
+    return {};
+  auto &z = quotient.ctx();
+  int64_t c = static_cast<int64_t>(bits);
+  auto fits = x >= z.bv_val(INT64_MIN / c, 64) && x <= z.bv_val(INT64_MAX / c, 64);
+  // SMT signed 0/0 is the all-ones value. A positive c cannot match.
+  return x != z.bv_val(0, 64) && fits;
+}
+
 // Reject impossible unrolls before building their intermediate SMT terms.
 // Count only guaranteed visits. Calls may add summaries, and storage and
 // induction have their own evaluation rules. The normal charges still apply.
@@ -415,6 +437,9 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
   auto rhs = child(1);
   switch (expr.op) {
   case Op::Eq:
+    if (expr.inputs.front().type == Type::I64)
+      if (auto condition = productCheck(lhs, rhs))
+        return *condition;
     return lhs == rhs;
   case Op::Ne:
     return lhs != rhs;

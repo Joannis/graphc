@@ -180,6 +180,45 @@ Plan propose(Store &store, const Transaction &tx, const Manifest &root,
               {.runner = Runner{GRAPHC_RUNNER}, .cache = cache, .access = access});
 }
 
+TEST(Packages, ExportRefinementPreservesPinsAndNeedsTheNewProof) {
+  auto bundle = [](std::string version, std::optional<Value> formula) {
+    auto library = manifest("math", version);
+    Store source(":memory:");
+    auto tx = source.begin();
+    tx.put(makeFunction(fn, unary, x));
+    Export item{fn, unary};
+    if (formula) {
+      auto law = makeContract(NodeID::named("published"), fn, true, *formula);
+      tx.put(law);
+      item.contracts[law.id] = law.revision;
+    }
+    tx.put(Module{{{"identity", item}}}.node(*library.module));
+    return pack(tx.preview(), library);
+  };
+  Store store(":memory:");
+  auto install = propose(store, store.begin(), app, {bundle("1.0.0", {})});
+  ASSERT_TRUE(install.transaction);
+  auto source = install.transaction->commit();
+  auto rejected = propose(store, store.begin(), app, {bundle("1.1.0", false)});
+  EXPECT_FALSE(rejected.transaction);
+  EXPECT_EQ(store.head().digest(), source.digest());
+
+  auto stronger = bundle("1.1.0", Array{"eq", x, Array{"result"}});
+  auto cold = propose(store, store.begin(), app, {stronger});
+  ASSERT_TRUE(cold.transaction);
+  auto warm = propose(store, store.begin(), app, {stronger});
+  auto fresh = propose(store, store.begin(), app, {stronger}, CacheMode::Disabled);
+  auto &additions = cold.result.at("compatibility").at("added_guarantees");
+  ASSERT_EQ(additions.array().size(), 1u);
+  EXPECT_EQ(additions, warm.result.at("compatibility").at("added_guarantees"));
+  EXPECT_EQ(additions, fresh.result.at("compatibility").at("added_guarantees"));
+  EXPECT_EQ(additions.array()[0].at("export"), Value("math.identity"));
+  EXPECT_EQ(cold.result.at("compatibility").at("affected"), Value(0));
+  warm.transaction->commit();
+  EXPECT_THROW(propose(store, store.begin(), app, {bundle("1.2.0", {})}), Error);
+  EXPECT_THROW(propose(store, store.begin(), app, {bundle("1.2.0", true)}), Error);
+}
+
 TEST(Packages, ArtifactRoundTripAndUntrustedFields) {
   auto original = math("1.0.0", x);
   EXPECT_EQ(Artifact::inspect(original.bytes).value(), original.release.value());

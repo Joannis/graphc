@@ -165,3 +165,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0117 — Proof-guided implementation planning](rfcs/0117-proof-guided-planning.md)
 - [0118 — Continuous verified optimization](rfcs/0118-continuous-optimization.md)
 - [0119 — Asynchronous task trees](rfcs/0119-async-runtime.md)
+- [0120 — Verified additions to a package export](rfcs/0120-export-refinement.md)

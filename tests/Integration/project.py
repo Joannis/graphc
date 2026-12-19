@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from standard_library import ORIGINAL
+
 
 def run(cwd, binary, *args, data="", fails=None):
     command = [binary, *args]
@@ -121,7 +123,7 @@ def discovery(base):
 def bootstrap(base, root, inner):
     first = json.loads(run(inner, cli, "init", "--jobs", "4"))
     assert first["ok"] and not first["unchanged"] and first["catalog_built"]
-    assert first["installed"] == 11 and first["releases"] >= 29
+    assert first["installed"] == 11 and first["releases"] >= 33
     assert first["verification"]["ok"] and first["verification"]["policy"] == "tested"
     assert first["verification"]["stats"]["test_executions"] > 0
     assert first["verification"]["stats"]["external_calls"] == 0
@@ -172,6 +174,15 @@ def bootstrap(base, root, inner):
     legacy = base / "previous bootstrap"
     (legacy / ".graphc").mkdir(parents=True)
     old = json.loads(pins)
+    # Recreate the pre-2.4 lock including the weaker testing dependency.
+    # This keeps the historical 24-release catalog and its lock digest fixed.
+    for name, version in (("std.collections", "2.3.0"), ("std.math", "2.3.0"),
+                          ("std.testing", "2.0.0"), ("std.time", "2.0.0")):
+        previous = old["packages"][name]
+        assert previous["manifest"]["version"] == "2.4.0"
+        previous["manifest"]["version"] = version
+        previous["digest"] = ORIGINAL[f"{name}@{version}"]
+    old["packages"]["std.testing"]["manifest"]["dependencies"]["std.collections"] = "^2.0.0"
     encoding = old["packages"]["std.encoding"]
     assert encoding["manifest"]["version"] == "2.2.0"
     encoding["manifest"]["version"] = "2.1.0"
@@ -240,16 +251,29 @@ def upgrade_bootstrap(root, config, lock, existing, current):
         "tested",
     ]
     review = json.loads(run(root, cli, *args, "--preview"))
-    assert review["ok"] and not review["staged"] and not review["compatibility"]["affected"]
+    assert review["ok"] and not review["staged"]
+    proof = review["compatibility"]
+    durations = {"std.time." + name for name in ("microseconds", "milliseconds", "seconds")}
+    assert proof["checked"] == proof["affected"] == len(durations)
+    assert {row["export"] for row in proof["comparisons"] if row["status"] == "proven"} == durations
+    assert {row["export"] for row in proof["added_guarantees"]} == durations | {
+        "std.collections.index_of", "std.collections.is_sorted", "std.math.max_of", "std.math.min_of"
+    }
     assert review["changes"] == [
+        {"from": "2.3.0", "name": "std.collections", "to": "2.4.0"},
         {"from": "2.1.0", "name": "std.encoding", "to": "2.2.0"},
         {"from": None, "name": "std.http", "to": "2.0.0"},
+        {"from": "2.3.0", "name": "std.math", "to": "2.4.0"},
         {"from": None, "name": "std.net", "to": "2.0.0"},
         {"from": None, "name": "std.resource", "to": "2.1.0"},
+        {"from": "2.0.0", "name": "std.testing", "to": "2.4.0"},
+        {"from": "2.0.0", "name": "std.time", "to": "2.4.0"},
     ]
     for metric in ("compilation_executions", "test_executions"):
         before, after = [item["verification"]["stats"][metric] for item in (existing, current)]
-        assert review["verification"]["stats"][metric] == after - before > 0
+        # Each changed conversion supersedes one compiled body and one existing test.
+        expected = after - before + len(durations)
+        assert review["verification"]["stats"][metric] == expected > 0, metric
     assert json.loads(run(root, cli, "init"))["lock_digest"] == existing["lock_digest"]
     applied = json.loads(run(root, cli, *args, "--if-review", review["review"]))
     assert applied["ok"] and applied["lock_digest"] == current["lock_digest"]
