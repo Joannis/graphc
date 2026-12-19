@@ -1,5 +1,6 @@
 #include "../Library/Templates.h"
 #include "../Verification/Differentiation.h"
+#include "Analyses.h"
 #include "Internal.h"
 #include "Library.h"
 #include "Structural.h"
@@ -109,6 +110,21 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
   if (op == "graph.compile")
     return compile(engine, selectedTarget(options, args), options, args);
   registerVerification(engine, options.target, options.runner, options.solver);
+  if (auto query = analysisQuery(op); !query.empty()) {
+    (void)packages::installed(engine.view());
+    auto subject = id(args);
+    if (!supportsAnalysis(query, engine.view().at(subject).kind))
+      throw Error("type", "unexpected subject for " + std::string(op), subject.str());
+    auto artifact = engine.run(query, subject, analysisParameters(args));
+    auto result = decode(artifact.bytes).object();
+    result["id"] = subject.str();
+    result["artifact"] = artifact.output.hex();
+    result["key"] =
+        hash("verification", artifact.identity.hex() + artifact.inputs.hex()).hex();
+    result["reusable"] = artifact.reusable;
+    result["stats"] = statistics(engine, flag(args, "verbose"));
+    return result;
+  }
   if (op == "graph.smt") {
     (void)packages::installed(engine.view());
     auto part = text(args, "part");
@@ -479,8 +495,8 @@ Value Session::call(std::string_view op, const Value &args) {
       return api::expressionDiff(base, snapshot, args);
     return api::diff(store, options, base, snapshot, args);
   }
-  if (op == "graph.compile" || op == "graph.verify" || op == "graph.counterexamples" ||
-      op == "graph.smt") {
+  if (!api::analysisQuery(op).empty() || op == "graph.compile" || op == "graph.verify" ||
+      op == "graph.counterexamples" || op == "graph.smt") {
     Engine engine(store, snapshot, options.cache);
     return api::run(engine, options, op, args);
   }

@@ -51,7 +51,8 @@ Array topics() {
           "policy",   "module",          "example",  "input",       "constant", "batch",
           "layout",   "capabilities",    "refactor", "equivalence", "memory",   "packages",
           "stdlib",   "service",         "native",   "flow",        "tasks",    "callbacks",
-          "generics", "differentiation", "gpu",      "wasm",        "pgo",      "live"};
+          "generics", "differentiation", "gpu",      "wasm",        "pgo",      "live",
+          "adequacy"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -84,6 +85,19 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"limits", "Inline types and byte input/output only. No native handles, tasks or "
                    "dynamic storage. "
                    "Use BigInt or decimal strings for large integer arguments."}};
+  if (topic == "adequacy")
+    return Object{
+        {"format", "graphc.adequacy/1"},
+        {"request", Object{{"requires", true},
+                           {"ensures", Array{"ge", Array{"result"}, 0}},
+                           {"intent", Array{"eq", Array{"result"}, Array{"arg", 0}}},
+                           {"influence", true}}},
+        {"workflow",
+         "Call graph.adequacy on a committed or draft contract with optional intent and "
+         "influence. For a function ID also supply ensures and optionally requires. Use "
+         "graph.explain with query spec_adequacy and the same request."},
+        {"scope", "Pure inline relation only. The body and its correctness are separate. "
+                  "Determinacy alone cannot establish unstated intent."}};
   if (topic == "live") {
     Value sum = Array{"add", Array{"arg", 0}, Array{"arg", 1}};
     return Object{

@@ -1,3 +1,4 @@
+#include "Analyses.h"
 #include "Internal.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
@@ -367,6 +368,9 @@ Object property(std::string_view key, const ToolSelection &selection) {
                            "check_derivative",
                            "wasm_object",
                            "wasm_bridge"};
+  if (key == "query")
+    for (auto analysis : Analyses)
+      std::get<Array>(result.at("enum").data).emplace_back(analysis.query);
   if (key == "expected" || key == "state" || key == "event")
     result["type"] = Array{"boolean", "number", "array", "object", "string"};
   if (key == "data" || key == "input" || key == "expected_output") {
@@ -787,6 +791,11 @@ const std::vector<Method> &methods() {
        "Use verbose to include successful results.",
        {},
        view({"id", "module", "policy", "verbose"}, true)},
+      {"graph.adequacy",
+       "Check a contract for empty domains, missing or ambiguous outputs and unmet intent. "
+       "Or use a function id with request.ensures. See topic adequacy.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.live_start",
        "Activate a verified committed (Event, State) -> {action, state} function. Provide "
        "typed state and optionally a pure state_check UUID. See topic live.",
@@ -851,7 +860,7 @@ const std::vector<Method> &methods() {
        "Inspect cached inputs, origin and the first unmatched read. Defaults to compilation "
        "or the node's obligation. Runs no query bodies.",
        {"id"},
-       view({"query", "triple", "verbose"}, true)},
+       view({"query", "triple", "verbose", "request"}, true)},
       {"graph.counterexamples",
        "List failed observations and solver witnesses, optionally for one subject or "
        "obligation.",
@@ -1149,6 +1158,11 @@ Array toolList(const ToolSelection &selection) {
       fields.emplace(key, property(key, selection));
     if (method.name.starts_with("stdlib."))
       semanticFields(fields, method.name);
+    else if (!analysisQuery(method.name).empty() || method.name == "graph.explain")
+      fields["request"] =
+          Object{{"type", "object"},
+                 {"description",
+                  "Typed analysis parameters. Use the same values for graph.explain."}};
     else if (method.name == "graph.profile")
       fields["request"] = Object{
           {"type", "object"},

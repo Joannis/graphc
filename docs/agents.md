@@ -371,6 +371,15 @@ To follow a branch in a running process, use
 time, for example `{"event":42}`, `{"status":true}` or `{"reload":{}}`.
 See [hot reload](rfcs/0090-live.md) for pure migrations and failure behavior.
 
+### Challenge a specification
+
+Call `graph.adequacy` on a contract ID or on a function ID with
+`request: {"requires":true,"ensures":["ge",["result"],0]}`.
+Include an optional `intent` postcondition to look for an admitted violation.
+Set `influence:true` to test for ignored arguments and a constant implementation.
+Inspect `checks` for witnesses and unresolved probes. Use `graph.verify`
+separately to check the body. See [RFC 0091](rfcs/0091-adequacy.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

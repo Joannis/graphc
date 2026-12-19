@@ -1,5 +1,6 @@
 #include "../Semantics/Functions.h"
 #include "../Verification/Assertions.h"
+#include "Analyses.h"
 #include "Internal.h"
 #include "Structural.h"
 #include "graphc/Lowering/Accelerator.h"
@@ -269,13 +270,16 @@ Value explain(Engine &engine, const Value &args) {
                                                                        : "";
   auto query = text(args, "query", defaultQuery);
   if (query.empty() ||
-      (query != defaultQuery && !(kind == NodeKind::Contract && query == "smt") &&
+      (query != defaultQuery && !supportsAnalysis(query, kind) &&
+       !(kind == NodeKind::Contract && query == "smt") &&
        !(kind == NodeKind::Function &&
          (query == "type_check" || query == "mlir" || query == "llvm_ir" ||
           query == "profile_binding" || query == "wasm_object" || query == "wasm_bridge" ||
           acceleratorFormat(query) || query == "reproduce"))))
     throw Error("query", "no such built-in query for this node kind", target.str());
-  auto inspection = engine.explain(query, target);
+  if (args.find("request") && !supportsAnalysis(query, kind))
+    throw Error("field", "request is only supported for analysis queries");
+  auto inspection = engine.explain(query, target, analysisParameters(args));
   auto fields = header(engine.view());
   fields["id"] = target.str();
   fields["query"] = query;

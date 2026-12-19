@@ -256,6 +256,7 @@ private:
   size_t budget = FormulaSlots;
 };
 
+bool canonicalize(Context &, z3::solver &, const Terms &, z3::model &, SolverOptions);
 bool selectWitness(Context &, z3::solver &, const Inputs &,
                    const std::optional<Term> &proofIndex, z3::model &, SolverOptions);
 SolverResult inconclusive(z3::solver &);

@@ -1,0 +1,30 @@
+#pragma once
+#include "Internal.h"
+
+namespace graphc::api {
+struct AnalysisQuery {
+  std::string_view operation;
+  std::string_view query;
+  bool function, contract;
+};
+inline constexpr AnalysisQuery Analyses[] = {
+    {"graph.adequacy", "spec_adequacy", true, true},
+};
+inline std::string_view analysisQuery(std::string_view operation) {
+  for (auto entry : Analyses)
+    if (entry.operation == operation)
+      return entry.query;
+  return {};
+}
+inline bool supportsAnalysis(std::string_view query, NodeKind kind) {
+  for (auto entry : Analyses)
+    if (query == entry.query)
+      return (kind == NodeKind::Function && entry.function) ||
+             (kind == NodeKind::Contract && entry.contract);
+  return false;
+}
+inline Value analysisParameters(const Value &args) {
+  auto *request = args.find("request");
+  return request && !request->object().empty() ? *request : Value{};
+}
+} // namespace graphc::api
