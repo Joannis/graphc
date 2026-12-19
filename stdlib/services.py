@@ -8,6 +8,7 @@ from .graph import (
     NUMBERS,
     TEXT,
     Package,
+    Result,
     a,
     add,
     at,
@@ -29,10 +30,12 @@ from .graph import (
     length,
     let,
     mul,
+    mut,
     prop,
     result,
     seq,
     sub,
+    try_alloc,
     view,
 )
 
@@ -292,3 +295,199 @@ def testing_package():
         prop(choose(eq(result, -1), True, ["not", at(a, result)])),
     )
     return p
+
+
+def checked_blocks(count, outcome, step):
+    # The accumulator is the number of bytes accepted so far or the first
+    # error. Only complete blocks permit another external call.
+    def iteration(state, index):
+        pos = mul(index, BLOCK)
+        remaining = sub(count, pos)
+        size = choose(["lt", remaining, BLOCK], remaining, BLOCK)
+        return choose(
+            ["is_ok", state],
+            choose(eq(["unwrap", state], pos), step(pos, size), state),
+            state,
+        )
+
+    return fold(["div", add(count, BLOCK - 1), BLOCK], outcome.ok(0), iteration, 256)
+
+
+def checked_read(outcome):
+    def fill(out):
+        def step(pos, size):
+            def accept(data):
+                copy_block = fold(
+                    length(data),
+                    0,
+                    lambda _, i: ["push", out, ["cast", I64, at(data, i)]],
+                    BLOCK,
+                )
+                return outcome.check(
+                    ["le", length(data), size], seq(copy_block, length(out)), "invalid_reply"
+                )
+
+            return let(
+                ["external", "io.read_at_checked", add(a, pos), size],
+                lambda reply: choose(
+                    ["is_ok", reply],
+                    let(["unwrap", reply], accept),
+                    outcome.fail(["unwrap_error", reply]),
+                ),
+            )
+
+        return checked_blocks(b, outcome, step)
+
+    def buffered(owner):
+        def publish(state):
+            return choose(
+                ["is_ok", state],
+                choose(["try_extend", c, owner], state, outcome.fail("insufficient_memory")),
+                state,
+            )
+
+        return let(mut(owner, fill), publish)
+
+    return choose(
+        valid_range(b),
+        choose(
+            eq(b, 0),
+            outcome.ok(0),
+            try_alloc(["alloc", BYTES, b], buffered, outcome.fail("insufficient_memory")),
+        ),
+        outcome.fail("invalid_range"),
+    )
+
+
+def checked_write(outcome):
+    def step(pos, size):
+        data = fold(
+            size,
+            ["vector", "u8", BLOCK],
+            lambda buf, i: ["append", buf, ["cast", "u8", at(b, add(pos, i))]],
+            BLOCK,
+        )
+
+        def accept(n):
+            return choose(
+                between(n, 0, size),
+                outcome.check(eq(n, size), add(pos, size), "short_write"),
+                outcome.fail("invalid_reply"),
+            )
+
+        return let(
+            ["external", "io.write_at_checked", add(a, pos), data],
+            lambda reply: choose(["is_ok", reply], let(["unwrap", reply], accept), reply),
+        )
+
+    return choose(
+        valid_range(length(b)),
+        checked_blocks(length(b), outcome, step),
+        outcome.fail("invalid_range"),
+    )
+
+
+def checked_io(p):
+    p.memory(
+        "read_text_checked",
+        [exclusive(TEXT)],
+        Result(I64, {"enum": ["invalid_utf8", "insufficient_memory"]}).type,
+        call("std.encoding.utf8_decode_checked", ["input_view"], a),
+        "Append the UTF-8 input page as Unicode scalars. Leave output intact on failure.",
+        case([""], {"ok": 1}, input="🍊"),
+        case(["text"], {"ok": 0}, input=""),
+        case(["text"], {"error": "invalid_utf8"}, input=b"\xff"),
+        effects=["input"],
+    )
+    errors = ["invalid_range", "permission_denied", "not_found", "io_failure", "invalid_reply"]
+    read = Result(I64, {"enum": [*errors, "insufficient_memory"]})
+    write = Result(I64, {"enum": [*errors, "short_write"]})
+    reads = {"io.read_at_checked": {"params": [I64, I64], "result": Result(CHUNK, read.error).type}}
+    writes = {"io.write_at_checked": {"params": [I64, CHUNK], "result": write.type}}
+    data = bytes(range(33))
+    first = ([4, 32], {"ok": list(data[:32])})
+    p.replace(
+        "read_at",
+        read.type,
+        checked_read(read),
+        "Append up to 8192 file bytes. Report a byte count or leave the destination unchanged on error.",
+        case(
+            [4, 70, binary("")], {"ok": 33}, replay=replay(reads, first, ([36, 32], {"ok": [32]}))
+        ),
+        case(
+            [4, 70, binary("a")],
+            {"error": "io_failure"},
+            replay=replay(reads, first, ([36, 32], {"error": "io_failure"})),
+        ),
+        case(
+            [4, 1, binary("")],
+            {"error": "invalid_reply"},
+            replay=replay(reads, ([4, 1], {"ok": [1, 2]})),
+        ),
+        case([-1, 1, binary("")], {"error": "invalid_range"}, replay=replay(reads)),
+        case([0, 0, binary("")], {"ok": 0}, replay=replay(reads)),
+        case([4, 68, binary("")], {"ok": 0}, replay=replay(reads, ([4, 32], {"ok": []}))),
+        params=[I64, I64, exclusive(BYTES)],
+        capabilities=reads,
+        inline=True,
+        semantic={
+            "limitations": [
+                "A short provider read ends the operation. File contents may change between blocks.",
+                "The provider must tag file errors separately from successful EOF.",
+            ]
+        },
+    )
+    first = ([7, list(data[:32])], {"ok": 32})
+    p.replace(
+        "write_at",
+        write.type,
+        checked_write(write),
+        "Write up to 8192 bytes and return the count. Stop immediately on short writes or provider errors.",
+        case([7, binary(data)], {"ok": 33}, replay=replay(writes, first, ([39, [32]], {"ok": 1}))),
+        case(
+            [7, binary(data)],
+            {"error": "short_write"},
+            replay=replay(writes, ([7, list(data[:32])], {"ok": 31})),
+        ),
+        case(
+            [7, binary(data)],
+            {"error": "permission_denied"},
+            replay=replay(writes, first, ([39, [32]], {"error": "permission_denied"})),
+        ),
+        case(
+            [7, binary("x")],
+            {"error": "invalid_reply"},
+            replay=replay(writes, ([7, [120]], {"ok": -1})),
+        ),
+        case([MAX, binary("x")], {"error": "invalid_range"}, replay=replay(writes)),
+        case([0, binary("")], {"ok": 0}, replay=replay(writes)),
+        capabilities=writes,
+        inline=True,
+        semantic={
+            "limitations": [
+                "A partial write or earlier successful blocks can remain visible after failure. No automatic retry."
+            ]
+        },
+    )
+
+
+def checked_clock(p):
+    clock = Result(I64, {"enum": ["clock_unavailable", "overflow"]})
+    caps = {"time.unix_ns_checked": {"params": [], "result": clock.type}}
+    p.replace(
+        "now_unix_ns",
+        clock.type,
+        ["external", "time.unix_ns_checked"],
+        "Read signed Unix nanoseconds. Zero is the epoch. Clock failure and overflow are errors.",
+        *(
+            case([], reply, replay=replay(caps, ([], reply)))
+            for reply in (
+                {"ok": 0},
+                {"ok": -1},
+                {"error": "clock_unavailable"},
+                {"error": "overflow"},
+            )
+        ),
+        capabilities=caps,
+        inline=True,
+    )

@@ -78,22 +78,26 @@ def finish_code():
     return ["if", ["ne", b, 0], low, single]
 
 
-def unescape():
+def unescape(checked=False, destination=None):
     # each binds parser state, current scalar and index above the mutable string.
     left = field(x, "left")
     high = field(x, "high")
-    code = ["add", ["mul", field(x, "code"), 16], ["call", HEX, y]]
+    out = w if destination is None else destination
+    digit = ["call", HEX, y]
+    if checked:
+        digit = ["let", digit, ["assert", ["is_ok", x], ["unwrap", x]]]
+    code = ["add", ["mul", field(x, "code"), 16], digit]
     digits = [
         "if",
         ["eq", left, 1],
-        ["call", FINISH, w, high, code],
+        ["call", FINISH, out, high, code],
         state(code, high, ["sub", left, 1]),
     ]
     escaped = [
         "if",
         ["eq", y, 117],
         state(high=high, left=4),
-        ["assert", ["eq", high, 0], ["let", ["push", w, ["call", ESCAPE, y]], state()]],
+        ["assert", ["eq", high, 0], ["let", ["push", out, ["call", ESCAPE, y]], state()]],
     ]
     normal = [
         "if",
@@ -102,11 +106,13 @@ def unescape():
         [
             "assert",
             both(["eq", high, 0], ["ne", y, 34], ["ge", y, 32]),
-            ["let", ["push", w, y], state()],
+            ["let", ["push", out, y], state()],
         ],
     ]
     step = ["if", ["gt", left, 0], digits, ["if", field(x, "slash"), escaped, normal]]
     valid = ["eq", ["each", a, state(), step], state()]
+    if destination is not None:
+        return valid
     return ["let", ["alloc", "string", ["length", a]], ["assert", ["mut", x, valid], ["move", x]]]
 
 

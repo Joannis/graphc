@@ -70,6 +70,8 @@ struct LibrarySource {
         api.exports.emplace(label, item);
         auto description = item.description();
         description["description"] = doc;
+        if (auto *wrapper = payload.find("inline"))
+          description["inline"] = *wrapper;
         if (const auto *semantic = fn.find("semantic")) {
           auto bindings = library::bindings(id, item.signature, *semantic, tests,
                                             item.contracts.empty() ? nullptr : &nodes.back());
@@ -123,10 +125,20 @@ Value list(std::string_view selected) {
 }
 
 Value build(Store &store, const SessionOptions &options, std::vector<Artifact> &artifacts,
-            const Manifest *project) {
+            const Manifest *project, const Lockfile *bootstrap) {
   Array reports;
   std::vector<Release> catalog;
   std::set<std::string, std::less<>> needed;
+  // An init lock records the newest bundled release per package at
+  // creation. A later recipe must not change the old index or add proofs
+  // and dependencies to the work needed for a repair.
+  auto available = [&](const Manifest &recipe) {
+    if (!bootstrap)
+      return true;
+    auto pin = bootstrap->packages.find(recipe.name);
+    return pin == bootstrap->packages.end() ||
+           recipe.version.precedence(pin->second.manifest.version) <= 0;
+  };
   if (project) {
     for (auto &[name, range] : project->dependencies)
       needed.insert(name);
@@ -134,7 +146,7 @@ Value build(Store &store, const SessionOptions &options, std::vector<Artifact> &
     // precisely the prerequisites of the requested standard packages.
     for (auto it = std::rbegin(recipes); it != std::rend(recipes); ++it) {
       auto recipe = Manifest::parse(readRecipe(*it).at("manifest"));
-      if (needed.contains(recipe.name))
+      if (needed.contains(recipe.name) && available(recipe))
         for (auto &[dep, range] : recipe.dependencies)
           needed.insert(dep);
     }
@@ -148,6 +160,8 @@ Value build(Store &store, const SessionOptions &options, std::vector<Artifact> &
   for (auto recipe : recipes) {
     auto source = readRecipe(recipe);
     if (project && !needed.contains(source.at("manifest").at("name").string()))
+      continue;
+    if (bootstrap && !available(Manifest::parse(source.at("manifest"))))
       continue;
     LibrarySource library(source);
     // A project may already contain an application and earlier versions.
@@ -188,7 +202,7 @@ Manifest application() {
   Manifest root{"local.app", Version::parse("1.0.0"), {}, {}};
   for (auto recipe : recipes) {
     auto manifest = Manifest::parse(readRecipe(recipe).at("manifest"));
-    root.dependencies.try_emplace(manifest.name, Range::parse("^2.0.0"));
+    root.dependencies.try_emplace(manifest.name, Range::parse("^3.0.0"));
   }
   return root;
 }

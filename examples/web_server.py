@@ -55,8 +55,8 @@ def changes(call):
     advance = find("net.advance")
     send = select(**send_requirements(signature, SEND_MS))
     read = find("http.read_request", ["eq", ["arg", 0], BODY_LIMIT])
-    route = find("http.route")
     complete = ["eq", ["field", ["arg", 1], "status"], 200]
+    route = find("http.route", complete)
     body = find("http.body", complete)
     header = find("http.header", complete)
     query = find("http.query", complete)
@@ -91,10 +91,16 @@ def changes(call):
     name = ["literal", header["signature"]["params"][2], "X-Request-ID"]
     start = ["field", FIRST, "start"]
     value = ["slice", ["input_view"], start, ["field", FIRST, "count"]]
+    missing = ["literal", header["signature"]["result"]["error"], "not_found"]
     request_id = [
         "let",
         invoke(header, ["input_view"], FIRST, name),
-        ["if", ["lt", start, 0], 0, invoke(extra, name, value)],
+        [
+            "if",
+            ["is_ok", FIRST],
+            ["let", ["unwrap", FIRST], invoke(extra, name, value)],
+            ["assert", ["eq", ["unwrap_error", FIRST], missing], 0],
+        ],
     ]
     html = [
         "add",
@@ -127,11 +133,19 @@ def changes(call):
     echo_route = ["or", post, ["or", match("GET", "/echo"), match("HEAD", "/echo")]]
     fallback = ["if", echo_route, echo, prefix(404, "text", 0)]
     routes = serve_page("/", page, serve_page("/count", count, fallback))
-    status = ["field", FIRST, "status"]
-    output = ["if", ["eq", status, 200], routes, prefix(status, "text", 0)]
     more = invoke(advance, EVENT)
-    ready = ["let", output, invoke(send, ["field", EVENT, "peer"], SEND_MS)]
-    handle = ["let", invoke(read, BODY_LIMIT), ["if", ["eq", status, 0], more, ready]]
+    reply = invoke(send, ["field", EVENT, "peer"], SEND_MS)
+    reject = ["if", ["eq", FIRST, 0], more, ["let", prefix(FIRST, "text", 0), reply]]
+    handle = [
+        "let",
+        invoke(read, BODY_LIMIT),
+        [
+            "if",
+            ["is_ok", FIRST],
+            ["let", ["unwrap", FIRST], ["let", routes, reply]],
+            ["let", ["unwrap_error", FIRST], reject],
+        ],
+    ]
 
     def on(kind):
         tag = signature["interface"]["params"][0]["record"]["kind"]

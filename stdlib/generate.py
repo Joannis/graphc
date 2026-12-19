@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 
+from .checked import checked_release
 from .collections import collections_package
 from .composition import verified_operations
 from .coverage import durations, extrema, search
@@ -38,7 +39,7 @@ def packages(*, historical=False):
     yield json_package()
 
 
-def releases():
+def historical_releases():
     # Reconstitute the original release line from the shared function bodies.
     # Do not change old obligations or imports when attaching new guarantees.
     # The acceptance test pins the digests of all nine original bundles.
@@ -101,6 +102,14 @@ def releases():
     testing.manifest["dependencies"]["std.collections"] = "^2.4.0"
     testing.manifest["version"] = "2.4.0"
     yield testing
+
+
+def releases():
+    yield from historical_releases()
+    # Build fresh recipes so preparing 3.x can never mutate a historical
+    # release retained by the caller. Keep the original dependency order.
+    for package in {p.name: p for p in historical_releases()}.values():
+        yield checked_release(package)
 
 
 def main(output):

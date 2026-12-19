@@ -90,18 +90,19 @@ Object serviceTemplate(Object &imports, Array &cases) {
       Array{"eq", Array{"field", event, "kind"}, Array{"literal", kind, "received"}};
   auto advance = Array{"call", "$advance", event};
   auto request = Array{"ref", "request"};
-  auto status = Array{"field", request, "status"};
-  auto ok = Array{"eq", status, 200};
+  auto send = Array{"call", "$send", Array{"field", event, "peer"}, 5000};
+  // try binds the error code in the failure branch, and validated request
+  // metadata in the success continuation. Zero means the head is incomplete.
+  auto reject =
+      Array{"block", Array{"return_if", Array{"eq", request, 0}, advance},
+            Array{"do", Array{"call", "$headers", request, media, 0}}, Array{"return", send}};
   std::string message = "Hello from GraphC!\n";
-  auto handle = Array{
-      "block",
-      Array{"bind", "request", Array{"call", "$read", 4096}},
-      Array{"return_if", Array{"eq", status, 0}, advance},
-      Array{"do",
-            Array{"call", "$headers", status, media, Array{"if", ok, message.size(), 0}}},
-      Array{"do", Array{"if", Array{"and", ok, Array{"not", Array{"field", request, "head"}}},
-                        Array{"emit_text", message}, 0}},
-      Array{"return", Array{"call", "$send", Array{"field", event, "peer"}, 5000}}};
+  auto handle =
+      Array{"block", Array{"try", "request", Array{"call", "$read", 4096}, std::move(reject)},
+            Array{"do", Array{"call", "$headers", 200, media, message.size()}},
+            Array{"do", Array{"if", Array{"field", request, "head"}, 0,
+                              Array{"emit_text", message}}},
+            Array{"return", send}};
   auto action = Array{"ref", "action"};
   auto reply = Object{{"action", action}, {"state", Array{"arg", 1}}};
   auto body = Array{"block", Array{"bind", "action", Array{"if", received, handle, advance}},
@@ -136,6 +137,9 @@ Object serviceTemplate(Object &imports, Array &cases) {
               std::to_string(message.size()) + "\r\n\r\n";
   receive("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", head + message);
   receive("HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n", head);
+  receive("GET / HTTP/1.1\r\n\r\n",
+          "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: text/plain; "
+          "charset=utf-8\r\nContent-Length: 0\r\n\r\n");
   return {{"interface", std::move(iface)}, {"body", std::move(body)}};
 }
 
@@ -175,9 +179,8 @@ Value scaffold(Files &files, const Value &args) {
   auto name = text(args, "name", "local.app");
   Manifest manifest{name, Version::parse("0.1.0"), NodeID::random(), {}};
   if (service) {
-    for (auto dependency : {"std.net", "std.http"})
-      manifest.dependencies.emplace(dependency, Range::parse("^2.0.0"));
-    manifest.dependencies.emplace("std.resource", Range::parse("^2.1.0"));
+    for (auto dependency : {"std.net", "std.http", "std.resource"})
+      manifest.dependencies.emplace(dependency, Range::parse("^3.0.0"));
   }
   (void)Manifest::parse(manifest.value());
   for (const auto *path :

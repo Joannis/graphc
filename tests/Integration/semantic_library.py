@@ -1140,7 +1140,7 @@ def main():
         data, grants = root / "input.json", root / "grants.json"
         data.write_text("{}")
         grants.write_text(
-            json.dumps(command(sys.executable, EXAMPLES / "stdlib" / "provider.py", "--read", data))
+            json.dumps(command(sys.executable, EXAMPLES / "stdlib" / "provider.py", "--legacy", "--read", data))
         )
         with Client(mcp, database, *FLAGS, "--capabilities", grants) as client:
             scores = discovery(client)

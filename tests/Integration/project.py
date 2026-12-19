@@ -123,7 +123,7 @@ def discovery(base):
 def bootstrap(base, root, inner):
     first = json.loads(run(inner, cli, "init", "--jobs", "4"))
     assert first["ok"] and not first["unchanged"] and first["catalog_built"]
-    assert first["installed"] == 11 and first["releases"] >= 33
+    assert first["installed"] == 11 and first["releases"] >= 44
     assert first["verification"]["ok"] and first["verification"]["policy"] == "tested"
     assert first["verification"]["stats"]["test_executions"] > 0
     assert first["verification"]["stats"]["external_calls"] == 0
@@ -132,6 +132,7 @@ def bootstrap(base, root, inner):
     assert json.loads(config.read_text())["sources"][0]["directory"] == "catalog"
     lock = meta / "graphc.lock"
     pins = lock.read_bytes()
+    assert {v["manifest"]["version"] for v in json.loads(pins)["packages"].values()} == {"3.0.0"}
     assert (meta / ".gitignore").read_text().splitlines() == [
         "/graph.sqlite*",
         "/catalog/",
@@ -169,11 +170,26 @@ def bootstrap(base, root, inner):
     assert restored["verification"]["snapshot"] == first["verification"]["snapshot"]
     assert copy.read_bytes() == pins
     assert talk(base, ("graph.packages", {}), flags=("--project", clone))[0] == installed
+    # Resolve the prior default line out of the new catalog, then restore it
+    # with init. Its original index cannot include any newer 3.x releases.
+    historical = base / "last version two"
+    previous_meta = historical / ".graphc"
+    previous_meta.mkdir(parents=True)
+    manifest = historical / "legacy.json"
+    application = json.loads(pins)["root"]
+    application["dependencies"] = dict.fromkeys(application["dependencies"], "^2.0.0")
+    manifest.write_text(json.dumps(application))
+    previous_lock = previous_meta / lock.name
+    run(root, cli, "package", "resolve", "--manifest", manifest, "--packages", config,
+        "--out", previous_lock)
+    version_two = json.loads(run(historical, cli, "init"))
+    assert version_two["installed"] == 11 and version_two["releases"] == 33
+    old = json.loads(previous_lock.read_text())
+    assert version_two["lock_digest"] != first["lock_digest"]
     # A previous eight-package bootstrap lock must still reproduce its
     # original catalog. Reinitialization never silently adds service packages.
     legacy = base / "previous bootstrap"
     (legacy / ".graphc").mkdir(parents=True)
-    old = json.loads(pins)
     # Recreate the pre-2.4 lock including the weaker testing dependency.
     # This keeps the historical 24-release catalog and its lock digest fixed.
     for name, version in (("std.collections", "2.3.0"), ("std.math", "2.3.0"),
@@ -225,7 +241,7 @@ def bootstrap(base, root, inner):
     )
     assert json.loads(run(legacy, cli, "init"))["unchanged"]
     assert json.loads(original.read_text()) == old
-    upgrade_bootstrap(legacy, config, lock, restored, first)
+    upgrade_bootstrap(legacy, previous_meta / config.name, previous_lock, restored, version_two)
     corrupt = json.loads(pins)
     corrupt["root"]["name"] = "different.app"
     copy.write_text(json.dumps(corrupt))

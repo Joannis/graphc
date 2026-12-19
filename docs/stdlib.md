@@ -7,7 +7,7 @@ UUID as a call to any other installed function.
 
 See [semantic discovery](semantic-library.md) to request an operation by
 type and guarantee, inspect evidence and compose calls. Each public
-function in the 2.x packages has separate capability, specification,
+function in the 2.x and 3.x packages has separate capability, specification,
 implementation, evidence and applicability records. Only proved predicates
 establish formal laws.
 
@@ -20,8 +20,9 @@ storage under one budget.
 ## Build and inspect
 
 For a new project, `graphc init` builds the local catalog and installs all
-eleven packages at reviewed versions. Start [`graph-mcp`](agents.md#project-discovery)
-in that project. Use the individual commands below for a custom selection.
+eleven packages on the checked 3.x line. Start [`graph-mcp`](agents.md#project-discovery)
+in that project. The following custom selection uses the original 2.x
+JSON Lines example and its matching manifest.
 
 ```sh
 cli=build/dev/graphc
@@ -51,14 +52,56 @@ uses only `std.collections` and `std.json` directly. Use
 `graphc stdlib list` without a package name to see all available release
 descriptors. Select only direct dependencies' public UUIDs in calls.
 
-The catalog contains both release lines. Existing 1.x locks retain their
-original artifact digests. Use `^2.0.0` to request the semantic releases.
-The new public contract pins for `std.math` and `std.time` change their
-export descriptors. To migrate an application using these packages, install
-the new dependencies in a fresh store and verify the consumer against them.
-Ordinary updates still require the original public descriptors.
-`std.encoding` 2.1.0 preserves every descriptor from 2.0.0, and 2.2.0
-adds only `hex_decode_checked`.
+Existing 1.x and 2.x locks retain their original artifact digests. To
+migrate, request `^3.0.0` for direct standard dependencies in a fresh
+store, inspect the changed signatures, update callers and verify them.
+Ordinary package updates still require the original public descriptors.
+
+## Checked results
+
+The 3.x packages report recoverable errors through GraphC's ordinary typed
+Result. For example, `math.divide(0, 3)` returns `{"ok":0}` and
+`math.divide(3, 0)` returns `{"error":"division_by_zero"}`. Propagate a
+Result with `try`, return it intact or branch on `is_ok` before projecting
+the active arm. For a multi-stage plan, include
+`"recovery":{"format":"graphc.obligations/1","operations":{}}` in
+`request`. The [ID file example](semantic-library.md#prove-a-multi-input-program)
+checks each intermediate result and propagates errors.
+
+| 3.x operation | Outcome |
+| --- | --- |
+| `math.abs`, `checked_add`, `checked_sub`, `checked_mul`, `gcd`, `sum` | Signed result or `overflow`. An empty sum succeeds with zero. |
+| `math.divide`, `math.clamp` | Division checks zero and overflow. Clamp rejects an `invalid_interval`. |
+| `math.min_of`, `max_of`, `min_index`, `max_index`, `mean`, `variance` | Empty data gives `empty`. Mean also checks partial sums for overflow. |
+| `collections.index_of`, `first_below`, `string.find` | Zero-based position or `not_found`. |
+| `collections.lower_bound`, `sort_group` | The insertion position can equal the length. Reject `unsorted` input or an `invalid_index` for group sorting. |
+| `string.parse_i64`, `json.parse_i64`, `json.parse_bool` | Invalid grammar gives `invalid_syntax`. Integers also check the signed range. |
+| `time.seconds`, `milliseconds`, `microseconds`, `after`, `between`, `from_unix` | Checked nanoseconds. Fractional nanoseconds must be in 0 through 999,999,999. |
+| `testing.first_failure` | First failing index or `all_passed`. |
+
+Use the following recoverable forms with an exclusive final argument.
+They append to the existing contents, return the number of new elements
+and leave the destination intact on an error, including `insufficient_memory`.
+Each takes the source arguments of the strict operation, with text or
+bytes borrowed for the duration of the call.
+
+| Package | Operations ending in `_checked` | Destination |
+| --- | --- | --- |
+| `std.encoding` | `hex_decode`, `base64_decode`, `utf8_decode` | Bytes for hex and Base64, text for UTF-8 |
+| `std.io` | `read_text` | Text |
+| `std.string` | `substring` | Text |
+| `std.collections` | `scale`, `filter_range` | Integer vector |
+| `std.http` | `url_decode` | Bytes |
+| `std.json` | `parse` | Token vector |
+| `std.json` | `compact`, `unescape`, `parse_string`, `member`, `element` | Text |
+
+For example, `json.member_checked` distinguishes malformed syntax, an
+excessive nesting depth, the wrong root kind, an absent member and lack
+of memory. A selected JSON null value appends the four characters `null`.
+The original owner-returning forms fail the invocation on invalid input.
+Check the execution report for invocation failures even when returning a
+Result. They include assertion failures, worker limits and grant denial.
+See [RFC 0144](rfcs/0144-checked-standard-library.md) for limits and trust.
 
 ## Operation families
 
@@ -87,8 +130,9 @@ minus and 1 to 19 digits. Arithmetic guards reject overflow, including
 an overflowing partial sum. The integer mean uses that checked sum.
 Variance uses a one-pass binary64 update and can incur rounding error.
 
-The 2.2 releases add six operations. `collection.first_below` finds the first
-element smaller than the threshold or returns the vector length.
+The 2.2 releases added six operations. The old `collection.first_below` found
+the first element smaller than the threshold or returned the vector length.
+Use `collection.prefix_at_least` in 3.x when a prefix count is desired.
 `string.ascii_prefix` counts leading ASCII scalars for strings of at most
 16,777,216 scalars. Both use induction over the input and quantify over the
 entire preceding prefix. The other four form the [verified ID file
@@ -102,10 +146,11 @@ the representable interval and establish exact nanosecond results on it.
 Use the matching `std.testing` 2.4 release when upgrading `std.collections`.
 Its sortedness assertion pins the stronger public descriptor.
 
-The 2.3 releases of `std.collections` and `std.math` expose seven
+The 2.3 releases of `std.collections` and `std.math` introduced seven
 [generic declarations](../stdlib/generics.py). Both three-element sorting
 networks, first-below search, minimum, maximum and clamp accept integer
-element types. `collection.get_or` returns a selected element or its
+element types. In 3.x use `prefix_at_least` and `clamp_ordered` for
+the corresponding generic families. `collection.get_or` returns a selected element or its
 fallback for an out-of-range index. It accepts a variable array length
 and copyable inline elements, including records without floating-point
 fields. See [the proof rule](rfcs/0053-semantic-generics.md).
@@ -119,22 +164,32 @@ See [their typed definitions](../stdlib/specializations.py) and the
 
 ## Decode untrusted hex text
 
-Use `std.encoding.hex_decode_checked` from `std.encoding@2.2.0` for input
-that may be malformed. It borrows a string and returns an owned record.
-Check `status` before using `data`. Empty input is valid.
+In 3.x `std.encoding.hex_decode_checked` borrows a string and appends to
+an exclusive bytes destination. The [example caller](../examples/stdlib/checked_hex_v3.json)
+uses `try_alloc` for the buffer and `try` to propagate a decoding failure
+before emitting anything. Empty input is valid.
 
-| Input | `status` | `data` |
+```sh
+cli=build/dev/graphc
+work=$(mktemp -d)
+db=$("$cli" init "$work" --jobs 3 | jq -er .database)
+entry=$("$cli" apply "$db" --policy tested --allow-spec-changes \
+  < examples/stdlib/checked_hex_v3.json | jq -er .refs.decode)
+jq -nc --arg id "$entry" '{id:$id,inputs:[["00aBff"],[""],["abc"],["00x0"]]}' \
+  | "$cli" call "$db" graph.execute --policy tested | jq '{results,outputs}'
+```
+
+| Input | Result | Appended bytes |
 | --- | --- | --- |
-| `"00aBff"` | `ok` | `{"hex":"00abff"}` |
-| `""` | `ok` | `{"hex":""}` |
-| `"abc"` | `odd_length` | `{"hex":""}` |
-| `"00x0"` | `invalid_digit` | `{"hex":""}` |
+| `"00aBff"` | `{"ok":3}` | `00 ab ff` |
+| `""` | `{"ok":0}` | None |
+| `"abc"` | `{"error":"odd_length"}` | None |
+| `"00x0"` | `{"error":"invalid_digit"}` | None |
 
 Length is checked first, in Unicode scalars. Only ASCII `0-9`, `A-F` and
-`a-f` are accepted. The [example caller](../examples/stdlib/checked_hex.json)
-matches all three statuses and emits bytes only on success. The original
-`hex_decode` still raises an `assertion` for malformed text. See
-[RFC 0083](rfcs/0083-checked-hex-decoding.md) for limits and compatibility.
+`a-f` are accepted. The strict `hex_decode` still raises an `assertion` for
+malformed text. The [2.2 example](../examples/stdlib/checked_hex.json)
+uses the original [status record](rfcs/0083-checked-hex-decoding.md).
 
 ## Documents and streams
 
@@ -181,9 +236,11 @@ to add the packages to an older project.
 
 [`std.http`](rfcs/0058-http.md) also works independently on byte views.
 `http.parse` accepts one message with a decoded body limit from zero
-through 1 MiB. `http.read_request` uses the input snapshot. A result
-status of 0 requests more bytes, 200 gives offsets into the original
-bytes and other statuses describe an HTTP error. Use `http.header`,
+through 1 MiB. `http.read_request` uses the input snapshot. In 3.x
+`ok` carries a complete request with offsets into the original bytes.
+`error` carries 0 for an incomplete request, −1 for an invalid limit or
+a positive HTTP status for a protocol failure. `http.header` distinguishes
+`not_found` from a present empty value. Use `http.header`,
 `http.route`, `http.path`, `http.query` and `http.body` with that
 snapshot. Routes compare the raw path before percent decoding.
 
@@ -204,18 +261,22 @@ python3 examples/stdlib/provider.py --read input.bin --clock > grants.json
 ```
 
 Use `--write FILE` only to authorize modifying an existing file. Pass
-`--capabilities grants.json` to the launcher. `io.read_at(offset,count)`
-and `io.write_at(offset,bytes)` transfer at most 8192 bytes using up to
+`--capabilities grants.json` to the launcher. `io.read_at(offset,count,destination)`
+and `io.write_at(offset,bytes)` return a Result with the transferred
+byte count. They transfer at most 8192 bytes using up to
 256 calls with 32-byte blocks. A short read ends the operation. A short
 write fails. Live writes can remain visible after a later failure. The
-graph supplies neither an executable nor a path. `time.now_unix_ns` uses
-the `time.unix_ns` grant. Use `--record NEW_FILE` to capture live replies
+graph supplies neither an executable nor a path. The default grants are
+`io.read_at_checked`, `io.write_at_checked` and `time.unix_ns_checked`.
+The last supplies `time.now_unix_ns`, which returns a timestamp or a clock
+error. Pass `--legacy` to the example provider only for 1.x and 2.x callers.
+Use `--record NEW_FILE` to capture live replies
 and `--replay FILE` to reproduce them without invoking the provider.
 See [external calls](rfcs/0044-external-calls.md).
 
 ## Testing and implementation
 
-The [decimal round trip](../examples/stdlib/roundtrip.json) requires
+The [2.x decimal round trip](../examples/stdlib/roundtrip.json) requires
 `std.string` and `std.testing`. It uses a library assertion, a boundary
 test and GraphC's seeded 256-case property suite. The `testing.samples`
 helper produces a deterministic wrapping integer sequence for repeatable
@@ -226,14 +287,14 @@ and [integration checks](../tests/Integration/standard_library.py).
 
 ## Resource lifetimes
 
-Inspect `graphc stdlib list std.resource`. Version 2.1 exports five pure
+Inspect `graphc stdlib list std.resource`. Version 3.0 exports five pure
 functions. They operate on observations supplied by the caller.
 
 | Function | Contract |
 | --- | --- |
 | `can_acquire(live, limit)` | True for 0 ≤ live < limit ≤ 64. |
-| `after_retain(live)` | Add one for counts 1 through 63, otherwise return −1. |
-| `after_release(live)` | Subtract one for counts 1 through 64, otherwise return −1. |
+| `after_retain(live)` | Return the incremented count for 1 through 63, `capacity_exceeded` at 64 or `invalid_count` outside 1 through 64. |
+| `after_release(live)` | Return the decremented count for 1 through 64 or `invalid_count`. Zero is a valid final count. |
 | `reusable(healthy, reset, transaction_pending)` | Require health, successful reset and no pending transaction. |
 | `current_action(event, action)` | Compare a proposed TCP action against the service event and its current listener and peer. |
 

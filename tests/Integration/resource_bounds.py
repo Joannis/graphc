@@ -120,22 +120,22 @@ def writers(client):
 def scan(client):
     # The same immutable input is read twice by one generic instance.
     step = {
-        "capability": "collection.first_below",
+        "capability": "collection.prefix_at_least",
         "args": [["arg", 0], ["arg", 1]],
         "constraints": {"loop_iterations": 16, "allocations": 0, "input_storage": 0},
         "evidence": ["execution_analysis"],
     }
     request = {
         "params": [{"vector": "i16"}, "i16"],
-        "output": "i64",
+        "output": {"ok": "i64", "error": {"enum": ["overflow"]}},
         "effects": ["memory.read"],
         "steps": [
             step,
             step,
             {"capability": "math.checked_sub", "args": [["step", 0], ["step", 1]]},
         ],
-        "ensures": ["eq", ["result"], 0],
-        "test": {"args": [[-5, 0, -6], -4], "expected": 0},
+        "ensures": ["eq", ["result"], ["ok", {"enum": ["overflow"]}, 0]],
+        "test": {"args": [[-5, 0, -6], -4], "expected": {"ok": 0}},
         "evidence": ["formal_proof", "resource_analysis"],
         "sizes": {"arguments": [16, None]},
         "memory_bytes": 176,
@@ -158,7 +158,8 @@ def scan(client):
     assert cost["calls"] == 3 and cost["input_storage"] == cost["auxiliary_memory"] == 176
     assert cost["temporary_memory"] == 0 and cost["allocations"] == 1
     assert cost["loop_iterations"] == 32 and cost["complexity"] == "linear"
-    assert cost["execution_steps"] == 453 and cost["comparisons"] == 67
+    # One additional node constructs the checked difference's Result.
+    assert cost["execution_steps"] == 454 and cost["comparisons"] == 67, cost
     for call in plan["steps"][:2]:
         limits = call["call_resources"]
         assert limits["loop_iterations"]["upper"] == 16
@@ -188,7 +189,7 @@ def scan(client):
     rng = random.Random(512)
     rows = [[[rng.randint(-32768, 32767) for _ in range(n)], 17] for n in range(17)]
     result = client.call("execute", id=plan["entry"], inputs=rows, memory_bytes=176)
-    assert result["results"] == [0] * len(rows)
+    assert result["results"] == [{"ok": 0}] * len(rows)
     assert [x["peak_bytes"] for x in result["memory"]] == [48 + n * 8 for n in range(17)]
     assert all(x["allocations"] == 1 for x in result["memory"])
     over = client.call("execute", id=plan["entry"], args=[[0] * 17, 1], error=True)

@@ -5,10 +5,13 @@ from .graph import (
     BYTES,
     I64,
     Package,
+    Result,
     a,
     add,
+    append_validated,
     at,
     b,
+    between,
     binary,
     both,
     c,
@@ -16,28 +19,39 @@ from .graph import (
     choose,
     copy,
     d,
+    each,
+    either,
     eq,
+    exclusive,
     field,
     fold,
     guard,
+    length,
     let,
+    mul,
+    result,
     sub,
 )
-from .http_body import framing
-from .http_head import head
+from .http_body import body, chunks, framing, parse
+from .http_head import head, ipv6
 from .http_response import response
 from .http_syntax import (
     DATA,
+    MAX_BODY,
     MAX_HEAD,
     METHOD,
     NAME,
     PATH,
     REQUEST,
+    digit,
     http,
+    lower,
     record,
     same,
     span,
     syntax,
+    url_decode,
+    valid_percent,
 )
 
 
@@ -82,6 +96,12 @@ def header():
     )
 
 
+def route_matches():
+    method = span(a, 0, field(b, "method_end"))
+    path = span(a, add(field(b, "method_end"), 1), field(b, "path_end"))
+    return both(same(method, c), same(path, d))
+
+
 def routes(p):
     data = b"GET /%41?q=1 HTTP/1.1\r\nHost: local\r\nX-Test:  a\tb \r\n\r\n"
     parsed = {
@@ -97,13 +117,12 @@ def routes(p):
     }
     inputs = [binary(data), parsed]
     ok = eq(field(b, "status"), 200)
-    method = span(a, 0, field(b, "method_end"))
     path = span(a, add(field(b, "method_end"), 1), field(b, "path_end"))
     p.memory(
         "route",
         [DATA, REQUEST, METHOD, PATH],
         BOOL,
-        choose(ok, both(same(method, c), same(path, d)), False),
+        choose(ok, route_matches(), False),
         "Match an exact HTTP method and raw path, excluding the query. "
         "Pass the same bytes used to parse the request.",
         case([*inputs, "GET", "/%41"], True),
@@ -158,3 +177,118 @@ def http_package():
     routes(p)
     response(p)
     return p
+
+
+def checked_http(p):
+    nibble = Result(I64, {"enum": ["invalid_digit"]})
+    decoded = nibble.check(
+        either(digit(a), between(lower(a), 97, 102)),
+        choose(digit(a), sub(a, 48), sub(lower(a), 87)),
+        "invalid_digit",
+    )
+    p.replace(
+        "hex_digit",
+        nibble.type,
+        decoded,
+        "Decode an ASCII hex digit or report invalid_digit.",
+        case([48], {"ok": 0}),
+        case([65], {"ok": 10}),
+        case([102], {"ok": 15}),
+        case([71], {"error": "invalid_digit"}),
+        ensures=eq(result, decoded),
+    )
+    p.reimplement("valid_percent", valid_percent(checked=True))
+    p.reimplement("url_decode", url_decode(checked=True))
+    url = Result(I64, {"enum": ["invalid_escape", "insufficient_memory"]})
+    escapes = each(a, 0, lambda n, ch, _: choose(eq(ch, 37), add(n, 1), n))
+    p.memory(
+        "url_decode_checked",
+        [DATA, exclusive(BYTES)],
+        url.type,
+        choose(
+            http("valid_percent", a),
+            append_validated(
+                url, b, sub(length(a), mul(2, escapes)), url_decode(checked=True, destination=b)
+            ),
+            url.fail("invalid_escape"),
+        ),
+        "Append percent-decoded bytes, preserving literal plus. Leave output intact on failure.",
+        case([binary("%25%FF+"), binary("/")], {"ok": 3}),
+        case([binary(""), binary("")], {"ok": 0}),
+        case([binary("a%4Z"), binary("")], {"error": "invalid_escape"}),
+        case([binary("a%"), binary("")], {"error": "invalid_escape"}),
+    )
+    p.reimplement("ipv6", ipv6(checked=True))
+    p.reimplement("chunks", guard(between(b, 0, MAX_BODY), chunks(a, b, checked=True)))
+    p.reimplement("body", body(checked=True))
+
+    def checked_tests(name):
+        for test in p.functions[name]["tests"]:
+            expected = test["expected"]
+            status = expected["status"]
+            yield test | {"expected": {"ok": expected} if status == 200 else {"error": status}}
+
+    message = Result(REQUEST, I64)
+    parsed = choose(
+        between(b, 0, MAX_BODY),
+        let(
+            parse(),
+            lambda req: message.check(eq(field(req, "status"), 200), req, field(req, "status")),
+        ),
+        message.fail(-1),
+    )
+    description = (
+        "Return a complete HTTP/1.1 request. Error 0 means more bytes are needed, "
+        "positive errors are HTTP status codes and -1 means an invalid body limit."
+    )
+    p.replace(
+        "parse",
+        message.type,
+        parsed,
+        description,
+        *checked_tests("parse"),
+        case([binary(""), -1], {"error": -1}),
+        case([binary(""), MAX_BODY + 1], {"error": -1}),
+        semantic={"limitations": p.functions["parse"]["semantic"]["limitations"]},
+    )
+    p.replace(
+        "read_request",
+        message.type,
+        http("parse", ["input_view"], a),
+        "Parse the TCP input snapshot. " + description,
+        *checked_tests("read_request"),
+    )
+
+    # Invalid request metadata must not become an ordinary route miss.
+    status = eq(field(b, "status"), 200)
+    route = p.functions["route"]
+    p.reimplement("route", guard(status, route_matches()))
+    route["semantic"]["requires"] = status
+    route["semantic"]["specification_version"] = 3
+    previous = p.functions["header"]
+    selected = Result(
+        previous["payload"]["interface"]["result"], {"enum": ["not_found", "invalid_request"]}
+    )
+
+    def headers():
+        for test in previous["tests"]:
+            value = test["expected"]
+            yield test | {
+                "expected": {"ok": value} if value["start"] >= 0 else {"error": "not_found"}
+            }
+
+    p.replace(
+        "header",
+        selected.type,
+        choose(
+            status,
+            let(
+                header(),
+                lambda value: selected.check(["ge", field(value, "start"), 0], value, "not_found"),
+            ),
+            selected.fail("invalid_request"),
+        ),
+        "Find the first case-insensitive header. Empty values have a zero-length span. "
+        "A missing header is not_found. Supply the original request bytes.",
+        *headers(),
+    )

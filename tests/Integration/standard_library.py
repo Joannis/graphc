@@ -71,6 +71,18 @@ ORIGINAL = {
     "std.resource@2.1.0": "e5a6c3ea9e91d7d53e15ea8cee06521676b6a1d8970b2ccfa589e0580ea5c6e4",
     # Checked hexadecimal decoding.
     "std.encoding@2.2.0": "ccc5037ea858c18f88fa7e5e3d8ee2333e25a55336d057d1e5094ebba1773f63",
+    # Checked releases preserve historical identities and opaque pins.
+    "std.math@3.0.0": "4e2435c8435341c5c8b3011755f9483330cb9cb362d8eb7fbcfccb15b259c997",
+    "std.time@3.0.0": "ab517144a759cf122fc37c344656e0934eb1d2f78939f22ae64bafc3907ee0d5",
+    "std.collections@3.0.0": "1d5a2be29561ecbcbdf960119a922ceb0babec899a2201412dd92f9c4f68e98a",
+    "std.string@3.0.0": "4bdf9853b3a536fa4e968dd9ef66ea131725c04d9297a773a5386b21c0b09d38",
+    "std.encoding@3.0.0": "e5c384205fa77db87407b83873e3e0498cd1b51b17b842f44679c2ab70dc2634",
+    "std.io@3.0.0": "d638d3c6cd771966e1022cf07553c0ac422dcabbca78dc4a6c17fbd09d48b3cc",
+    "std.testing@3.0.0": "8f3d5f597eececc8d369079cdbb67494082051499b45a1e4e1ff4abc2a3fc6bb",
+    "std.json@3.0.0": "91de1da0b17e7be00caabe01582392597c0663ee8b816b2a283bce0dc4678ccc",
+    "std.net@3.0.0": "f588606cc001fe7cc0e83f1362ea9be0a0631e03caeb9ac05471bff46e4f0129",
+    "std.http@3.0.0": "23e03a51beddc1b81d023794de4de9b29ac2c6f83750fe7464e8effab39bac17",
+    "std.resource@3.0.0": "78620ef842d6cfa30905a1290b79653561694b832c1dc87b36dae32d2e447943",
 }
 MIN, MAX = -(2**63), 2**63 - 1
 FLAGS = ["--allow-spec-changes", "--policy", "tested", "--jobs", "3"]
@@ -140,9 +152,10 @@ class Client:
             "2.0.0",
             "2.1.0",
             "2.2.0",
+            "3.0.0",
         ]
         assert encodings[0]["exports"] == encodings[1]["exports"]
-        previous, current = (release["exports"] for release in encodings[3:])
+        previous, current = (release["exports"] for release in encodings[3:5])
         assert current.keys() - previous.keys() == {"hex_decode_checked"}
         assert all(current[name] == descriptor for name, descriptor in previous.items())
         encodings = encodings[2:4]
@@ -157,18 +170,27 @@ class Client:
         self.command("stdlib", "list", "std.unknown", error="package")
         self.command("stdlib", "build", self.root / "no", "--packages", "any", error="usage")
         assert not (self.root / "no").exists()
+        targets = {}
+        wrappers = set()
         for lib in releases:
+            version = lib["manifest"]["version"]
+            if version == "3.0.0":
+                assert set(lib["manifest"]["dependencies"].values()) <= {"^3.0.0"}
             for name, descriptor in lib["exports"].items():
                 symbol = lib["manifest"]["name"].removeprefix("std.") + "." + name
                 assert descriptor["description"] and "interface" in descriptor
-                current = lib["manifest"]["version"].startswith("2.")
+                current = not version.startswith("1.")
                 assert ("semantic" in descriptor) == current
                 if current:
                     assert descriptor["semantic"]["subject"] == descriptor["target"]
-                if symbol in self.ids:
-                    assert descriptor["target"] == self.ids[symbol]
-                self.ids[symbol] = descriptor["target"]
-        assert len(set(self.ids.values())) == len(self.ids)
+                assert targets.setdefault(symbol, descriptor["target"]) == descriptor["target"]
+                if version.startswith("2."):
+                    self.ids[symbol] = descriptor["target"]
+                elif version == "3.0.0" and descriptor.get("inline"):
+                    assert set(descriptor["interface"]["result"]) == {"ok", "error"}
+                    wrappers.add(symbol)
+        assert wrappers == {"io.read_at", "io.write_at", "time.now_unix_ns"}
+        assert len(set(targets.values())) == len(targets)
         catalog = self.root / "catalog"
         sources = self.root / "sources.json"
         catalog.mkdir()
@@ -496,7 +518,7 @@ def services(client):
     dst.write_bytes(b"init")
     grants.write_bytes(
         subprocess.check_output(
-            [sys.executable, EXAMPLES / "provider.py", "--read", src, "--write", dst, "--clock"]
+            [sys.executable, EXAMPLES / "provider.py", "--legacy", "--read", src, "--write", dst, "--clock"]
         )
     )
     for symbol, args, expected, calls in (

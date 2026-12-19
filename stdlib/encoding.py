@@ -5,9 +5,12 @@ from .graph import (
     I64,
     TEXT,
     Package,
+    Result,
     a,
     add,
+    append_validated,
     at,
+    b,
     between,
     binary,
     both,
@@ -18,15 +21,19 @@ from .graph import (
     each,
     either,
     eq,
+    exclusive,
+    field,
     fold,
     guard,
     length,
     let,
     mul,
     mut,
+    require_success,
     result,
     seq,
     sub,
+    try_alloc,
     view,
 )
 
@@ -52,9 +59,10 @@ def hexadecimal(out):
     return each(a, 0, lambda _, x, i: seq(digit(["div", x, 16]), digit(["rem", x, 16])))
 
 
-def from_hex(out):
+def from_hex(out, checked=False):
     def digit(i):
-        return call("std.encoding.hex_value", at(a, i))
+        value = call("std.encoding.hex_value", at(a, i))
+        return require_success(value) if checked else value
 
     def pair(_, i):
         index = mul(2, i)
@@ -147,7 +155,7 @@ def encode64():
     return build(TEXT, mul(blocks, 4), fill)
 
 
-def decode64():
+def decode64(destination=None):
     blocks = ["div", length(a), 4]
 
     def fill(out):
@@ -185,6 +193,8 @@ def decode64():
 
         return fold(blocks, 0, step)
 
+    if destination is not None:
+        return fill(destination)
     return guard(eq(["rem", length(a), 4], 0), build(BYTES, mul(blocks, 3), fill))
 
 
@@ -358,4 +368,183 @@ def add_checked_hex(p):
         case(["00x0"], {"status": "invalid_digit", "data": binary(b"")}),
         case(["ff0Ｆ"], {"status": "invalid_digit", "data": binary(b"")}),
         semantic={"terms": ["decoder", "validation"]},
+    )
+
+
+def checked_base64(outcome):
+    size = length(a)
+    pad = choose(
+        eq(size, 0),
+        0,
+        choose(eq(at(a, sub(size, 1)), 61), choose(eq(at(a, sub(size, 2)), 61), 2, 1), 0),
+    )
+
+    def validate(padding):
+        digits = sub(size, padding)
+        stage = {"enum": ["valid", "invalid_digit", "invalid_padding"]}
+
+        def flag(kind):
+            return ["literal", stage, kind]
+
+        def check(state, ch, index):
+            valid = either(
+                between(ch, 65, 90),
+                between(ch, 97, 122),
+                between(ch, 48, 57),
+                eq(ch, 43),
+                eq(ch, 47),
+            )
+            return choose(
+                both(eq(state, flag("valid")), ["lt", index, digits]),
+                choose(
+                    eq(ch, 61),
+                    flag("invalid_padding"),
+                    choose(valid, state, flag("invalid_digit")),
+                ),
+                state,
+            )
+
+        def finish(state):
+            last = call("std.encoding.base64_value", at(a, sub(digits, 1)))
+            zero = eq(["bit_and", last, choose(eq(padding, 1), 3, 15)], 0)
+            valid_padding = choose(eq(padding, 0), True, zero)
+            count = sub(mul(["div", size, 4], 3), padding)
+            return choose(
+                eq(state, flag("invalid_digit")),
+                outcome.fail("invalid_digit"),
+                choose(
+                    choose(eq(state, flag("valid")), valid_padding, False),
+                    append_validated(outcome, b, count, decode64(b)),
+                    outcome.fail("invalid_padding"),
+                ),
+            )
+
+        return let(each(a, flag("valid"), check), finish)
+
+    return choose(eq(["rem", size, 4], 0), let(pad, validate), outcome.fail("invalid_length"))
+
+
+def valid_utf8(source):
+    # The first continuation after E0, ED, F0 or F4 has a narrower domain.
+    # This rejects overlong forms, surrogates and scalars above U+10FFFF.
+    def state(left, low=0x80, high=0xBF):
+        return ["record", {"left": left, "low": low, "high": high}]
+
+    def step(pending, ch, _):
+        left = field(pending, "left")
+        first = choose(
+            ["le", ch, 0x7F],
+            state(0),
+            choose(
+                between(ch, 0xC2, 0xDF),
+                state(1),
+                choose(
+                    between(ch, 0xE0, 0xEF),
+                    state(2, choose(eq(ch, 0xE0), 0xA0, 0x80), choose(eq(ch, 0xED), 0x9F, 0xBF)),
+                    choose(
+                        between(ch, 0xF0, 0xF4),
+                        state(
+                            3, choose(eq(ch, 0xF0), 0x90, 0x80), choose(eq(ch, 0xF4), 0x8F, 0xBF)
+                        ),
+                        state(-1),
+                    ),
+                ),
+            ),
+        )
+        tail = both(["gt", left, 0], between(ch, field(pending, "low"), field(pending, "high")))
+        return choose(eq(left, 0), first, choose(tail, state(sub(left, 1)), state(-1)))
+
+    return eq(field(each(source, state(0), step), "left"), 0)
+
+
+def checked_encoding(p):
+    digit = Result(I64, {"enum": ["invalid_digit"]})
+    nibble = digit.check(
+        is_hex_digit(a),
+        choose(between(a, 48, 57), sub(a, 48), sub(["bit_or", a, 32], 87)),
+        "invalid_digit",
+    )
+    p.replace(
+        "hex_value",
+        digit.type,
+        nibble,
+        "Decode an ASCII hexadecimal digit or report invalid_digit.",
+        case([65], {"ok": 10}),
+        case([48], {"ok": 0}),
+        case([102], {"ok": 15}),
+        case([71], {"error": "invalid_digit"}),
+        ensures=eq(result, nibble),
+    )
+    # A legacy call requesting an owned return remains fail-stop. Never
+    # substitute an empty owner when the input is malformed.
+    p.reimplement(
+        "hex_decode",
+        guard(
+            eq(["rem", length(a), 2], 0),
+            build(BYTES, ["div", length(a), 2], lambda out: from_hex(out, checked=True)),
+        ),
+    )
+    outcome = Result(I64, {"enum": ["odd_length", "invalid_digit", "insufficient_memory"]})
+    p.replace(
+        "hex_decode_checked",
+        outcome.type,
+        choose(
+            eq(["rem", length(a), 2], 0),
+            choose(
+                each(a, True, lambda valid, ch, _: both(valid, is_hex_digit(ch))),
+                append_validated(outcome, b, ["div", length(a), 2], from_hex(b, checked=True)),
+                outcome.fail("invalid_digit"),
+            ),
+            outcome.fail("odd_length"),
+        ),
+        "Append decoded hexadecimal bytes and return the count. Leave output intact on failure.",
+        case(["00aBff", binary("")], {"ok": 3}),
+        case(["", binary("x")], {"ok": 0}),
+        case(["abc", binary("")], {"error": "odd_length"}),
+        case(["ff0Ｆ", binary("")], {"error": "invalid_digit"}),
+        params=[view(TEXT), exclusive(BYTES)],
+        semantic={"terms": ["checked", "hexadecimal", "decoder", "validation"]},
+    )
+    b64 = Result(
+        I64, {"enum": ["invalid_length", "invalid_digit", "invalid_padding", "insufficient_memory"]}
+    )
+    p.memory(
+        "base64_decode_checked",
+        [view(TEXT), exclusive(BYTES)],
+        b64.type,
+        checked_base64(b64),
+        "Append canonical padded Base64 bytes and return the count. Leave output intact on failure.",
+        case(["", binary("")], {"ok": 0}),
+        case(["Zg==", binary("")], {"ok": 1}),
+        case(["Zm8=", binary("")], {"ok": 2}),
+        case(["Zm9v", binary("a")], {"ok": 3}),
+        case(["xxx", binary("")], {"error": "invalid_length"}),
+        case(["!xxx", binary("")], {"error": "invalid_digit"}),
+        case(["Zg=x", binary("")], {"error": "invalid_padding"}),
+        case(["Zh==", binary("")], {"error": "invalid_padding"}),
+        case(["Zm9=", binary("")], {"error": "invalid_padding"}),
+    )
+    utf8 = Result(I64, {"enum": ["invalid_utf8", "insufficient_memory"]})
+    p.memory(
+        "utf8_decode_checked",
+        [view(BYTES), exclusive(TEXT)],
+        utf8.type,
+        choose(
+            valid_utf8(a),
+            try_alloc(
+                ["utf8", a],
+                lambda text: utf8.check(
+                    ["try_extend", b, text], length(text), "insufficient_memory"
+                ),
+                utf8.fail("insufficient_memory"),
+            ),
+            utf8.fail("invalid_utf8"),
+        ),
+        "Append strict UTF-8 text and return its scalar count. Leave output intact on failure.",
+        case([binary(""), "x"], {"ok": 0}),
+        case([binary("\0A¢水🦊\U0010ffff"), ""], {"ok": 6}),
+        *(
+            case([binary(bytes.fromhex(bad)), ""], {"error": "invalid_utf8"})
+            for bad in ["80", "c0af", "eda080", "e09f80", "f08fbfbf", "f4908080", "f09f"]
+        ),
     )

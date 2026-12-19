@@ -6,8 +6,10 @@ from .graph import (
     STRINGS,
     TEXT,
     Package,
+    Result,
     a,
     add,
+    append_validated,
     at,
     b,
     between,
@@ -27,13 +29,16 @@ from .graph import (
     guard,
     length,
     let,
+    mul,
     mut,
+    require_success,
     result,
     seq,
     sub,
+    try_alloc,
     view,
 )
-from .json_lines import add_lines
+from .json_lines import add_lines, unescape
 
 PUNCT = {
     "[": "array_open",
@@ -72,9 +77,13 @@ def is_whitespace(ch):
     return one_of(ch, 9, 10, 13, 32)
 
 
-def number():
+def number(*, checked=False):
     # Syntax only. Keep the original token even for very large exponents.
     start, sign, zero, integer, dot, fraction, power, exponent_sign, exponent = range(9)
+    invalid = 9
+
+    def require(predicate, value):
+        return choose(predicate, value, invalid) if checked else guard(predicate, value)
 
     def advance(mode, ch, _):
         digit = choose(
@@ -86,27 +95,28 @@ def number():
                 choose(
                     one_of(mode, dot, fraction),
                     fraction,
-                    guard(one_of(mode, power, exponent_sign, exponent), exponent),
+                    require(one_of(mode, power, exponent_sign, exponent), exponent),
                 ),
             ),
         )
         prefix = choose(
             both(eq(mode, start), eq(ch, 45)),
             sign,
-            guard(both(eq(mode, power), one_of(ch, 43, 45)), exponent_sign),
+            require(both(eq(mode, power), one_of(ch, 43, 45)), exponent_sign),
         )
-        decimal = guard(one_of(mode, integer, zero), dot)
-        exp = guard(one_of(mode, integer, zero, fraction), power)
+        decimal = require(one_of(mode, integer, zero), dot)
+        exp = require(one_of(mode, integer, zero, fraction), power)
         return choose(
             between(ch, 48, 57),
             digit,
             choose(eq(ch, 46), decimal, choose(one_of(ch, 69, 101), exp, prefix)),
         )
 
-    return let(
-        each(a, start, advance),
-        lambda final: guard(one_of(final, zero, integer, fraction, exponent), kind("number")),
-    )
+    def finish(final):
+        valid = one_of(final, zero, integer, fraction, exponent)
+        return valid if checked else guard(valid, kind("number"))
+
+    return let(each(a, start, advance), finish)
 
 
 def atom():
@@ -116,6 +126,162 @@ def atom():
         literal = guard(eq(length(a), len(word)), guard(matches, kind(word)))
         body = choose(eq(at(a, 0), ord(word[0])), literal, body)
     return body
+
+
+ATOM = Result(KIND, {"enum": ["invalid_syntax"]})
+PARSED = Result(I64, {"enum": ["invalid_syntax", "too_deep", "insufficient_memory"]})
+DECODED = Result(I64, {"enum": ["invalid_syntax", "insufficient_memory"]})
+SELECTED = Result(I64, {"enum": [*PARSED.error["enum"], "not_found", "wrong_kind"]})
+
+
+def forward_error(value, source, target):
+    """Translate a known enum into a wider result after checking its tag."""
+    first, *rest = source.error["enum"]
+    error = target.fail(first)
+    for label in rest:
+        error = choose(
+            eq(["unwrap_error", value], ["literal", source.error, label]),
+            target.fail(label),
+            error,
+        )
+    return error
+
+
+def checked_tokens(target, success):
+    def scan(items):
+        return let(
+            mut(items, lambda out: call("std.json.scan", a, out)),
+            lambda count: choose(
+                ["is_ok", count],
+                success(items, count),
+                count if target == PARSED else forward_error(count, PARSED, target),
+            ),
+        )
+
+    return try_alloc(["alloc", TOKENS, 0], scan, target.fail("insufficient_memory"))
+
+
+def checked_atom():
+    body = ATOM.check(number(checked=True), kind("number"), "invalid_syntax")
+    for word in ("true", "false", "null"):
+        matches = both(*(eq(at(a, i), ord(ch)) for i, ch in enumerate(word)))
+        body = choose(choose(eq(length(a), len(word)), matches, False), ATOM.ok(kind(word)), body)
+    return body
+
+
+def valid_contents():
+    """Validate a JSON string without allocating a decoded copy."""
+    plain, slash, digits, low_slash, low_u, low_digits, invalid = range(7)
+
+    def cursor(mode=plain, left=0, code=0):
+        return ["record", {"mode": mode, "left": left, "code": code}]
+
+    def step(s, ch, _):
+        mode, left = field(s, "mode"), field(s, "left")
+        fail = cursor(invalid)
+
+        def finish(code):
+            low = between(code, 0xDC00, 0xDFFF)
+            unit = choose(between(code, 0xD800, 0xDBFF), cursor(low_slash), cursor())
+            complete = choose(
+                eq(mode, low_digits), choose(low, cursor(), fail), choose(low, fail, unit)
+            )
+            return choose(["gt", left, 1], cursor(mode, sub(left, 1), code), complete)
+
+        def accept(digit):
+            code = add(mul(field(s, "code"), 16), ["unwrap", digit])
+            return choose(["is_ok", digit], let(code, finish), fail)
+
+        literal = choose(
+            eq(ch, 92), cursor(slash), choose(both(["ge", ch, 32], ["ne", ch, 34]), s, fail)
+        )
+        escaped = choose(
+            eq(ch, 117),
+            cursor(digits, 4),
+            choose(one_of(ch, *map(ord, '"\\/bfnrt')), cursor(), fail),
+        )
+        return choose(
+            eq(mode, plain),
+            literal,
+            choose(
+                eq(mode, slash),
+                escaped,
+                choose(
+                    eq(mode, low_slash),
+                    choose(eq(ch, 92), cursor(low_u), fail),
+                    choose(
+                        eq(mode, low_u),
+                        choose(eq(ch, 117), cursor(low_digits, 4), fail),
+                        choose(
+                            eq(mode, invalid), s, let(call("std.encoding.hex_value", ch), accept)
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+    return eq(each(a, cursor(), step), cursor())
+
+
+def checked_lex():
+    # Private scratch storage is discarded on any error, including a rejected
+    # token after an otherwise well-formed prefix.
+    outside, word, quoted, slash, invalid, no_room = range(6)
+
+    def cursor(mode=outside, start=0):
+        return ["record", {"mode": mode, "start": start}]
+
+    def push(label, start, end):
+        return choose(["try_push", b, token(label, start, end)], cursor(), cursor(no_room))
+
+    def finish(s, end):
+        start = field(s, "start")
+        word_token = let(
+            call("std.json.atom", span(a, start, end)),
+            lambda tag: choose(["is_ok", tag], push(["unwrap", tag], start, end), cursor(invalid)),
+        )
+        return choose(eq(field(s, "mode"), word), word_token, s)
+
+    def step(s, ch, i):
+        mode, start, end = field(s, "mode"), field(s, "start"), add(i, 1)
+        close = choose(
+            call("std.json.valid_contents", span(a, add(start, 1), i)),
+            push(kind("string"), start, end),
+            cursor(invalid),
+        )
+        inside = choose(
+            eq(mode, slash),
+            cursor(quoted, start),
+            choose(eq(ch, 92), cursor(slash, start), choose(eq(ch, 34), close, s)),
+        )
+        space = is_whitespace(ch)
+        boundary = either(space, eq(ch, 34), one_of(ch, *map(ord, PUNCT)))
+        label = kind("comma")
+        for mark, name in PUNCT.items():
+            label = choose(eq(ch, ord(mark)), kind(name), label)
+        new = choose(space, cursor(), choose(eq(ch, 34), cursor(quoted, i), push(label, i, end)))
+        advance = let(
+            finish(s, i), lambda last: choose(eq(field(last, "mode"), outside), new, last)
+        )
+        return choose(
+            ["ge", mode, invalid],
+            s,
+            choose(
+                one_of(mode, quoted, slash),
+                inside,
+                choose(boundary, advance, choose(eq(mode, word), s, cursor(word, i))),
+            ),
+        )
+
+    def result(s):
+        mode = field(s, "mode")
+        return choose(
+            eq(mode, no_room),
+            PARSED.fail("insufficient_memory"),
+            PARSED.check(eq(mode, outside), length(b), "invalid_syntax"),
+        )
+
+    return let(each(a, cursor(), step), lambda s: let(finish(s, length(a)), result))
 
 
 def lex():
@@ -177,39 +343,47 @@ def lex():
 # completes a value in the parent, so no recursive calls or parent pointers
 # are needed. Separate first-item states reject trailing commas.
 VALUE, ARRAY_FIRST, OBJECT_FIRST, KEY, COLON, AFTER = range(6)
+INVALID, TOO_DEEP = 6, 7
 
 
 def state(depth, expect):
     return ["record", {"depth": depth, "expect": expect}]
 
 
-def transition():
+def transition(*, checked=False):
     stack, previous, label = a, b, c
     depth, want = field(previous, "depth"), field(previous, "expect")
     top = sub(depth, 1)
     parent_object = at(stack, top)
     obj = eq(label, kind("object_open"))
-    enter = guard(
+
+    def require(predicate, value, failure=INVALID):
+        return (
+            choose(predicate, value, state(depth, failure)) if checked else guard(predicate, value)
+        )
+
+    enter = require(
         ["lt", depth, MAX_DEPTH],
         seq(
             choose(eq(depth, length(stack)), ["push", stack, obj], ["put", stack, depth, obj]),
             state(add(depth, 1), choose(obj, OBJECT_FIRST, ARRAY_FIRST)),
         ),
+        TOO_DEEP,
     )
     close_object = eq(label, kind("object_close"))
     empty = choose(close_object, eq(want, OBJECT_FIRST), eq(want, ARRAY_FIRST))
-    leave = guard(
+    leave = require(
         ["gt", depth, 0],
-        guard(
+        require(
             both(eq(parent_object, close_object), either(empty, eq(want, AFTER))), state(top, AFTER)
         ),
     )
-    comma = guard(
+    comma = require(
         both(eq(want, AFTER), ["gt", depth, 0]), state(depth, choose(parent_object, KEY, VALUE))
     )
-    colon = guard(eq(want, COLON), state(depth, VALUE))
-    key = guard(eq(label, kind("string")), state(depth, COLON))
-    value = guard(
+    colon = require(eq(want, COLON), state(depth, VALUE))
+    key = require(eq(label, kind("string")), state(depth, COLON))
+    value = require(
         one_of(want, VALUE, ARRAY_FIRST),
         choose(either(obj, eq(label, kind("array_open"))), enter, state(depth, AFTER)),
     )
@@ -226,7 +400,7 @@ def transition():
     )
 
 
-def parse():
+def parse(*, checked=False):
     def annotate(items, stack):
         def step(previous, i):
             def check(item):
@@ -250,9 +424,38 @@ def parse():
                     ),
                 )
 
-            return let(at(items, i), check)
+            advance = let(at(items, i), check)
+            if checked:
+                return choose(["ge", field(previous, "expect"), INVALID], previous, advance)
+            return advance
 
-        return guard(eq(fold(length(items), state(0, VALUE), step), state(0, AFTER)))
+        final = fold(length(items), state(0, VALUE), step)
+        if checked:
+            return let(
+                final,
+                lambda s: choose(
+                    eq(field(s, "expect"), TOO_DEEP),
+                    PARSED.fail("too_deep"),
+                    PARSED.check(eq(s, state(0, AFTER)), length(items), "invalid_syntax"),
+                ),
+            )
+        return guard(eq(final, state(0, AFTER)))
+
+    if checked:
+        # A stack entry is required at most once per token, up to MAX_DEPTH.
+        capacity = choose(["lt", length(b), MAX_DEPTH], length(b), MAX_DEPTH)
+        return let(
+            call("std.json.lex", a, b),
+            lambda scanned: choose(
+                ["is_ok", scanned],
+                try_alloc(
+                    ["alloc", MODES, capacity],
+                    lambda stack: mut(stack, lambda s: annotate(b, s)),
+                    PARSED.fail("insufficient_memory"),
+                ),
+                scanned,
+            ),
+        )
 
     return let(
         call("std.json.lex", a),
@@ -266,7 +469,158 @@ def parse():
     )
 
 
-def compact(nested=False):
+def checked_parser(p):
+    text = view(TEXT)
+    for helper in ("atom", "lex", "transition"):
+        del p.functions[helper]
+    p.memory(
+        "atom",
+        [text],
+        ATOM.type,
+        checked_atom(),
+        "Validate a number, boolean or null token.",
+        case(["-7.9E-22"], {"ok": "number"}),
+        case(["false"], {"ok": "false"}),
+        case(["01"], {"error": "invalid_syntax"}),
+        public=False,
+    )
+    p.memory(
+        "valid_contents",
+        [text],
+        BOOL,
+        valid_contents(),
+        "Check JSON string contents including paired UTF-16 surrogate escapes.",
+        case([r"\uD83E\uDD8A"], True),
+        case([r"\uD83E\u0000"], False),
+        case([r"\uDD8A"], False),
+        case([r"\x00"], False),
+        public=False,
+    )
+    p.memory(
+        "lex",
+        [text, exclusive(TOKENS)],
+        PARSED.type,
+        checked_lex(),
+        "Read JSON tokens into private scratch storage.",
+        case(['["🍊", true]', []], {"ok": 5}),
+        case(['[true, "unfinished', []], {"error": "invalid_syntax"}),
+        public=False,
+    )
+    p.memory(
+        "transition",
+        [exclusive(MODES), STATE, KIND],
+        STATE,
+        transition(checked=True),
+        "Advance the grammar state. Failures are terminal states.",
+        case(
+            [[], {"depth": 0, "expect": VALUE}, "object_open"], {"depth": 1, "expect": OBJECT_FIRST}
+        ),
+        case([[], {"depth": 0, "expect": VALUE}, "comma"], {"depth": 0, "expect": INVALID}),
+        public=False,
+    )
+    p.memory(
+        "scan",
+        [text, exclusive(TOKENS)],
+        PARSED.type,
+        parse(checked=True),
+        "Validate a document into empty private token storage.",
+        case(["[{}, 0]", []], {"ok": 6}),
+        case(["[true,]", []], {"error": "invalid_syntax"}),
+        public=False,
+    )
+
+    def publish(items, count):
+        return choose(["try_extend", b, items], count, PARSED.fail("insufficient_memory"))
+
+    p.memory(
+        "parse_checked",
+        [text, exclusive(TOKENS)],
+        PARSED.type,
+        checked_tokens(PARSED, publish),
+        "Append validated token kinds, scalar spans [start,end) and depths. "
+        "Return the appended count. Leave output intact on failure.",
+        case(['["🍊", true]', []], {"ok": 5}),
+        case(["null", []], {"ok": 1}),
+        case(["[[]}", []], {"error": "invalid_syntax"}),
+        case(["[0,]", []], {"error": "invalid_syntax"}),
+        case(["[" * 257 + "]" * 257, []], {"error": "too_deep"}),
+    )
+    p.reimplement(
+        "parse", build(TOKENS, 0, lambda out: require_success(call("std.json.scan", a, out)))
+    )
+
+    def decode(start):
+        # A decoded string has at most as many scalars as its wire representation.
+        return choose(
+            ["try_reserve", b, add(start, length(a))],
+            guard(unescape(checked=True, destination=b), DECODED.ok(sub(length(b), start))),
+            DECODED.fail("insufficient_memory"),
+        )
+
+    p.memory(
+        "unescape_checked",
+        [text, exclusive(TEXT)],
+        DECODED.type,
+        choose(
+            call("std.json.valid_contents", a),
+            let(length(b), decode),
+            DECODED.fail("invalid_syntax"),
+        ),
+        "Append decoded JSON string contents without outer quotes. Leave output intact on failure.",
+        case([r"\uD83E\uDD8A", "!"], {"ok": 1}),
+        case([r"\uD83E", ""], {"error": "invalid_syntax"}),
+        case(["", "a"], {"ok": 0}),
+    )
+    quoted = both(eq(at(a, 0), 34), eq(at(a, sub(length(a), 1)), 34))
+    p.memory(
+        "parse_string_checked",
+        [text, exclusive(TEXT)],
+        DECODED.type,
+        choose(
+            choose(["ge", length(a), 2], quoted, False),
+            call("std.json.unescape_checked", span(a, 1, sub(length(a), 1)), b),
+            DECODED.fail("invalid_syntax"),
+        ),
+        "Append the contents of a quoted JSON string. Leave output intact on failure.",
+        case([r'"a\tb"', ""], {"ok": 3}),
+        case(['""', "x"], {"ok": 0}),
+        case(['"foo', ""], {"error": "invalid_syntax"}),
+        case(['"a\nb"', ""], {"error": "invalid_syntax"}),
+    )
+    p.memory(
+        "compact_checked",
+        [text, exclusive(TEXT)],
+        PARSED.type,
+        compact(checked=True),
+        "Append compact JSON preserving lexemes. Leave output intact on failure.",
+        case(["  [ {}, 0 ] ", ""], {"ok": 6}),
+        case(["  [ {}, ] ", "x"], {"error": "invalid_syntax"}),
+    )
+    p.memory(
+        "member_checked",
+        [text, text, exclusive(TEXT)],
+        SELECTED.type,
+        select(True, checked=True),
+        "Append the first matching JSON object member value. Leave output intact on failure.",
+        case([r'{"\u03b1": {"x": 1}, "α": 2}', "α", ""], {"ok": 8}),
+        case(['{"x":0}', "a", ""], {"error": "not_found"}),
+        case(["[]", "a", ""], {"error": "wrong_kind"}),
+        case(["{", "a", ""], {"error": "invalid_syntax"}),
+    )
+    p.memory(
+        "element_checked",
+        [text, I64, exclusive(TEXT)],
+        SELECTED.type,
+        select(False, checked=True),
+        "Append a JSON element by zero-based index. Leave output intact on failure.",
+        case([' [ [], ["x", 3], 4 ]', 1, ""], {"ok": 8}),
+        case(["[]", 0, ""], {"error": "not_found"}),
+        case(["[1]", -1, ""], {"error": "not_found"}),
+        case(["{}", 0, ""], {"error": "wrong_kind"}),
+    )
+
+
+def compact(nested=False, *, checked=False):
     def fill(items, out):
         def append(_, item, i):
             part = ["extend", out, span(a, field(item, "start"), field(item, "end"))]
@@ -280,6 +634,13 @@ def compact(nested=False):
 
         return each(items, 0, append)
 
+    if checked:
+
+        def append(items, count):
+            size = each(items, 0, lambda n, t, _: add(n, sub(field(t, "end"), field(t, "start"))))
+            return append_validated(PARSED, b, size, fill(items, b))
+
+        return checked_tokens(PARSED, append)
     return let(
         call("std.json.parse", a),
         lambda items: build(TEXT, length(a), lambda out: fill(items, out)),
@@ -307,7 +668,7 @@ def quote():
     return build(TEXT, add(length(a), 2), fill)
 
 
-def select(object_map):
+def select(object_map, *, checked=False):
     """Select a complete top-level value using the parser's validated token spans."""
 
     def find_member(items):
@@ -319,6 +680,25 @@ def select(object_map):
 
             def match(key):
                 quoted = span(a, field(key, "start"), field(key, "end"))
+                if checked:
+
+                    def compare(decoded):
+                        same = call("std.string.equal", ["borrow", decoded], b)
+                        return let(
+                            mut(
+                                decoded,
+                                lambda out: call("std.json.parse_string_checked", quoted, out),
+                            ),
+                            lambda count: choose(
+                                ["is_ok", count],
+                                SELECTED.check(same, add(i, 1), "not_found"),
+                                forward_error(count, DECODED, SELECTED),
+                            ),
+                        )
+
+                    return try_alloc(
+                        ["alloc", TEXT, 0], compare, SELECTED.fail("insufficient_memory")
+                    )
                 return let(
                     call("std.json.parse_string", quoted),
                     lambda decoded: choose(
@@ -326,9 +706,22 @@ def select(object_map):
                     ),
                 )
 
+            if checked:
+                # Only continue on not_found. An allocation failure while
+                # decoding a key must never masquerade as an absent member.
+                candidate = both(
+                    eq(["unwrap_error", found], ["literal", SELECTED.error, "not_found"]),
+                    eq(field(item, "depth"), 1),
+                    eq(field(item, "kind"), kind("colon")),
+                )
+                return choose(
+                    ["is_ok", found],
+                    found,
+                    choose(candidate, let(at(items, sub(i, 1)), match), found),
+                )
             return choose(candidate, let(at(items, sub(i, 1)), match), found)
 
-        return each(items, -1, step)
+        return each(items, SELECTED.fail("not_found") if checked else -1, step)
 
     def find_element(items):
         # Count the commas that belong to this array. The token following
@@ -344,7 +737,10 @@ def select(object_map):
             return ["record", {"count": count, "index": index}]
 
         first = choose(both(eq(b, 0), ["gt", length(items), 2]), 1, -1)
-        return field(each(items, position(0, first), step), "index")
+        index = field(each(items, position(0, first), step), "index")
+        if checked:
+            return let(index, lambda i: SELECTED.check(["ge", i, 0], i, "not_found"))
+        return index
 
     def extract(items, index):
         def end(previous, item, i):
@@ -360,10 +756,33 @@ def select(object_map):
             )
 
         start = field(at(items, index), "start")
-        return guard(["ge", index, 0], copy(TEXT, span(a, start, each(items, -1, end))))
+        value = span(a, start, each(items, -1, end))
+        if checked:
+            return let(
+                value,
+                lambda text: SELECTED.check(
+                    ["try_extend", c, text], length(text), "insufficient_memory"
+                ),
+            )
+        return guard(["ge", index, 0], copy(TEXT, value))
 
     find = find_member if object_map else find_element
     expected = kind("object_open" if object_map else "array_open")
+    if checked:
+
+        def append(items, count):
+            return choose(
+                eq(field(at(items, 0), "kind"), expected),
+                let(
+                    find(items),
+                    lambda found: choose(
+                        ["is_ok", found], extract(items, ["unwrap", found]), found
+                    ),
+                ),
+                SELECTED.fail("wrong_kind"),
+            )
+
+        return checked_tokens(SELECTED, append)
     return let(
         call("std.json.parse", a),
         lambda items: guard(
@@ -400,7 +819,7 @@ def serialize(object_map, fragments=False):
     return build(TEXT, 0, fill)
 
 
-def validate_user():
+def validate_user(checked_integer=False):
     """Validate a closed object schema. The document may come from an untrusted caller."""
     source, items = field(a, "source"), field(a, "tokens")
 
@@ -416,10 +835,11 @@ def validate_user():
         )
 
     def record(number, name):
+        identifier = call("std.json.parse_i64", part(number))
         return [
             "record",
             {
-                "id": call("std.json.parse_i64", part(number)),
+                "id": require_success(identifier) if checked_integer else identifier,
                 "name": call("std.json.parse_string", part(name)),
             },
         ]

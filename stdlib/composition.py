@@ -5,6 +5,7 @@ from .graph import (
     LIMIT,
     NUMBERS,
     TEXT,
+    Result,
     a,
     add,
     at,
@@ -64,12 +65,29 @@ def prefix(p, text):
     )
 
 
-def snapshot(p):
+def snapshot(p, *, checked=False):
     size = ["input_length"]
     data = ["vector", "u8", SIZE]
     for i in range(SIZE):
         data.append(["cast", "u8", choose(["lt", i, size], ["byte", i], 0)])
-    body = choose(["le", size, SIZE], ["slice", data, 0, size], ["vector", "u8", SIZE])
+    fits = ["le", size, SIZE]
+    contents = ["slice", data, 0, size]
+    if checked:
+        outcome = Result(WINDOW, I64)
+        body = outcome.check(fits, contents, 3)
+        p.replace(
+            "small_file",
+            outcome.type,
+            body,
+            "Read a complete snapshot of at most ten bytes. Error 3 means oversized input.",
+            case([], {"ok": [65, 0, 255]}, input=b"A\0\xff"),
+            case([], {"ok": []}, input=b""),
+            case([], {"error": 3}, input=b"0123456789A"),
+            case([], {"ok": list(b"0123456789")}, input=b"0123456789"),
+            ensures=eq(result, body),
+        )
+        return
+    body = choose(fits, contents, ["vector", "u8", SIZE])
     p.add(
         "small_file",
         [],
@@ -84,16 +102,30 @@ def snapshot(p):
     )
 
 
-def decode(p):
-    # Reject the whole window on non-ASCII input. A zero-length result
-    # never constitutes a document in the closed schema below.
+def decode(p, *, checked=False):
     chars = ["string", SIZE]
     valid = []
     for i in range(SIZE):
         byte = choose(["lt", i, length(a)], ["cast", I64, at(a, i)], 0)
         valid.append(["le", byte, 127])
         chars.append(byte)
-    body = choose(both(*valid), ["slice", chars, 0, length(a)], ["string", SIZE])
+    contents = ["slice", chars, 0, length(a)]
+    if checked:
+        outcome = Result(CHARS, I64)
+        body = outcome.check(both(*valid), contents, 4)
+        p.replace(
+            "ascii_window",
+            outcome.type,
+            body,
+            "Decode up to ten ASCII bytes. Error 4 means non-ASCII input.",
+            case([[97, 98, 99]], {"ok": "abc"}),
+            case([[65, 255]], {"error": 4}),
+            case([[]], {"ok": ""}),
+            case([[0, 127]], {"ok": "\0\x7f"}),
+            ensures=eq(result, body),
+        )
+        return
+    body = choose(both(*valid), contents, ["string", SIZE])
     p.add(
         "ascii_window",
         [WINDOW],
@@ -145,6 +177,21 @@ def document(p):
         case([{"ok": {"id": 7}}, 7, 8], {"ok": {"id": 7}}),
         case([{"ok": {"id": 7}}, 8, 12], {"error": 2}),
         case([{"error": 1}, 0, 1], {"error": 1}),
+        ensures=eq(result, body),
+    )
+
+
+def validate_record(p):
+    body = choose(between(field(a, "id"), b, c), ["ok", I64, a], ["error", ROW, 2])
+    p.add(
+        "validate_record",
+        [ROW, I64, I64],
+        PARSED,
+        body,
+        "Check an already decoded ID against inclusive bounds. Error 2 means out of range.",
+        case([{"id": 7}, 7, 8], {"ok": {"id": 7}}),
+        case([{"id": 7}, 8, 12], {"error": 2}),
+        case([{"id": 7}, 8, 7], {"error": 2}),
         ensures=eq(result, body),
     )
 

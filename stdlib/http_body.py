@@ -40,7 +40,7 @@ CHUNK = {"record": {"mode": I64, "remaining": I64, "length": I64, "status": I64}
 FIRST, DIGITS, SIZE_LF, DATA_BYTE, DATA_CR, DATA_LF, FINAL_CR, FINAL_LF = range(8)
 
 
-def chunks(data, maximum, out=None):
+def chunks(data, maximum, out=None, *, checked=False):
     """Recognize plain hex chunks with CRLF delimiters and an empty trailer section."""
 
     def state(mode=FIRST, remaining=0, total=0, status=0):
@@ -56,6 +56,13 @@ def chunks(data, maximum, out=None):
 
         def digit(hex_value):
             # n never exceeds the remaining budget before multiplication.
+            if checked:
+                size = add(mul(n, 16), ["unwrap", hex_value])
+                return when(
+                    (["not", ["is_ok", hex_value]], invalid),
+                    (["gt", add(total, size), maximum], too_big),
+                    default=state(DIGITS, size, total),
+                )
             size = add(mul(n, 16), hex_value)
             return when(
                 (both(eq(ch, 13), eq(mode, DIGITS)), state(SIZE_LF, n, total)),
@@ -68,12 +75,19 @@ def chunks(data, maximum, out=None):
         if out is not None:
             received = seq(["push", out, ch], received)
 
+        size_byte = let(http("hex_digit", ch), digit)
+        if checked:
+            # A CR after digits ends the size. It is not a hex digit and
+            # must not create a pending parse Result on that path.
+            size_byte = choose(
+                both(eq(ch, 13), eq(mode, DIGITS)), state(SIZE_LF, n, total), size_byte
+            )
         return when(
             (eq(status, 200), invalid),
             (["ne", status, 0], s),
             (eq(mode, DATA_BYTE), received),
             (["ge", sub(i, total), MAX_OVERHEAD], too_big),
-            (["le", mode, DIGITS], let(http("hex_digit", ch), digit)),
+            (["le", mode, DIGITS], size_byte),
             (
                 eq(mode, SIZE_LF),
                 choose(eq(ch, 10), state(choose(eq(n, 0), FINAL_CR, DATA_BYTE), n, total), invalid),
@@ -120,13 +134,13 @@ def parse():
     return guard(between(b, 0, MAX_BODY), let(http("scan_fields", a), size))
 
 
-def body():
+def body(checked=False):
     n = field(b, "length")
 
     def extract(data):
         def fill(out):
             return let(
-                chunks(data, n, out),
+                chunks(data, n, out, checked=checked),
                 lambda s: guard(both(eq(field(s, "status"), 200), eq(length(out), n))),
             )
 

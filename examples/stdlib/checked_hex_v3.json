@@ -1,0 +1,37 @@
+{
+  "changes": [
+    {"op": "graph.create", "args": {
+      "id": "$decode",
+      "kind": "function",
+      "name": "write_checked_hex",
+      "payload": {
+        "interface": {
+          "params": [{"view": "string"}],
+          "result": {"ok": "i64", "error": {"enum": ["odd_length", "invalid_digit", "insufficient_memory"]}}
+        },
+        "effects": ["memory", "output"],
+        "body": ["try_alloc", ["alloc", "bytes", 0],
+          ["block",
+            ["try", "count", ["mut", ["local", 0],
+              ["call", "85c9cf7d-e3bc-5445-9df0-cd6ef42dca46", ["arg", 0], ["local", 0]]]],
+            ["do", ["emit_bytes", ["borrow", ["local", 0]]]],
+            ["return", ["ok", {"enum": ["odd_length", "invalid_digit", "insufficient_memory"]},
+              ["ref", "count"]]]],
+          ["error", "i64", ["literal", {"enum": ["odd_length", "invalid_digit", "insufficient_memory"]},
+            "insufficient_memory"]]]
+      }
+    }},
+    {"op": "graph.add_test", "args": {
+      "subject": "$decode", "args": ["00x0"], "expected": {"error": "invalid_digit"}, "expected_output": ""
+    }},
+    {"op": "graph.add_test", "args": {
+      "subject": "$decode", "args": ["abc"], "expected": {"error": "odd_length"}, "expected_output": ""
+    }},
+    {"op": "graph.add_test", "args": {
+      "subject": "$decode", "args": [""], "expected": {"ok": 0}, "expected_output": ""
+    }},
+    {"op": "graph.add_test", "args": {
+      "subject": "$decode", "args": ["00aBff"], "expected": {"ok": 3}, "expected_output": {"hex": "00abff"}
+    }}
+  ]
+}

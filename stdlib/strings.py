@@ -45,7 +45,7 @@ def equal(x, y):
     )
 
 
-def find():
+def find(outcome=None):
     # Knuth-Morris-Pratt. Each transition advances the cursor or strictly
     # decreases the matched prefix. Two passes of n steps suffice for each
     # scan and avoid an unbounded inner loop on repeated characters.
@@ -68,16 +68,23 @@ def find():
         return fold(length(text), first, step)
 
     prefix = build(NUMBERS, length(b), lambda table: seq(["push", table, 0], scan(b, table, True)))
+    absent = outcome.fail("not_found") if outcome else -1
+
+    def found(index):
+        return outcome.ok(index) if outcome else index
+
     match = let(
         prefix,
         lambda table: let(
             scan(a, table, False),
             lambda s: choose(
-                eq(field(s, "matched"), length(b)), sub(field(s, "cursor"), length(b)), -1
+                eq(field(s, "matched"), length(b)),
+                found(sub(field(s, "cursor"), length(b))),
+                absent,
             ),
         ),
     )
-    return choose(eq(length(b), 0), 0, choose(["gt", length(b), length(a)], -1, match))
+    return choose(eq(length(b), 0), found(0), choose(["gt", length(b), length(a)], absent, match))
 
 
 def is_scalar(x):

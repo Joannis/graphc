@@ -84,7 +84,7 @@ def name_and_port():
     )
 
 
-def ipv6():
+def ipv6(checked=False):
     # Count one-to-four digit groups and permit at most one double colon.
     # An uncompressed address needs exactly eight groups.
     def state(groups=0, digits=0, compressed=False, pending=False):
@@ -107,7 +107,11 @@ def ipv6():
             (eq(ch, 58), colon),
             (
                 both(
-                    ["lt", k, 4], ["ge", http("hex_digit", ch), 0], ["not", both(pending, eq(n, 0))]
+                    ["lt", k, 4],
+                    ["is_ok", http("hex_digit", ch)]
+                    if checked
+                    else ["ge", http("hex_digit", ch), 0],
+                    ["not", both(pending, eq(n, 0))],
                 ),
                 state(n, add(k, 1), compressed, False),
             ),

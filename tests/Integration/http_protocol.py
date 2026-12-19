@@ -97,12 +97,12 @@ def round_trips(http):
             }
         )
     parsed = http.rows("parse", [[packet, 512] for packet in packets])
-    assert parsed == expected
-    pairs = list(map(list, zip(packets, parsed, strict=True)))
+    assert parsed == [{"ok": request} for request in expected]
+    pairs = list(map(list, zip(packets, expected, strict=True)))
     assert http.rows("body", pairs) == bodies
     assert http.rows("path", pairs) == decoded_paths
     assert http.rows("query", pairs) == queries
-    assert http.rows("header", [[*row, "x-TAG"] for row in pairs]) == tags
+    assert http.rows("header", [[*row, "x-TAG"] for row in pairs]) == [{"ok": tag} for tag in tags]
     assert all(
         http.rows(
             "route", [[*row, "POST" if i % 3 else "PATCH", paths[i]] for i, row in enumerate(pairs)]
@@ -113,7 +113,7 @@ def round_trips(http):
     for index in (2, 3):
         data = bytes.fromhex(packets[index]["hex"])
         prefixes = [[binary(data[:i]), 512] for i in range(len(data))]
-        assert all(r["status"] == 0 for r in http.rows("parse", prefixes))
+        assert all(r == {"error": 0} for r in http.rows("parse", prefixes))
 
 
 def limits(http):
@@ -162,25 +162,33 @@ def limits(http):
     ]
     rows = http.rows("parse", [[binary(data), 3] for data, _ in tests])
     for (data, status), row in zip(tests, rows, strict=True):
-        assert row["status"] == status, (data[:100], status, row)
+        if status == 200:
+            assert row["ok"]["status"] == 200, (data[:100], row)
+        else:
+            assert row == {"error": status}, (data[:100], status, row)
     empty = start + b"X: \t \r\n\r\n"
     data = binary(empty)
-    record = http.execute("parse", data, 0)["result"]
+    record = http.execute("parse", data, 0)["result"]["ok"]
     assert http.execute("header", data, record, "x")["result"] == {
-        "start": len(empty) - 4,
-        "count": 0,
+        "ok": {"start": len(empty) - 4, "count": 0},
     }
-    assert http.execute("header", data, record, "absent")["result"] == {"start": -1, "count": 0}
+    assert http.execute("header", data, record, "absent")["result"] == {"error": "not_found"}
+    incomplete = record | {"status": 0}
+    assert http.execute("header", data, incomplete, "x")["result"] == {"error": "invalid_request"}
+    assert http.execute("route", data, incomplete, "GET", "/", error=True)["error"] == "assertion"
     for bound in [-1, 1048577]:
-        assert http.execute("parse", binary(fixed), bound, error=True)["error"] == "assertion"
+        assert http.execute("parse", binary(fixed), bound)["result"] == {"error": -1}
     # Upload only once. The request input can exceed an MCP frame.
     for n in (1048576, 1048577):
         head = start + f"Content-Length: {n}\r\n\r\n".encode()
         token = http.client.upload(head if n > 1048576 else head + b"x" * n)
         row = http.execute("read_request", 1048576, input_digest=token)["result"]
-        assert row["status"] == (200 if n == 1048576 else 413)
+        if n == 1048576:
+            assert row["ok"]["status"] == 200
+        else:
+            assert row == {"error": 413}
     too_many = chunked + b"0" * 65536 + b"\r\n\r\n"
-    assert http.execute("parse", binary(too_many), 3)["result"]["status"] == 413
+    assert http.execute("parse", binary(too_many), 3)["result"] == {"error": 413}
 
 
 def encodings(http):

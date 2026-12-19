@@ -23,6 +23,7 @@ from .graph import (
     length,
     let,
     mul,
+    require_success,
     result,
     sub,
     view,
@@ -162,10 +163,11 @@ def parse_field():
     return each(a, position(-1, 0, 0), step)
 
 
-def valid_percent():
+def valid_percent(checked=False):
     # The countdown forbids both an invalid digit and a trailing short escape.
     def step(left, ch, _):
-        digit_ok = ["ge", http("hex_digit", ch), 0]
+        digit = http("hex_digit", ch)
+        digit_ok = ["is_ok", digit] if checked else ["ge", digit, 0]
         return choose(
             eq(left, 0),
             choose(eq(ch, 37), 2, 0),
@@ -175,12 +177,14 @@ def valid_percent():
     return eq(each(a, 0, step), 0)
 
 
-def url_decode():
+def url_decode(checked=False, destination=None):
     def fill(out):
         def step(skip, ch, i):
             def escaped():
                 high = http("hex_digit", at(a, add(i, 1)))
                 low = http("hex_digit", at(a, add(i, 2)))
+                if checked:
+                    high, low = require_success(high), require_success(low)
                 return add(mul(high, 16), low)
 
             # Expressions in the two inactive iterations never read ahead.
@@ -195,6 +199,8 @@ def url_decode():
 
         return each(a, 0, step)
 
+    if destination is not None:
+        return fill(destination)
     return guard(http("valid_percent", a), build(BYTES, length(a), fill))
 
 

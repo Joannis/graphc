@@ -12,7 +12,7 @@ EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 sys.path.insert(0, str(EXAMPLES))
 sys.path.insert(0, str(EXAMPLES / "stdlib"))
 from agent import Client
-from verified import HIGH, LOW, RESULT, all_of, document
+from verified import HIGH, LOW, RESULT, all_of, historical_document as document
 
 SPEC = "--allow-spec-changes"
 FLAGS = ("--structured-only", "--jobs", "3", SPEC, "--policy", "tested")

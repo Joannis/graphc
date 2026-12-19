@@ -31,11 +31,35 @@ def call(symbol, *args):
     return ["call", uid(symbol), *args]
 
 
+@dataclass(frozen=True)
+class Result:
+    """Construct GraphC's ordinary tagged Result. Only the active arm carries a value."""
+
+    success: object
+    error: object
+
+    @property
+    def type(self):
+        return {"ok": self.success, "error": self.error}
+
+    def ok(self, value):
+        return ["ok", self.error, value]
+
+    def fail(self, error):
+        if isinstance(error, str):
+            error = ["literal", self.error, error]
+        return ["error", self.success, error]
+
+    def check(self, predicate, value, error):
+        return choose(predicate, self.ok(value), self.fail(error))
+
+
 @dataclass
 class _Bind:
     arguments: list
     names: tuple
     body: object
+    alternatives: tuple = ()
 
 
 def _bind(arguments, count, make):
@@ -46,7 +70,11 @@ def _bind(arguments, count, make):
 def _lower(expr, scope=()):
     if isinstance(expr, _Bind):
         args = _lower(expr.arguments, scope)
-        return [*args, _lower(expr.body, expr.names + scope)]
+        return [
+            *args,
+            _lower(expr.body, expr.names + scope),
+            *(_lower(other, scope) for other in expr.alternatives),
+        ]
     if isinstance(expr, list):
         return [_lower(part, scope) for part in expr]
     if isinstance(expr, dict):
@@ -69,6 +97,11 @@ def seq(*actions):
 
 def mut(owner, body):
     return _bind(["mut", owner], 1, body)
+
+
+def try_alloc(allocation, success, failure):
+    owner = object()
+    return _Bind(["try_alloc", allocation], (owner,), success(owner), (failure,))
 
 
 def each(source, initial, step):
@@ -139,6 +172,23 @@ def guard(test, value=True):
     return ["assert", test, value]
 
 
+def require_success(value):
+    """Checked projection for strict callers whose result cannot hold an owner."""
+    return let(value, lambda answer: guard(["is_ok", answer], ["unwrap", answer]))
+
+
+def append_validated(outcome, destination, count, write):
+    """Reserve once after domain validation. Only infallible writes may follow."""
+    return let(
+        count,
+        lambda size: choose(
+            ["try_reserve", destination, add(length(destination), size)],
+            seq(write, outcome.ok(size)),
+            outcome.fail("insufficient_memory"),
+        ),
+    )
+
+
 def binary(data):
     return {"hex": (data if isinstance(data, bytes) else data.encode()).hex()}
 
@@ -180,6 +230,7 @@ class Package:
         *tests,
         effects=(),
         capabilities=None,
+        inline=False,
         public=True,
         ensures=None,
         requires=True,
@@ -196,6 +247,8 @@ class Package:
         }
         if capabilities:
             payload["capabilities"] = capabilities
+        if inline:
+            payload["inline"] = True
         fn = {
             "id": uid(f"{self.name}.{name}"),
             "name": name,
@@ -231,7 +284,7 @@ class Package:
                     "version": "1",
                     "ownership": "value",
                     "permissions": capabilities,
-                    "effects": [kinds[n] for n in capabilities],
+                    "effects": [kinds[n.removesuffix("_checked")] for n in capabilities],
                     "assumptions": [
                         "The launcher-selected provider honors its interface and semantics."
                     ],
@@ -241,6 +294,32 @@ class Package:
 
     def memory(self, *args, effects=(), **kwargs):
         self.add(*args, effects=sorted(["memory", *effects]), **kwargs)
+
+    def reimplement(self, name, body):
+        fn = self.functions[name]
+        fn["payload"]["body"] = _lower(body)
+        if fn["public"]:
+            fn["semantic"]["version"] = 3
+
+    def replace(self, name, result, body, doc, *tests, params=None, semantic=None, **contract):
+        """Revise an export on a new major line and require fresh tests and explicit laws."""
+        old = self.functions.pop(name)
+        payload = old["payload"]
+        details = old["semantic"]
+        retained = {k: details[k] for k in ("key", "terms", "numeric") if k in details}
+        self.add(
+            name,
+            params if params is not None else payload["interface"]["params"],
+            result,
+            body,
+            doc,
+            *tests,
+            effects=payload["effects"],
+            semantic=retained
+            | {"version": 3, "specification_version": 3, "capability_version": 3}
+            | (semantic or {}),
+            **contract,
+        )
 
     def source(self):
         return {"manifest": self.manifest, "functions": list(self.functions.values())}

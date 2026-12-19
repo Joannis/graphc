@@ -15,19 +15,9 @@ Value buildLibraries(const SessionOptions &options, const char *directory, const
                      const Manifest *project = nullptr, const Lockfile *bootstrap = nullptr) {
   Store store(":memory:");
   std::vector<Artifact> artifacts;
-  auto built = api::standard::build(store, options, artifacts, project);
+  auto built = api::standard::build(store, options, artifacts, project, bootstrap);
   if (!built.at("ok").boolean())
     return built;
-  // An init lock records the newest bundled release of each bootstrap
-  // package at creation. Reconstruct the original index during repair.
-  // Never apply this filter to a general stdlib or workspace build.
-  if (bootstrap)
-    std::erase_if(artifacts, [&](const Artifact &artifact) {
-      auto &manifest = artifact.release.manifest;
-      auto pin = bootstrap->packages.find(manifest.name);
-      return pin != bootstrap->packages.end() &&
-             manifest.version.precedence(pin->second.manifest.version) > 0;
-    });
   auto index = storeCatalog(directory, artifacts);
   auto sources = index.config(directory);
   if (config)
@@ -59,6 +49,12 @@ Value bootstrap(Project project, SessionOptions options) {
   // catalog index. Adding service packages is a deliberate dependency edit.
   auto selectRoot = [&](const Lockfile &lock) {
     auto previous = root;
+    for (auto &[name, range] : previous.dependencies)
+      range = Range::parse("^2.0.0");
+    if (lock.root.value() == previous.value()) {
+      root = std::move(previous);
+      return;
+    }
     previous.dependencies.erase("std.resource");
     if (lock.root.value() == previous.value()) {
       root = std::move(previous);

@@ -27,8 +27,8 @@ in direct dependencies and locally registered functions can be selected.
 A release lock determines what is installed. A resolution determines which
 specific implementations and evidence a program uses.
 
-The eleven selected 2.x releases expose 141 implementations. Their 447
-obligations comprise 387 worker tests and 60 formal contracts. GraphC also
+The eleven selected 3.0.0 releases expose 157 implementations. Their 609
+obligations comprise 545 worker test suites and 64 formal contracts. GraphC also
 checks seven generic declarations. Every package exports a
 proved law. For example, `std.time.after` depends on the public
 `std.math.checked_add` theorem. Its time-domain contract and proof inputs
@@ -153,13 +153,18 @@ publishing or running it.
 
 ## Compose a file reader
 
-Continue in the same shell. Create a file and grant the [example
-provider](stdlib.md#files-and-time) read access to that file. Describe
-the desired result without naming any intermediate functions.
+This historical example uses the 2.x owner-returning reader. Install
+its manifest into a separate store and grant its matching provider read
+access to one file. For new applications, use the [checked 3.x file
+interfaces](stdlib.md#files-and-time) or the [verified input page
+composition](#prove-a-multi-input-program) below.
 
 ```sh
+legacy_db="$work/reader.sqlite"
+"$cli" package install "$legacy_db" --packages "$work/.graphc/sources.json" \
+  --manifest examples/stdlib/all.json --policy tested --allow-spec-changes --jobs 3
 printf '%s\n' '{"name":"Ada","id":7}' > "$work/user.json"
-python3 examples/stdlib/provider.py --read "$work/user.json" > "$work/grants.json"
+python3 examples/stdlib/provider.py --legacy --read "$work/user.json" > "$work/grants.json"
 cat > "$work/reader.json" <<'JSON'
 {
   "request": {
@@ -173,7 +178,7 @@ cat > "$work/reader.json" <<'JSON'
   }
 }
 JSON
-"$cli" call "$db" stdlib.compose --policy tested --capabilities "$work/grants.json" \
+"$cli" call "$legacy_db" stdlib.compose --policy tested --capabilities "$work/grants.json" \
   < "$work/reader.json" | jq '{status,steps:[.steps[].key],obligations}'
 ```
 
@@ -192,7 +197,7 @@ result for the test. Then close the live session and execute the committed
 program with only the recording.
 
 ```sh
-PYTHONPATH=examples python3 - "$db" "$work" <<'PY'
+PYTHONPATH=examples python3 - "$legacy_db" "$work" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -345,11 +350,14 @@ snapshot, decodes a bounded ASCII window, parses an ID and checks it against
 two caller-supplied bounds. The schema accepts exactly `{"id":N}` with
 one to three decimal digits, no leading zero except 0, and no whitespace.
 Syntax errors return `{"error":1}`. An ID outside the inclusive bounds
-returns `{"error":2}`. The wrapper theorem covers every possible snapshot
-and pair of bounds. File access is the caller's responsibility.
+returns `{"error":2}`. The input stage reports `{"error":3}` for snapshots
+longer than ten bytes. For shorter snapshots or ones of exactly ten bytes,
+the decoder reports `{"error":4}` if any byte is non-ASCII. Recovery
+propagates the first failed stage. The wrapper theorem covers every possible
+snapshot and pair of bounds. File access is the caller's responsibility.
 
-Use the installation above with 2.2 or newer releases of `std.collections`,
-`std.string`, `std.io` and `std.json`.
+Use the 3.x installation from the first section. If a separate native
+package demonstration changed `work` or `db`, initialize a fresh project first.
 
 ```sh
 python3 examples/stdlib/verified.py | "$cli" call "$db" stdlib.compose \

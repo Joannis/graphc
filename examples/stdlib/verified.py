@@ -37,7 +37,7 @@ def document_law():
     return ["eq", RESULT, expected]
 
 
-def document():
+def historical_document():
     return {
         "params": ["i64", "i64"],
         "output": PARSED,
@@ -58,6 +58,25 @@ def document():
             "expected": {"ok": {"id": 42}},
         },
     }
+
+
+def document():
+    """3.x propagates each failure before invoking the next stage."""
+    plan = historical_document()
+    plan["recovery"] = {"format": "graphc.obligations/1", "operations": {}}
+    for step in plan["steps"][:2]:
+        step["output"] = {"ok": step["output"], "error": "i64"}
+    size = ["input_length"]
+    ascii_input = all_of(
+        [["if", ["lt", i, size], ["le", ["byte", i], 127], True] for i in range(10)]
+    )
+    plan["ensures"][2] = [
+        "if",
+        ["gt", size, 10],
+        ["error", ROW, 3],
+        ["if", ascii_input, plan["ensures"][2], ["error", ROW, 4]],
+    ]
+    return plan
 
 
 if __name__ == "__main__":
