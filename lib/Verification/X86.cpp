@@ -394,6 +394,14 @@ void CPU::x86(const Instruction &i) {
       logic(number(fetch(0, n)) & immediate(i.imm(5), n));
       return;
     }
+    if (mode == "mr" && compare) {
+      auto x = number(fetch(0, n)), y = word(5, n);
+      if (stem == "CMP")
+        arithmetic(x, y, true);
+      else
+        logic(x & y);
+      return;
+    }
     if (stem == "CMP" && (mode == "mi8" || mode == "mi32" || mode == "mi")) {
       arithmetic(number(fetch(0, n)), immediate(i.imm(5), n), true);
       return;

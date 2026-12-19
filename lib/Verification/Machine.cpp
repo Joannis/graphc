@@ -1,8 +1,10 @@
 #include "Machine.h"
+#include "MachineLoop.h"
 #include "ScalarFP.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Semantics/Storage.h"
 #include <algorithm>
+#include <deque>
 
 namespace graphc::detail::machine {
 using symbolic::ByteEffects;
@@ -105,6 +107,8 @@ Word CPU::read(const std::string &name, unsigned n) {
   if (name == "XZR")
     return immediate(0);
   auto it = s.registers.find(name);
+  if (s.iteration && !s.definedRegisters.contains(name))
+    s.iteration->inputRegisters.insert(name);
   if (it == s.registers.end()) {
     // Unspecified incoming registers are independent universally quantified
     // words. A proof must hold for every possible initial register state.
@@ -141,6 +145,8 @@ void CPU::write(const std::string &name, Word value) {
   // bits. A full-width Q load supplies the high half immediately after it.
   if (run.arm && name.starts_with('V'))
     s.registers.insert_or_assign("high_" + name, immediate(0));
+  if (s.iteration)
+    s.definedRegisters.insert(name);
   s.registers.insert_or_assign(name, std::move(value));
 }
 Word CPU::load(Address where, unsigned n) {
@@ -172,6 +178,14 @@ Word CPU::load(Address where, unsigned n) {
   }
   require(where.region == Region::Stack && base >= sp() && base + bytes <= 16,
           "load outside stack");
+  if (s.iteration) {
+    // A saved pointer is one indivisible cell. Other spills are byte-addressed.
+    auto it = s.stack.find(base);
+    bool pointerCell = it != s.stack.end() && std::holds_alternative<Address>(it->second);
+    for (int64_t at = base; at < base + (pointerCell ? 1 : bytes); ++at)
+      if (!s.definedStack.contains(at))
+        s.iteration->inputStack.insert(at);
+  }
   if (auto it = s.stack.find(base);
       it != s.stack.end() && std::holds_alternative<Address>(it->second)) {
     require(n == 64, "partial read of saved address");
@@ -210,6 +224,9 @@ void CPU::store(Address where, unsigned n, const Word &value) {
   require(where.region == Region::Stack && base >= sp() &&
               base + bytes <= (s.frames.empty() ? 16 : 0),
           "store outside stack");
+  if (s.iteration)
+    for (int64_t at = base; at < base + bytes; ++at)
+      s.definedStack.insert(at);
   // A partial overwrite invalidates an entire spilled pointer.
   for (auto it = s.stack.lower_bound(base - 7);
        it != s.stack.end() && it->first < base + bytes;) {
@@ -471,10 +488,12 @@ Term CPU::raw(const Term &value) {
 }
 
 LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target,
-                    const symbolic::CPUEntry &abi, const Objects &objects, size_t &peak,
+                    const symbolic::CPUEntry &abi, const Image &image, size_t &peak,
                     symbolic::CallEffects &calls,
                     const std::function<bool(const Term &)> &unreachable) {
-  auto image = readImage(target, objects, abi);
+  std::deque<LoopFrame> iterations;
+  auto subject = calls.loop ? symbol(calls.loop->function) : std::string{};
+  size_t edgeCount = 0;
   Execution run{image,
                 sig,
                 !target.triple.starts_with("x86_64"),
@@ -501,6 +520,16 @@ LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target,
     CPU cpu{run, state};
     while (!state.done) {
       require(++run.result.instructions <= MaxVisits, "machine instruction expansion limit");
+      if (calls.loop && state.function == subject && state.pc == calls.loop->pc) {
+        if (state.iteration) {
+          require(++edgeCount <= 64, "too many machine loop paths");
+          calls.loop->arrive(state.path, true, calls.position(), run.result.bytes);
+          state.iteration->edges.push_back(std::move(state));
+          break;
+        }
+        require(iterations.size() < 16, "too many machine loop entries");
+        iterations.emplace_back().start(run, state);
+      }
       auto &body = image.at(state.function);
       auto found = body.instructions.find(state.pc);
       require(found != body.instructions.end(), "execution falls off the end of code");
@@ -512,6 +541,8 @@ LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target,
         cpu.x86(inst);
     }
   }
+  for (auto &iteration : iterations)
+    iteration.finish(*calls.loop);
   peak = run.peak;
   return run.result;
 }

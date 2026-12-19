@@ -23,6 +23,9 @@ def main(tools, root):
                    ["call", "$offset", a]], effects=[]),
             create("scan", ["bytes"], "i64", ["each", a, 0,
                    ["call", "$offset", ["local", 0]]], effects=["memory"]),
+            create("nested", ["bytes"], "i64", ["each", a, 0,
+                   ["each", a, ["local", 0], ["call", "$offset", ["local", 0]]]],
+                   effects=["memory"]),
         ])
 
         def check(name, **options):
@@ -43,12 +46,13 @@ def main(tools, root):
         assert groups["coverage"]["functions"] == 3 and not groups["scheduler_checked"]
         assert groups["checked_wrappers"] == 2 and groups["task_group"]["channels"] == 2
 
-        pending = check("scan", limit=1)
+        assert check("scan")["coverage"] == {"functions": 2, "proven": 2, "unresolved": 0}
+        pending = check("nested", limit=1)
         assert pending["status"] == "unsupported" and not pending["machine_code_checked"]
-        assert pending["items"][0]["id"] == ids["scan"] and pending["next"] == 1
+        assert pending["items"][0]["id"] == ids["nested"] and pending["next"] == 1
         assert pending["coverage"] == {"functions": 2, "proven": 1, "unresolved": 1}
         assert "loop" in pending["gaps"][0]["reason"]
-        assert check("scan", offset=1)["items"][0]["id"] == ids["offset"]
+        assert check("nested", offset=1)["items"][0]["id"] == ids["offset"]
         for request in [dict(mode, requires=True), dict(mode, candidate=ids["scale"])]:
             assert call("validate_translation", id=ids["total"], request=request,
                         error=True)["error"] == "field"
@@ -85,10 +89,10 @@ def main(tools, root):
         result, = agent.call("verify", verbose=True)["results"]
         assert result["coverage"] == warm["coverage"] and result["checked_units"] == 3
         assert agent.call("execute", id=ids["total"], args=[7])["result"] == 44
-    with Client(mcp, db, *flags, *policy("scan")) as agent:
+    with Client(mcp, db, *flags, *policy("nested")) as agent:
         report = agent.call("verify", verbose=True, error=True)
         assert not report["ok"] and report["diagnostics"][0]["coverage"]["unresolved"] == 1
-        denied = agent.call("compile", id=ids["scan"], error=True)
+        denied = agent.call("compile", id=ids["nested"], error=True)
         assert denied["status"] == "rejected" and "items" not in denied
 
 

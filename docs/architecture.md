@@ -185,3 +185,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0137 — Check scheduled channels and compiled task entries](rfcs/0137-task-validation.md)
 - [0138 — Require independent translation evidence for every reachable CPU entry](rfcs/0138-program-validation.md)
 - [0139 — Validate runtime-sized traversals by induction](rfcs/0139-loop-translation.md)
+- [0140 — Check native loop state through register allocation](rfcs/0140-machine-induction.md)

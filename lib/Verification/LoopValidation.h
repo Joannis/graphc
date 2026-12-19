@@ -10,6 +10,7 @@ struct LoopValidation {
   const Expr &expr;
   z3::context &z;
   bool rotated = false;
+  int64_t pc = -1;
   Term zero = z.bv_val(0, 64);
   Term count = zero, index = slots::boundedWord<MaxIterations>(z, "iteration_index");
   Term initial = zero, carried = zero, next = zero;

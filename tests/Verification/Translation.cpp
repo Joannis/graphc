@@ -145,6 +145,32 @@ TEST(Translation, InductionRequiresInitiationStepGuardAndExit) {
   }
 }
 
+TEST(Translation, MachineInductionChecksAllIterationsAfterRegisterAllocation) {
+  Value body = Array{"fold", 65536, a, 17, Array{"add", Array{"local", 0}, b}};
+  for (auto &triple : Target::triples())
+    for (auto opt : {0, 2}) {
+      SCOPED_TRACE(triple.string() + std::to_string(opt));
+      auto target = Target::forTriple(triple.string(), opt);
+      EXPECT_EQ(checkMachine(target, {}, {}, body).at("status"), Value("proven"));
+      // The first 1024 concrete iterations look correct. The pilot used
+      // for register assignment must not make the modification invisible.
+      for (auto [before, after] :
+           {std::pair{"%18 = add i64 %15, %2",
+                      "%good = icmp ult i64 %14, 1024\n"
+                      "  %increment = select i1 %good, i64 %2, i64 0\n"
+                      "  %18 = add i64 %15, %increment"},
+            std::pair{"[ 17,", "[ 18,"}, std::pair{"icmp slt", "icmp sle"},
+            std::pair{", 1\n  br label", ", 2\n  br label"},
+            std::pair{"ret i64 %15", "ret i64 %14"}}) {
+        SCOPED_TRACE(before);
+        auto changed = checkMachine(target, before, after, body);
+        EXPECT_EQ(changed.at("failed_stage"), Value("object"));
+        EXPECT_EQ(changed.at("status"), Value("unknown"));
+        EXPECT_FALSE(changed.find("counterexample"));
+      }
+    }
+}
+
 TEST(Translation, FinalObjectMustAgreeEvenWithProvenIR) {
   for (auto &triple : Target::triples())
     for (auto opt : {0, 2}) {

@@ -520,12 +520,18 @@ policy. See [RFC 0138](rfcs/0138-program-validation.md).
 
 ### Check runtime-sized loops
 
-For an original CPU entry ending in `each` or a large `fold`, run
+For an original CPU entry containing one `each` or large `fold`, run
 `graph.validate_translation` and inspect `induction`. It reports the kind,
 state width and declared bound. [RFC 0139](rfcs/0139-loop-translation.md)
 checks initialization, an arbitrary step and termination through LLVM IR.
 An unproved arbitrary step may need a stronger invariant. Only a proven
 stage satisfies policy.
+
+[RFC 0140](rfcs/0140-machine-induction.md) extends the same check to
+`stage: "backend"` and to one traversal inside a larger expression.
+Inspect `induction.rotated` when the target skips the body on empty
+input. Layout inference is separate from checking every carried value
+in the compiled object.
 
 ### Check linked WebAssembly
 

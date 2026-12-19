@@ -71,8 +71,8 @@ def main(tools, root):
     unbounded = create("each", ["bytes"], "i64", each, effects=["memory"])
     with Client(mcp, db, *flags) as agent:
         ids = stage(agent.call, samples() + [unbounded])
-        pending = agent.call("validate_translation", id=ids.pop("each"), request=mode)
-        assert pending["status"] == "unsupported" and "loop" in pending["reason"]
+        scan = agent.call("validate_translation", id=ids["each"], request=mode)
+        assert scan["status"] == "proven" and scan["induction"]["kind"] == "each"
         for request in [dict(candidate=ids["edit"]), dict(requires=["gt", ["length", a], 0])]:
             result = agent.call("validate_translation", id=ids["wrapper"], request=request)
             assert result["status"] == "unsupported", result

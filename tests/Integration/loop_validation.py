@@ -20,7 +20,29 @@ def samples():
 
     view = {"view": "bytes"}
     pair = {"record": {"k": "i64", "v": "i64"}}
+    def rec(x, y):
+        return ["record", {"k": x, "v": y}]
+
+    def row(key):
+        return ["field", s, key]
+
     return [
+        create("pairs", ["i64", "i64"], pair, ["fold", 65536, a, rec(0, 31),
+               rec(["add", row("k"), 1], ["add", row("v"), b])], effects=[]),
+        create("freq", [view], pair, ["each", a, rec(0, 31),
+               rec(["add", row("k"), e], ["add", row("v"), k])], effects=["memory"]),
+        create("twos", ["i64", "i64"], pair, ["fold", 65536, a, rec(0, 0),
+               rec(["add", row("k"), b], ["add", row("v"), e])], effects=[]),
+        create("branch", ["i64", "bool"], "i64",
+               ["if", b, ["fold", 65536, a, 17, ["add", s, e]], 1], effects=[]),
+        create("plusOne", [view], "i64",
+               ["add", ["each", a, 0, ["add", s, e]], 1], effects=["memory"]),
+        create("twice", [view], "i64",
+               ["let", ["each", a, 0, ["add", s, e]], ["add", s, s]], effects=["memory"]),
+        create("twins", ["i64"], pair, ["fold", 65536, a, rec(0, 0),
+               rec(["add", row("k"), e], ["sub", row("v"), e])], effects=[]),
+        each("escape", [view], ["add", s, ["if", ["eq", e, 60], 4,
+             ["if", ["eq", e, 38], 5, 1]]]),
         each("tally", [view], ["add", s, 1]),
         each("sum", [view], ["add", s, e]),
         each("owner", ["bytes"], ["add", s, e]),
@@ -45,7 +67,7 @@ def main(tools, root):
     db = root / "loops.sqlite"
     mcp = tools / "graph-mcp"
     flags = ["--solver-ms", "12000"]
-    mode = {"stage": "llvm_ir"}
+    mode = {"stage": "backend"}
     targets = run(root, tools / "graphc", "version")["targets"]
     with Client(mcp, db, *flags) as agent:
         assert agent.call("describe", topic="translation")["induction"]
@@ -61,9 +83,12 @@ def main(tools, root):
                 for key, node in ids.items():
                     q = agent.call("validate_translation", id=node, triple=triple, request=mode)
                     assert q["status"] == "proven", (key, q)
+                    assert q["machine_code_checked"] and len(q["checks"]) == 2
                     cut = q["induction"]
+                    if key == "sum":
+                        assert cut["rotated"] == bool(optimization)
                     assert cut["limit"] == (65536 if cut["kind"] == "fold" else 2**24)
-                    assert cut["state_words"] == 1
+                    assert cut["state_words"] == (2 if key in ("pairs", "freq", "twos", "twins") else 1)
                     assert not q["stats"]["jit_links"]
 
     with Client(mcp, db, *flags) as agent:
@@ -85,18 +110,22 @@ def main(tools, root):
         assert not fresh["stats"]["query_reused"]
 
     rules = [{"op": "graph.validate_translation", "id": ids[name], "request": mode}
-             for name in ("plus", "range", "owner", "safe", "map", "text")]
+             for name in ("plus", "range", "owner", "safe", "map", "text", "pairs", "twice", "branch")]
     policy = root / "policy.json"
     policy.write_text(json.dumps({"format": "graphc.policy/2", "require": [], "analyses": rules}))
     with Client(mcp, db, *flags, "--policy-file", policy) as agent:
         call = agent.call
         verified = call("verify", verbose=True)
         assert len(verified["results"]) == len(rules)
-        assert all(r["status"] == "proven" for r in verified["results"])
+        assert all(r["induction"] and r["machine_code_checked"] for r in verified["results"])
 
         def execute(key, *args, **kw):
             return call("execute", id=ids[key], args=list(args), **kw)
 
+        assert execute("branch", -1, False)["result"] == 1
+        assert execute("branch", 200, True)["result"] == 17 + sum(range(200))
+        assert execute("twice", {"hex": "01" * 150})["result"] == 300
+        assert execute("pairs", 256, 9)["result"] == {"k": 256, "v": 31 + 256 * 9}
         assert execute("plus", 0, 7)["result"] == 0
         assert execute("plus", 65537, 7)["result"] == 65537 * 7
         assert "error" in execute("plus", 65538, 7, error=True)

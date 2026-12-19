@@ -164,7 +164,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"program", "Use stage program alone for unrestricted CPU validation of every "
                     "reachable function. Review coverage and gaps. Page items with limit and "
                     "offset, unresolved entries first. Request verbose for all object pins."},
-        {"induction", "For a final each or large fold, the LLVM proof checks the seed, "
+        {"induction", "For a single each or large fold, CPU proofs check the seed, "
                       "an arbitrary iteration, the carried state and every exit. "
                       "Inspect induction and its limit. A failed inductive step is "
                       "unresolved until a reachable example is established."},

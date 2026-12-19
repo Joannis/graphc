@@ -75,9 +75,10 @@ graphc_query_version(graphc_verification FINITE_STEP 1 ${finite_steps})
 graphc_query_version(graphc_verification CRASH 1 ${finite_steps} lib/Verification/CrashConsistency.cpp)
 graphc_query_version(graphc_verification STATES 1 ${finite} lib/Verification/Transitions.cpp)
 graphc_query_version(graphc_verification TEMPORAL 1 ${symbolic} ${finite} lib/Verification/Temporal.cpp)
-set(machine lib/Verification/Machine.h lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
+set(machine lib/Verification/Machine.h lib/Verification/Machine.cpp lib/Verification/MachineLoop.h
+  lib/Verification/MachineLoop.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp)
-graphc_query_version(graphc_verification TRANSLATION 11 ${machine} ${symbolic} ${abi}
+graphc_query_version(graphc_verification TRANSLATION 12 ${machine} ${symbolic} ${abi}
   lib/Verification/RuntimeReference.cpp lib/Verification/RuntimeReference.h
   lib/Verification/LoopValidation.cpp lib/Verification/LoopValidation.h
   lib/Verification/TaskValidation.cpp lib/Verification/TaskValidation.h

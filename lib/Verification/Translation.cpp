@@ -5,6 +5,7 @@
 #include "LLVMExecution.h"
 #include "LoopValidation.h"
 #include "Machine.h"
+#include "MachineLoop.h"
 #include "TaskValidation.h"
 #include "WasmProgram.h"
 #include "graphc/Lowering/Accelerator.h"
@@ -383,10 +384,36 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     live = domain;
     RuntimeReference runtime(graph);
     std::optional<LoopValidation> loop;
-    if (!object && !browser && kernel.empty() && !group && candidate == id)
+    CPUEntry abi(translated.functions, candidate, group);
+    machine::Objects modules;
+    machine::Image image;
+    auto loadModules = [&]() {
+      if (!modules.empty())
+        return;
+      Array units;
+      size_t remaining = 32 * 1024 * 1024;
+      for (auto &[node, fn] : translated.functions) {
+        auto text = ctx.query(object ? "compile" : "llvm_ir", node);
+        if (text.size() > remaining)
+          throw Error("unsupported", "more than 32 MiB of compiler artifacts");
+        remaining -= text.size();
+        units.emplace_back(
+            Object{{"id", node.str()}, {"artifact", hash("blob", text).hex()}});
+        modules.emplace(node, std::move(text));
+      }
+      report["modules"] = std::move(units);
+      if (object)
+        image = machine::readImage(target, modules, abi);
+    };
+    if (!browser && kernel.empty() && !group && candidate == id)
       if (auto *expr = LoopValidation::select(source)) {
         runtime.loop = &loop.emplace(id, *expr, z);
+        if (object) {
+          loadModules();
+          machine::locateLoop(*loop, image.at(symbol(id)));
+        }
         report["induction"] = Object{{"limit", loop->limit()},
+                                     {"rotated", loop->rotated},
                                      {"state_words", expr->type.width()},
                                      {"kind", expr->op == Op::Each ? "each" : "fold"}};
       }
@@ -440,19 +467,7 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         report["boundary"] = "linked WebAssembly graphc_run in a fresh browser instance";
         return result;
       }
-      std::map<NodeID, std::string> modules;
-      Array units;
-      size_t remaining = 32 * 1024 * 1024;
-      for (auto &[node, fn] : translated.functions) {
-        auto text = ctx.query(object ? "compile" : "llvm_ir", node);
-        if (text.size() > remaining)
-          throw Error("unsupported", "more than 32 MiB of compiler artifacts");
-        remaining -= text.size();
-        units.emplace_back(
-            Object{{"id", node.str()}, {"artifact", hash("blob", text).hex()}});
-        modules.emplace(node, std::move(text));
-      }
-      report["modules"] = std::move(units);
+      loadModules();
       // Pruning only discards paths proven unreachable in the input domain.
       // An inconclusive solver leaves the ordinary expansion limits in force.
       unsigned allowance =
@@ -476,10 +491,9 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
           ctx.nonReusable();
         return status == z3::unsat;
       };
-      CPUEntry abi(translated.functions, candidate, group);
-      auto ir = object ? machine::evaluate(frame, sig, target, abi, modules, peak, calls,
-                                           unreachable)
-                       : evaluateLLVM(frame, sig, target, abi, modules, calls, unreachable);
+      auto ir =
+          object ? machine::evaluate(frame, sig, target, abi, image, peak, calls, unreachable)
+                 : evaluateLLVM(frame, sig, target, abi, modules, calls, unreachable);
       if (object) {
         report["machine_code_checked"] = true;
         report["modeled_stack_bytes"] = peak;

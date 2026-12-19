@@ -1,15 +1,20 @@
 #include "LoopValidation.h"
+#include "../Semantics/Sites.h"
 #include "RuntimeReference.h"
 #include "graphc/Semantics/Storage.h"
 
 namespace graphc::detail::symbolic {
 const Expr *LoopValidation::select(const Function &fn) {
-  auto *expr = &fn.body;
-  while (expr->op == Op::Let)
-    expr = &expr->inputs.at(1);
-  if (expr->op == Op::Each || (expr->op == Op::Fold && expr->number > MaxProofIterations))
-    return expr;
-  return nullptr;
+  const Expr *selected = nullptr;
+  size_t traversals = 0;
+  eachExpression(fn.body, [&](const Expr &expr) {
+    if (expr.op == Op::Each || expr.op == Op::Fold) {
+      ++traversals;
+      if (expr.op == Op::Each || expr.number > MaxProofIterations)
+        selected = &expr;
+    }
+  });
+  return traversals == 1 ? selected : nullptr;
 }
 
 void LoopValidation::arrive(const Term &path, bool again, const Term &position,
@@ -102,6 +107,22 @@ Term RuntimeReference::iterate(const Expr &expr, const Terms &args, Term &live) 
   cut.next = slots::pack(result);
   cut.back = cut.rotated ? step && z3::ult(i + 1, n) : step;
   cut.bad = cut.bad || (step && !valid(result));
+  // Instruction selection may share a counter with the accumulator or
+  // keep an unchanged seed in a live-in. Prove these stronger invariants
+  // whenever the source recurrence suggests one.
+  if (cut.pc >= 0)
+    for (size_t j = 0; j < expr.type.width(); ++j) {
+      auto lane = slots::slice(cut.carried, j, 1), next = slots::slice(cut.next, j, 1);
+      auto initial = slots::slice(cut.initial, j, 1);
+      for (int stride : {0, 1}) {
+        if (!z3::eq(next.simplify(), (lane + stride).simplify()))
+          continue;
+        auto atHead = stride ? initial + i : initial;
+        graph.assumptions = graph.assumptions && z3::implies(cut.enter, lane == atHead);
+        cut.bad = cut.bad || (cut.back && next != atHead + stride);
+        break;
+      }
+    }
   // Only an exit runs the surrounding cleanup and worker epilogue.
   if (cut.rotated) {
     live = (live && n == 0) || (step && i + 1 == n);

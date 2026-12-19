@@ -166,7 +166,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/RuntimeReference.cpp lib/Verification/LoopValidation.cpp
   lib/Verification/TaskValidation.cpp
   lib/Verification/ProgramValidation.cpp
-  lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
+  lib/Verification/Machine.cpp lib/Verification/MachineLoop.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp
   lib/Verification/WasmProgram.cpp lib/Verification/WasmExecution.cpp
   lib/Verification/Device.cpp lib/Verification/GPUExecution.cpp lib/Verification/Shader.cpp

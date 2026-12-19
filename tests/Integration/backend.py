@@ -47,7 +47,9 @@ def main(tools, root):
     machine = {"stage": "object"}
     targets = run(root, cli, "version")["targets"]
     with Client(mcp, db, *flags) as client:
-        ids = stage(client.call, corpus())
+        nested = create("nested", ["i64"], "i64", ["fold", 128, a, 1,
+                        ["fold", 256, a, ["local", 0], ["add", ["local", 0], 1]]], effects=[])
+        ids = stage(client.call, corpus() + [nested])
         call = client.call
         checked = call("validate_translation", id=ids["cond"], request=all_stages)
         assert [x["stage"] for x in checked["checks"]] == ["llvm_ir", "object"]
@@ -67,12 +69,12 @@ def main(tools, root):
         assert {k for k, v in modules(checked).items() if modules(updated)[k] != v} == {ids["add"]}
         assert updated["stats"]["compilation_executions"] == 1
         call("abort", tx=tx)
-        for key in ("large",):
+        for key in ("nested",):
             for mode in [machine, all_stages]:
                 refusal = call("validate_translation", id=ids[key], request=mode)
                 assert refusal["status"] == "unsupported" and not refusal["machine_code_checked"]
                 if mode == all_stages:
-                    assert refusal["failed_stage"] == "object"
+                    assert refusal["failed_stage"] == "llvm_ir"
         for request in [{"stage": "unknown"}, {**machine, "bytes": "raw"}]:
             call("validate_translation", id=ids["add"], request=request, error=True)
         for other, expected in (("sub", "disproven"), ("commute", "proven"),
@@ -100,7 +102,7 @@ def main(tools, root):
     for opt in [[], ["-O2"]]:
         with Client(mcp, db, *flags, *opt) as client:
             for target in targets:
-                for key in sorted(ids.keys() - {"large"}):
+                for key in sorted(ids.keys() - {"nested"}):
                     proof = client.call("validate_translation", id=ids[key], triple=target, request=machine)
                     assert proof["stage"] == "object" and proof["status"] == "proven", (key, proof)
                     assert proof["expanded_instructions"] and proof["modeled_stack_bytes"] >= 0
@@ -142,7 +144,7 @@ def main(tools, root):
         limited = client.call("validate_translation", id=ids["cond"], request=machine)
         assert limited["status"] == "unknown" and not limited["reusable"]
         assert client.call("verify", error=True)["diagnostics"][0]["status"] == "unknown"
-    unsupported = policy("large", machine)
+    unsupported = policy("nested", machine)
     with Client(mcp, db, *unsupported) as client:
         refusal = client.call("execute", id=ids["cond"], args=[0, 1], error=True)
         assert refusal["diagnostics"][0]["status"] == "unsupported"

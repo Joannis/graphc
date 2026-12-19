@@ -2,6 +2,7 @@
 #include "LLVMExecution.h"
 #include <functional>
 #include <map>
+#include <set>
 #include <variant>
 
 namespace graphc::detail::machine {
@@ -89,6 +90,7 @@ struct Division {
   Term numerator, divisor, quotient;
   bool sign;
 };
+struct LoopFrame;
 struct State {
   Term path;
   std::string function;
@@ -100,6 +102,9 @@ struct State {
   std::optional<Division> division{};
   std::vector<Return> frames{};
   bool done = false;
+  LoopFrame *iteration = nullptr;
+  std::set<std::string> definedRegisters{};
+  std::set<int64_t> definedStack{};
 };
 struct Execution {
   const Image &image;
@@ -192,6 +197,6 @@ struct CPU {
 };
 
 LLVMResult evaluate(Inputs &, const Signature &, const Target &, const symbolic::CPUEntry &,
-                    const Objects &, size_t &peak, symbolic::CallEffects &,
+                    const Image &, size_t &peak, symbolic::CallEffects &,
                     const std::function<bool(const Term &)> &unreachable);
 } // namespace graphc::detail::machine
