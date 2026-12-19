@@ -47,6 +47,9 @@ llvm::StringRef sourceAPI(llvm::StringRef name, bool darwin) {
       return "errno";
     if (name == "__isoc23_strtoul")
       return "strtoul";
+    // glibc fortify adds the pollfd buffer size to poll's three arguments.
+    if (name == "__poll_chk")
+      return "poll";
   }
   return llvm::StringSwitch<llvm::StringRef>(name)
       .Cases({"bzero", "__memset_chk"}, "memset")
@@ -61,7 +64,7 @@ llvm::StringRef sourceAPI(llvm::StringRef name, bool darwin) {
 }
 
 #ifdef GRAPHC_SANITIZED
-// Match the compiler-rt instrumentation emitted by the standalone C
+// Match the sanitizer instrumentation emitted by the standalone C
 // driver. Even a C aggregate initializer can generate __asan_memset.
 // Neither sanitizer namespace is exempt as a whole.
 bool sanitizerSupport(llvm::StringRef name, bool darwin) {
@@ -94,6 +97,7 @@ bool sanitizerSupport(llvm::StringRef name, bool darwin) {
              true)
       .Cases({"register_image_globals", "unregister_image_globals"}, darwin)
       .Cases({"register_elf_globals", "unregister_elf_globals"}, !darwin)
+      .Case("poison_stack_memory", !darwin) // GCC stack lifetime instrumentation.
       .Default(false);
 }
 #endif

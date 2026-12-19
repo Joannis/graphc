@@ -45,18 +45,21 @@ aliases. The implementation lists each mapping in
 * Darwin inode variants correspond to `stat`, `lstat` and `fstat`.
   The glibc C23 name for `strtoul` maps to the source spelling.
 * Selected fortified memory, file, socket and path calls map to their
-  source APIs. Compiler substitutions `bzero` and `bcmp` require
+  source APIs. On ELF, glibc's fortified `__poll_chk` requires a
+  declaration of `poll` or the exact symbol. The alias never authorizes
+  a new operation. Compiler substitutions `bzero` and `bcmp` require
   `memset` and `memcmp` respectively, unless declared directly.
 * A short list of compiler-generated stack guards, the Darwin stack
   probe and the ELF global offset table are implicit toolchain imports.
 * Only a sanitizer build recognizes the driver's ASan and UBSan runtime
   imports. These cover instrumented accesses, checked arithmetic, stack
-  and global registration, runtime startup and teardown. The compiler
-  also emits ASan memory operations for ordinary C aggregate initialization
-  and copying. The object cannot distinguish these from instrumented calls
-  to the corresponding memory functions. Check explicit source calls in
-  the adapter review. Ordinary memory function imports always require a
-  declaration.
+  and global registration, runtime startup and teardown. On ELF this
+  includes GCC's `__asan_poison_stack_memory` for stack lifetimes.
+  The compiler also emits ASan memory operations for ordinary C aggregate
+  initialization and copying. The object cannot distinguish these from
+  instrumented calls to the corresponding memory functions. Check explicit
+  source calls in the adapter review. Ordinary memory function imports
+  always require a declaration.
 
 There is no general exemption for builtins or names starting with an
 underscore. A differently configured compiler can introduce additional
@@ -85,8 +88,11 @@ global catalog invalidation.
 [The integration test](../../tests/Integration/native_imports.py) removes
 a SQLite import declaration while keeping the source pin, verifies that
 the compiler produces no object, and restores the declaration. It rejects
-unknown imports with sanitizer-style names on both presets. It then
-supplies updated objects with an extra SQLite function or POSIX call.
+unknown imports with sanitizer-style names on both presets. Synthetic
+relocatable objects exercise the declared and undeclared fortified poll
+import, GCC stack instrumentation and unrecognized suffixes. The tests
+check the object format and sanitizer mode independently. The link tests
+supply updated objects with an extra SQLite function or POSIX call.
 Both cached and fresh links must reject the undeclared import without
 creating an executable. Restoring the original provider preserves the
 existing resolution and reusable graph evidence. The transport fixture

@@ -88,20 +88,21 @@ set_tests_properties(api.project PROPERTIES TIMEOUT 420)
 add_test(NAME acceptance.service COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/service.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.service PROPERTIES TIMEOUT 420)
-set(runtime_error_flags)
+set(sanitizer_flags)
 if(GRAPHC_SANITIZE)
-  list(APPEND runtime_error_flags --sanitize)
+  list(APPEND sanitizer_flags --sanitize)
 endif()
 add_test(NAME acceptance.runtime_errors COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/runtime_errors.py --bin $<TARGET_FILE_DIR:graphc>
-  --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER} ${runtime_error_flags})
+  --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER} ${sanitizer_flags})
 set_tests_properties(acceptance.runtime_errors PROPERTIES TIMEOUT 180)
-foreach(suite native_imports wrappers)
-  add_test(NAME acceptance.${suite} COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/Integration/${suite}.py --bin $<TARGET_FILE_DIR:graphc>
-    --cc ${CMAKE_C_COMPILER})
-  set_tests_properties(acceptance.${suite} PROPERTIES TIMEOUT 180)
-endforeach()
+add_test(NAME acceptance.native_imports COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/native_imports.py --bin $<TARGET_FILE_DIR:graphc>
+  --cc ${CMAKE_C_COMPILER} ${sanitizer_flags})
+add_test(NAME acceptance.wrappers COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wrappers.py --bin $<TARGET_FILE_DIR:graphc>
+  --cc ${CMAKE_C_COMPILER})
+set_tests_properties(acceptance.native_imports acceptance.wrappers PROPERTIES TIMEOUT 180)
 add_test(NAME acceptance.native_bindings COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/native_bindings.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER})

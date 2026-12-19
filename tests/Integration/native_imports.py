@@ -5,13 +5,14 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import sys
 import tempfile
 
 from native_bindings import Client, kv, program, run, save
 from transport import install
 
 
-def compile_member(root, cli):
+def compile_member(root, cli, sanitize):
     """Compile the reviewed SQLite source against a local workspace manifest."""
     root.mkdir()
     name = kv.MANIFEST["name"]
@@ -45,17 +46,48 @@ def compile_member(root, cli):
     failed = run(root, *command, error="native_import")
     assert "sqlite3_column_type" in failed["message"] and not output.exists()
     save(manifest, kv.MANIFEST)
-    # Sanitized builds insert calls to the sanitizer runtimes. Only the
-    # compiler's recognized helpers can be implicit, including report widths.
-    for symbol in ("__asan_report_load42", "__ubsan_handle_unlisted"):
-        changed = f"extern int {symbol}(void);\n".encode() + source.replace(
-            b"sqlite3_libversion_number()", f"{symbol}()".encode()
-        )
+
+    # Force exact undefined symbols independently of the compiler's optimizer.
+    # These probes are inspected as relocatable objects, never linked or run.
+    def probe(symbol, code, accepted=False):
+        changed = source + b"\n" + code.replace("SYMBOL", symbol).encode()
         (member / "adapter.c").write_bytes(changed)
         digest = hashlib.sha256(changed).hexdigest()
         save(member / "adapter.json", {**recipe, "sha256": digest})
-        failed = run(root, *command[:-1], digest, error="native_import")
-        assert symbol in failed["message"] and not output.exists()
+        if accepted:
+            result = run(root, *command[:-1], digest)
+            assert result["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+            output.unlink()
+        else:
+            failed = run(root, *command[:-1], digest, error="native_import")
+            assert symbol in failed["message"] and not output.exists()
+
+    # GCC can lower a declared poll to glibc's buffer-checked entry point.
+    poll = """
+#include <poll.h>
+extern int SYMBOL(struct pollfd *, nfds_t, int, size_t);
+int probe(struct pollfd *p) { return SYMBOL(p, 1, 0, sizeof(*p)); }
+"""
+    probe("__poll_chk", poll)
+    declared = deepcopy(kv.MANIFEST)
+    calls = declared["native"]["operations"]["sqlite.open"]["wrapper"]["calls"]
+    calls.append("poll")
+    calls.sort()
+    save(manifest, declared)
+    probe("__poll_chk", poll, accepted=sys.platform != "darwin")
+    probe("__poll_chk_extra", poll)
+    save(manifest, kv.MANIFEST)
+
+    # Sanitized builds insert calls to the sanitizer runtimes. Only the
+    # compiler's recognized helpers can be implicit, including report widths.
+    poison = """
+extern void SYMBOL(void *, size_t);
+void probe(char *p) { SYMBOL(p, 1); }
+"""
+    probe("__asan_poison_stack_memory", poison, accepted=sanitize and sys.platform != "darwin")
+    probe("__asan_poison_stack_memory_extra", poison)
+    for symbol in ("__asan_report_load42", "__ubsan_handle_unlisted"):
+        probe(symbol, "extern int SYMBOL(void);\nint probe(void) { return SYMBOL(); }\n")
     (member / "adapter.c").write_bytes(source)
     save(member / "adapter.json", recipe)
     approved = run(root, *command)
@@ -167,10 +199,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, required=True)
     parser.add_argument("--cc", required=True)
+    parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
     tools = args.bin.resolve()
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        compile_member(root / "workspace", tools / "graphc")
+        compile_member(root / "workspace", tools / "graphc", args.sanitize)
         native(root / "native", tools / "graphc", args.cc)
         transport(root / "stream", tools, args.cc)
