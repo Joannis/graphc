@@ -248,6 +248,9 @@ set_tests_properties(api.differentiation PROPERTIES TIMEOUT 180)
 add_test(NAME api.specializations COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/specializations.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.specializations PROPERTIES TIMEOUT 180)
+add_test(NAME api.nested_flow COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/nested_flow.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.nested_flow PROPERTIES TIMEOUT 180)
 add_test(NAME api.callbacks COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/callbacks.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.callbacks PROPERTIES TIMEOUT 180)

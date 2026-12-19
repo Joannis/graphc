@@ -501,10 +501,32 @@ struct Expander {
 } // namespace
 
 bool structuredBody(const Value &body) {
-  auto *args = std::get_if<Array>(&body.data);
-  return args && !args->empty() &&
-         (args->front() == "block" || args->front() == "match" ||
-          higherOrderForm(args->front()));
+  // Look only at expression operands. An enum array literal can begin with
+  // "match", for instance, and a dispatch label can be named "map".
+  size_t remaining = MaxExpressionOperations;
+  auto visit = [&](auto &self, const Value &term, size_t depth) -> bool {
+    if (depth > MaxExpressionDepth || !remaining)
+      return false; // Ordinary validation diagnoses the limit at its source.
+    --remaining;
+    auto *args = std::get_if<Array>(&term.data);
+    if (!args || args->empty())
+      return false;
+    auto &op = args->front();
+    if (op == "block" || op == "match" || higherOrderForm(op))
+      return true;
+    bool found = false;
+    detail::eachOperand(term, [&](const Value &child, size_t, std::string_view) {
+      if (!found)
+        found = self(self, child, depth + 1);
+    });
+    return found;
+  };
+  try {
+    return visit(visit, body, 0);
+  } catch (const Error &) {
+    // Let normal reference resolution or edge collection attach the path.
+    return false;
+  }
 }
 
 void expandStructured(Value &body, const Value &result) {

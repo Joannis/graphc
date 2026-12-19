@@ -376,7 +376,7 @@ Value describe(const SessionOptions &options, const Value &args) {
          "fields precede arguments. Use ref for lexical variables, arg for enclosing "
          "inputs."},
         {"rules",
-         "Start a body with any form or nest it in structured code. Evaluation is strict, "
+         "Nest these forms in any expression operand. Evaluation is strict, "
          "left to right. map preserves element type, map_into appends transformed values. "
          "Reductions pass accumulator then element. reduce_each borrows runtime collections. "
          "All possible targets must type check and contribute effects."}};
@@ -391,8 +391,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                 {"body", Array{"block", Array{"try", "n", Array{"arg", 0}},
                                Array{"return", Array{"ok", "bool",
                                                      Array{"add", Array{"ref", "n"}, 1}}}}}}},
-        {"syntax", "Start a function body with [block, ...statements, [return, value]] or "
-                   "[match, result, name, {ok: expr, error: expr}]. Use [ref, name] for "
+        {"syntax", "Use [block, ...statements, [return, value]] or "
+                   "[match, result, name, {ok: expr, error: expr}] at any expression "
+                   "position. Use [ref, name] for "
                    "the active payload. Enum match uses an enum descriptor instead of name "
                    "and requires exactly one branch per label. For a variant use "
                    "[match, value, {variant: name}, cases] and [payload, name, field]. "

@@ -298,6 +298,11 @@ For a fixed function use its UUID, `["partial","$add",5]` or
 `["lambda",["x"],["add",["ref","x"],5]]`. The [higher-order forms](rfcs/0084-callbacks.md)
 also include `apply`, `reduce`, `reduce_each`, `filter` and `map_into`.
 
+Structured forms also work [inside an ordinary expression](rfcs/0105-nested-forms.md).
+For example, use `["if", ["arg",0], ["map","$negate",["arg",1]], ["arg",1]]`
+to map only on the true branch. An omitted effect declaration is inferred
+for this whole body. Inspect the inferred effects of both branches.
+
 ### Instantiate a semantic template
 
 Use `graph.describe` with `{"topic":"generics"}`. Create its operation and a
