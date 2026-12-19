@@ -1,5 +1,6 @@
 #include "Library.h"
 #include "../Library/Bounds.h"
+#include "Composition.h"
 #include "graphc/Packages/Native.h"
 #include <algorithm>
 
@@ -629,6 +630,8 @@ Value Catalog::dispatch(std::string_view op, const Value &args, const Value &req
 Value Catalog::run(std::string_view op, const Value &args) {
   op.remove_prefix(std::string_view("stdlib.").size());
   auto one = [&](const Value &raw) -> Value {
+    if (op == "compose" && (raw.find("goals") || raw.find("partition")))
+      return hierarchy(*this, raw);
     if (op == "coverage")
       return coverage(raw, args);
     Value request = normalize(raw, op);

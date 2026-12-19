@@ -7,9 +7,12 @@ namespace graphc::library {
 inline constexpr std::string_view SelectedResult = "graphc.resolution/4";
 inline constexpr std::string_view CheckedFlow = "graphc.resolution/5";
 
+inline constexpr std::string_view Hierarchy = "graphc.resolution/6";
+bool usesSubplans(const Value &request);
+
 inline bool resolutionFormat(std::string_view tag) {
   return tag == Resolution || tag == Dataflow || tag == Bounded || tag == SelectedResult ||
-         tag == CheckedFlow;
+         tag == CheckedFlow || tag == Hierarchy;
 }
 
 // A schedule binds each result once. References to preceding steps are

@@ -192,11 +192,13 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
       return blocked("semantic_obligations", diagnostic(error));
     }
   }
-  auto digest = hash(recovery   ? "library/checked-flow/1"
-                     : selected ? "library/selected-result/1"
-                     : bounded  ? "library/bounded/1"
-                     : flow     ? "library/dataflow/1"
-                                : "library/pipeline/1",
+  bool hierarchical = library::usesSubplans(request);
+  auto digest = hash(hierarchical ? "library/hierarchy/1"
+                     : recovery   ? "library/checked-flow/1"
+                     : selected   ? "library/selected-result/1"
+                     : bounded    ? "library/bounded/1"
+                     : flow       ? "library/dataflow/1"
+                                  : "library/pipeline/1",
                      encode(Array{normalized, steps, target.identity(), policy}))
                     .hex();
   auto entry =
@@ -293,11 +295,12 @@ Object materialize(Catalog &catalog, const Value &request, const Target &target,
     evidence.emplace_back(verified.value());
   }
   auto manifestID = NodeID::named("library/resolution/" + entry.str());
-  Object payload{{"format", recovery   ? library::CheckedFlow
-                            : selected ? library::SelectedResult
-                            : bounded  ? library::Bounded
-                            : flow     ? library::Dataflow
-                                       : library::Resolution},
+  Object payload{{"format", hierarchical ? library::Hierarchy
+                            : recovery   ? library::CheckedFlow
+                            : selected   ? library::SelectedResult
+                            : bounded    ? library::Bounded
+                            : flow       ? library::Dataflow
+                                         : library::Resolution},
                  {"entry", entry.str()},
                  {"target", target.identity()},
                  {"policy", policy},

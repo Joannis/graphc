@@ -45,3 +45,9 @@ finite. Three standalone command probes exercise a subset of the adapter
 against a disposable file. Revalidating their evidence runs zero live calls.
 The package coverage query counts public contracts and omits private
 helpers. None of these metrics certifies the whole service.
+
+## Phase C · Autonomous construction
+
+| Milestone | Operation | Acceptance example |
+| --- | --- | --- |
+| 34 | [Hierarchical composition](rfcs/0114-hierarchical-composition.md) | [Solve and replay a ten-operation request](../tests/Integration/hierarchy.py) with shared subgoals, checked examples and a proof at every call boundary. |

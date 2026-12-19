@@ -43,6 +43,13 @@ void mergeItems(Object &out, const std::string &key, const Value &list) {
 }
 } // namespace
 
+bool usesSubplans(const Value &request) {
+  auto *steps = request.find("steps");
+  return steps && std::ranges::any_of(steps->array(), [](auto &step) {
+           return step.find("subplan") != nullptr;
+         });
+}
+
 Array normalizeSteps(const Value &request) {
   require(request.find("params") && request.find("output") && !request.find("id") &&
               !request.find("capability") && !request.find("generic") && !request.find("via"),
@@ -75,6 +82,15 @@ Array normalizeSteps(const Value &request) {
           criteria.erase(key);
         }
     }
+    auto *subplan = step.find("subplan");
+    if (subplan) {
+      require(!request.find("result_step") && !request.find("recovery") && step.find("id") &&
+                  subplan->object().size() == 2,
+              "a subplan needs a fixed implementation and a resolution pin");
+      NodeID::parse(subplan->at("id").string());
+      Digest::parse(subplan->at("revision").string());
+      criteria.erase("subplan");
+    }
     const auto &args = step.at("args");
     require(args.array().size() <= MaxParameters, "too many inputs for a scheduled call");
     for (auto &arg : args.array())
@@ -97,6 +113,8 @@ Array normalizeSteps(const Value &request) {
     auto fields = normalize(criteria, "find").object();
     fields.merge(recovery);
     fields["args"] = args;
+    if (subplan)
+      fields["subplan"] = *subplan;
     if (when) {
       fields["when"] = *when;
       fields["otherwise"] = *other;
@@ -113,8 +131,8 @@ Value stepRequirements(const Value &request, size_t index, const Entry &entry) {
   // prove that every *reached* call falls within the offered domain.
   common["requires"] = entry.specification->payload.at("requires");
   for (auto &[key, value] : step.object()) {
-    if (key == "args" || key == "when" || key == "otherwise" || key == "cleanup_for" ||
-        key == "expect" || key == "error")
+    if (key == "args" || key == "subplan" || key == "when" || key == "otherwise" ||
+        key == "cleanup_for" || key == "expect" || key == "error")
       continue;
     if (key == "evidence") {
       mergeItems(common, key, value);

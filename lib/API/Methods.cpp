@@ -1156,6 +1156,17 @@ static void semanticFields(Object &fields, std::string_view op) {
   Object extra;
   if (op == "stdlib.compose" || op == "stdlib.specialize") {
     if (op == "stdlib.compose") {
+      extra["goals"] =
+          Object{{"type", "object"},
+                 {"minProperties", 1},
+                 {"maxProperties", 12},
+                 {"description", "Local subgoals keyed by label. Use goal in a step. Each "
+                                 "subgoal needs a result guarantee and a unit test."}};
+      extra["partition"] =
+          Object{{"type", "integer"},
+                 {"enum", Array{1, 2}},
+                 {"description", "Split an i64 or Boolean equality into checked subgoals at "
+                                 "this many operator levels. Include a root example."}};
       extra["steps"] = Object{
           {"type", "array"},
           {"minItems", 1},

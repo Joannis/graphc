@@ -14,14 +14,14 @@ using D = DependencyKind;
 using K = NodeKind;
 
 constexpr std::pair<std::string_view, K> formats[] = {
-    {Capability, K::Interface},       {Specification, K::Interface},
-    {Implementation, K::Operation},   {Applicability, K::Effect},
-    {Evidence, K::Environment},       {Resolution, K::Environment},
-    {Dataflow, K::Environment},       {Bounded, K::Environment},
-    {Generic, K::Operation},          {SelectedResult, K::Environment},
-    {CheckedFlow, K::Environment},    {Template, K::Operation},
-    {Specialization, K::Environment}, {Derivative, K::Environment},
-    {Optimization, K::Environment}};
+    {Capability, K::Interface},     {Specification, K::Interface},
+    {Implementation, K::Operation}, {Applicability, K::Effect},
+    {Evidence, K::Environment},     {Resolution, K::Environment},
+    {Dataflow, K::Environment},     {Bounded, K::Environment},
+    {Generic, K::Operation},        {SelectedResult, K::Environment},
+    {Hierarchy, K::Environment},    {CheckedFlow, K::Environment},
+    {Template, K::Operation},       {Specialization, K::Environment},
+    {Derivative, K::Environment},   {Optimization, K::Environment}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -246,7 +246,8 @@ Node record(NodeID id, const Value &data, Value metadata) try {
     (void)Family(data);
   } else if (resolutionFormat(tag)) {
     if (tag == Bounded ||
-        ((tag == SelectedResult || tag == CheckedFlow) && data.find("bounds"))) {
+        ((tag == SelectedResult || tag == CheckedFlow || tag == Hierarchy) &&
+         data.find("bounds"))) {
       fields(data, {"format", "entry", "target", "request", "steps", "policy", "body",
                     "contract", "bounds"});
       auto &bounds = data.at("bounds");
@@ -273,9 +274,17 @@ Node record(NodeID id, const Value &data, Value metadata) try {
                 bool(request.find("result_step")) == (tag == SelectedResult),
             "resolution format does not match the result selection");
     require(tag == Bounded ||
-                bool(request.find("steps")) ==
-                    (tag == Dataflow || tag == SelectedResult || tag == CheckedFlow),
+                bool(request.find("steps")) == (tag == Dataflow || tag == SelectedResult ||
+                                                tag == CheckedFlow || tag == Hierarchy),
             "resolution format does not match the call wiring");
+    require(usesSubplans(request) == (tag == Hierarchy), "inconsistent subplan format");
+    if (tag == Hierarchy)
+      for (auto &step : request.at("steps").array())
+        if (auto *pin = step.find("subplan")) {
+          fields(*pin, {"id", "revision"});
+          Digest::parse(pin->at("revision").string());
+          edges.push_back({ref(*pin, "id"), D::Environment});
+        }
     Digest::parse(data.at("policy").string());
     Digest::parse(data.at("body").string());
     auto evidencePin = [&](const Value &pin) {
@@ -374,6 +383,21 @@ void validate(const Snapshot &snapshot) {
           auto subject = ref(step, "subject");
           require(is(impl, Implementation) && ref(impl.payload, "subject") == subject,
                   "resolution step does not implement its subject");
+          if (is(node, Hierarchy))
+            if (auto *pin = data.at("request")
+                                .at("steps")
+                                .array()
+                                .at(subjects.size())
+                                .find("subplan")) {
+              const auto &child = snapshot.at(ref(*pin, "id"));
+              require(isResolution(child) && child.id != node.id &&
+                          child.revision.hex() == pin->at("revision") &&
+                          ref(child.payload, "entry") == subject &&
+                          !child.payload.at("contract").isNull() &&
+                          child.payload.at("target") == data.at("target") &&
+                          child.payload.at("policy") == data.at("policy"),
+                      "stale or unrelated subplan");
+            }
           subjects.push_back(subject);
           const auto &records =
               link(snapshot, impl, "evidence", Evidence).payload.at("obligations").array();

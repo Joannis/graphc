@@ -92,7 +92,7 @@ graphc_query_version(graphc_verification BOUNDS 2 ${graph} ${types}
   lib/Semantics/Check.cpp lib/Library/Bounds.h lib/Library/Bounds.cpp
   lib/Runtime/Memory.h lib/Runtime/Memory.c tools/graph-runner/Transfers.h
   lib/Lowering/Materialize.cpp)
-graphc_query_version(graphc_verification LIBRARY_RESOLUTION 5 ${graph} ${types}
+graphc_query_version(graphc_verification LIBRARY_RESOLUTION 6 ${graph} ${types}
   include/graphc/Verification/Library.h lib/Library/Queries.cpp lib/Library/Resolution.cpp
   lib/Library/Dataflow.h lib/Library/Dataflow.cpp lib/Library/Recovery.cpp)
 graphc_query_version(graphc_verification IMPLICATION 1 ${symbolic}

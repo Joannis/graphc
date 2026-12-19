@@ -15,6 +15,8 @@ struct Path {
 };
 Object blocked(std::string code, Value detail = {}, std::string status = "unknown");
 Object materialize(Catalog &, const Value &request, const Target &, const Path &);
+Value hierarchy(Catalog &, const Value &request);
+Value partition(const Value &request);
 Value planDataflow(Catalog &, const Value &request, const Target &);
 std::optional<Array> inferDataflow(const Value &request);
 } // namespace graphc::api::stdlib

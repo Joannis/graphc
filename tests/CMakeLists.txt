@@ -405,6 +405,9 @@ set_tests_properties(invalidation.programs invalidation.structured PROPERTIES TI
 add_test(NAME api.structured COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples/agent.py --bin $<TARGET_FILE_DIR:graph-mcp> --structured-only)
 set_tests_properties(api.structured PROPERTIES TIMEOUT 120)
+add_test(NAME api.hierarchy COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/hierarchy.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.hierarchy PROPERTIES TIMEOUT 180)
 add_test(NAME api.proof_coverage COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/proof_coverage.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.proof_coverage PROPERTIES TIMEOUT 180)

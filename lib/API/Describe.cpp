@@ -674,12 +674,16 @@ Value describe(const SessionOptions &options, const Value &args) {
     Object triple{{"array", "i32"}, {"length", 3}};
     return Object{
         {"operations", tools},
-        {"records", Array{library::Capability, library::Specification,
-                          library::Implementation, library::Evidence, library::Applicability,
-                          library::Resolution, library::Dataflow, library::Bounded,
-                          library::SelectedResult, library::CheckedFlow, library::Generic}},
+        {"records",
+         Array{library::Capability, library::Specification, library::Implementation,
+               library::Evidence, library::Applicability, library::Resolution,
+               library::Dataflow, library::Bounded, library::SelectedResult,
+               library::CheckedFlow, library::Hierarchy, library::Generic}},
         {"catalog", "Install a launcher-selected package set. Only direct exports and local "
                     "bindings are selectable."},
+        {"hierarchy", "In stdlib.compose use goals and step.goal for a pure hierarchy, "
+                      "or partition=2 and a root test for automatic decomposition. "
+                      "Checks and pins every subplan before proposing one batch."},
         {"coverage", "Use stdlib.coverage to count current proofs, tests and missing "
                      "contracts per export. Filter by package or root. verify checks only "
                      "contracts. No assumption about adequacy or live adapters."},

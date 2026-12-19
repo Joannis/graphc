@@ -620,6 +620,18 @@ Use `gap` values `tests`, `external`, `contract` or `index` to inspect other
 gaps. A proof concerns only the declared property and its preconditions.
 See [RFC 0113](rfcs/0113-proof-coverage.md).
 
+### Compose a hierarchy
+
+Use `stdlib.compose` with `request.goals` mapping labels to typed
+requests. Each subgoal needs a result guarantee and a unit example.
+In a parent schedule use `{"goal":"normalize","args":[["arg",0]]}`.
+For a pure i64 or Boolean computation, supply `params`, `output`, an
+equality of the result to a binary expression, a root `test` and
+`partition:2` to derive subgoals. Inspect `subplans` and `obligations`
+before staging the single proposed batch. Replay the root resolution
+to recheck its complete dependency graph.
+See [RFC 0114](rfcs/0114-hierarchical-composition.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

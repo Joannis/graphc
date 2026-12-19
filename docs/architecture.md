@@ -159,3 +159,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0111 — Concurrent commits and retries over typed GraphC handlers](rfcs/0111-transactions.md)
 - [0112 — Operator-controlled native conformance and trust accounting](rfcs/0112-adapter-conformance.md)
 - [0113 — Export proof coverage and witnessed operations](rfcs/0113-proof-coverage.md)
+- [0114 — Hierarchical composition with checked subplan pins](rfcs/0114-hierarchical-composition.md)

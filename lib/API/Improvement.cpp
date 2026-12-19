@@ -191,6 +191,7 @@ Value Catalog::propose(const Value &request) {
     result["comparison"] = comparison;
   }
   auto checked = verify(next.engine, options.policy, options.jobs);
+  engine.includeStatistics(next.engine);
   if (!checked.ok())
     return failed("publication_policy", checked.value(next.engine));
   result["accepted"] = true;

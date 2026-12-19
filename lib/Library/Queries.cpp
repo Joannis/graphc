@@ -459,9 +459,17 @@ void registerQueries(Engine &engine, const Target &target, SolverOptions options
                      {"specification", spec.str()},
                      {"specification_revision", ctx.read(spec).revision.hex()},
                      {"fingerprint", fingerprint.hex()}});
-          if (node.payload.at("request").find("steps"))
-            std::get<Object>(selected.back().data)["wiring"] =
+          if (node.payload.at("request").find("steps")) {
+            auto &wiring =
                 node.payload.at("request").at("steps").array().at(selected.size() - 1);
+            if (auto *pin = wiring.find("subplan")) {
+              auto child = ctx.read(NodeID::parse(pin->at("id").string()));
+              if (child.revision.hex() != pin->at("revision") ||
+                  child.payload.at("entry") != wrapped.payload.at("subject"))
+                throw Error("stale_resolution", "subplan changed", id.str());
+            }
+            std::get<Object>(selected.back().data)["wiring"] = wiring;
+          }
         }
         return encode(selected);
       });
