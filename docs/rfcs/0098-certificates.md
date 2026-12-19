@@ -48,6 +48,18 @@ derivation issues no certificate and cannot weaken verification policy.
 The standalone executable and `GraphC::Certificates` exclude the proof
 producer, target compiler, execution worker and Z3 verification library.
 
+## Distribution
+
+Install with `cmake --install build/dev --component Certificates --prefix DIR`.
+The [C++ package](../../README.md#install-only-the-proof-checker) separates
+the checker, JSON wire codec, graph values and type checker from the compiler
+and proof producer. It uses GraphC's ordinary LLVM, SQLite and threads
+dependencies. A consumer requesting only `COMPONENTS Certificates` has no
+GraphC dependency on MLIR, Z3 or the signing library. The checker opens no
+store and requires no execution grant. The
+[relocation test](../../tests/Integration/certificate_install.py) removes
+the producer's store and rebuilds the checker as an external consumer.
+
 ## Calculus
 
 The portable JSON object contains `format: "graphc.certificate/1"`, the

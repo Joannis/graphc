@@ -1220,6 +1220,31 @@ and reports the proof separately from the worker result. On the second run
 publication policy. The exported `GraphC::runner` target locates the worker when
 configuring the consumer. Reconfigure that application if you move the SDK.
 
+### Install only the proof checker
+
+To check [portable certificates](docs/rfcs/0098-certificates.md) on another
+machine, install the `Certificates` component from a built tree. Obtain
+the theorem digest from a reviewed graph independently of the proof file.
+
+```sh
+work=$(mktemp -d)
+cmake --install build/dev --component Certificates --prefix "$work/checker"
+"$work/checker/bin/graph-proof" proof.json --expect "$TRUSTED_THEOREM_DIGEST"
+```
+
+A C++20 consumer can use the same installation with
+`-DCMAKE_PREFIX_PATH="$work/checker"`. Its CMake project needs LLVM
+22.1.8, SQLite and threads. It can leave out the verifier, Z3, MLIR,
+libsodium and the worker.
+
+```cmake
+find_package(GraphC 0.2 CONFIG REQUIRED COMPONENTS Certificates)
+target_link_libraries(my_checker PRIVATE GraphC::Certificates GraphC::Wire)
+```
+
+Use [the CLI source](tools/graph-proof/main.cpp) for an example of bounded
+file input, independent pin checking and error handling.
+
 ## Run deterministic property and fuzz tests
 
 ```sh

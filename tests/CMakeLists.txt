@@ -352,7 +352,11 @@ if(NOT GRAPHC_SANITIZE)
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/install.py ${CMAKE_COMMAND}
     ${PROJECT_BINARY_DIR} ${PROJECT_SOURCE_DIR}/examples/native "$<CONFIG>"
     ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
-  set_tests_properties(sdk.install PROPERTIES TIMEOUT 180)
+  add_test(NAME sdk.certificates COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/Integration/certificate_install.py ${CMAKE_COMMAND}
+    ${PROJECT_BINARY_DIR} $<TARGET_FILE_DIR:graphc> "$<CONFIG>"
+    ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
+  set_tests_properties(sdk.install sdk.certificates PROPERTIES TIMEOUT 180)
 endif()
 add_test(NAME api.sampling COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/sampling.py $<TARGET_FILE:graphc>

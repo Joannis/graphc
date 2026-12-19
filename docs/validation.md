@@ -42,6 +42,11 @@ observations.
   mismatched pins must fail. A separate [circuit test](../tests/Verification/Certificates.cpp)
   checked the legal domain against all 4,096 encodings of a small Boolean tree.
 
+The `sdk.certificates` test installs only the checking component and moves
+its prefix. It rebuilds the checker through the installed CMake package
+with MLIR discovery disabled. Both binaries must accept the proof after
+the producer store has been removed and reject an incorrect expected pin.
+
 Check reuse separately from execution. The examples repeat verification
 or execution with caching disabled. The [policy test](../tests/Integration/analysis_policy.py)
 also changes reviewed dependencies and exercises rejected drafts and

@@ -1,6 +1,7 @@
 # Resolve dependencies in the consuming project. No path to a build machine,
 # source checkout or previous install prefix belongs in the export.
-if(TARGET GraphC::LLVM)
+include("${CMAKE_CURRENT_LIST_DIR}/GraphCLLVM.cmake")
+if(TARGET GraphC::MLIR)
   return()
 endif()
 find_path(GRAPHC_SODIUM_INCLUDE NAMES sodium.h HINTS /opt/homebrew/opt/libsodium/include REQUIRED)
@@ -17,10 +18,6 @@ set_target_properties(GraphC::Z3 PROPERTIES
   IMPORTED_LOCATION "${GRAPHC_Z3_LIBRARY}"
   INTERFACE_INCLUDE_DIRECTORIES "${GRAPHC_Z3_INCLUDE}")
 
-# A single shared LLVM avoids registering globals in multiple runtimes.
-add_library(GraphC::LLVM INTERFACE IMPORTED)
-target_include_directories(GraphC::LLVM SYSTEM INTERFACE ${LLVM_INCLUDE_DIRS})
-target_link_libraries(GraphC::LLVM INTERFACE LLVM)
 add_library(GraphC::MLIR INTERFACE IMPORTED)
 target_include_directories(GraphC::MLIR SYSTEM INTERFACE ${MLIR_INCLUDE_DIRS})
 target_link_libraries(GraphC::MLIR INTERFACE MLIR GraphC::LLVM)
