@@ -71,14 +71,11 @@ std::shared_ptr<const LiveCode> prepare(Engine &engine, const SessionOptions &op
                                         const Signature &sig, std::string branch,
                                         std::optional<NodeID> checker,
                                         std::optional<NodeID> migration) {
-  Runner::ObjectPins checked, pins;
-  for (auto &item : report.artifacts)
-    checked.emplace(id(item, "subject"), Digest::parse(item.at("object").string()));
-  bool reproduce = options.policy.global().contains(Requirement::Reproduce);
+  auto review = report.reviewedObjects();
+  Runner::ObjectPins pins;
   auto link = [&](NodeID root) {
     for (auto &unit : compileUnits(engine, root, options.jobs, UnitOutput::DigestOnly)) {
-      if (reproduce && (!checked.contains(unit.id) || checked.at(unit.id) != unit.digest))
-        throw Error("nonreproducible", "object differs from release evidence", unit.id.str());
+      review.check(unit.id, unit.digest);
       pins.emplace(unit.id, unit.digest);
     }
   };

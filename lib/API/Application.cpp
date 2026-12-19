@@ -330,12 +330,11 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   }
   if (!verified)
     return failure();
-  Runner::ObjectPins checked;
-  for (const auto &item : report.artifacts)
-    checked.emplace(NodeID::parse(item.at("subject").string()),
-                    Digest::parse(item.at("object").string()));
-  auto *evidence =
-      options.policy.global().contains(Requirement::Reproduce) ? &checked : nullptr;
+  auto objects = report.reviewedObjects();
+  std::optional<Runner::ObjectPins> selectedObjects;
+  if (!browser && (run || buildApp))
+    selectedObjects = objects.selection(engine, entry, options.jobs);
+  auto *evidence = selectedObjects ? &*selectedObjects : nullptr;
   auto sig = readSignature(graph, entry);
   Object result{{"ok", true},
                 {"entry", entry.str()},
@@ -392,7 +391,7 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   }
   files.validate();
   if (browser) {
-    if (evidence)
+    if (objects.reproduce)
       throw Error("policy", "native object reproduction does not cover WebAssembly");
     if (options.policy.requiresTranslation())
       throw Error("policy", "CPU translation validation does not cover WebAssembly");

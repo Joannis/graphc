@@ -153,7 +153,9 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"scope",
          "Pure inline functions, supported LLVM instructions, bounded loop expansion. "
          "Compares every result lane and guard reason through the LLVM entry wrapper. "
-         "Machine code generation and worker isolation remain separate."}};
+         "Use request.stage backend to also check relocatable object instructions and "
+         "callee-saved registers. The linker and worker remain trusted."},
+        {"stages", Array{"llvm_ir", "object", "backend"}}};
   if (topic == "temporal")
     return Object{
         {"format", "graphc.temporal/1"},

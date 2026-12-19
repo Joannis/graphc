@@ -260,9 +260,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     build.root = !build.root && !exports.names.empty()
                      ? exports.resolve(build.entry)
                      : selectEntry(engine.view(), build.root, build.entry);
-  Runner::ObjectPins checked;
-  bool requireObjects =
-      read.requirePolicy && options.policy.global().contains(Requirement::Reproduce);
+  ObjectReview review;
   if (read.requirePolicy) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
@@ -271,9 +269,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       read.view.describe(denied, source);
       return denied;
     }
-    for (const auto &entry : report.artifacts)
-      checked.emplace(NodeID::parse(entry.at("subject").string()),
-                      Digest::parse(entry.at("object").string()));
+    review = report.reviewedObjects();
   }
   // Both standalone adapters bake the arena budget into the executable.
   // Graph-only exports defer that choice to the eventual caller.
@@ -286,6 +282,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                                                                 : "wasm32-unknown-unknown")
                  : std::nullopt);
   if (run) {
+    auto checked = review.selection(engine, *build.root, options.jobs);
     if (options.grants)
       packages::checkProviderExecution(source, *build.root);
     auto sig = readSignature(engine.view(), *build.root);
@@ -304,7 +301,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
         settings.chunkBytes = *build.chunkBytes;
       settings.lines = build.lines;
       auto stream = options.runner.stream(engine, *build.root, arguments.front(), readStream,
-                                          settings, requireObjects ? &checked : nullptr);
+                                          settings, checked ? &*checked : nullptr);
       engine.event("jit_link");
       auto result = stream.value().object();
       if (!resolutions.empty())
@@ -359,7 +356,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     auto answer = options.runner.execute(engine, *build.root, arguments, nullptr,
                                          input ? &*input : nullptr,
                                          sig.effects.output ? &output : nullptr,
-                                         requireObjects ? &checked : nullptr, calls, &memory);
+                                         checked ? &*checked : nullptr, calls, &memory);
     engine.event("jit_link");
     Object result{{"ok", true},
                   {"entry", build.root->str()},
@@ -398,7 +395,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     return result;
   }
   if (build.wasm) {
-    if (requireObjects)
+    if (review.reproduce)
       throw Error("policy", "native object reproduction does not cover a WebAssembly build");
     if (read.requirePolicy && options.policy.requiresTranslation())
       throw Error("policy", "CPU translation validation does not cover WebAssembly");
@@ -432,10 +429,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
                             materialize ? UnitOutput::Object : UnitOutput::DigestOnly);
   if (units.empty())
     throw Error("empty", "no functions to build");
-  if (requireObjects)
-    for (auto &unit : units)
-      if (!checked.contains(unit.id) || checked.at(unit.id) != unit.digest)
-        throw Error("nonreproducible", "object differs from release evidence", unit.id.str());
+  for (auto &unit : units)
+    review.check(unit.id, unit.digest);
   auto digest = api::workspace_graph::objectSet(engine.view(), options.target, units);
   Object result{{"ok", true},
                 {"units", units.size()},

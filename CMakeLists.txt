@@ -160,6 +160,8 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
   lib/Verification/Invariants.cpp
   lib/Verification/Translation.cpp lib/Verification/LLVMExecution.cpp
+  lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
+  lib/Verification/AArch64.cpp lib/Verification/X86.cpp
   lib/Verification/Finite.cpp lib/Verification/Reachability.cpp
   lib/Verification/Transitions.cpp lib/Verification/Temporal.cpp
   lib/Verification/Evaluations.cpp

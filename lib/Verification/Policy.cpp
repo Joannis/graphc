@@ -2,6 +2,7 @@
 #include "Analysis.h"
 #include "Application.h"
 #include "Assertions.h"
+#include "graphc/Lowering/Compiler.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Library.h"
@@ -75,6 +76,45 @@ Value Evidence::value() const {
 
 bool Report::ok() const {
   return diagnostics.empty() && std::all_of(evidence.begin(), evidence.end(), satisfied);
+}
+
+void ObjectReview::check(NodeID id, Digest digest) const {
+  auto it = expected.find(id);
+  if (it == expected.end() ? reproduce : it->second != digest)
+    throw Error("nonreproducible", "object differs from release evidence", id.str());
+}
+
+std::optional<Runner::ObjectPins> ObjectReview::selection(Engine &engine, NodeID root,
+                                                          unsigned jobs) const {
+  if (reproduce)
+    return expected;
+  if (expected.empty())
+    return {};
+  // Runner pins are total for the submitted closure. Bind all units once
+  // even when the policy only reviewed some of the callees.
+  Runner::ObjectPins pins;
+  for (auto &unit : compileUnits(engine, root, jobs, UnitOutput::DigestOnly)) {
+    check(unit.id, unit.digest);
+    pins.emplace(unit.id, unit.digest);
+  }
+  return pins;
+}
+
+ObjectReview Report::reviewedObjects() const {
+  if (!ok() || target)
+    throw Error("policy", "object review requires a successful snapshot check");
+  if (!required.global().contains(Requirement::Reproduce))
+    return {false, translations};
+  ObjectReview review{true};
+  for (const auto &item : artifacts) {
+    auto id = NodeID::parse(item.at("subject").string());
+    auto digest = Digest::parse(item.at("object").string());
+    if (!review.expected.emplace(id, digest).second)
+      throw Error("nonreproducible", "duplicate artifact review", id.str());
+  }
+  for (auto &[id, digest] : translations)
+    review.check(id, digest);
+  return review;
 }
 
 Value statistics(const Engine &engine, bool verbose) {
@@ -420,6 +460,10 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
         if (observation.at("status").string() != "passed")
           throw Error("nonreproducible", "artifact check failed", functions[i].id.str());
         auto object = Digest::parse(observation.at("object").string());
+        if (auto pin = report.translations.find(functions[i].id);
+            pin != report.translations.end() && pin->second != object)
+          throw Error("nonreproducible", "translation and reproduction disagree",
+                      functions[i].id.str());
         auto key = hash("verification", result.identity.hex() + result.inputs.hex());
         report.artifacts.emplace_back(Object{{"kind", "reproducible_artifact"},
                                              {"subject", functions[i].id.str()},

@@ -96,6 +96,20 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
     backend = "wasm32-unknown-unknown";
   else if (acceleratorFormat(emit))
     backend = emit;
+  ObjectReview review;
+  if (options.policy.requiresObjectValidation() &&
+      (emit == "object" || webgpu || emit == "wasm")) {
+    if (webgpu || emit == "wasm")
+      throw Error("policy", "CPU object translation validation does not cover WebAssembly");
+    auto report = verify(engine, options.policy, options.jobs);
+    if (!report.ok()) {
+      auto failure = report.value(engine).object();
+      boundReport(failure, Object{});
+      failure["status"] = "rejected";
+      return failure;
+    }
+    review = report.reviewedObjects();
+  }
   auto selected = library::checkResolutions(engine, options.policy, root, false, {}, backend);
   bool verbose = flag(args, "verbose");
   auto describeUnit = [&](NodeID id, Object unit) {
@@ -146,12 +160,14 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
                                   {"stats", statistics(engine, verbose)}});
   }
   Page results(args);
-  for (const auto &unit : compileUnits(engine, root, options.jobs, UnitOutput::DigestOnly))
+  for (const auto &unit : compileUnits(engine, root, options.jobs, UnitOutput::DigestOnly)) {
+    review.check(unit.id, unit.digest);
     results.append([&] {
       return describeUnit(
           unit.id,
           {{"id", unit.id.str()}, {"object", unit.digest.hex()}, {"size", unit.size}});
     });
+  }
   return std::move(results).finish(
       {{"target", target.triple},
        {"resolutions", std::move(selected)},

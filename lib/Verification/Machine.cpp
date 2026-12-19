@@ -1,0 +1,380 @@
+#include "Machine.h"
+#include "graphc/Lowering/GuardCodes.h"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+namespace graphc::detail::machine {
+namespace {
+constexpr int64_t StackBudget = 32768, OffsetLimit = 1 << 20;
+constexpr size_t MaxPaths = 4096, MaxPending = 96, MaxVisits = 65536;
+void scalarSize(unsigned n) {
+  require(n == 8 || n == 16 || n == 32 || n == 64 || n == 128, "unsupported access width");
+}
+template <typename Byte> Term little(unsigned count, Byte read) {
+  // Keep the original term for an unmodified, full-width spill. Do
+  // not identify reassembled partial overwrites with their old source.
+  auto low = read(0);
+  if (low.is_app() && low.decl().decl_kind() == Z3_OP_EXTRACT) {
+    auto parent = low.arg(0);
+    if (width(parent) == count * 8) {
+      bool complete = true;
+      for (unsigned i = 0; i < count; ++i)
+        if (!z3::eq(read(i), parent.extract(i * 8 + 7, i * 8))) {
+          complete = false;
+          break;
+        }
+      if (complete)
+        return parent;
+    }
+  }
+  auto value = read(count - 1);
+  while (--count)
+    value = z3::concat(value, read(count - 1));
+  return value;
+}
+template <typename Sink> void split(const Term &bits, Sink write) {
+  for (unsigned i = 0; i < width(bits); i += 8)
+    write(i / 8, bits.extract(i + 7, i));
+}
+void setup(CPU &cpu) {
+  auto &run = cpu.run;
+  auto &signature = run.signature;
+  auto x86 = [](size_t i) -> std::string {
+    constexpr const char *names[] = {"RDI", "RSI", "RDX", "RCX", "R8", "R9"};
+    return names[i];
+  };
+  auto argument = [&](size_t i, Word value) {
+    if (run.arm)
+      cpu.write("X" + std::to_string(i), std::move(value));
+    else if (i < 6)
+      cpu.write(x86(i), std::move(value));
+    else
+      cpu.store({Region::Stack, static_cast<int64_t>((i - 6) * 8)}, 64, value);
+  };
+  cpu.write("SP", Address{Region::Stack, 0});
+  if (signature.framed()) {
+    argument(0, Address{Region::Input, 0});
+    argument(1, Address{Region::Output, 0});
+  } else {
+    require(signature.result.width() == 1 && run.inputs.size() <= MaxParameters,
+            "invalid register entry");
+    for (size_t i = 0; i < MaxParameters; ++i)
+      argument(i, i < run.inputs.size() ? run.inputs[i] : cpu.immediate(0));
+  }
+}
+} // namespace
+
+Address CPU::offset(const Word &base, int64_t delta) const {
+  auto a = pointer(base);
+  require(a.region != Region::Link && delta >= -OffsetLimit && delta <= OffsetLimit,
+          "invalid address computation");
+  a.offset += delta;
+  require(a.offset >= -OffsetLimit && a.offset <= OffsetLimit, "unsupported address range");
+  return a;
+}
+Word CPU::read(const std::string &name, unsigned n) {
+  if (name == "XZR")
+    return immediate(0);
+  auto it = s.registers.find(name);
+  if (it == s.registers.end()) {
+    // Unspecified incoming registers are independent universally quantified
+    // words. A proof must hold for every possible initial register state.
+    auto sym = "entry_" + name;
+    it = s.registers.emplace(name, z.bv_const(sym.c_str(), n)).first;
+  }
+  if (auto *x = std::get_if<Term>(&it->second))
+    require(width(*x) == n, "inconsistent physical register width");
+  return it->second;
+}
+Term CPU::bits(const std::string &name, unsigned n) {
+  return narrow(number(read(name, name.starts_with("XMM") ? 128 : 64)), n);
+}
+int64_t CPU::sp() const {
+  auto it = s.registers.find("SP");
+  require(it != s.registers.end(), "missing stack");
+  return pointer(it->second).offset;
+}
+void CPU::write(const std::string &name, Word value) {
+  if (name == "XZR")
+    return;
+  if (name == "SP") {
+    auto a = pointer(value);
+    require(a.region == Region::Stack && a.offset >= -StackBudget && a.offset <= 0 &&
+                !(a.offset % (run.arm ? 16 : 8)),
+            "stack bounds or alignment");
+    if (s.registers.contains("SP") && a.offset > sp())
+      s.stack.erase(s.stack.begin(), s.stack.lower_bound(a.offset));
+    run.peak = std::max(run.peak, static_cast<size_t>(-a.offset));
+  }
+  if (auto *v = std::get_if<Term>(&value))
+    require(width(*v) == (name.starts_with("XMM") ? 128 : 64), "invalid register assignment");
+  // A scalar write to an AArch64 vector register clears unused upper
+  // bits. A full-width Q load supplies the high half immediately after it.
+  if (run.arm && name.starts_with('V'))
+    s.registers.insert_or_assign("high_" + name, immediate(0));
+  s.registers.insert_or_assign(name, std::move(value));
+}
+Word CPU::load(Address where, unsigned n) {
+  scalarSize(n);
+  auto base = where.offset, bytes = int64_t(n / 8);
+  require((run.memoryWork += bytes) <= 2 * 1024 * 1024, "machine memory work limit");
+  if (where.region == Region::Input) {
+    require(base >= 0 && base + bytes <= int64_t(run.inputs.size() * 8),
+            "load outside input frame");
+    return little(bytes, [&](int64_t i) {
+      unsigned low = ((base + i) % 8) * 8;
+      return run.inputs.at((base + i) / 8).extract(low + 7, low);
+    });
+  }
+  require(where.region == Region::Stack && base >= sp() && base + bytes <= 16,
+          "load outside stack");
+  if (auto it = s.stack.find(base);
+      it != s.stack.end() && std::holds_alternative<Address>(it->second)) {
+    require(n == 64, "partial read of saved address");
+    return it->second;
+  }
+  return little(bytes, [&](int64_t i) {
+    auto it = s.stack.find(base + i);
+    require(it != s.stack.end(), "uninitialized stack read");
+    return number(it->second);
+  });
+}
+void CPU::store(Address where, unsigned n, const Word &value) {
+  scalarSize(n);
+  auto base = where.offset, bytes = int64_t(n / 8);
+  require((run.memoryWork += bytes) <= 2 * 1024 * 1024, "machine memory work limit");
+  if (where.region == Region::Output) {
+    require(base >= 0 && base + bytes <= int64_t(run.signature.result.width() * 8),
+            "store outside output frame");
+    split(narrow(number(value), n), [&](unsigned i, Term data) {
+      s.output.insert_or_assign(base + i, std::move(data));
+    });
+    return;
+  }
+  require(where.region == Region::Stack && base >= sp() &&
+              base + bytes <= (s.frames.empty() ? 16 : 0),
+          "store outside stack");
+  // A partial overwrite invalidates an entire spilled pointer.
+  for (auto it = s.stack.lower_bound(base - 7);
+       it != s.stack.end() && it->first < base + bytes;) {
+    if (it->first >= base || std::holds_alternative<Address>(it->second))
+      it = s.stack.erase(it);
+    else
+      ++it;
+  }
+  if (auto *a = std::get_if<Address>(&value)) {
+    require(n == 64, "partial store of an address");
+    s.stack.emplace(base, *a);
+  } else {
+    split(narrow(number(value), n),
+          [&](unsigned i, Term data) { s.stack.emplace(base + i, std::move(data)); });
+  }
+}
+
+void CPU::enter(const std::string &target) {
+  require(sp() % 16 == 0, "unaligned stack at call");
+  if (target == "graphc_fail") {
+    uint64_t reason = 0;
+    require(bits(run.arm ? "X0" : "RDI").simplify().is_numeral_u64(reason) &&
+                reason < std::size(GuardReasons) && reason,
+            "invalid failure callback");
+    auto &failure = run.result.failure;
+    failure = choose(s.path, immediate(reason, 8), failure);
+    s.done = true;
+    return;
+  }
+  auto it = run.image.find(target);
+  require(it != run.image.end(), "unresolved machine call");
+  require(s.frames.size() <= MaxCallDepth, "machine call depth");
+  Return frame{s.function, s.pc, sp(), {Region::Link, static_cast<int64_t>(++run.nextLink)}};
+  auto preserve = [&](std::string reg) { frame.preserved.emplace(reg, read(reg)); };
+  if (run.arm) {
+    for (unsigned i = run.darwin ? 18 : 19; i <= 29; ++i)
+      preserve("X" + std::to_string(i));
+    for (unsigned i = 8; i <= 15; ++i)
+      preserve("V" + std::to_string(i));
+    write("X30", frame.link);
+    // Linker veneers may use the two intra-procedure scratch registers.
+    for (auto *reg : {"X16", "X17"}) {
+      auto sym = "call_" + std::to_string(run.nextLink) + reg;
+      write(reg, z.bv_const(sym.c_str(), 64));
+    }
+  } else {
+    for (auto *r : {"RBX", "RBP", "R12", "R13", "R14", "R15"})
+      preserve(r);
+    write("SP", offset(read("SP"), -8));
+    store(pointer(read("SP")), 64, frame.link);
+  }
+  s.frames.push_back(std::move(frame));
+  s.flags = {};
+  s.function = target;
+  s.pc = it->second.start;
+}
+
+void CPU::leave() {
+  require(!s.frames.empty(), "return with no matching call");
+  auto frame = std::move(s.frames.back());
+  s.frames.pop_back();
+  auto link = run.arm ? read("X30") : load(pointer(read("SP")), 64);
+  require(pointer(link) == frame.link, "return address was not preserved");
+  if (!run.arm)
+    write("SP", offset(read("SP"), 8));
+  require(sp() == frame.sp, "unbalanced stack");
+  for (auto &[reg, before] : frame.preserved) {
+    auto after = read(reg);
+    if (auto *a = std::get_if<Address>(&before))
+      require(*a == pointer(after), "saved pointer changed");
+    else if (!z3::eq(number(before), number(after)))
+      unsafe(number(before) != number(after));
+  }
+  s.function = std::move(frame.caller);
+  s.pc = frame.pc;
+  s.flags = {};
+  if (!s.frames.empty())
+    return;
+  Term value = immediate(0);
+  if (run.signature.framed()) {
+    auto output = [&](int64_t slot) {
+      return little(8, [&](int64_t i) {
+        auto it = s.output.find(slot * 8 + i);
+        require(it != s.output.end(), "unwritten result byte");
+        return it->second;
+      });
+    };
+    value = output(0);
+    for (size_t i = 1; i < run.signature.result.width(); ++i)
+      value = z3::concat(value, output(i));
+  } else
+    value = bits(run.arm ? "X0" : "RAX");
+  run.result.returned = run.result.returned || s.path;
+  run.result.output = choose(s.path, value, run.result.output);
+  s.done = true;
+}
+
+void CPU::jump(int64_t target) {
+  require(run.image.at(s.function).instructions.contains(target),
+          "branch outside a procedure or into an instruction");
+  if (target < s.pc && ++s.frames.back().backedges[target] > MaxProofIterations) {
+    run.result.cutoff = run.result.cutoff || s.path;
+    s.done = true;
+    return;
+  }
+  s.pc = target;
+}
+void CPU::branch(const Term &test, int64_t target) {
+  auto cond = test.simplify();
+  if (cond.is_false())
+    return;
+  if (cond.is_true())
+    return jump(target);
+  require(++run.splits <= MaxPaths && run.work.size() < MaxPending,
+          "machine path expansion limit");
+  auto &other = run.work.emplace_back(s);
+  other.path = s.path && !test;
+  s.path = s.path && test;
+  jump(target);
+}
+void CPU::unsafe(const Term &flag) {
+  run.result.unsafe = run.result.unsafe || (s.path && flag);
+}
+void CPU::logic(const Term &result) {
+  auto &f = s.flags;
+  f.negative = bit(result, width(result) - 1);
+  f.zero = result == immediate(0, width(result));
+  f.carry = z.bool_val(false);
+  f.overflow = z.bool_val(false);
+  if (!run.arm) {
+    auto even = z.bool_val(true);
+    for (unsigned i = 0; i < 8; ++i)
+      even = even != bit(result, i);
+    f.parity = even;
+  }
+}
+Term CPU::arithmetic(const Term &x, const Term &y, bool sub, bool flags) {
+  require(width(x) == width(y), "arithmetic register width mismatch");
+  auto result = sub ? x - y : x + y;
+  if (flags) {
+    logic(result);
+    auto sign = width(x) - 1;
+    auto a = bit(x, sign), b = bit(y, sign);
+    s.flags.overflow = (sub ? a != b : a == b) && (bit(result, sign) != a);
+    s.flags.carry = sub ? (run.arm ? z3::uge(x, y) : z3::ult(x, y)) : z3::ult(result, x);
+  }
+  return result;
+}
+Term CPU::floating(const Term &value) {
+  auto bits = width(value);
+  require(bits == 32 || bits == 64, "unsupported float width");
+  run.result.floating = true;
+  return value.mk_from_ieee_bv(bits == 32 ? z.fpa_sort(8, 24) : z.fpa_sort(11, 53));
+}
+Term CPU::truncateFloat(const Term &value, unsigned bits, bool sign) {
+  require((bits == 32 || bits == 64) && (run.arm || sign), "unsupported scalar conversion");
+  auto rtz = z3::to_expr(z, Z3_mk_fpa_rtz(z));
+  auto rounded = z3::to_expr(z, Z3_mk_fpa_round_to_integral(z, rtz, value));
+  auto lower = uint64_t(sign) << (bits - 1);
+  auto limit = std::ldexp(1.0, bits - unsigned(sign));
+  auto bound = [&](double x) {
+    auto raw = value.get_sort().fpa_sbits() == 24
+                   ? z.bv_val(std::bit_cast<uint32_t>(float(x)), 32)
+                   : z.bv_val(std::bit_cast<uint64_t>(x), 64);
+    return raw.mk_from_ieee_bv(value.get_sort());
+  };
+  auto integer = z3::to_expr(z, sign ? Z3_mk_fpa_to_sbv(z, rtz, rounded, bits)
+                                     : Z3_mk_fpa_to_ubv(z, rtz, rounded, bits));
+  // With exceptions masked, x86 returns integer indefinite on invalid
+  // conversions. Arm saturates finite and infinite values and maps NaN to 0.
+  auto min = z.bv_val(lower, bits);
+  auto max = run.arm ? z.bv_val((sign ? lower : 0) - 1, bits) : min;
+  return choose(value.mk_is_nan(), run.arm ? immediate(0, bits) : min,
+                choose(rounded < bound(sign ? -limit : 0), min,
+                       choose(rounded >= bound(limit), max, integer)));
+}
+Term CPU::raw(const Term &value) {
+  auto sort = value.get_sort();
+  unsigned bits = sort.fpa_ebits() + sort.fpa_sbits();
+  auto name = "object_nan_" + std::to_string(run.result.instructions);
+  auto raw = z.bv_const(name.c_str(), bits);
+  auto nan =
+      choose(raw.mk_from_ieee_bv(sort).mk_is_nan(), raw,
+             z.bv_val(uint64_t(bits == 32 ? 0x7fc00000ULL : 0x7ff8000000000000ULL), bits));
+  run.result.nanPath = run.result.nanPath || (s.path && value.mk_is_nan());
+  return choose(value.mk_is_nan(), nan, value.mk_to_ieee_bv());
+}
+
+LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target, NodeID root,
+                    const Objects &objects, size_t &peak) {
+  auto image = readImage(target, objects);
+  Execution run{image, sig, !target.triple.starts_with("x86_64"),
+                target.triple.starts_with("arm64-apple-"), frame.z};
+  for (size_t i = 0; i < frame.args.size(); ++i) {
+    auto packed = slots::pack(frame.args[i]);
+    for (size_t j = 0; j < sig.parameters[i].width(); ++j)
+      run.inputs.push_back(slots::slice(packed, j, 1));
+  }
+  auto &entry = run.work.emplace_back(State{frame.z.bool_val(true), "", 0});
+  CPU initial{run, entry};
+  setup(initial);
+  initial.enter(hostSymbol(root, sig.framed(), {}));
+  while (!run.work.empty()) {
+    auto state = std::move(run.work.back());
+    run.work.pop_back();
+    CPU cpu{run, state};
+    while (!state.done) {
+      require(++run.result.instructions <= MaxVisits, "machine instruction expansion limit");
+      auto &body = image.at(state.function);
+      auto found = body.instructions.find(state.pc);
+      require(found != body.instructions.end(), "execution falls off the end of code");
+      auto &inst = found->second;
+      state.pc = inst.next;
+      if (run.arm)
+        cpu.arm64(inst);
+      else
+        cpu.x86(inst);
+    }
+  }
+  peak = run.peak;
+  return run.result;
+}
+} // namespace graphc::detail::machine

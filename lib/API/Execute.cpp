@@ -40,6 +40,19 @@ Value Session::execute(const Value &args) {
   if (bool(args.find("args")) == bool(inputs))
     throw Error("arguments", "supply exactly one of args or inputs", subject.str());
   Object result{{"id", subject.str()}};
+  std::optional<Runner::ObjectPins> pins;
+  if (options.policy.requiresObjectValidation()) {
+    auto report = verify(engine, options.policy, options.jobs);
+    if (!report.ok()) {
+      auto failure = report.value(engine).object();
+      api::boundReport(failure, Object{});
+      failure["status"] = "rejected";
+      return failure;
+    }
+    pins = report.reviewedObjects().selection(engine, subject, options.jobs);
+    options.policy.identify(result, "verified_policy");
+  }
+  auto *verified = pins ? &*pins : nullptr;
   if (auto tasks = taskSchedule(engine.view(), subject); !tasks.isNull())
     result["tasks"] = describeTasks(tasks);
   auto resolutions = library::checkResolutions(
@@ -107,11 +120,13 @@ Value Session::execute(const Value &args) {
       bytes.remove_prefix(count);
       return count;
     };
-    streamOutput =
-        runner.stream(engine, subject, args.at("args").array().front(), read, settings);
+    streamOutput = runner.stream(engine, subject, args.at("args").array().front(), read,
+                                 settings, verified);
     engine.event("jit_link");
     auto response = streamOutput->value().object();
     response["id"] = subject.str();
+    if (verified)
+      options.policy.identify(response, "verified_policy");
     if (result.contains("resolutions"))
       response["resolutions"] = std::move(result.at("resolutions"));
     response["stats"] = statistics(engine, api::flag(args, "verbose"));
@@ -132,8 +147,8 @@ Value Session::execute(const Value &args) {
 
   if (device != "cpu") {
     Object observation;
-    auto values =
-        runner.executeMetal(engine, subject, cases, device == "metal_checked", observation);
+    auto values = runner.executeMetal(engine, subject, cases, device == "metal_checked",
+                                      observation, nullptr, verified);
     result["accelerator"] = std::move(observation);
     if (inputs)
       result["results"] = std::move(values);
@@ -150,8 +165,8 @@ Value Session::execute(const Value &args) {
   Value recording;
   ExternalCalls calls{live ? &*options.grants : nullptr, args.find("replay"), &recording};
   std::vector<MemoryReport> memory;
-  auto values = runner.executeRows(engine, subject, cases, nullptr, input, &captured, nullptr,
-                                   calls, &memory);
+  auto values = runner.executeRows(engine, subject, cases, nullptr, input, &captured,
+                                   verified, calls, &memory);
   if (!memory.empty()) {
     if (inputs) {
       Array reports;

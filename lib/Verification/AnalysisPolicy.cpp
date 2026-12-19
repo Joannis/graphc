@@ -33,8 +33,12 @@ AnalysisRule AnalysisRule::parse(const Value &value) {
     if (!request.isNull()) {
       if (op == "graph.adequacy")
         fields(request, {"intent"});
-      else
-        fields(request, {"requires"});
+      else {
+        fields(request, {"requires", "stage"});
+        if (auto *stage = request.find("stage"))
+          require(*stage == "backend" || *stage == "object" || *stage == "llvm_ir",
+                  "unknown CPU translation stage");
+      }
     }
   } else {
     require(op == "graph.verify_temporal" || op == "graph.verify_distributed" ||
@@ -126,6 +130,17 @@ bool EvidencePolicy::requiresTranslation() const {
   });
 }
 
+static bool machineRule(const AnalysisRule &rule) {
+  if (rule.operation != "graph.validate_translation" || rule.request.isNull())
+    return false;
+  auto *stage = rule.request.find("stage");
+  return stage && (*stage == "object" || *stage == "backend");
+}
+
+bool EvidencePolicy::requiresObjectValidation() const {
+  return std::ranges::any_of(rules, machineRule);
+}
+
 // Model and theorem queries remain independent of the launch policy. Only
 // a verified answer for this exact subject, request and reviewed references
 // discharges the rule. Exhaustion and unsupported fragments deny publication.
@@ -165,6 +180,26 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
       throw Error("analysis_failed",
                   rule.operation + " requires " + required + " with reusable evidence",
                   rule.id.str());
+    }
+    if (machineRule(rule)) {
+      require(observation.at("machine_code_checked").boolean(),
+              "missing object validation result");
+      const auto &units = observation.at("modules");
+      std::set<NodeID> seen;
+      for (auto &unit : units.array()) {
+        auto id = NodeID::parse(unit.at("id").string());
+        auto artifact = Digest::parse(unit.at("artifact").string());
+        auto [it, inserted] = report.translations.emplace(id, artifact);
+        if (!seen.insert(id).second || (!inserted && it->second != artifact) ||
+            engine.run("compile", id).output != artifact)
+          throw Error("nonreproducible", "object differs from translation evidence",
+                      id.str());
+      }
+      require(seen.contains(rule.id), "missing translation subject");
+      item["machine_code_checked"] = true;
+      item["checked_units"] = seen.size();
+      item["object_set"] = hash("translation-objects/1", encode(units)).hex();
+      item["restricted_domain"] = bool(rule.request.find("requires"));
     }
     for (auto &[role, expected] : rule.references) {
       auto &actual = observation.at(role);

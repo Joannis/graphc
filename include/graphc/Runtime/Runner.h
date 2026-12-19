@@ -111,7 +111,8 @@ struct Runner {
   Array executeGrid(Engine &, NodeID, std::span<const Row>, const Grid &) const;
   // Compiler-generated shaders only. Floating-point rows always require CPU agreement.
   Array executeMetal(Engine &, NodeID, std::span<const Row>, bool compare,
-                     Object &observation, const Grid *grid = nullptr) const;
+                     Object &observation, const Grid *grid = nullptr,
+                     const ObjectPins *verified = nullptr) const;
   // Time repeated pure batches between worker barriers, after linking.
   // Return one independently validated result per row. Durations include IPC.
   Array profileRows(Engine &, NodeID, std::span<const Row>, size_t repetitions,

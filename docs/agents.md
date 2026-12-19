@@ -462,6 +462,19 @@ On disagreement inspect the canonical arguments, source and lowered
 observations. Inspect `modules` for the precise IR artifacts. This checks
 the IR boundary. See [RFC 0093](rfcs/0093-translation.md).
 
+### Require a reviewed CPU object
+
+Use `graph.validate_translation` with `request:{"stage":"backend"}`
+to compare a pure function to its LLVM IR and emitted native objects.
+Use `stage:"object"` for only the downstream question. Inspect
+`checks`, `failed_stage`, `modules`, `machine_code_checked` and `boundary`.
+A reusable `proven` answer covers the stated input domain and the
+selected artifacts. Treat an unresolved input as a request for further
+analysis. An example [policy](rfcs/0127-object-validation.md) rule is
+`{"op":"graph.validate_translation","id":"<function UUID>","request":{"stage":"backend"}}`.
+Inspect `checked_units`, `object_set` and `restricted_domain` in the
+verbose verification results.
+
 ### Check event sequences
 
 Use `graph.verify_temporal` on a pure reducer or live step with `request.initial`.
@@ -1333,7 +1346,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.adequacy | Check a [contract relation](#challenge-a-specification) against an optional `intent`. Inspect the admitted witnesses independently of body verification. |
 | graph.discover_invariants | Infer [loop or intermediate facts](#discover-inductive-or-intermediate-facts) for `id`. Inspect `established` before using any proposed changes. |
-| graph.validate_translation | Compare [LLVM IR with the graph](#validate-the-lowering) for `id` and optional `triple`. Inspect `modules` and any counterexample. |
+| graph.validate_translation | Compare [LLVM IR](#validate-the-lowering) and [CPU objects](#require-a-reviewed-cpu-object) with the graph for `id` and optional `triple`. Inspect `modules` and any counterexample. |
 | graph.verify_temporal | Check [event sequences](#check-event-sequences) from `request.initial`. Inspect the event alphabet and fairness assumptions. |
 | graph.information_flow | Inspect [classifications and policy sources](#trace-classifications-through-packages) reachable from a function `id`. |
 | graph.verify_crash_consistency | Check a [storage plan](#check-crash-consistency) under interrupted writes and recovery. Specify the observation, reference and atomic unit. |

@@ -40,6 +40,7 @@ public:
   const std::vector<AnalysisRule> &analyses() const { return rules; }
   std::set<NodeID> analysisRoots() const;
   bool requiresTranslation() const;
+  bool requiresObjectValidation() const;
   const Requirements &global() const { return checks; }
   const std::map<NodeID, Requirements> &subjects() const { return selected; }
   const std::map<NodeID, Digest> &pins() const { return pinned; }

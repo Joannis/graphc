@@ -206,6 +206,12 @@ endif()
 add_test(NAME api.invariants COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/invariants.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.invariants PROPERTIES TIMEOUT 180)
+add_test(NAME api.backend_matrix COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/backend_matrix.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.backend_matrix PROPERTIES TIMEOUT 180)
+add_test(NAME api.backend COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/backend.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.backend PROPERTIES TIMEOUT 180)
 add_test(NAME api.translation COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/translation.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.translation PROPERTIES TIMEOUT 180)

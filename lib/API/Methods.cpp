@@ -818,8 +818,8 @@ const std::vector<Method> &methods() {
        {"id"},
        view({"request", "verbose"})},
       {"graph.validate_translation",
-       "Compare graph semantics against the emitted LLVM IR, including frame conversion and "
-       "runtime guard codes. Choose a CPU triple as for graph.compile. See topic "
+       "Compare graph semantics against LLVM IR by default. Use request.stage backend to "
+       "check the CPU object too. Choose a CPU triple as for graph.compile. See topic "
        "translation.",
        {"id"},
        view({"request", "triple", "verbose"})},

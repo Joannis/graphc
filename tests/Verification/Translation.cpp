@@ -90,5 +90,97 @@ TEST(Translation, UnmodeledFlagsAndUndefinedArithmeticNeverProve) {
   EXPECT_EQ(trap.at("status"), Value("unknown"));
   EXPECT_TRUE(trap.find("unresolved_input"));
 }
+// Input to this test-only emitter is GraphC's ordinary verified IR. Change
+// only the final artifact. No test links or executes the altered bytes.
+Value checkMachine(const Target &target, std::string before = {}, std::string after = {},
+                   Value body = Array{"add", a, b},
+                   Signature sig = {{Type::I64, Type::I64}, Type::I64}) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(subject, sig, body));
+  Engine engine(store, tx.preview());
+  registerSemantics(engine);
+  engine.define("llvm_ir", "test_ir", target.identity(),
+                [&](Context &ctx, NodeID id, const Value &) {
+                  auto typed = Function::deserialize(ctx.query("type_check", id));
+                  return lowerMLIR(materialize(typed), id, target);
+                });
+  engine.define("compile", "test_object", Array{target.identity(), before, after},
+                [&](Context &ctx, NodeID id, const Value &) {
+                  auto ir = ctx.query("llvm_ir", id);
+                  if (before == "truncate")
+                    return emitObject(ir, id, target).substr(0, 7);
+                  if (!before.empty()) {
+                    auto at = ir.find(before);
+                    if (at == std::string::npos)
+                      throw Error("test", "instruction missing from compiler output");
+                    ir.replace(at, before.size(), after);
+                  }
+                  return emitObject(ir, id, target);
+                });
+  detail::registerTranslation(engine, target, {});
+  auto proof =
+      decode(engine.run("validate_translation", subject, Object{{"stage", "backend"}}).bytes);
+  EXPECT_EQ(engine.events("jit_link"), 0u);
+  EXPECT_EQ(proof.at("checks").array()[0].at("status"), Value("proven"));
+  EXPECT_EQ(proof.at("checks").array().size(), 2u);
+  return proof;
+}
+
+TEST(Translation, FinalObjectMustAgreeEvenWithProvenIR) {
+  for (auto &triple : Target::triples())
+    for (auto opt : {0, 2}) {
+      SCOPED_TRACE(triple.string() + std::to_string(opt));
+      auto target = Target::forTriple(triple.string(), opt);
+      auto valid = checkMachine(target);
+      EXPECT_EQ(valid.at("status"), Value("proven"));
+      EXPECT_TRUE(valid.at("machine_code_checked").boolean());
+      auto wrong = checkMachine(target, "add i64", "sub i64");
+      EXPECT_EQ(wrong.at("status"), Value("disproven"));
+      EXPECT_EQ(wrong.at("failed_stage"), Value("object"));
+      EXPECT_EQ(wrong.at("reason"), Value("result"));
+      EXPECT_TRUE(wrong.find("counterexample"));
+      auto truncated = checkMachine(target, "truncate");
+      EXPECT_EQ(truncated.at("status"), Value("unsupported"));
+      EXPECT_FALSE(truncated.at("machine_code_checked").boolean());
+    }
+}
+TEST(Translation, ObjectValidationSeesGuardAndABIChanges) {
+  for (auto &triple : Target::triples()) {
+    SCOPED_TRACE(triple.string());
+    auto target = Target::forTriple(triple.string());
+    auto bad =
+        checkMachine(target, "graphc_fail(i64 1,", "graphc_fail(i64 2,", Array{"div", a, b});
+    ASSERT_EQ(bad.at("status"), Value("disproven"));
+    EXPECT_EQ(bad.at("counterexample").at("lowered").at("guard"), Value("assertion"));
+    EXPECT_EQ(bad.at("counterexample").at("source").at("guard"), Value("division"));
+    auto bridge = checkMachine(target, "zext i1", "sext i1", Array{"not", a},
+                               {{Type::Bool}, Type::Bool});
+    EXPECT_EQ(bridge.at("status"), Value("disproven"));
+  }
+}
+
+TEST(Translation, ObjectReviewDistinguishesPartialCoverageAndReproduction) {
+  auto other = NodeID::named("unrelated");
+  auto expected = hash("blob", "expected"), changed = hash("blob", "changed");
+  Report report{Policy::Default, 0, {}, {}, {}, {}};
+  report.translations.emplace(subject, expected);
+  auto partial = report.reviewedObjects();
+  EXPECT_NO_THROW(partial.check(subject, expected));
+  EXPECT_NO_THROW(partial.check(other, changed));
+  EXPECT_THROW(partial.check(subject, changed), Error);
+
+  report.required = Policy::Release;
+  EXPECT_THROW(report.reviewedObjects(), Error);
+  report.artifacts = {Object{{"subject", subject.str()}, {"object", changed.hex()}}};
+  EXPECT_THROW(report.reviewedObjects(), Error);
+  report.artifacts = {Object{{"subject", subject.str()}, {"object", expected.hex()}}};
+  auto complete = report.reviewedObjects();
+  EXPECT_NO_THROW(complete.check(subject, expected));
+  EXPECT_THROW(complete.check(other, changed), Error);
+  report.target = subject;
+  EXPECT_THROW(report.reviewedObjects(), Error);
+}
+
 } // namespace
 } // namespace graphc::test

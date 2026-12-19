@@ -117,15 +117,9 @@ Value Session::async(std::string_view op, const Value &args) {
   }
   Runner::ObjectPins pins;
   auto code = options.runner.preparePure(engine, plan.handlers, pins);
-  if (options.policy.global().contains(Requirement::Reproduce)) {
-    Runner::ObjectPins checked;
-    for (auto &item : report.artifacts)
-      checked.emplace(id(item, "subject"), Digest::parse(item.at("object").string()));
-    for (auto &[id, digest] : pins)
-      if (!checked.contains(id) || checked.at(id) != digest)
-        throw Error("nonreproducible", "async worker object differs from release evidence",
-                    id.str());
-  }
+  auto review = report.reviewedObjects();
+  for (auto &[id, digest] : pins)
+    review.check(id, digest);
   Object units;
   for (auto &[key, digest] : pins)
     units[key.str()] = digest.hex();

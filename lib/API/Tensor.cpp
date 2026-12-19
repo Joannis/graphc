@@ -138,15 +138,9 @@ Value runTensor(Store &store, const Snapshot &graph, const SessionOptions &optio
   }
   Planner planner{engine, options};
   planner.select(layout, args);
-  if (options.policy.global().contains(Requirement::Reproduce)) {
-    Runner::ObjectPins checked;
-    for (auto &item : report.artifacts)
-      checked.emplace(id(item, "subject"), Digest::parse(item.at("object").string()));
-    for (auto &[kernel, digest] : planner.placement.units)
-      if (!checked.contains(kernel) || checked.at(kernel) != digest)
-        throw Error("nonreproducible", "tensor object differs from release evidence",
-                    kernel.str());
-  }
+  auto review = report.reviewedObjects();
+  for (auto &[kernel, digest] : planner.placement.units)
+    review.check(kernel, digest);
   Object manifest{{"format", "graphc.tensor-plan/1"},
                   {"id", node.id.str()},
                   {"revision", node.revision.hex()},

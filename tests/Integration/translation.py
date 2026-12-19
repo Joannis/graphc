@@ -8,38 +8,42 @@ from service import Client, run
 from specializations import a, b, stage
 
 
-def main(tools, root):
-    db = root / "translation.sqlite"
-    mcp = tools / "graph-mcp"
-    flags = ["--solver-ms", "12000"]
+def samples():
     s, k = ["local", 0], ["local", 1]
     add = ["add", a, b]
     choice = ["if", ["lt", a, b], ["div", a, b], ["call", "$add", a, b]]
     pair = {"record": {"flag": "bool", "x": "i64"}}
     opt = {"variant": {"empty": {}, "some": {"n": "i64"}}}
+    return [
+        create("add", ["i64", "i64"], "i64", add, effects=[]),
+        create("sub", ["i64", "i64"], "i64", ["sub", a, b], effects=[]),
+        create("commute", ["i64", "i64"], "i64", ["add", b, a], effects=[]),
+        create("cond", ["i64", "i64"], "i64", choice, effects=[]),
+        create("guard", ["i64", "i64"], "i64", ["assert", ["ne", b, 0], add], effects=[]),
+        create("acc", ["i64"], "i64", ["fold", 64, a, 5, ["add", s, k]], effects=[]),
+        create("large", ["i64"], "i64", ["fold", 65, a, 5, ["add", s, k]], effects=[]),
+        create("boolean", ["bool"], "bool", ["not", a], effects=[]),
+        create("shift", ["u8", "u8"], "u8", ["shl", a, b], effects=[]),
+        create("small", ["i8"], "i8", ["add", a, ["literal", "i8", 3]], effects=[]),
+        create("at", [{"array": "i64", "length": 2}, "i64"], "i64", ["at", a, b], effects=[]),
+        create("pack", ["i64", "bool"], pair, ["record", {"flag": b, "x": a}], effects=[]),
+        create("unwrap", [opt], "i64",
+               ["match", a, {"variant": "v"}, {"empty": 0, "some": ["payload", "v", "n"]}], effects=[]),
+        create("fp", ["f32", "f32"], "f32", ["mul", a, b], effects=[]),
+        create("ratio", ["f64", "f64"], "f64", ["div", a, b], effects=[]),
+        create("less", ["f64", "f64"], "bool", ["lt", a, b], effects=[]),
+        create("echo", ["i64"], "i64", trace("X", a), effects=["output"]),
+    ]
+
+
+def main(tools, root):
+    db = root / "translation.sqlite"
+    mcp = tools / "graph-mcp"
+    flags = ["--solver-ms", "12000"]
     with Client(mcp, db, *flags) as client:
         call = client.call
         guide = call("describe", topic="translation")
-        ids = stage(call, [
-            create("add", ["i64", "i64"], "i64", add, effects=[]),
-            create("sub", ["i64", "i64"], "i64", ["sub", a, b], effects=[]),
-            create("commute", ["i64", "i64"], "i64", ["add", b, a], effects=[]),
-            create("cond", ["i64", "i64"], "i64", choice, effects=[]),
-            create("guard", ["i64", "i64"], "i64", ["assert", ["ne", b, 0], add], effects=[]),
-            create("acc", ["i64"], "i64", ["fold", 64, a, 5, ["add", s, k]], effects=[]),
-            create("large", ["i64"], "i64", ["fold", 65, a, 5, ["add", s, k]], effects=[]),
-            create("boolean", ["bool"], "bool", ["not", a], effects=[]),
-            create("shift", ["u8", "u8"], "u8", ["shl", a, b], effects=[]),
-            create("small", ["i8"], "i8", ["add", a, ["literal", "i8", 3]], effects=[]),
-            create("at", [{"array": "i64", "length": 2}, "i64"], "i64", ["at", a, b], effects=[]),
-            create("pack", ["i64", "bool"], pair, ["record", {"flag": b, "x": a}], effects=[]),
-            create("unwrap", [opt], "i64",
-                   ["match", a, {"variant": "v"}, {"empty": 0, "some": ["payload", "v", "n"]}], effects=[]),
-            create("fp", ["f32", "f32"], "f32", ["mul", a, b], effects=[]),
-            create("ratio", ["f64", "f64"], "f64", ["div", a, b], effects=[]),
-            create("less", ["f64", "f64"], "bool", ["lt", a, b], effects=[]),
-            create("echo", ["i64"], "i64", trace("X", a), effects=["output"]),
-        ])
+        ids = stage(call, samples())
 
         def validate(key, **params):
             return call("validate_translation", id=ids[key], request=params)

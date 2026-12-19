@@ -33,6 +33,15 @@ struct Evidence {
   Value value() const;
 };
 
+// Reproduction covers every unit. Translation checks cover only the
+// closures named by the policy. Unrelated units are never claimed proven.
+struct ObjectReview {
+  bool reproduce = false;
+  Runner::ObjectPins expected{};
+  void check(NodeID, Digest) const;
+  std::optional<Runner::ObjectPins> selection(Engine &, NodeID root, unsigned jobs) const;
+};
+
 struct Report {
   EvidencePolicy required;
   size_t checked = 0;
@@ -41,6 +50,8 @@ struct Report {
   Array artifacts;
   std::optional<NodeID> target;
   Array analyses{};
+  Runner::ObjectPins translations{};
+  ObjectReview reviewedObjects() const;
   bool ok() const;
   Value value(const Engine &engine, bool verbose = false) const;
 };

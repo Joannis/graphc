@@ -1,49 +1,123 @@
 #include "Analysis.h"
 #include "ClosedProgram.h"
 #include "LLVMExecution.h"
+#include "Machine.h"
 #include "graphc/Lowering/GuardCodes.h"
-#include <unordered_set>
+#include <bit>
+#include <llvm/ADT/APInt.h>
+#include <unordered_map>
 
 namespace graphc::detail {
 namespace {
 using namespace symbolic;
 
-// Congruence alone often suffices for wide division. Replacing *both*
-// sides with the same arbitrary function of the operands (per opcode and
-// width) overapproximates the disagreement formula. Only unsatisfiability
-// can be reused. A possible counterexample always needs the concrete query.
-std::optional<Term> abstractDivision(Term query) {
+// For unsigned n-bit x and positive d, let M = ceil(2^k/d). The
+// nonnegative error x*(M*d-2^k)/(d*2^k) must be strictly below 1/d.
+// Then floor(x*M/2^k) is exactly floor(x/d) even at a quotient boundary.
+// Check the inequality in a wider integer before using the alternate form.
+std::optional<Term> constantDivision(const Term &x, const Term &y) {
+  uint64_t d;
+  if (!y.simplify().is_numeral_u64(d) || !d)
+    return {};
+  if (std::has_single_bit(d))
+    return z3::lshr(x, std::countr_zero(d));
+  unsigned n = x.get_sort().bv_size();
+  unsigned k = n + std::bit_width(d) - 1;
+  llvm::APInt unit(3 * n + 2, 1), divisor(3 * n + 2, d);
+  auto scale = unit.shl(k);
+  auto m = (scale + divisor - unit).udiv(divisor);
+  if (m.getActiveBits() > n || ((m * divisor - scale) * (unit.shl(n) - unit)).uge(scale))
+    return {};
+  auto product = z3::zext(x, n) * x.ctx().bv_val(m.getZExtValue(), 2 * n);
+  return z3::lshr(product, k).extract(n - 1, 0);
+}
+
+// Congruence often suffices when comparing a software guard with a
+// machine divide. This relaxation adds possible disagreement, never
+// removes it. Only UNSAT is conclusive. Build bottom-up so nested calls
+// share the relaxed operands as well as the final operation.
+std::optional<Term> relaxedArithmetic(const Term &query, bool bounds) {
   auto &z = query.ctx();
-  z3::expr_vector from(z), to(z);
-  std::unordered_set<unsigned> seen;
-  Terms work{query};
-  while (!work.empty()) {
-    auto term = work.back();
-    work.pop_back();
-    if (!term.is_app() || !seen.insert(term.id()).second)
+  bool changed = false;
+  std::unordered_map<unsigned, Term> done;
+  Terms stack{query};
+  while (!stack.empty()) {
+    auto term = stack.back();
+    if (done.contains(term.id())) {
+      stack.pop_back();
+      continue;
+    }
+    if (!term.is_app() || done.size() > 100000 || stack.size() > 16384)
+      return {};
+    z3::expr_vector args(z);
+    bool different = false, pending = false;
+    for (unsigned i = 0; i < term.num_args(); ++i) {
+      auto arg = term.arg(i);
+      if (!done.contains(arg.id())) {
+        stack.push_back(arg);
+        pending = true;
+        break;
+      }
+      auto &rewritten = done.at(arg.id());
+      args.push_back(rewritten);
+      different |= !z3::eq(rewritten, arg);
+    }
+    if (pending)
       continue;
     auto op = term.decl().decl_kind();
+    auto result = different ? term.update(args) : term;
     if (op == Z3_OP_BSDIV || op == Z3_OP_BUDIV || op == Z3_OP_BSREM || op == Z3_OP_BUREM) {
-      auto sort = term.get_sort();
-      auto name = "division_" + std::to_string(op) + "_" + std::to_string(sort.bv_size());
-      auto abstract = z.function(name.c_str(), sort, sort, sort);
-      from.push_back(term);
-      to.push_back(abstract(term.arg(0), term.arg(1)));
+      auto bits = term.get_sort().bv_size();
+      if (bits <= 64) {
+        // Truncating signed quotient is unsigned quotient of magnitudes
+        // followed by modular sign correction. Zero extension and low
+        // extraction let a guarded 32-bit fast path share the 64-bit model.
+        bool sign = op == Z3_OP_BSDIV || op == Z3_OP_BSREM;
+        bool rem = op == Z3_OP_BSREM || op == Z3_OP_BUREM;
+        auto x = args[0], y = args[1];
+        auto nx = sign ? x < 0 : z.bool_val(false), ny = sign ? y < 0 : z.bool_val(false);
+        auto wide = z.bv_sort(64);
+        // A separate remainder symbol avoids nonlinear terms. For constant
+        // divisors with an exact quotient, expand x - (x/y)*y instead.
+        auto alternative = sign ? std::optional<Term>{} : constantDivision(x, y);
+        bool separate = rem && !alternative;
+        auto arbitrary =
+            z.function(separate ? "relaxed_urem" : "relaxed_udiv", wide, wide, wide);
+        auto numerator = z3::zext(z3::ite(nx, -x, x), 64 - bits);
+        auto denominator = z3::zext(z3::ite(ny, -y, y), 64 - bits);
+        auto q = arbitrary(numerator, denominator);
+        // Keep the range consequence needed when the processor divides
+        // narrow operands in a wider register, including a zero high half.
+        if (bounds)
+          q = z3::ite(denominator == 0 || z3::ule(q, numerator), q, z.bv_val(0, 64));
+        auto mag = q.extract(bits - 1, 0);
+        auto quotient = alternative ? *alternative : z3::ite(nx != ny, -mag, mag);
+        result = separate ? z3::ite(nx, -mag, mag) : rem ? x - quotient * y : quotient;
+        changed = true;
+      }
     }
-    if (op == Z3_OP_FPA_DIV &&
+    if ((op == Z3_OP_FPA_DIV || op == Z3_OP_FPA_ADD || op == Z3_OP_FPA_SUB ||
+         op == Z3_OP_FPA_MUL) &&
         term.arg(0).decl().decl_kind() == Z3_OP_FPA_RM_NEAREST_TIES_TO_EVEN) {
       auto sort = term.get_sort();
-      auto name = "ieee_division_rne_" + std::to_string(sort.fpa_sbits());
-      auto abstract = z.function(name.c_str(), sort, sort, sort);
-      from.push_back(term);
-      to.push_back(abstract(term.arg(1), term.arg(2)));
+      auto name = "ieee_rne_" + std::to_string(op) + "_" + std::to_string(sort.fpa_sbits());
+      auto arbitrary = z.function(name.c_str(), sort, sort, sort);
+      auto x = args[1].simplify(), y = args[2].simplify();
+      // The SMT floating-point sort has one NaN value. Payload bits are
+      // already unconstrained separately at every machine operation.
+      if (op == Z3_OP_FPA_ADD || op == Z3_OP_FPA_MUL) {
+        auto order = z3::ule(x.mk_to_ieee_bv(), y.mk_to_ieee_bv());
+        result = arbitrary(z3::ite(order, x, y), z3::ite(order, y, x));
+      } else
+        result = arbitrary(x, y);
+      changed = true;
     }
-    for (unsigned i = 0; i < term.num_args(); ++i)
-      work.push_back(term.arg(i));
+    done.emplace(term.id(), std::move(result));
+    stack.pop_back();
   }
-  if (from.empty())
-    return std::nullopt;
-  return query.substitute(from, to);
+  if (changed)
+    return done.at(query.id());
+  return {};
 }
 
 // Compare the independently interpreted ABI outcome with the semantics of
@@ -52,13 +126,42 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
                      SolverOptions options) {
   const auto args = request.isNull() ? Value(Object{}) : request;
   for (auto &[key, value] : args.object())
-    if (key != "candidate" && key != "requires")
+    if (key != "candidate" && key != "requires" && key != "stage")
       throw Error("field", "unexpected translation option: " + key);
+  auto stage = args.find("stage") ? args.at("stage").string() : "llvm_ir";
+  if (stage == "backend") {
+    // Each stage checks the graph independently. A later pass may mask a
+    // bad earlier translation, and a valid IR may have a bad object.
+    auto parameters = args.object();
+    parameters.erase("stage");
+    Array checks;
+    Object result;
+    for (auto part : {"llvm_ir", "object"}) {
+      if (std::string_view(part) == "object")
+        parameters["stage"] = "object";
+      auto bytes = ctx.query("validate_translation", id,
+                             parameters.empty() ? Value{} : Value(parameters));
+      result = decode(bytes).object();
+      checks.emplace_back(Object{{"stage", part},
+                                 {"artifact", hash("blob", bytes).hex()},
+                                 {"status", result.at("status")}});
+      if (result.at("status") != "proven") {
+        result["failed_stage"] = part;
+        break;
+      }
+    }
+    result["stage"] = "backend";
+    result["checks"] = std::move(checks);
+    return encode(result);
+  }
+  bool object = stage == "object";
+  if (!object && stage != "llvm_ir")
+    throw Error("field", "expected translation stage llvm_ir, object or backend");
   auto candidate = args.find("candidate") ? NodeID::parse(args.at("candidate").string()) : id;
   Object report{{"format", "graphc.translation/1"},
                 {"candidate", candidate.str()},
                 {"target", target.identity()},
-                {"stage", "llvm_ir"},
+                {"stage", stage},
                 {"machine_code_checked", false}};
   auto answer = [&](std::string status, std::string reason = "") {
     report["status"] = status;
@@ -116,15 +219,22 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     Array units;
     size_t remaining = 32 * 1024 * 1024;
     for (auto &[node, fn] : translated.functions) {
-      auto text = ctx.query("llvm_ir", node);
+      auto text = ctx.query(object ? "compile" : "llvm_ir", node);
       if (text.size() > remaining)
-        return answer("unsupported", "more than 32 MiB of LLVM IR");
+        return answer("unsupported", "more than 32 MiB of compiler artifacts");
       remaining -= text.size();
       units.emplace_back(Object{{"id", node.str()}, {"artifact", hash("blob", text).hex()}});
       modules.emplace(node, std::move(text));
     }
     report["modules"] = std::move(units);
-    auto ir = evaluateLLVM(frame, sig, target, candidate, modules);
+    size_t peak = 0;
+    auto ir = object ? machine::evaluate(frame, sig, target, candidate, modules, peak)
+                     : evaluateLLVM(frame, sig, target, candidate, modules);
+    if (object) {
+      report["machine_code_checked"] = true;
+      report["modeled_stack_bytes"] = peak;
+      report["boundary"] = "relocatable object with direct symbol resolution";
+    }
     report["expanded_instructions"] = ir.instructions;
     // Check guard behavior first. Return values are completely unobservable
     // on failing executions and may require costly arithmetic to compare.
@@ -134,9 +244,13 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         z, frame.logic(predicate.usesFloat() || graph.usesFloat() || ir.floating, false));
     auto mismatch = [&](const Term &difference) {
       auto violation = domain && graph.constraints() && difference;
-      if (auto relaxed = abstractDivision(violation))
-        if (probe(*relaxed) == z3::unsat)
+      if (auto relaxed = relaxedArithmetic(violation, false)) {
+        if (probe(relaxed->simplify()) == z3::unsat)
           return z3::unsat;
+        if (auto bounded = relaxedArithmetic(violation, true);
+            bounded && !z3::eq(*bounded, *relaxed) && probe(bounded->simplify()) == z3::unsat)
+          return z3::unsat;
+      }
       solver.reset();
       configure(solver, options);
       solver.add(violation);
@@ -160,6 +274,11 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     auto selected = [&](const Term &flag) { return model.eval(flag, true).is_true(); };
     if (selected(ir.cutoff) || selected(ir.unsafe) || selected(ir.nanPath)) {
       report["unresolved_input"] = std::move(example);
+      if (object && selected(ir.cutoff))
+        return answer("unknown", "machine loop expansion limit");
+      if (object)
+        return answer("unknown",
+                      "possible machine fault, ABI violation or unconstrained NaN");
       return answer("unknown",
                     selected(ir.cutoff)
                         ? "LLVM loop budget reached"
