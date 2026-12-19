@@ -811,6 +811,11 @@ const std::vector<Method> &methods() {
        "See topic information_flow.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.verify_crash_consistency",
+       "Check executable write and recovery plans against an atomic, durable update under "
+       "power loss and torn writes.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.adequacy",
        "Check a contract for empty domains, missing or ambiguous outputs and unmet intent. "
        "Or use a function id with request.ensures. See topic adequacy.",

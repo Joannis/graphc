@@ -419,6 +419,18 @@ in `request`. Inspect the result labels, source pins and trusted native
 clears. For applications run `graph.app_obligations`, `graph.app_test` and
 the locked build. See [RFC 0095](rfcs/0095-information-flow.md).
 
+### Check crash consistency
+
+Use `graph.describe(topic="crash_consistency")` for the typed storage action.
+Call `graph.verify_crash_consistency` on a pure writer with request fields
+`initial`, `observe`, `specification` and optionally `recover`, `requests`,
+`atomic_bytes` and `repeat`. Use `repeat: true` for arbitrary sequences from
+the requested alphabet. Read the actual alphabet and atomic unit alongside
+the verdict. On a failure replay the trace's requests and surviving disks
+through the writer and recovery functions. See
+[RFC 0096](rfcs/0096-crash-consistency.md) and
+[the journal test](../tests/Integration/crash_consistency.py).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

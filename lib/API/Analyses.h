@@ -9,6 +9,7 @@ struct AnalysisQuery {
 };
 inline constexpr AnalysisQuery Analyses[] = {
     {"graph.adequacy", "spec_adequacy", true, true},
+    {"graph.verify_crash_consistency", "verify_crash_consistency", true, false},
     {"graph.verify_temporal", "verify_temporal", true, false},
     {"graph.validate_translation", "validate_translation", true, false},
     {"graph.discover_invariants", "discover_invariants", true, true},

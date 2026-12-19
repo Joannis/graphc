@@ -81,7 +81,8 @@ Array topics() {
           "invariants",
           "translation",
           "temporal",
-          "information_flow"};
+          "information_flow",
+          "crash_consistency"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -169,6 +170,29 @@ Value describe(const SessionOptions &options, const Value &args) {
                   "Only a declared native clears rule may remove a label. Native "
                   "declarations and the receiving environment are trusted."}};
   }
+  if (topic == "crash_consistency")
+    return Object{
+        {"format", "graphc.crash/1"},
+        {"writer", "graph.verify_crash_consistency takes id of (Request, Disk) -> Plan. Disk "
+                   "is a fixed array of integer cells. Plan is an array or bounded vector of "
+                   "the action type below. Substitute the cell type for write.value."},
+        {"action",
+         Object{{"variant", Object{{"write", Object{{"index", "i64"}, {"value", "i64"}}},
+                                   {"flush", Object{{"index", "i64"}}},
+                                   {"sync", Object{}},
+                                   {"ack", Object{}},
+                                   {"nop", Object{}}}}}},
+        {"request",
+         "initial Disk, observe UUID (Disk)->Logical, specification UUID (Request, "
+         "Logical)->Logical, optional recover UUID (Disk)->Plan, requests array or full "
+         "small domain, atomic_bytes (default one cell), repeat (default false), max_states, "
+         "max_transitions, max_images, trace_offset."},
+        {"scope", "Any prefix may crash including during repeated recovery. Acknowledgment "
+                  "at ack or normal return requires lasting new state. Before that, restart "
+                  "may reveal only old or new. repeat closes over further transactions. "
+                  "Assumes independent, coherent chunks and successful barriers."},
+        {"results", "proven within this model, disproven with a trace, unknown at a limit, "
+                    "or unsupported."}};
   if (topic == "adequacy")
     return Object{
         {"format", "graphc.adequacy/1"},
