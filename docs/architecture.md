@@ -177,3 +177,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0129 — Validate GPU dialect programs and published device source](rfcs/0129-device-validation.md)
 - [0130 — Exchange parameterized verification results](rfcs/0130-analysis-exchange.md)
 - [0131 — Review, sign and independently check a portable release](rfcs/0131-release-bundles.md)
+- [0132 — Quorum-gated release deployment and offline activation](rfcs/0132-deployment.md)

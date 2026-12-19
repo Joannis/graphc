@@ -21,14 +21,28 @@ std::string_view format(Role role) {
 }
 Digest signerID(const Path &key) { return Signer(key).worker(); }
 
-Digest attest(const Path &directory, Role role, const Value &payload, const Path &key,
-              Digest expected) {
+namespace {
+std::string seal(Role role, const Value &payload, const Path &key, Digest expected) {
   Signer signer(key);
   if (signer.worker() != expected)
     throw Error("untrusted", "signing identity differs from operator pin");
   auto kind = format(role);
   auto message = encode(Array{Protocol, Version, kind, expected.hex(), payload});
-  return Directory(directory).put(kind, signer.sign(message));
+  return signer.sign(message);
+}
+} // namespace
+Digest attestationID(Role role, const Value &payload, const Path &key, Digest expected) {
+  return hash(format(role), seal(role, payload, key, expected));
+}
+void copyAttestation(const Path &from, const Path &to, Role role, Digest id) {
+  auto kind = format(role);
+  auto bytes = Directory(from).read(kind, id);
+  if (Directory(to).put(kind, bytes) != id)
+    throw Error("attestation", "changed deployment record");
+}
+Digest attest(const Path &directory, Role role, const Value &payload, const Path &key,
+              Digest expected) {
+  return Directory(directory).put(format(role), seal(role, payload, key, expected));
 }
 Value openAttestation(const Path &directory, Role role, Digest id, Digest expected) {
   auto kind = format(role);

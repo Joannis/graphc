@@ -518,6 +518,16 @@ program and signed evidence under local policy. Add `--audit` for a
 fresh comparison before ingesting the batch. See
 [RFC 0131](rfcs/0131-release-bundles.md).
 
+### Roll out an approved release
+
+Use `graphc deploy` with an operator-provided fleet file. Stage a signed
+release at each member, return their readiness receipts, commit the
+required quorum and activate one generation at a time. Pin the active
+decision on every invocation. Use `status` for the local generation
+and `recover` to re-export a committed decision after interruption.
+The transfer directory can be disconnected after activation.
+See [RFC 0132](rfcs/0132-deployment.md) for role separation and commands.
+
 ### Check event sequences
 
 Use `graph.verify_temporal` on a pure reducer or live step with `request.initial`.

@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "Build.h"
+#include "Deployment.h"
 #include "Release.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
@@ -107,6 +108,7 @@ Value help(std::string_view command = {}) {
       {"snapshot", Array{"graphc snapshot export DB NEW_FILE [--module UUID] [view]",
                          "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] "
                          "[--compose] [--allow-spec-changes] [options]"}},
+      {"deploy", deploy::usage()},
       {"release",
        Array{"graphc release pack DB DIR --sign KEY --root UUID --if-review DIGEST [view] "
              "[options]",
@@ -191,6 +193,15 @@ Value help(std::string_view command = {}) {
         "Read initial state from the first line unless resuming or using --state. Next "
         "send {event: VALUE}, {status: true} or {reload: {}}. With --follow, "
         "check the branch before each event unless pinned is true.";
+  }
+  if (command == "deploy") {
+    auto flags = launchFlags(false);
+    std::erase(flags, Value("--no-cache"));
+    std::erase(flags, Value("--verbose"));
+    result["options"] = std::move(flags);
+    result["scope"] = "Operator-selected local directories and pinned fleet. Transfer signed "
+                      "records separately between sites. Run reads a JSON object with args "
+                      "and optional input on stdin.";
   }
   if (command == "call")
     result["comparison"] = "Use graph.equivalence with id and target or a from commit. "
@@ -301,6 +312,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"async_format", AsyncPlan::Format},
                   {"tensor_format", tensor::Format},
                   {"release_format", exchange::format(exchange::Role::Release)},
+                  {"fleet_format", deploy::Format},
                   {"workspace_format", PackageWorkspace::Format},
                   {"test_bytes_format", PackageWorkspace::BytesFormat},
                   {"application_format", ApplicationHost::Format},
@@ -350,6 +362,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
     return packageCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "stdlib")
     return standardCommand(argc, argv);
+  if (argc >= 2 && std::string_view(argv[1]) == "deploy")
+    return deploy::command(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "release")
     return release::command(argc, argv);
   if (argc >= 3 && std::string_view(argv[1]) == "cache")
@@ -374,7 +388,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
       "usage",
       "graphc version | tools | init [DIR] | demo DB | run DB | build DB | verify DB | "
       "session DB | live DB | async DB | call DB "
-      "METHOD | preview DB | apply DB | smt | snapshot | cache | release | package | stdlib");
+      "METHOD | preview DB | apply DB | smt | snapshot | cache | release | deploy | package "
+      "| stdlib");
 }
 } // namespace
 
