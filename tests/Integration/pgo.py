@@ -9,6 +9,49 @@ from service import Client, run
 from specializations import a, b, stage
 
 
+def analyses(call, ids, entry):
+    # A model's reference, observer and recovery can depend on a selection
+    # without sharing the tested function's implementation closure.
+    disk = {"array": "i64", "length": 1}
+    op = call("describe", topic="crash_consistency")["action"]
+    plan = {"array": op, "length": 1}
+    nop = ["array", ["variant", op, "nop", {}]]
+    unchanged = ["call", entry, ["at", a, 0], 1]
+    controls = stage(call, [
+        create("see", [disk], "i64", unchanged, effects=[]),
+        create("plain", [disk], "i64", ["at", a, 0], effects=[]),
+        create("store", ["i64", disk], plan, nop, effects=[]),
+        create("recover", [disk], plan, ["let", unchanged, nop], effects=[]),
+    ])
+    once = {"initial": 2, "messages": [1], "specification": ids["fast"]}
+    durable = {"initial": [2], "requests": [1], "specification": ids["fast"],
+               "observe": controls["plain"]}
+    return [
+        ("information_flow", entry, {}, "source"),
+        ("discover_invariants", entry,
+         {"ensures": ["eq", ["result"], ["mul", a, b]], "limit": 1}, "source"),
+        ("verify_temporal", entry, {"initial": 2, "events": [1], "invariant": ["eq", a, 2]}, "source"),
+        ("verify_distributed", entry, once, "source"),
+        ("verify_distributed", ids["fast"], dict(once, specification=entry), "specification"),
+        ("verify_crash_consistency", controls["store"], dict(durable, specification=entry), "specification"),
+        ("verify_crash_consistency", controls["store"], dict(durable, observe=controls["see"]), "observe"),
+        ("verify_crash_consistency", controls["store"], dict(durable, recover=controls["recover"]), "recover"),
+    ]
+
+
+def check_pins(call, methods, **kwargs):
+    results = []
+    for op, subject, req, role in methods:
+        answer = call(op, id=subject, request=req, **kwargs)
+        if kwargs.get("error"):
+            assert answer["error"] in ("stale_profile", "profile"), (op, role, answer)
+        else:
+            assert answer["status"] in ("compatible", "proven"), (op, role, answer)
+            assert answer["resolutions"][role][0]["optimization"]
+            results.append((answer.get("artifact"), answer["resolutions"]))
+    return results
+
+
 def main(tools, root):
     db = root / "pgo.sqlite"
     cli, mcp = tools / "graphc", tools / "graph-mcp"
@@ -96,6 +139,9 @@ def main(tools, root):
             rejected = call("validate_translation", id=sender, request={"candidate": receiver},
                             triple=other, error=True)
             assert rejected["error"] in ("stale_profile", "profile")
+        methods = analyses(call, ids, fast["entry"])
+        reports = check_pins(call, methods)
+        assert check_pins(call, methods) == reports
         warm = call("optimize", id=source, request=hot_req)
         assert warm["changes"] == [] and warm["artifact"] == hot["artifact"]
         assert warm["stats"]["query_executions"] == 0
@@ -120,6 +166,7 @@ def main(tools, root):
                 failure = call("execute", tx=tx, id=fast["entry"], args=[7, 6], error=True)
                 assert failure["error"] in ("stale_profile", "profile"), failure
                 if node == source:
+                    check_pins(call, methods, tx=tx, error=True)
                     # The chosen body and its IR proof are unchanged. The source pin has expired.
                     stale = call("validate_translation", tx=tx, id=ids["fast"],
                                  request={"candidate": fast["entry"]}, error=True)
@@ -146,6 +193,7 @@ def main(tools, root):
             call("profile", id=ids[key], inputs=[row], error=True)
 
     with Client(mcp, db, "--no-cache") as client:
+        assert check_pins(client.call, methods) == reports
         fresh = client.call("optimize", id=source, request=hot_req)
         assert fresh["artifact"] == hot["artifact"] and fresh["stats"]["query_reused"] == 0
         assert fresh["stats"]["solver_checks"] > 0 and fresh["stats"]["jit_links"] == 0

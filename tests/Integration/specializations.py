@@ -115,6 +115,7 @@ def main(tools, root):
         r = check("reduce", base, tx=tx)
         assert r["status"] == "disproven" and not r["changes"] and r["stats"]["solver_checks"]
         assert call("compile", id=cold["entry"], tx=tx, error=True)["error"] == "generic"
+        assert call("discover_invariants", id=cold["entry"], tx=tx, error=True)["error"] == "generic"
         assert call("execute", id=cold["entry"], args=[[1, 2, 3], 0], tx=tx,
                     error=True)["error"] == "generic"
         call("compile", id=minimum, tx=tx)

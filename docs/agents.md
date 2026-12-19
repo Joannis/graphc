@@ -488,6 +488,14 @@ on that view to investigate. In a storage or delivery rule, obtain
 Pin critical contract revisions independently. The [completion example](../examples/completion.py)
 builds such a policy and uses it across an implementation change.
 
+### Check implementation eligibility in an analysis
+
+Inspect [`resolutions`](rfcs/0103-analysis-resolutions.md) for the source
+and any executable inputs to an analysis. An implementation pin can expire
+while the body still has a valid proof. Resolve that dependency before
+using the program. A cached proof or a detached certificate cannot refresh
+the selection.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

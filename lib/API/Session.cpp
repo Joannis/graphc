@@ -23,6 +23,38 @@ Target selectedTarget(const SessionOptions &options, const Value &args) {
   return options.target;
 }
 
+// A proof about a concrete body can survive the invalidation of the
+// resolution that authorized it. Check the latter independently on every
+// request, including model helpers outside the source's ordinary call graph.
+Object analysisResolutions(Engine &engine, const EvidencePolicy &policy,
+                           std::string_view query, NodeID subject, const Value &request) {
+  Object selected;
+  bool translation = query == "validate_translation";
+  bool model = query == "verify_crash_consistency" || query == "verify_distributed";
+  if (!translation && !model && query != "verify_temporal" && query != "discover_invariants")
+    return {};
+  auto check = [&](std::string role, NodeID root) {
+    auto resolutions = library::checkResolutions(engine, policy, root);
+    if (!resolutions.empty() || translation)
+      selected.emplace(std::move(role), std::move(resolutions));
+  };
+  check("source", subject);
+  if (!request.isNull()) {
+    if (translation) {
+      if (auto *replacement = request.find("candidate")) {
+        auto other = NodeID::parse(replacement->string());
+        if (other != subject)
+          check("candidate", other);
+      }
+    } else if (model) {
+      for (auto role : {"specification", "observe", "recover"})
+        if (auto *ref = request.find(role))
+          check(role, NodeID::parse(ref->string()));
+    }
+  }
+  return selected;
+}
+
 Value compile(Engine &engine, const Target &target, const SessionOptions &options,
               const Value &args) {
   (void)packages::installed(engine.view());
@@ -131,6 +163,9 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     Object answer{{"format", "graphc.information-flow/1"},
                   {"id", entry.str()},
                   {"policy", packages::obligationDigest(policy).hex()}};
+    auto resolutions = library::checkResolutions(engine, options.policy, entry);
+    if (!resolutions.empty())
+      answer["resolutions"] = Object{{"source", std::move(resolutions)}};
     Array outstanding;
     try {
       auto report = packages::checkObligations(engine, entry, policy, outstanding);
@@ -155,17 +190,8 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
     if (!supportsAnalysis(query, engine.view().at(subject).kind))
       throw Error("type", "unexpected subject for " + std::string(op), subject.str());
     auto parameters = analysisParameters(args);
-    Object resolutions;
-    if (query == "validate_translation") {
-      // The IR proof and the eligibility of a selected implementation have
-      // independent lifetimes. Check both pins even on a reused IR proof.
-      resolutions["source"] = library::checkResolutions(engine, options.policy, subject);
-      if (!parameters.isNull() && parameters.find("candidate")) {
-        auto other = NodeID::parse(parameters.at("candidate").string());
-        if (other != subject)
-          resolutions["candidate"] = library::checkResolutions(engine, options.policy, other);
-      }
-    }
+    auto resolutions =
+        analysisResolutions(engine, options.policy, query, subject, parameters);
     auto artifact = engine.run(query, subject, parameters);
     auto result = decode(artifact.bytes).object();
     if (!resolutions.empty())

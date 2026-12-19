@@ -148,3 +148,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0100 — Refreshing derivative entries across compatible edits](rfcs/0100-stable-derivatives.md)
 - [0101 — Fixed products on Metal and WebGPU](rfcs/0101-gpu-products.md)
 - [0102 — Publication policies for reviewed semantic analyses](rfcs/0102-analysis-policy.md)
+- [0103 — Eligibility of executable inputs to semantic analyses](rfcs/0103-analysis-resolutions.md)
