@@ -162,4 +162,5 @@ for both GPU backends using the following commands.
 python3 tests/Integration/wasm.py --bin build/dev --require-browser
 python3 tests/Integration/gpu.py --bin build/dev --require-gpu
 python3 tests/Integration/webgpu.py --bin build/dev --require-gpu
+python3 tests/Integration/training.py --bin build/dev --require-gpu
 ```

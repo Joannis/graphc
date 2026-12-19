@@ -1,5 +1,53 @@
 # GraphC validation record
 
+## Language, execution targets and verification
+
+The [guide](language-and-verification.md) maps each feature to the agent
+operation, supported domain and executable test. Configure with LLVM and
+MLIR 22.1.8. Put `wasm-ld` on PATH before configuration for browser tests.
+Use these commands for the full suites and the additional device checks.
+
+```sh
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev --output-on-failure
+cmake --preset sanitize
+cmake --build --preset sanitize
+ctest --preset sanitize --output-on-failure
+python3 tests/Integration/wasm.py --bin build/dev --require-browser
+python3 tests/Integration/gpu.py --bin build/dev --require-gpu
+python3 tests/Integration/webgpu.py --bin build/dev --require-gpu
+python3 tests/Integration/training.py --bin build/dev --require-gpu
+```
+
+The explicit flags make missing browser or device support a failure. On an
+Apple M4 Max with Chrome, the installed release executables produced these
+observations.
+
+- The [GPU test](../tests/Integration/gpu.py) compared 253 branching rows
+  and 137 reverse-mode gradient rows on both Metal and WebGPU with CPU
+  results. Metal also transferred 256 rows at the maximum product width.
+  [Checked WebGPU](../tests/Integration/webgpu.py) compared 195 words
+  across 65 product rows, ran a Worker batch and rejected an altered shader.
+- [Training](../tests/Integration/training.py) preserved weights across a
+  learning-rate change. The final weights were `[2,1]` with zero loss on
+  both examples. Four f32 device steps agreed with the f64 WebAssembly
+  and native runs on these exact inputs.
+- The [completion example](../examples/completion.py) found the early
+  acknowledgment and duplicate-delivery errors, checked an updated
+  implementation against the launch policy and preserved the live mask.
+  A browser replay of `[1,1,2,1]` produced masks `[1,1,3,3]`.
+- The [independent checker](../tests/Integration/tree_proofs.py) accepted
+  33,471 rules for a seven-node integer tree swap. Tampered proofs and
+  mismatched pins must fail. A separate [circuit test](../tests/Verification/Certificates.cpp)
+  checked the legal domain against all 4,096 encodings of a small Boolean tree.
+
+Check reuse separately from execution. The examples repeat verification
+or execution with caching disabled. The [policy test](../tests/Integration/analysis_policy.py)
+also changes reviewed dependencies and exercises rejected drafts and
+reloads. See [the invariants](invariants.md#verification-scope) for the
+scope of these checks.
+
 ## Milestones 23–25 — Checked composition, proof reuse and task groups
 
 The [checked composition tests](../tests/Integration/checked_composition.py)

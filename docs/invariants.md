@@ -236,6 +236,44 @@
 - Treat graph payloads and serialized inputs as untrusted. Keep native execution out of
   privileged authoring processes. Document the limits of any execution isolation.
 
+## Language and execution
+
+- Treat a [variant](rfcs/0082-variants.md) as one canonical value. Validate
+  tags, subtree lengths, child order and zero padding before consuming it.
+  Cover every case and evaluate only the selected arm. A closure carries
+  ordinary typed captures and an approved alternative, never a code address.
+- Keep the source, binding, law and fallback dependencies of a specialization
+  visible to verification. Recheck [implementation pins](rfcs/0103-analysis-resolutions.md)
+  before using any role in a model. A stable derivative entry can change
+  its body and evidence. Reestablish the generated graph after source edits.
+- Preserve guard order, branch selection and floating precision in forward
+  and reverse sweeps. A path derivative gives no differentiability guarantee
+  at a branch boundary.
+- Keep native and Metal execution in workers. Match every required reference
+  word before returning a checked device batch. An observed match or a
+  measured speedup applies to that workload. Establish functional
+  equivalence independently before selecting a profiled alternative.
+- At [reload](rfcs/0090-live.md), check the generation, event sequence,
+  candidate policy and any migration before switching. Preserve the active
+  version and state on failure. Never transfer descriptors, leases or loans.
+
+## Verification scope
+
+- Check contract adequacy independently of implementation correctness.
+  Prove inferred properties before relying on them. A translation result
+  covers its identified LLVM IR, target and domain.
+- Bind model evidence to the executable closures, event alphabet, fairness,
+  atomicity and delivery assumptions in force. Distinguish a closed state
+  space from an exhausted exploration budget. Report a counterexample
+  with the observations needed to replay it.
+- Treat launcher [analysis rules](rfcs/0102-analysis-policy.md) and reviewed
+  reference closures as independent inputs to publication. Recheck each
+  required result against the selected snapshot.
+- For a [portable proof](rfcs/0098-certificates.md), obtain the expected
+  theorem digest independently. Reconstruct the claim and check every
+  required rule against its typed domain. Proof validity alone grants
+  neither package trust nor permission to execute a program.
+
 ## Native resource lifetimes
 
 - Check the reachable program against the selected ownership domains and
@@ -251,6 +289,9 @@
 
 ## Checked applications
 
+- Preserve [classifications](rfcs/0095-information-flow.md) through
+  package boundaries, repeated steps, stream inputs and control-dependent
+  outputs. Keep trusted native clearances explicit and pinned.
 - Reevaluate the effective obligation rules against reachable typed bodies at
   each review and build. Preserve package declarations and require matching
   operator contracts. Keep graph identity separate from link policy identity.
