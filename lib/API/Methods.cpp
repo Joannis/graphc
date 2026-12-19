@@ -816,6 +816,11 @@ const std::vector<Method> &methods() {
        "power loss and torn writes.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.verify_distributed",
+       "Explore retries, packet reordering, losses and duplicate delivery against an "
+       "exactly-once reference transition and optional replica agreement.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.adequacy",
        "Check a contract for empty domains, missing or ambiguous outputs and unmet intent. "
        "Or use a function id with request.ensures. See topic adequacy.",

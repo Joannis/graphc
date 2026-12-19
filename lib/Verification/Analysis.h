@@ -3,6 +3,7 @@
 
 namespace graphc::detail {
 void registerAdequacy(Engine &, SolverOptions);
+void registerDistributed(Engine &);
 void registerCrashConsistency(Engine &);
 void registerTemporal(Engine &, SolverOptions);
 void registerTranslation(Engine &, const Target &, SolverOptions);

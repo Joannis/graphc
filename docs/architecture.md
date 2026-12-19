@@ -142,3 +142,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0094 — Temporal properties over executable event transitions](rfcs/0094-temporal.md)
 - [0095 — Information flow across classified exports](rfcs/0095-information-flow.md)
 - [0096 — Crash consistency of executable persistence plans](rfcs/0096-crash-consistency.md)
+- [0097 — Retry, ordering and replica consistency](rfcs/0097-distributed.md)

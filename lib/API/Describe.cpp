@@ -82,7 +82,8 @@ Array topics() {
           "translation",
           "temporal",
           "information_flow",
-          "crash_consistency"};
+          "crash_consistency",
+          "distributed"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -193,6 +194,28 @@ Value describe(const SessionOptions &options, const Value &args) {
                   "Assumes independent, coherent chunks and successful barriers."},
         {"results", "proven within this model, disproven with a trace, unknown at a limit, "
                     "or unsupported."}};
+  if (topic == "distributed")
+    return Object{
+        {"format", "graphc.distributed/1"},
+        {"workflow", "Call graph.verify_distributed with id of (Message, State) -> State or "
+                     "{accepted:bool, state:State, [reply:R]}. Use observe UUID (State) -> "
+                     "Logical or identity. The specification UUID implements (Message, "
+                     "Logical) -> Logical or {reply:R, state:Logical}."},
+        {"request",
+         "Supply initial, messages in issue order and specification. Optional peers are "
+         "other initial states with the same observation. Each message index identifies a "
+         "distinct operation. Repeated deliveries reuse that index."},
+        {"network",
+         "window (default all), attempts (2), copies per attempt (1), max_losses (0), loss "
+         "(both, request or reply), require_delivery (true). The scheduler allows early "
+         "timeouts, lost replies and delayed copies even after acknowledgment."},
+        {"consistency",
+         "ordered (default) checks prefix order, unordered checks first acceptance order, "
+         "convergent also checks equal observations for each identical applied set across "
+         "schedules. Optional replies must be stable on retry and agree across peers."},
+        {"bounds", "max_states, max_transitions, trace_offset. Exhausted search budgets "
+                   "yield unknown. Failure traces include replica and message indices. The "
+                   "model covers the supplied finite workload and transport bounds."}};
   if (topic == "adequacy")
     return Object{
         {"format", "graphc.adequacy/1"},

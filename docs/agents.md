@@ -431,6 +431,18 @@ through the writer and recovery functions. See
 [RFC 0096](rfcs/0096-crash-consistency.md) and
 [the journal test](../tests/Integration/crash_consistency.py).
 
+### Check repeated and reordered delivery
+
+Call `graph.verify_distributed` on a pure receiver with request fields
+`initial`, `messages` and `specification`. Supply `observe` to abstract
+private receiver state and `peers` for additional replicas. Choose
+`ordered`, `unordered` or `convergent` consistency and set `window`,
+`attempts`, `copies` and `max_losses` for the intended transport.
+Inspect `completed_states` and `exhausted_states` separately. Replay
+`deliver` actions with their original message index, including late
+copies after acknowledgment. See [RFC 0097](rfcs/0097-distributed.md)
+and [the distributed test](../tests/Integration/distributed.py).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

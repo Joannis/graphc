@@ -205,6 +205,9 @@ set_tests_properties(api.temporal PROPERTIES TIMEOUT 180)
 add_test(NAME api.crash_consistency COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/crash_consistency.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.crash_consistency PROPERTIES TIMEOUT 180)
+add_test(NAME api.distributed COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/distributed.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.distributed PROPERTIES TIMEOUT 180)
 add_test(NAME api.adequacy COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/adequacy.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.adequacy PROPERTIES TIMEOUT 180)

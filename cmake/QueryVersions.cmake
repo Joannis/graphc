@@ -56,6 +56,7 @@ set(finite ${graph} ${sites} ${types} lib/Semantics/Check.cpp lib/Verification/C
   lib/Verification/Sampling.cpp lib/Verification/Sampling.h lib/Verification/Finite.cpp
   lib/Verification/Finite.h lib/Verification/Reachability.cpp lib/Verification/Reachability.h)
 set(finite_steps ${finite} ${guards} lib/Verification/Evaluations.h lib/Verification/Evaluations.cpp)
+graphc_query_version(graphc_verification DISTRIBUTED 1 ${finite_steps} lib/Verification/Distributed.cpp)
 graphc_query_version(graphc_verification FINITE_STEP 1 ${finite_steps})
 graphc_query_version(graphc_verification CRASH 1 ${finite_steps} lib/Verification/CrashConsistency.cpp)
 graphc_query_version(graphc_verification STATES 1 ${finite} lib/Verification/Transitions.cpp)
