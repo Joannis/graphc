@@ -6,10 +6,14 @@
 
 namespace graphc {
 Array Runner::executeMetal(Engine &engine, NodeID subject, std::span<const Row> cases,
-                           bool compare, Object &observation) const {
-  if (cases.empty() || cases.size() > protocol::MaxCases)
-    throw Error("limit", "Metal requires 1..256 cases", subject.str());
+                           bool compare, Object &observation, const Grid *grid) const {
+  if (cases.empty() || cases.size() > (grid ? protocol::MaxGrid : protocol::MaxCases))
+    throw Error("limit",
+                grid ? "Metal grid requires 1..8192 lanes" : "Metal requires 1..256 cases",
+                subject.str());
   auto shader = engine.run("metal", subject);
+  if (grid && shader.output != grid->shader)
+    throw Error("nonreproducible", "device kernel differs from approved plan", subject.str());
   auto sig = readSignature(engine.view(), subject);
   auto layout = acceleratorLayout(sig);
   auto scalar = acceleratorScalar(sig);
@@ -26,11 +30,15 @@ Array Runner::executeMetal(Engine &engine, NodeID subject, std::span<const Row> 
   }
   std::optional<Array> reference;
   auto deadline = std::chrono::steady_clock::now() + timeout;
-  if (compare || scalar == Type::F32) {
-    reference = executeRows(engine, subject, cases);
+  if (grid)
+    deadline = std::min(deadline, grid->deadline);
+  if (grid || compare || scalar == Type::F32) {
+    reference = grid ? executeGrid(engine, subject, cases, *grid)
+                     : executeRows(engine, subject, cases);
     engine.event("jit_link");
   }
-  auto request = encode(Object{{"format", "graphc.metal/2"},
+  auto format = grid ? protocol::MetalGrid : std::string_view("graphc.metal/2");
+  auto request = encode(Object{{"format", format},
                                {"worker", GRAPHC_WORKER_VERSION},
                                {"source", std::move(shader.bytes)},
                                {"threads", cases.size()},
@@ -47,7 +55,7 @@ Array Runner::executeMetal(Engine &engine, NodeID subject, std::span<const Row> 
     throw Error(error->string(), reply.at("message").string(), subject.str());
   auto &words = reply.at("words").array();
   auto group = reply.at("group").unsignedInteger();
-  if (reply.at("format") != "graphc.metal/2" || words.size() != cases.size() * resultWidth ||
+  if (reply.at("format") != format || words.size() != cases.size() * resultWidth ||
       reply.at("threads").unsignedInteger() != cases.size() || !group || cases.size() % group)
     throw Error("worker", "invalid accelerator reply", subject.str());
   Array result;

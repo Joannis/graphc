@@ -11,6 +11,10 @@ inline constexpr std::string_view StreamMagic = "GCS\x0d";
 inline constexpr std::string_view PageMagic = "GCP\x0d";
 // Optional profiling dialogue. No change to ordinary v13 requests or replies.
 inline constexpr std::string_view ProfileMagic = "GCT\x01";
+// Opt-in tensor grids have a 16-bit row index and exactly one scalar result.
+inline constexpr std::string_view GridMagic = "GCG\x01";
+inline constexpr std::string_view MetalGrid = "graphc.metal-grid/1";
+inline constexpr size_t MaxGrid = 8192;
 inline constexpr size_t ProfileSamples = 7;
 inline constexpr size_t ProfileMaxCalls = 1024 * 1024; // per sample
 enum StreamPhase : unsigned char { Pull = 0, Drain, Complete };

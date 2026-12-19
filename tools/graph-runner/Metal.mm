@@ -26,13 +26,16 @@ Value executeMetal(const Value &request) {
     auto count = request.at("threads").unsignedInteger();
     auto resultWidth = request.at("output_words").unsignedInteger();
     auto &widths = request.at("input_words").array();
-    require(count > 0 && count <= protocol::MaxCases && widths.size() == columns.size() &&
-                resultWidth > 0 && resultWidth <= MaxSlots,
+    bool grid = request.at("format") == protocol::MetalGrid;
+    require(count > 0 && count <= (grid ? protocol::MaxGrid : protocol::MaxCases) &&
+                widths.size() == columns.size() && resultWidth > 0 &&
+                resultWidth <= (grid ? 1 : MaxSlots),
             "invalid Metal grid size");
     size_t available = MaxSlots;
     for (size_t i = 0; i < columns.size(); ++i) {
       auto n = widths[i].unsignedInteger();
-      require(n > 0 && n <= available && columns[i].array().size() == count * n,
+      require(n > 0 && (!grid || n == 1) && n <= available &&
+                  columns[i].array().size() == count * n,
               "inconsistent Metal grid");
       available -= n;
     }
@@ -110,7 +113,7 @@ Value executeMetal(const Value &request) {
     auto values = static_cast<const uint32_t *>(output.contents);
     for (size_t i = 0; i < resultCount; ++i)
       results.emplace_back(values[i]);
-    return Object{{"format", "graphc.metal/2"},
+    return Object{{"format", request.at("format")},
                   {"device", device.name.UTF8String},
                   {"threads", count},
                   {"group", uint64_t(width)},

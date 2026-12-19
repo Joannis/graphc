@@ -121,9 +121,16 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      Read read, Resolve signature, Compile compile,
                      detail::StreamExchange *stream = nullptr, Measurement *profile = nullptr,
                      steady_clock::time_point outer = steady_clock::time_point::max(),
-                     const std::atomic<bool> *cancel = nullptr) {
-  if (cases.empty() || cases.size() > MaxCases)
-    throw Error("limit", "worker requires 1..256 cases", subject.str());
+                     const std::atomic<bool> *cancel = nullptr, bool grid = false) {
+  if (cases.empty() || cases.size() > (grid ? MaxGrid : MaxCases))
+    throw Error("limit",
+                grid ? "grid requires 1..8192 lanes" : "worker requires 1..256 cases",
+                subject.str());
+  if (grid &&
+      (profile || stream || sig.effects != Effects{} || !sig.capabilities.empty() ||
+       !sig.result.scalar() || sig.parameters.empty() ||
+       std::ranges::any_of(sig.parameters, [](const Type &t) { return !t.scalar(); })))
+    throw Error("grid", "expected a pure scalar kernel", subject.str());
   if (sig.effects.output && !outputs)
     throw Error("effects", "missing output capture", subject.str());
   if (sig.effects.input != (input != nullptr || stream != nullptr))
@@ -187,6 +194,8 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
   Value schedule;
   TaskReply tasks;
   if (auto *declaration = linked.at(subject)->find("tasks")) {
+    if (grid)
+      throw Error("grid", "task groups cannot run inside a grid", subject.str());
     auto group = TaskGroup::parse(*declaration);
     schedule = group.lower(sig, signature);
     auto &steps = schedule.at("steps").array();
@@ -212,6 +221,8 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                 {"cases", std::move(arguments.inputs)},
                 {"memory", std::move(arguments.memory)},
                 {"sizes", std::move(sizes)}};
+  if (grid)
+    fields["grid"] = 1;
   if (profile) {
     if (sig.effects != Effects{} || !sig.capabilities.empty() || tasks.jobs || stream)
       throw Error("profile", "expected a pure function without task groups", subject.str());
@@ -249,16 +260,18 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
     std::vector<std::string> command{runner.binary.string()};
     if (profile)
       command.emplace_back("--profile");
+    if (grid)
+      command.emplace_back("--grid");
     auto response = detail::supervise(
         tasks.jobs ? detail::ProcessKind::TaskWorker : detail::ProcessKind::Worker,
         std::move(command), packet, deadline,
         MaxResponse + (sig.effects.output ? MaxOutputBytes : 0) +
             (memory.collection ? MaxCollectionBytes : 0),
         onCall, cancel);
-    results =
-        parseReply(response, GRAPHC_WORKER_VERSION, cases.size(), sig.result.width(),
-                   sig.effects.output ? &captured : nullptr,
-                   sig.effects.memory ? &memory : nullptr, tasks.jobs ? &tasks : nullptr);
+    results = parseReply(response, GRAPHC_WORKER_VERSION, cases.size(), sig.result.width(),
+                         sig.effects.output ? &captured : nullptr,
+                         sig.effects.memory ? &memory : nullptr,
+                         tasks.jobs ? &tasks : nullptr, grid);
   } catch (GuardFailure &failure) {
     auto origin = NodeID::parse(failure.node);
     auto unit = linked.find(origin);
@@ -439,7 +452,7 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
                  const Input *input, std::vector<std::string> *outputs,
                  const Runner::ObjectPins *verified, ExternalCalls calls,
                  std::vector<MemoryReport> *memory, detail::StreamExchange *stream,
-                 Measurement *profile = nullptr) {
+                 Measurement *profile = nullptr, const Runner::Grid *grid = nullptr) {
   return executeClosure(
       runner, id, readSignature(e.view(), id), cases, input, outputs, calls, memory,
       [&](std::string_view name) { e.event(name); },
@@ -457,9 +470,16 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
           *entryObject = object.bytes;
         return std::move(object.bytes);
       },
-      stream, profile);
+      stream, profile, grid ? grid->deadline : steady_clock::time_point::max(), nullptr,
+      grid != nullptr);
 }
 } // namespace
+
+Array Runner::executeGrid(Engine &engine, NodeID subject, std::span<const Row> rows,
+                          const Grid &grid) const {
+  return runChecked(*this, engine, subject, rows, nullptr, nullptr, nullptr, &grid.units, {},
+                    nullptr, nullptr, nullptr, &grid);
+}
 
 Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,
                           std::string *entryObject, const Input *input,

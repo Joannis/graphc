@@ -47,6 +47,9 @@ constexpr size_t tag = ReplyMagic.size() + implementation.size();
 static_assert(tag + 3 + MaxCases * (MaxSlots + 4) * 8 <= MaxResponse);
 static_assert(MaxCases <= 256 && tag + 20 <= MaxResponse && MaxExpressionOperations < 65536);
 char response[MaxResponse + MaxOutputBytes + MaxCollectionBytes];
+static_assert(GridMagic.size() == ReplyMagic.size() && MaxGrid <= 65536 &&
+              tag + 4 + MaxGrid * 8 <= MaxResponse);
+bool gridMode = false;
 size_t currentCase = 0;
 size_t calls = 0;
 
@@ -190,12 +193,15 @@ extern "C" [[noreturn]] void graphc_fail(int64_t code, uint64_t hi, uint64_t lo,
   if (gc_task_child())
     gc_task_guard(code, hi, lo, site);
   response[tag] = static_cast<char>(code);
-  response[tag + 1] = static_cast<char>(currentCase);
-  word(response + tag + 2, hi);
-  word(response + tag + 10, lo);
-  response[tag + 18] = static_cast<char>(site >> 8);
-  response[tag + 19] = static_cast<char>(site);
-  sendReply({response, tag + 20});
+  size_t index = tag + 1;
+  if (gridMode)
+    response[index++] = static_cast<char>(currentCase >> 8);
+  response[index] = static_cast<char>(currentCase);
+  word(response + index + 1, hi);
+  word(response + index + 9, lo);
+  response[index + 17] = static_cast<char>(site >> 8);
+  response[index + 18] = static_cast<char>(site);
+  sendReply({response, index + 19});
 }
 
 [[noreturn]] void fail(const Error &error) {
@@ -289,7 +295,8 @@ void profileBarrier(size_t phase) noexcept {
   const auto &cases = request.at("cases").array();
   const auto &sizes = request.at("sizes").array();
   NodeID entry = NodeID::parse(request.at("entry").string());
-  if (cases.empty() || cases.size() > MaxCases || sizes.empty() || sizes.size() > MaxUnits)
+  if (cases.empty() || cases.size() > (gridMode ? MaxGrid : MaxCases) || sizes.empty() ||
+      sizes.size() > MaxUnits)
     throw Error("protocol", "invalid worker header");
   const bool framed = request.at("framed").boolean();
   const size_t stream = request.at("stream").unsignedInteger();
@@ -316,7 +323,11 @@ void profileBarrier(size_t phase) noexcept {
   if (profile && (!repetitions || repetitions > ProfileMaxCalls / cases.size() || parallel ||
                   reads || writes || external || !request.at("memory").isNull()))
     throw Error("protocol", "expected a bounded pure profile request");
-  if (request.object().size() != (profile ? 15 : 14) ||
+  if (gridMode &&
+      (request.at("grid") != 1 || profile || parallel || reads || writes || external ||
+       !request.at("memory").isNull() || !in || in > MaxParameters || out != 1))
+    throw Error("protocol", "expected a pure scalar grid");
+  if (request.object().size() != (profile || gridMode ? 15 : 14) ||
       (parallel && (reads || writes || external || !request.at("memory").isNull())) ||
       ((writes || external || !request.at("memory").isNull()) && !framed) ||
       in > (framed ? MaxSlots : MaxParameters) || !out || out > (framed ? MaxSlots : 1))
@@ -421,12 +432,15 @@ void profileBarrier(size_t phase) noexcept {
     }
     graphc_fail(code, high, low, 0);
   };
-  std::copy(ReplyMagic.begin(), ReplyMagic.end(), response);
+  auto magic = gridMode ? GridMagic : ReplyMagic;
+  std::copy(magic.begin(), magic.end(), response);
   std::copy(implementation.begin(), implementation.end(), response + ReplyMagic.size());
   response[tag] = 0;
-  response[tag + 1] = static_cast<char>(cases.size() - 1);
-  response[tag + 2] = static_cast<char>(out);
-  auto *cursor = response + tag + 3;
+  auto *cursor = response + tag + 1;
+  if (gridMode)
+    *cursor++ = static_cast<char>((cases.size() - 1) >> 8);
+  *cursor++ = static_cast<char>(cases.size() - 1);
+  *cursor++ = static_cast<char>(out);
   std::vector<std::array<int64_t, MaxSlots>> inputs(cases.size());
   for (size_t i = 0; i < cases.size(); ++i)
     for (size_t j = 0; j < in; ++j)
@@ -603,7 +617,8 @@ int main(int argc, char **argv) {
       }
       auto request = decode(bytes);
       if (request.at("worker") != implementation ||
-          request.at("format") != "graphc.metal/2" || request.object().size() != 7)
+          (request.at("format") != "graphc.metal/2" && request.at("format") != MetalGrid) ||
+          request.object().size() != 7)
         throw Error("protocol", "accelerator implementation mismatch");
       auto result = executeMetal(request).object();
       result["worker"] = implementation;
@@ -613,7 +628,8 @@ int main(int argc, char **argv) {
 #endif
     }
     bool profile = argc == 2 && std::string_view(argv[1]) == "--profile";
-    if (argc != 1 && !profile)
+    gridMode = argc == 2 && std::string_view(argv[1]) == "--grid";
+    if (argc != 1 && !profile && !gridMode)
       throw Error("protocol", "unexpected worker arguments");
     execute(profile);
   } catch (const Error &error) {

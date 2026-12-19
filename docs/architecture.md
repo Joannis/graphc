@@ -168,3 +168,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0120 — Verified additions to a package export](rfcs/0120-export-refinement.md)
 - [0121 — Durable live state and response recovery](rfcs/0121-durable-live-state.md)
 - [0122 — Hot reload on a retained event listener](rfcs/0122-live-listener.md)
+- [0123 — Bounded scalar grids in isolated workers](rfcs/0123-scalar-grids.md)

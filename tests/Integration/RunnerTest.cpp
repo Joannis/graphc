@@ -42,6 +42,40 @@ TEST(Runner, ReproductionPinsApplyToEveryLinkedObjectBeforeWorkerStart) {
   expectFailure("nonreproducible", rejected, F);
 }
 
+TEST(Runner, PureGridRetainsFullGuardIndexAndChecksClosurePins) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(F, unary, Array{"call", G.str(), x}));
+  tx.put(makeFunction(G, unary, Array{"div", 120, x}));
+  Engine engine(store, tx.commit());
+  registerCompiler(engine, Target::native());
+  Runner::ObjectPins pins{{F, engine.run("compile", F).output},
+                          {G, engine.run("compile", G).output}};
+  Runner::Grid grid{pins, std::chrono::steady_clock::now() + std::chrono::seconds(30)};
+  Array two{2}, zero{0};
+  std::vector<Runner::Row> rows(protocol::MaxGrid, two);
+  auto values = runner.executeGrid(engine, F, rows, grid);
+  ASSERT_EQ(values.size(), rows.size());
+  EXPECT_EQ(values.front(), 60);
+  EXPECT_EQ(values.back(), 60);
+  EXPECT_THROW(runner.executeRows(engine, F, rows), Error);
+  rows.back() = zero;
+  try {
+    runner.executeGrid(engine, F, rows, grid);
+    FAIL() << "expected a guard";
+  } catch (const GuardFailure &error) {
+    EXPECT_EQ(error.index, rows.size() - 1);
+    EXPECT_EQ(error.node, G.str());
+    EXPECT_EQ(error.code, "division");
+    EXPECT_TRUE(error.location);
+  }
+  rows.emplace_back(two);
+  EXPECT_THROW(runner.executeGrid(engine, F, rows, grid), Error);
+  rows.pop_back();
+  pins.erase(G);
+  expectFailure("nonreproducible", [&] { runner.executeGrid(engine, F, rows, grid); }, G);
+}
+
 TEST(Runner, ArgumentAndCalleeReferencesAtMaximumExpressionDepth) {
   Store store(":memory:");
   auto tx = store.begin();

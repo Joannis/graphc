@@ -32,5 +32,6 @@ struct TaskReply {
 // implementation come from the parent, never from the returned bytes.
 Array parseReply(std::string_view bytes, std::string_view implementation, size_t count,
                  size_t width, std::vector<std::string> *outputs = nullptr,
-                 MemoryReply *memory = nullptr, TaskReply *tasks = nullptr);
+                 MemoryReply *memory = nullptr, TaskReply *tasks = nullptr,
+                 bool grid = false);
 } // namespace graphc::protocol

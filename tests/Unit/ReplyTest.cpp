@@ -216,6 +216,38 @@ TEST(WorkerReply, ParentChecksMagicStampShapeBoundsAndEveryTruncation) {
   }
 }
 
+TEST(WorkerReply, GridRowsHaveDistinctFramingAndBounds) {
+  auto header = std::string(GridMagic) + "stamp";
+  auto parseGrid = [](std::string_view bytes, size_t count) {
+    return parseReply(bytes, "stamp", count, 1, nullptr, nullptr, nullptr, true);
+  };
+  auto ok = header + std::string("\x00\x01\x00\x01", 4) + std::string(257 * 8, '\0');
+  EXPECT_EQ(parseGrid(ok, 257).size(), 257u);
+  EXPECT_THROW(parseGrid(ok, 1), Error);
+  EXPECT_THROW(parseGrid(ok, MaxGrid + 1), Error);
+  EXPECT_THROW(parseGrid(ok + "x", 257), Error);
+  EXPECT_THROW(parseGrid(prefix + std::string("\x00\x00\x01", 3) + std::string(8, '\0'), 1),
+               Error);
+  EXPECT_THROW(parse(header + std::string("\x00\x00\x01", 3) + std::string(8, '\0'), 1),
+               Error);
+  EXPECT_THROW(parseReply(ok, "stamp", 257, 2, nullptr, nullptr, nullptr, true), Error);
+  auto fault = header + std::string("\x01\x01\x00", 3) + std::string(18, '\0');
+  for (size_t n = header.size(); n < fault.size(); ++n)
+    EXPECT_THROW(parseGrid(std::string_view(fault).substr(0, n), 257), Error);
+  try {
+    parseGrid(fault, 257);
+    FAIL();
+  } catch (const GuardFailure &guard) {
+    EXPECT_EQ(guard.index, 256u);
+  }
+  try {
+    parseGrid(fault, 256);
+    FAIL();
+  } catch (const Error &error) {
+    EXPECT_EQ(error.code, "worker");
+  }
+}
+
 TEST(WorkerReply, GuardOriginAndIndexAreBoundedAndDisjointFromValues) {
   const auto id = NodeID::named("worker-guard");
   auto packet = prefix + std::string("\x04\xff", 2) +

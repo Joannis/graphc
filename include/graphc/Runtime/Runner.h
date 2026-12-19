@@ -101,9 +101,17 @@ struct Runner {
   // Borrow non-contiguous rows, including arrays nested inside a JSON
   // request. The runner retains no references after this call returns.
   using Row = std::reference_wrapper<const Array>;
+  // Tensor grids are pure scalar batches with a wider lane index. CPU and
+  // device work share the plan deadline and approved code bindings.
+  struct Grid {
+    const ObjectPins &units;
+    std::chrono::steady_clock::time_point deadline;
+    std::optional<Digest> shader{};
+  };
+  Array executeGrid(Engine &, NodeID, std::span<const Row>, const Grid &) const;
   // Compiler-generated shaders only. Floating-point rows always require CPU agreement.
   Array executeMetal(Engine &, NodeID, std::span<const Row>, bool compare,
-                     Object &observation) const;
+                     Object &observation, const Grid *grid = nullptr) const;
   // Time repeated pure batches between worker barriers, after linking.
   // Return one independently validated result per row. Durations include IPC.
   Array profileRows(Engine &, NodeID, std::span<const Row>, size_t repetitions,

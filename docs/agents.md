@@ -706,6 +706,12 @@ typed events over local JSON lines. Use stdin to pause, preview, activate
 the reviewed generation and resume. See [RFC 0122](rfcs/0122-live-listener.md)
 for grant scope, request IDs, limits and graceful drain.
 
+### Read grid failures
+
+A tensor kernel can run up to 8192 scalar rows in one worker launch. Ordinary
+`graph.execute` function batches retain their 256-case limit. Inspect the
+guard index and callee location as described by [RFC 0123](rfcs/0123-scalar-grids.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

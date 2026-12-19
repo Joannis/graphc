@@ -61,7 +61,7 @@ std::string resultPacket(std::span<const int64_t> slots, std::string_view payloa
 
 Array parseReply(std::string_view bytes, std::string_view implementation, size_t count,
                  size_t width, std::vector<std::string> *outputs, MemoryReply *memory,
-                 TaskReply *tasks) {
+                 TaskReply *tasks, bool grid) {
   const auto *collection = memory ? memory->collection : nullptr;
   if ((memory && (memory->budget > MaxMemoryBytes ||
                   (!memory->imported.empty() && memory->imported.size() != count))) ||
@@ -69,7 +69,9 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     throw Error("worker", "invalid worker memory request");
   auto maximum =
       MaxResponse + (outputs ? MaxOutputBytes : 0) + (collection ? MaxCollectionBytes : 0);
-  if (!count || count > MaxCases || !width || width > MaxSlots || bytes.size() > maximum)
+  if ((grid && (memory || tasks || outputs || width != 1)) || !count ||
+      count > (grid ? MaxGrid : MaxCases) || !width || width > MaxSlots ||
+      bytes.size() > maximum)
     throw Error("worker", "invalid worker reply shape");
   if (tasks && (memory || outputs || !tasks->workers || tasks->workers > MaxWorkers ||
                 tasks->jobs < 2 || tasks->jobs > MaxChannels + 1 ||
@@ -77,7 +79,10 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     throw Error("worker", "invalid task reply shape");
   // Only setup and orchestration failures use canonical diagnostics.
   // They cannot supply a result or guard failure.
-  if (!bytes.starts_with(ReplyMagic)) {
+  auto magic = grid ? GridMagic : ReplyMagic;
+  if (!bytes.starts_with(magic)) {
+    if (bytes.starts_with(ReplyMagic) || bytes.starts_with(GridMagic))
+      throw Error("worker", "wrong reply mode");
     if (bytes.size() > MaxResponse)
       throw Error("worker", "oversized worker diagnostic");
     auto diagnostic = decode(bytes);
@@ -86,7 +91,7 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     throw Error(diagnostic.at("error").string(), diagnostic.at("message").string(),
                 diagnostic.at("node").string());
   }
-  bytes.remove_prefix(ReplyMagic.size());
+  bytes.remove_prefix(magic.size());
   if (!bytes.starts_with(implementation) || bytes.size() == implementation.size())
     throw Error("worker", "execution worker implementation mismatch");
   bytes.remove_prefix(implementation.size());
@@ -97,6 +102,16 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
   if (code == BatchCollectionLimit && collection && bytes.empty())
     throw Error("limit", "collection results exceed 16 MiB, serialize with the output effect "
                          "or use smaller batches");
+  size_t index = 0;
+  if (grid) {
+    if (bytes.size() < 2)
+      throw Error("worker", "truncated grid reply");
+    index = size_t(static_cast<unsigned char>(bytes.front())) << 8;
+    bytes.remove_prefix(1);
+  }
+  if (bytes.empty())
+    throw Error("worker", "truncated row index");
+  index |= static_cast<unsigned char>(bytes.front());
   if (code) {
     auto name = guardReason(code);
     NodeID id;
@@ -104,8 +119,7 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
         (!outputs && !memory && name == "byte_range") ||
         (!memory && (name == "allocation" || name == "invalid_owner" ||
                      name == "missing_key" || name == "capability_limit")) ||
-        bytes.size() != 3 + id.bytes.size() ||
-        static_cast<unsigned char>(bytes.front()) >= count)
+        bytes.size() != 3 + id.bytes.size() || index >= count)
       throw Error("worker", "invalid worker guard reply");
     std::copy_n(bytes.begin() + 1, id.bytes.size(), id.bytes.begin());
     size_t site =
@@ -113,11 +127,9 @@ Array parseReply(std::string_view bytes, std::string_view implementation, size_t
     if (site > MaxExpressionOperations || (name == "depth" && site))
       throw Error("worker", "invalid worker guard site");
     std::string reason(name);
-    throw GuardFailure(reason, reason + " guard failed", id.str(),
-                       static_cast<unsigned char>(bytes.front()), site);
+    throw GuardFailure(reason, reason + " guard failed", id.str(), index, site);
   }
-  if (bytes.size() < 2 + count * (width + (outputs ? 1 : 0)) * 8 ||
-      static_cast<unsigned char>(bytes[0]) != count - 1 ||
+  if (bytes.size() < 2 + count * (width + (outputs ? 1 : 0)) * 8 || index != count - 1 ||
       static_cast<unsigned char>(bytes[1]) != width)
     throw Error("worker", "unexpected worker result shape");
   bytes.remove_prefix(2);
