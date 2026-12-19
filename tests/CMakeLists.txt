@@ -192,6 +192,9 @@ if(GRAPHC_WASM_LD)
   add_test(NAME api.wasm COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wasm.py --bin $<TARGET_FILE_DIR:graphc>)
   set_tests_properties(api.wasm PROPERTIES TIMEOUT 180)
+  add_test(NAME api.webgpu COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/Integration/webgpu.py --bin $<TARGET_FILE_DIR:graphc>)
+  set_tests_properties(api.webgpu PROPERTIES TIMEOUT 180)
 endif()
 add_test(NAME api.invariants COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/invariants.py --bin $<TARGET_FILE_DIR:graphc>)

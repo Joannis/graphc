@@ -4,6 +4,7 @@
 #include "Native.h"
 #include "ObjectExport.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Runtime/Service.h"
 #include "graphc/Runtime/WebAssembly.h"
@@ -228,6 +229,25 @@ BrowserModule linkWebAssembly(Engine &engine, NodeID entry) {
                   {"adapter", hash("blob", host::BrowserAdapter).hex()}};
   return {bytes.str(), std::move(manifest)};
 #endif
+}
+
+BrowserModule linkWebGPU(Engine &engine, NodeID entry) {
+  // Both outputs come from one immutable snapshot. The browser checks the
+  // shader against the linked reference at every actual input.
+  auto code = engine.run("wgsl", entry);
+  auto linked = linkWebAssembly(engine, entry);
+  auto &manifest = linked.manifest;
+  Digest digest{llvm::SHA256::hash(
+      {reinterpret_cast<const uint8_t *>(code.bytes.data()), code.bytes.size()})};
+  manifest["format"] = "graphc.webgpu/1";
+  manifest["layout"] = acceleratorLayout(readSignature(engine.view(), entry));
+  manifest["kernel"] = code.output.hex();
+  manifest["shader_sha256"] = digest.hex();
+  manifest["shader"] = std::move(code.bytes);
+  manifest["worker"] = hash("blob", host::BrowserWorker).hex();
+  manifest["page"] = hash("blob", browserPage()).hex();
+  manifest["bundle"] = hash("browser-gpu/1", encode(manifest)).hex();
+  return linked;
 }
 
 std::string_view browserAdapter() { return host::BrowserAdapter; }

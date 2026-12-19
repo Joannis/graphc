@@ -18,9 +18,9 @@ button:disabled { opacity:.6; }
 #error { color:light-dark(#a32323,#ffabab); }
 </style></head>
 <body>
-<header><h1>GraphC</h1><small>WebAssembly · local execution</small></header>
+<header><h1>GraphC</h1><small id="backend">WebAssembly · local execution</small></header>
 <pre id="signature">Loading application…</pre>
-<form id="call"><label for="args">Arguments <small>JSON array</small></label>
+<form id="call"><label for="args" id="input-label">Arguments <small>JSON array</small></label>
 <textarea id="args" rows="3" spellcheck="false">[]</textarea>
 <div id="bytes" hidden><label for="data">Input <small>UTF-8</small></label>
 <textarea id="data" rows="3"></textarea></div>
@@ -28,10 +28,18 @@ button:disabled { opacity:.6; }
 <p id="error" role="alert"></p>
 <pre id="result" aria-live="polite" hidden></pre>
 <script type="module">
+let webgpu = false
 const el = id => document.getElementById(id)
 const show = x => JSON.stringify(x, (_,v) => typeof v === "bigint" ? v.toString() : v, 2)
 try {
   const manifest = await (await fetch("./manifest.json")).json()
+  webgpu = manifest.format === "graphc.webgpu/1"
+  if (webgpu) {
+    document.title = "GraphC · WebGPU"
+    el("backend").textContent = "WebGPU · checked against WebAssembly"
+    el("input-label").textContent = "Batch of argument arrays (1–256 rows)"
+    el("run").textContent = "Run batch"
+  }
   el("signature").textContent = show(manifest.signature)
   el("bytes").hidden = !manifest.signature.effects.includes("input")
   el("run").disabled = false
@@ -60,7 +68,7 @@ el("call").onsubmit = event => {
     worker.onmessage = event => finish(event.data)
     worker.onerror = event => finish({error:event.message})
     timer = setTimeout(() => finish({error:"Execution deadline reached"}), 10000)
-    worker.postMessage({args, input:el("data").value})
+    worker.postMessage({args, webgpu, input:el("data").value})
   } catch (error) { finish({error:String(error)}) }
 }
 </script>

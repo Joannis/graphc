@@ -64,7 +64,10 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
   if (args.find("id") || args.find("entry") || emit != "object")
     root = selectedFunction(engine, args);
   std::optional<std::string_view> backend;
-  if (emit == "wasm")
+  bool webgpu = emit == "webgpu";
+  if (webgpu)
+    backend = "webgpu";
+  else if (emit == "wasm")
     backend = "wasm32-unknown-unknown";
   else if (acceleratorFormat(emit))
     backend = emit;
@@ -77,16 +80,16 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
       unit["tasks"] = describeTasks(schedule);
     return unit;
   };
-  if (emit == "wasm") {
+  if (emit == "wasm" || webgpu) {
     if (args.find("triple"))
-      throw Error("target", "wasm always targets wasm32-unknown-unknown");
+      throw Error("target", "browser outputs cannot select a CPU triple");
     auto subject = root ? *root : selectedFunction(engine, args);
-    auto module = linkWebAssembly(engine, subject);
+    auto module = webgpu ? linkWebGPU(engine, subject) : linkWebAssembly(engine, subject);
     if (module.bytes.size() > 512 * 1024 || json(module.manifest).size() > 128 * 1024)
-      throw Error("limit", "use graphc build --wasm for large modules");
+      throw Error("limit", "use graphc build --" + std::string(emit) + " for large modules");
     return Object{{"id", subject.str()},
                   {"format", emit},
-                  {"target", "wasm32-unknown-unknown"},
+                  {"target", webgpu ? "webgpu" : "wasm32-unknown-unknown"},
                   {"manifest", std::move(module.manifest)},
                   {"encoding", "base64"},
                   {"module", llvm::encodeBase64(module.bytes)},
@@ -100,7 +103,8 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
     if (gpu && args.find("triple"))
       throw Error("target", "CPU triple does not select a GPU architecture");
     if (emit != "mlir" && emit != "llvm_ir" && !gpu)
-      throw Error("emit", "expected object, mlir, llvm_ir, gpu_mlir, metal, wgsl or wasm");
+      throw Error("emit",
+                  "expected object, mlir, llvm_ir, gpu_mlir, metal, wgsl, wasm or webgpu");
     auto subject = root ? *root : selectedFunction(engine, args);
     auto result = engine.run(emit, subject);
     if (result.bytes.size() > 512 * 1024)

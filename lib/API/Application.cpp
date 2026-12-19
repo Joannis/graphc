@@ -240,16 +240,25 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
 
   Object policy;
   options.policy.identify(policy);
-  bool browser = flag(args, "wasm");
-  auto review = hash(browser ? "app-review/wasm/1" : "app-review/1",
+  bool webgpu = flag(args, "webgpu");
+  if (webgpu && flag(args, "wasm"))
+    throw Error("target", "choose one browser output");
+  bool browser = webgpu || flag(args, "wasm");
+  auto review = hash(webgpu    ? "app-review/webgpu/1"
+                     : browser ? "app-review/wasm/1"
+                               : "app-review/1",
                      encode(Array{files.identity().hex(), base.id(), base.digest().hex(),
                                   graph.digest().hex(), entry.str(), digest.hex(), policy,
                                   options.target.identity(), options.runner.identity(),
                                   options.runner.timeout.count(), options.solver.timeoutMs,
                                   options.solver.resourceLimit}));
-  if (auto *pin = args.find("if_review"); pin && Digest::parse(pin->string()) != review)
-    throw Error("conflict",
-                "application sources, resolution, head, toolchain or policy changed");
+  auto checkReview = [&] {
+    if (auto *pin = args.find("if_review"); pin && Digest::parse(pin->string()) != review)
+      throw Error("conflict",
+                  "application sources, resolution, head, toolchain or policy changed");
+  };
+  if (!webgpu)
+    checkReview();
   Engine engine(*store, graph, options.cache);
   registerVerification(engine, options.target, options.runner, options.solver);
   bool inspect = op == "graph.app_obligations";
@@ -292,7 +301,9 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
     if (verified) {
       selected = library::checkResolutions(
           engine, options.policy, entry, false, options.runner.memoryBytes,
-          browser ? std::optional<std::string_view>("wasm32-unknown-unknown") : std::nullopt);
+          browser
+              ? std::optional<std::string_view>(webgpu ? "webgpu" : "wasm32-unknown-unknown")
+              : std::nullopt);
       for (const auto &item : selected)
         if (auto *checked = item.find("semantic_obligations"))
           if (!rules || item.at("entry") != entry.str() ||
@@ -376,16 +387,27 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
         host.approvedPolicy || !sig.capabilities.empty())
       throw Error("wasm",
                   "browser applications cannot use native adapters, services or host grants");
-    result["target"] = "wasm32-unknown-unknown";
+    result["target"] = webgpu ? "webgpu" : "wasm32-unknown-unknown";
   }
-  if (buildApp && browser) {
-    auto module = linkWebAssembly(engine, entry);
-    auto directory = files.output / ("web-" + NodeID::random().str());
-    publishBrowserModule(module, directory);
-    result["browser"] = directory.string();
-    result["artifact"] = module.manifest.at("sha256");
+  if (webgpu || (buildApp && browser)) {
+    auto module = webgpu ? linkWebGPU(engine, entry) : linkWebAssembly(engine, entry);
+    result["artifact"] = module.manifest.at(webgpu ? "bundle" : "sha256");
+    if (webgpu) {
+      // The exact device program, reference and host are reviewed as a unit.
+      // Preview links in a disposable directory and publishes no files.
+      review = hash("app-review/browser-gpu-bundle/1",
+                    encode(Array{review.hex(), result.at("artifact")}));
+      checkReview();
+      result["review"] = review.hex();
+      result["kernel"] = module.manifest.at("kernel");
+    }
     result["units"] = module.manifest.at("objects").object().size();
     result["link_executions"] = 1;
+    if (buildApp) {
+      auto directory = files.output / ("web-" + NodeID::random().str());
+      publishBrowserModule(module, directory);
+      result["browser"] = directory.string();
+    }
   } else if (buildApp)
     result.merge(app::build(engine, options, lock, entry, source.service, source.transport,
                             files.output, evidence, rules));

@@ -62,9 +62,9 @@ std::string_view fieldType(std::string_view key) {
       key == "if_base" || key == "min_size" || key == "min_count" || key == "expect" ||
       key == "memory_bytes")
     return "integer";
-  if (key == "wasm" || key == "verbose" || key == "preview" || key == "summary_only" ||
-      key == "live" || key == "verify" || key == "include_lock" || key == "trust_external" ||
-      key == "locked" || key == "checked")
+  if (key == "webgpu" || key == "wasm" || key == "verbose" || key == "preview" ||
+      key == "summary_only" || key == "live" || key == "verify" || key == "include_lock" ||
+      key == "trust_external" || key == "locked" || key == "checked")
     return "boolean";
   if (key == "state" || key == "event" || key == "body" || key == "expected" ||
       key == "predicate" || key == "input" || key == "expected_output" || key == "data" ||
@@ -338,7 +338,8 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["description"] = "Pin public_interface from graph.exports when using entry.";
   }
   if (key == "emit")
-    result["enum"] = Array{"object", "mlir", "llvm_ir", "gpu_mlir", "metal", "wgsl", "wasm"};
+    result["enum"] =
+        Array{"object", "mlir", "llvm_ir", "gpu_mlir", "metal", "wgsl", "wasm", "webgpu"};
   if (key == "device")
     result["enum"] = Array{"cpu", "metal", "metal_checked"};
   if (key == "triple") {
@@ -609,9 +610,9 @@ const std::vector<Method> &methods() {
       {"graph.app_preview",
        "Resolve source imports, test the application and preview installation or build. "
        "Inspect operations, release pins and native assumptions before applying. Use "
-       "wasm=true for a browser review.",
+       "wasm=true or webgpu=true for a browser review.",
        {},
-       {"locked", "include_lock", "verbose", "wasm"}},
+       {"locked", "include_lock", "verbose", "wasm", "webgpu"}},
       {"graph.app_install",
        "Verify and install the application sources and exact dependencies into the project "
        "store. Requires specification access.",
@@ -625,9 +626,9 @@ const std::vector<Method> &methods() {
       {"graph.app_build",
        "Verify, install and build a standalone executable in a private directory. Requires "
        "specification access. Only the launcher may supply native objects. Set wasm=true for "
-       "a browser directory.",
+       "a browser directory or webgpu=true for a checked browser kernel.",
        {},
-       {"if_review", "locked", "include_lock", "verbose", "wasm"}},
+       {"if_review", "locked", "include_lock", "verbose", "wasm", "webgpu"}},
       {"graph.app_run",
        "Verify, then run a command or one service step in the worker. Use args, input and "
        "replay for deterministic execution. No native adapters or listeners.",
@@ -909,7 +910,8 @@ const std::vector<Method> &methods() {
        view({"id"}, true)},
       {"graph.compile",
        "Compile one function and its dependencies or all functions. Return object hashes "
-       "and task schedule identities, or select mlir, llvm_ir, gpu_mlir, metal, wgsl or wasm "
+       "and task schedule identities, or select mlir, llvm_ir, gpu_mlir, metal, wgsl, wasm "
+       "or webgpu "
        "for one id or public entry.",
        {},
        view({"id", "entry", "expect_interface", "emit", "triple", "verbose"}, true)},

@@ -108,7 +108,8 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"workflow",
          "Use graph.compile with emit=wasm and an id or public entry for a base64 module, "
          "manifest and ES module adapter. For a project use graph.app_build with wasm=true "
-         "or graphc build --wasm --locked. Serve the resulting directory on localhost or "
+         "or graphc build --wasm --locked. Use webgpu in place of wasm for checked GPU "
+         "batches. Serve the resulting directory on localhost or "
          "HTTPS."},
         {"host", "No imports. Use await createGraphC(bytes,manifest) from the adapter. "
                  "Call the returned function with args, optional input Uint8Array and output "
@@ -297,7 +298,10 @@ Value describe(const SessionOptions &options, const Value &args) {
          Object{{"interface", Object{{"params", Array{"i32", "i32"}}, {"result", "i32"}}},
                 {"effects", Array{}},
                 {"body", Array{"mul", Array{"arg", 0}, Array{"arg", 1}}}}},
-        {"emit", Array{"gpu_mlir", "metal", "wgsl"}},
+        {"emit", Array{"gpu_mlir", "metal", "wgsl", "webgpu"}},
+        {"webgpu",
+         "Use await createGraphCGPU(bytes,manifest) from the adapter, then await the "
+         "returned function on 1..256 rows. Every output is checked against WebAssembly."},
         {"device", Array{"cpu", "metal", "metal_checked"}},
         {"inputs", Array{Array{6, 7}, Array{-3, 4}}},
         {"contract",

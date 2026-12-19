@@ -158,6 +158,7 @@ def main(tools, root):
         assert agent.call("app_obligations")["analysis_checks"] == 1
         assert agent.call("app_test")["analysis_checks"] == 1
         assert agent.call("app_preview", wasm=True, error=True)["error"] == "policy"
+        assert agent.call("app_preview", webgpu=True, error=True)["error"] == "policy"
         reviewed = agent.call("app_preview")
         assert agent.call("app_build", if_review=reviewed["review"])["analysis_checks"] == 1
     with Client(mcp, None, "--project", app, grant, *app_gate) as agent:

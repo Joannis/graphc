@@ -250,7 +250,9 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     runtimeMemory = options.runner.memoryBytes;
   auto resolutions = library::checkResolutions(
       engine, options.policy, build.root, run && options.grants.has_value(), runtimeMemory,
-      build.wasm ? std::optional<std::string_view>("wasm32-unknown-unknown") : std::nullopt);
+      build.wasm ? std::optional<std::string_view>(build.webgpu ? "webgpu"
+                                                                : "wasm32-unknown-unknown")
+                 : std::nullopt);
   if (run) {
     if (options.grants)
       packages::checkProviderExecution(source, *build.root);
@@ -368,14 +370,15 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       throw Error("policy", "native object reproduction does not cover a WebAssembly build");
     if (read.requirePolicy && options.policy.requiresTranslation())
       throw Error("policy", "CPU translation validation does not cover WebAssembly");
-    auto module = linkWebAssembly(engine, *build.root);
+    auto module =
+        build.webgpu ? linkWebGPU(engine, *build.root) : linkWebAssembly(engine, *build.root);
     Object result{{"ok", true},
                   {"entry", build.root->str()},
                   {"browser", build.output->string()},
-                  {"target", "wasm32-unknown-unknown"},
+                  {"target", build.webgpu ? "webgpu" : "wasm32-unknown-unknown"},
                   {"snapshot", engine.view().digest().hex()},
                   {"units", module.manifest.at("objects").object().size()},
-                  {"artifact", module.manifest.at("sha256")},
+                  {"artifact", module.manifest.at(build.webgpu ? "bundle" : "sha256")},
                   {"bytes", module.bytes.size()},
                   {"resolutions", std::move(resolutions)},
                   {"link_executions", 1},

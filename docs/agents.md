@@ -364,6 +364,25 @@ for interactive inputs. The CLI equivalent for a locked project is
 `graphc build DB --root UUID --wasm NEW_DIR`. For inline bytes use
 `graph.compile` with `emit: "wasm"`. See [browser ABI](rfcs/0088-browser.md).
 
+### Check WebGPU against WebAssembly
+
+For a pure GPU row kernel use [`webgpu: true`](rfcs/0104-browser-gpu.md)
+on both `graph.app_preview` and `graph.app_build`. Use the same review.
+The CLI equivalent is `graphc build --locked --webgpu` or
+`graphc build DB --root UUID --webgpu NEW_DIR`. For an inline module use
+`graph.compile` with `emit: "webgpu"`. In the served directory, run
+
+```js
+import {loadGraphCGPU} from "./graphc.mjs"
+const run = await loadGraphCGPU()
+const {results, accelerator} = await run([[6, 7], [-3, 4]])
+```
+
+The example arguments match the `gpu` topic's multiply kernel. Each
+batch needs a WebGPU adapter. The browser checks all output words against
+WebAssembly and rejects a mismatch. Use a worker with a deadline as in
+the included page.
+
 ### Select or specialize from an observed workload
 
 Use `graph.describe` topic `pgo` for example inputs. Call `graph.profile`

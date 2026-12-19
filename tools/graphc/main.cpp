@@ -46,10 +46,10 @@ Value help(std::string_view command = {}) {
                       "[--verbose] [options]"},
       {"tools", "graphc tools [graph.METHOD|stdlib.METHOD]"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
-      {"build",
-       "graphc build [DB] [--target TRIPLE] [--root UUID | --entry NAME] [--out "
-       "NEW_DIR | --library NEW_DIR | --wasm NEW_DIR | [--service] [--native FILE] --exe "
-       "NEW_FILE] [--expect-interface DIGEST] [--module UUID] [view] [options]"},
+      {"build", "graphc build [DB] [--target TRIPLE] [--root UUID | --entry NAME] [--out "
+                "NEW_DIR | --library NEW_DIR | --wasm NEW_DIR | --webgpu NEW_DIR | "
+                "[--service] [--native FILE] --exe "
+                "NEW_FILE] [--expect-interface DIGEST] [--module UUID] [view] [options]"},
       {"run", "graphc run [DB] [--root UUID | --entry NAME] [--expect-interface DIGEST] "
               "[--module UUID] [view] "
               "[options] [--capabilities FILE [--record NEW_FILE] | --replay FILE] [--stdin] "
@@ -129,7 +129,8 @@ Value help(std::string_view command = {}) {
                           "stdlib.find with a semantic request.";
   if (command == "build")
     result["wasm"] = "Use graphc build --wasm --locked for a project or graphc build DB "
-                     "--root UUID --wasm NEW_DIR.";
+                     "--root UUID --wasm NEW_DIR. Use --webgpu in place of --wasm for a "
+                     "checked GPU batch.";
   if (command == "build")
     result["service"] = "Use graphc build [DB] --service --exe NEW_FILE for a TCP event "
                         "handler. DB defaults to the current project in this mode. "

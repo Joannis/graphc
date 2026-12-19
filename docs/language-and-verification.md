@@ -15,7 +15,7 @@ integration test that uses the agent interface.
 | [Pass functions](agents.md#pass-a-function) | `callbacks`, `apply`, `map`, `filter`, `reduce` | Lexical lambdas and partials. Runtime selection uses a closed set of typed alternatives with captured fields. | [Closures](../tests/Integration/callbacks.py) |
 | [Instantiate templates](agents.md#instantiate-a-semantic-template) | `generics`, `graph.instantiate` | Check ownership, effects, dimensions, precision and concrete callbacks. Prove supported laws over pure integer and Boolean operations. | [Generics](../tests/Integration/specializations.py) |
 | [Differentiate](agents.md#differentiate-a-numerical-function) | `differentiation`, `graph.differentiate` | Forward and reverse gradients, partials, JVP and VJP on pure floating products. Derivatives follow the selected branch. | [Forward](../tests/Integration/differentiation.py), [reverse](../tests/Integration/reverse_ad.py), [refresh](../tests/Integration/derivative_refresh.py) |
-| [Offload a batch](agents.md#run-a-gpu-kernel) | `gpu`, `graph.compile`, `graph.execute` | Independent homogeneous i32, u32 or f32 [product rows](rfcs/0101-gpu-products.md) through the MLIR GPU dialect. Metal runs in a worker. Export WGSL for WebGPU. Require CPU comparison for floating results. | [Devices](../tests/Integration/gpu.py) |
+| [Offload a batch](agents.md#run-a-gpu-kernel) | `gpu`, `graph.compile`, `graph.execute` | Independent homogeneous i32, u32 or f32 [product rows](rfcs/0101-gpu-products.md) through the MLIR GPU dialect. Metal runs in a worker. Export WGSL or [check WebGPU against WebAssembly](agents.md#check-webgpu-against-webassembly). Require reference comparison for floating results. | [Devices](../tests/Integration/gpu.py), [checked browser batch](../tests/Integration/webgpu.py) |
 | [Build for a browser](agents.md#run-a-graphc-application-in-the-browser) | `wasm`, `graph.compile`, `graph.app_build` | Linked Wasm plus JS adapter for inline values and byte streams. No native calls or host grants. | [Browser](../tests/Integration/wasm.py) |
 | [Optimize from workload data](agents.md#select-or-specialize-from-an-observed-workload) | `pgo`, `graph.profile`, `graph.optimize` | Compare native timings only after proving graph equivalence. Pin selection and guard specializations with the original fallback. | [Profiles](../tests/Integration/pgo.py) |
 | [Reload an application](agents.md#update-a-running-application) | `live`, `graph.live_start`, `graph.reload` | Transfer typed state at an event boundary. A layout change requires an explicit migration. Handles remain session-local. | [Handoff](../tests/Integration/live.py) |
@@ -111,4 +111,5 @@ for both GPU backends using the following commands.
 ```sh
 python3 tests/Integration/wasm.py --bin build/dev --require-browser
 python3 tests/Integration/gpu.py --bin build/dev --require-gpu
+python3 tests/Integration/webgpu.py --bin build/dev --require-gpu
 ```

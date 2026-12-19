@@ -69,6 +69,7 @@ struct BuildSelection {
   bool standardOutput = false;
   bool library = false;
   bool wasm = false;
+  bool webgpu = false;
   const char *native = nullptr;
   const char *replay = nullptr;
   const char *record = nullptr;
@@ -129,10 +130,13 @@ struct ReadOptions {
         build->entry = argv[++i];
       else if (build && flag == "--exe" && i + 1 < argc && !build->executable)
         build->executable = pathArgument(argv[++i]);
-      else if (build && (flag == "--out" || flag == "--library" || flag == "--wasm") &&
+      else if (build &&
+               (flag == "--out" || flag == "--library" || flag == "--wasm" ||
+                flag == "--webgpu") &&
                i + 1 < argc && !build->output) {
         build->library = flag == "--library";
-        build->wasm = flag == "--wasm";
+        build->webgpu = flag == "--webgpu";
+        build->wasm = flag == "--wasm" || build->webgpu;
         build->output = pathArgument(argv[++i]);
       } else {
         requirePolicy |= flag == "--policy" || flag == "--policy-file";
@@ -144,7 +148,7 @@ struct ReadOptions {
     auto options = launchOptions(static_cast<int>(common.size()), common.data(), 1, &verbose,
                                  nullptr, build && std::string_view(argv[1]) == "run");
     if (triple && build && build->wasm)
-      throw Error("target", "--wasm always targets wasm32-unknown-unknown");
+      throw Error("target", "browser outputs cannot select a CPU triple");
     if (triple)
       options.target = Target::forTriple(*triple, options.target.optimization);
     return options;
