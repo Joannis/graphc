@@ -1,6 +1,7 @@
 #include "Machine.h"
 #include "ScalarFP.h"
 #include "graphc/Lowering/GuardCodes.h"
+#include "graphc/Semantics/Storage.h"
 #include <algorithm>
 
 namespace graphc::detail::machine {
@@ -57,17 +58,20 @@ void setup(CPU &cpu) {
     argument(0, Address{Region::Input, 0});
     argument(1, Address{Region::Output, 0});
     size_t i = 2;
-    if (signature.effects.input) {
-      require(run.source, "missing byte input");
+    if (signature.effects.input || signature.effects.memory) {
+      require(run.source || !signature.effects.input, "missing byte input");
       argument(i++, Address{Region::Source, 0});
-      argument(i++, run.source->length);
+      argument(i++, run.source ? run.source->length : cpu.immediate(0));
     }
-    if (signature.effects.output) {
-      run.result.bytes.emplace(run.z);
+    if (signature.effects.output || signature.effects.memory) {
+      if (signature.effects.output)
+        run.result.bytes.emplace(run.z);
       argument(i++, Address{Region::Sink, 0});
-      argument(i++, ByteEffects::capacity(run.z));
+      argument(i++, run.result.bytes ? ByteEffects::capacity(run.z) : cpu.immediate(0));
       argument(i++, Address{Region::Cursor, 0});
     }
+    if (signature.effects.memory)
+      argument(i, Address{Region::Memory, 0});
   } else {
     require(signature.result.width() == 1 && run.inputs.size() <= MaxParameters,
             "invalid register entry");
@@ -223,24 +227,66 @@ void CPU::store(Address where, unsigned n, const Word &value) {
   }
 }
 
-void CPU::external() {
+void CPU::helper(const std::string &name) {
   constexpr const char *x86Args[] = {"RDI", "RSI", "RDX", "RCX", "R8", "R9"};
-  Terms metadata;
-  for (unsigned j = 0; j < 5; ++j)
-    metadata.push_back(bits(run.arm ? "X" + std::to_string(j) : x86Args[j]));
-  auto &ep = run.calls.resolve(metadata);
-  auto frame = pointer(read(run.arm ? "X5" : "R9"));
-  int64_t extent = std::max(ep.inputs + 4, ep.outputs) * 8;
-  require(!s.frames.empty() && frame.region == Region::Stack && frame.offset % 8 == 0 &&
-              frame.offset >= sp() &&
-              frame.offset + extent <= s.frames.back().sp - (run.arm ? 0 : 8),
-          "external call frame outside the current stack");
-  Terms args;
-  for (size_t j = 0; j < ep.inputs + 4; ++j)
-    args.push_back(number(load(offset(frame, 8 * j), 64)));
-  auto results = run.calls.exchange(s.path, ep, args);
-  for (size_t j = 0; j < ep.outputs; ++j)
-    store(offset(frame, 8 * j), 64, results[j]);
+  auto arg = [&](unsigned i) {
+    if (i < (run.arm ? 8u : 6u))
+      return read(run.arm ? "X" + std::to_string(i) : x86Args[i]);
+    return load({Region::Stack, sp() + 8 * (i - (run.arm ? 8 : 6))}, 64);
+  };
+  auto word = [&](unsigned i) { return number(arg(i)); };
+  bool literal = name == "graphc_own_buffer", memory = name == "graphc_memory";
+  bool buffered = name == "graphc_buffered";
+  if (literal || memory || buffered)
+    require(pointer(arg(buffered ? 6 : 0)) == Address{Region::Memory, 0},
+            "invalid worker memory context");
+  auto frame = pointer(arg(literal ? 4 : 5));
+  auto stackArgs = buffered ? (run.arm ? 8 : 24) : 0;
+  auto checkFrame = [&](int64_t extent) {
+    require(!s.frames.empty() && frame.region == Region::Stack && frame.offset % 8 == 0 &&
+                frame.offset >= sp() + stackArgs &&
+                frame.offset + extent <= s.frames.back().sp - (run.arm ? 0 : 8),
+            "worker call frame outside the current stack");
+  };
+  std::optional<Term> status;
+  if (literal) {
+    checkFrame(8);
+    auto count = symbolic::CallEffects::constant(word(3));
+    std::string_view data;
+    if (count) {
+      auto source = pointer(arg(2));
+      require(source.region == Region::Literal && source.offset >= 0 &&
+                  uint64_t(source.offset) <= source.data.size() &&
+                  count <= source.data.size() - source.offset,
+              "invalid static buffer");
+      data = source.data.substr(source.offset, count);
+    } else
+      require(symbolic::CallEffects::constant(word(2)) == 0, "invalid empty buffer");
+    auto owner = run.calls.transfer(s.path, word(1), data, number(load(frame, 64)));
+    store(frame, 64, owner);
+    status = symbolic::CallEffects::status(owner);
+  } else {
+    Terms metadata;
+    for (unsigned j = memory ? 1 : 0; j < 5; ++j)
+      metadata.push_back(word(j));
+    if (buffered) {
+      metadata.push_back(word(7));
+      metadata.push_back(word(8));
+    }
+    auto &ep = memory ? run.calls.memory(metadata) : run.calls.resolve(metadata);
+    checkFrame(8 * (memory ? size_t(GC_FRAME_WORDS) : std::max(ep.words(), ep.outputs)));
+    Terms args;
+    for (size_t j = 0; j < ep.words(); ++j)
+      args.push_back(number(load(offset(frame, 8 * j), 64)));
+    auto results = run.calls.exchange(s.path, ep, args, run.result.bytes);
+    if (memory) {
+      // Only result words are specified after a storage command.
+      s.stack.erase(s.stack.lower_bound(frame.offset),
+                    s.stack.lower_bound(frame.offset + 8 * GC_FRAME_WORDS));
+    }
+    for (size_t j = 0; j < ep.outputs; ++j)
+      store(offset(frame, 8 * j), 64, results[j]);
+  }
 
   // Even a deterministic replay does not specify the volatile registers
   // left behind by a real C call. Preserve only the platform ABI.
@@ -266,12 +312,16 @@ void CPU::external() {
     for (unsigned j = 0; j < 16; ++j)
       clobber("XMM" + std::to_string(j), 128);
   }
+  if (status) {
+    auto reg = run.arm ? "X0" : "RAX";
+    write(reg, z3::concat(bits(reg).extract(63, 32), *status));
+  }
 }
 
 void CPU::enter(const std::string &target) {
   require(sp() % 16 == 0, "unaligned stack at call");
-  if (target == "graphc_external")
-    return external();
+  if (symbolic::cpuHelper(target))
+    return helper(target);
   if (target == "graphc_fail") {
     uint64_t reason = 0;
     require(bits(run.arm ? "X0" : "RDI").simplify().is_numeral_u64(reason) &&

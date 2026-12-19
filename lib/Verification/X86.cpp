@@ -146,8 +146,8 @@ void CPU::x86(const Instruction &i) {
     return branch(condition(s.flags, i.imm(1)), i.next + i.imm(0));
   if (op == "NOOP" || op == "NOOPL" || op == "NOOPW" || op == "NOOPQ")
     return;
-  if (op == "PUSH64r") {
-    auto value = read(reg(0));
+  if (op == "PUSH64r" || op == "PUSH64i8" || op == "PUSH64i32") {
+    auto value = op == "PUSH64r" ? read(reg(0)) : Word(immediate(i.imm(0)));
     write("SP", offset(read("SP"), -8));
     return store(pointer(read("SP")), 64, value);
   }

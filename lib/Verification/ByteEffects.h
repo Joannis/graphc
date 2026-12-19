@@ -65,11 +65,17 @@ inline Term literalBytes(z3::context &z, std::string_view text, uint64_t start,
   return word;
 }
 
+inline bool cpuHelper(std::string_view name) {
+  return name == "graphc_external" || name == "graphc_buffered" || name == "graphc_memory" ||
+         name == "graphc_own_buffer";
+}
+
 // Defined implementation and entry names in the GraphC CPU ABI. The exact
 // entry for the requested signature is checked again at invocation.
 inline bool cpuSymbol(NodeID id, std::string_view name) {
   return name == symbol(id) || name == entrySymbol(id) || name == frameSymbol(id) ||
          name == inputSymbol(id) || name == hostSymbol(id, true, {false, true}) ||
-         name == hostSymbol(id, true, {true, true});
+         name == hostSymbol(id, true, {true, true}) ||
+         name == hostSymbol(id, true, {false, false, true});
 }
 } // namespace graphc::detail::symbolic

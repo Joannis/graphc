@@ -1,5 +1,6 @@
 #include "Symbolic.h"
 #include "../Semantics/Invariant.h"
+#include "RuntimeReference.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include <algorithm>
 #include <bit>
@@ -130,6 +131,9 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
   if (budget < cost)
     throw Error("unsupported", "expanded formula exceeds 65536 slots");
   budget -= cost;
+  if (runtime && expr.memoryOperation() && expr.op != Op::Range &&
+      (expr.inputs.empty() || expr.inputs.front().type.kind() != Kind::Range))
+    return runtime->eval(expr, args, live);
   if (arena && expr.op == Op::TryAllocate)
     return allocationScope(expr, args, result, live, record);
   if (arena &&
@@ -333,6 +337,8 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     locals.push_back(value);
     auto body = child(1);
     locals.pop_back();
+    if (runtime)
+      runtime->releaseLocal(expr, expr.inputs.front().type, value, live);
     if (cleanup && cleanup->locals.contains(&expr))
       arena->release(arena->resolve(value), live);
     return body;
@@ -373,6 +379,8 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
       locals.pop_back();
       if (each)
         locals.pop_back();
+      if (runtime)
+        runtime->releaseLocal(expr, expr.type, state, active);
       if (cleanup && cleanup->locals.contains(&expr))
         arena->release(arena->resolve(state), active);
       live = (live && !more) || active;
@@ -419,8 +427,11 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
       actuals.push_back(child(i));
     if (trace->size() >= 256)
       throw Error("unsupported", "external trace exceeds 256 expanded call sites");
-    auto reply = variable(z, "external_" + std::to_string(trace->size()), expr.type);
-    assumptions = assumptions && z3::implies(live, slots::valid(reply, expr.type));
+    auto reply = runtime
+                     ? runtime->reply(expr.type, live)
+                     : variable(z, "external_" + std::to_string(trace->size()), expr.type);
+    if (!runtime)
+      assumptions = assumptions && z3::implies(live, slots::valid(reply, expr.type));
     trace->push_back({expr.capability, live, std::move(actuals), reply});
     return reply;
   }

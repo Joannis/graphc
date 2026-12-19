@@ -56,7 +56,7 @@ Image readImage(const Target &, const Objects &);
 
 // Pointers may be copied and spilled, but never observed as integers.
 // Only bounded byte regions permit symbolic address calculations.
-enum class Region { Input, Output, Stack, Link, Source, Sink, Cursor, Page, Literal };
+enum class Region { Input, Output, Stack, Link, Source, Sink, Cursor, Page, Literal, Memory };
 struct Address {
   Region region;
   int64_t offset;
@@ -177,7 +177,7 @@ struct CPU {
   Word load(Address, unsigned bits);
   void store(Address, unsigned bits, const Word &);
   void enter(const std::string &target);
-  void external();
+  void helper(const std::string &name);
   void leave();
   void jump(int64_t target);
   void branch(const Term &, int64_t target);

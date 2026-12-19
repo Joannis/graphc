@@ -492,6 +492,15 @@ Use CPU translation validation for inline external calls. Check
 An adapter still needs its own conformance evidence and permission.
 See [RFC 0135](rfcs/0135-call-validation.md).
 
+### Validate storage in a CPU program
+
+Use `request.stage:"backend"` with the original function ID. Inspect
+`memory_commands`, `memory_model`, `runtime_checked` and, for buffered
+calls, `provider_checked`. The proof checks the commands issued to the
+worker and the code that handles their replies. Use `graph.verify_behavior`
+for bounds, contents and ownership claims. A possible abstract mismatch
+stays unresolved. See [RFC 0136](rfcs/0136-storage-validation.md).
+
 ### Check linked WebAssembly
 
 Call `graph.validate_translation` with `request:{"stage":"wasm"}`

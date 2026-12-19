@@ -124,6 +124,7 @@ struct Inputs {
   Object witness(const z3::model &model, const Signature &sig) const;
 };
 
+class RuntimeReference;
 class Translation {
 public:
   Translation(Inputs &frame, const Summaries &callees,
@@ -206,6 +207,8 @@ public:
   }
 
 private:
+  friend class RuntimeReference;
+  RuntimeReference *runtime = nullptr;
   ExternalTrace *trace = nullptr;
   std::optional<SymbolicArena> arena;
   const Cleanup *cleanup = nullptr;

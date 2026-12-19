@@ -1,3 +1,4 @@
+#include "RuntimeReference.h"
 #include "Symbolic.h"
 #include "graphc/Semantics/Storage.h"
 #include "llvm/Support/Endian.h"
@@ -93,6 +94,8 @@ Term Translation::execute(const Function &fn, Term &live) {
 }
 
 Term Translation::invoke(const Function &fn, const Terms &arguments, Term &live) {
+  if (runtime)
+    return runtime->invoke(fn, arguments, live);
   if (!arena || !fn.sig.effects.memory)
     return eval(fn.body, arguments, nullptr, live);
   // Reuse the same lexical cleanup plan as lowering. A move into a

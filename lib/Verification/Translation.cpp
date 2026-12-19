@@ -1,3 +1,4 @@
+#include "../Semantics/Sites.h"
 #include "Analysis.h"
 #include "ClosedProgram.h"
 #include "Device.h"
@@ -9,6 +10,7 @@
 #include <bit>
 #include <llvm/ADT/APInt.h>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace graphc::detail {
 namespace {
@@ -123,6 +125,40 @@ std::optional<Term> relaxedArithmetic(const Term &query, bool bounds) {
   return {};
 }
 
+// A proof of impossibility for even a subset of a path's conjuncts
+// suffices to discard it. Keep loop bounds cheap when other conditions
+// describe many earlier worker interactions. The full path still guards
+// the final proof, including every call and every possible reply.
+Term smallConjuncts(const Term &path) {
+  auto result = path.ctx().bool_val(true);
+  Terms pending{path.simplify()};
+  unsigned budget = 256;
+  while (!pending.empty() && budget--) {
+    auto term = pending.back();
+    pending.pop_back();
+    if (term.is_and() && term.num_args() <= 64) {
+      for (unsigned i = 0; i < term.num_args(); ++i)
+        pending.push_back(term.arg(i));
+      continue;
+    }
+    Terms work{term};
+    std::unordered_set<unsigned> visited;
+    while (!work.empty() && visited.size() < 64) {
+      auto part = work.back();
+      if (!part.is_app() || part.num_args() > 64)
+        break;
+      work.pop_back();
+      if (!visited.insert(part.id()).second)
+        continue;
+      for (unsigned i = 0; i < part.num_args(); ++i)
+        work.push_back(part.arg(i));
+    }
+    if (work.empty())
+      result = result && term;
+  }
+  return result;
+}
+
 // Compare the independently interpreted ABI outcome with the semantics of
 // the typed call graph. No runner output or candidate contract is assumed.
 std::string validate(Context &ctx, NodeID id, const Value &request, const Target &target,
@@ -211,15 +247,9 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       if (browser || !kernel.empty())
         return closedProgram(ctx, root);
       return readProgram(ctx, root, [](const Function &fn) {
-        if (fn.taskGroup || fn.sig.effects.memory || fn.sig.hasCollections())
-          throw Error("unsupported",
-                      "CPU validation requires inline values without tasks or memory",
+        if (fn.taskGroup)
+          throw Error("unsupported", "CPU task group requires scheduler validation",
                       fn.id.str());
-        for (auto &[name, op] : fn.sig.capabilities)
-          if (op.buffers)
-            throw Error("unsupported",
-                        "buffered adapter outside inline translation model: " + name,
-                        fn.id.str());
       });
     };
     auto left = read(id);
@@ -233,7 +263,21 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     report["implementation"] = translated.closures.at(candidate).digest.hex();
     auto pre = checkPredicate(args.find("requires") ? args.at("requires") : Value(true), sig,
                               false, "requires");
-    Inputs frame(sig);
+    Signature domainSig = sig;
+    if (sig.effects.memory) {
+      if (candidate != id)
+        return answer("unsupported", "storage validation requires identical operation sites");
+      eachExpression(pre, [](const Expr &expr) {
+        if (expr.type.collection() || expr.memoryOperation())
+          throw Error("unsupported", "storage precondition needs a functional arena proof");
+      });
+      // Opaque import descriptors cover all valid storage states. Avoid
+      // substituting the functional verifier's synthetic arena positions.
+      for (auto &type : domainSig.parameters)
+        if (type.collection())
+          type = type.width() == 1 ? Type::I64 : Type::array(Type::I64, type.width());
+    }
+    Inputs frame(domainSig);
     auto &z = frame.z;
     Summaries none;
     Translation predicate(frame, none);
@@ -264,12 +308,24 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     ExternalTrace trace;
     graph.observe(trace);
     live = domain;
-    auto value = slots::pack(graph.eval(source.body, frame.args, nullptr, live));
+    RuntimeReference runtime(graph);
+    auto value =
+        slots::pack(sig.effects.memory ? runtime.invoke(source, frame.args, live)
+                                       : graph.eval(source.body, frame.args, nullptr, live));
     auto guard = graph.failureCode();
-    CallEffects calls(z, sig, trace, translated.functions);
+    CallEffects calls(z, sig, trace, translated.functions, runtime);
+    bool interactions = sig.effects.memory || !sig.capabilities.empty();
+    auto commands = runtime.dispatches.size() + runtime.literals;
+    if (sig.effects.memory) {
+      report["memory_model"] = "ordered worker commands with opaque descriptors";
+      report["memory_commands"] = commands;
+      report["runtime_checked"] = false;
+    }
     if (!sig.capabilities.empty()) {
-      report["external_sites"] = trace.size();
-      report["external_model"] = "ordered inline calls with arbitrary valid replies";
+      report["external_sites"] = trace.size() - commands;
+      report["external_model"] =
+          sig.effects.memory ? "ordered calls with arbitrary valid replies and opaque buffers"
+                             : "ordered inline calls with arbitrary valid replies";
       report["provider_checked"] = false;
     }
     auto evaluate = [&]() -> LLVMResult {
@@ -319,11 +375,11 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       // Pruning only discards paths proven unreachable in the input domain.
       // An inconclusive solver leaves the ordinary expansion limits in force.
       unsigned allowance =
-          (sig.effects.input || sig.effects.output || !sig.capabilities.empty()) ? 256 : 0;
+          (sig.effects.input || sig.effects.output || interactions) ? 256 : 0;
       auto unreachable = [&](const Term &path) {
         if (!allowance)
           return false;
-        auto simplified = path.simplify();
+        auto simplified = (sig.effects.memory ? smallConjuncts(path) : path).simplify();
         if (simplified.is_false())
           return true;
         if (simplified.is_true())
@@ -339,9 +395,10 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
           ctx.nonReusable();
         return status == z3::unsat;
       };
-      auto ir = object ? machine::evaluate(frame, sig, target, candidate, modules, peak,
-                                           calls, unreachable)
-                       : evaluateLLVM(frame, sig, target, candidate, modules, calls);
+      auto ir =
+          object ? machine::evaluate(frame, sig, target, candidate, modules, peak, calls,
+                                     unreachable)
+                 : evaluateLLVM(frame, sig, target, candidate, modules, calls, unreachable);
       if (object) {
         report["machine_code_checked"] = true;
         report["modeled_stack_bytes"] = peak;
@@ -350,10 +407,10 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       return ir;
     };
     auto ir = evaluate();
-    if (!sig.capabilities.empty())
+    if (interactions)
       ir.unsafe = ir.unsafe || calls.invalid();
     std::optional<Term> expectedByte;
-    if (sig.effects.input || sig.effects.output)
+    if (sig.effects.input || sig.effects.output || sig.effects.memory)
       report["effects"] = sig.effects.value();
     if (sig.effects.output) {
       if (!ir.bytes)
@@ -364,7 +421,7 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     report["expanded_instructions"] = ir.instructions;
     z3::solver solver(z, frame.logic(predicate.usesFloat() || graph.usesFloat() ||
                                          ir.floating || !kernel.empty(),
-                                     false));
+                                     sig.effects.output));
     auto mismatch = [&](const Term &difference) {
       auto violation = domain && graph.constraints() && difference;
       if (auto relaxed = relaxedArithmetic(violation, false)) {
@@ -389,7 +446,7 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       }
       auto mismatchControl =
           (live != ir.returned) || (guard != ir.failure) || ir.unsafe || ir.cutoff;
-      if (!sig.capabilities.empty())
+      if (interactions)
         mismatchControl = mismatchControl || calls.difference();
       auto status = mismatch(mismatchControl);
       if (status == z3::unsat)
@@ -424,6 +481,11 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       return answer("proven");
     }
 
+    // An abstract reply can be unrealizable by the concrete arena. Never
+    // manufacture a transcript, emit opaque handles or report a concrete
+    // counterexample from this overapproximation.
+    if (sig.effects.memory)
+      return answer("unknown", "possible storage interaction, ABI or result mismatch");
     auto model = solver.get_model();
     std::optional<Term> offset;
     if (expectedByte)

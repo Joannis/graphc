@@ -155,15 +155,20 @@ Value describe(const SessionOptions &options, const Value &args) {
                      "lowering of a replacement implementation against the original, or "
                      "request.requires to restrict valid inputs."},
         {"scope",
-         "CPU inline functions including byte input, output and static text. Supported "
+         "CPU functions including byte input, output, storage and static text. Supported "
          "instructions and bounded loop expansion. Checks every result lane, output byte "
          "and guard reason through the LLVM entry wrapper. "
          "Use request.stage backend to also check relocatable object instructions and "
          "callee-saved registers. The CPU linker and worker remain trusted. "
          "Stage wasm validates the linked pure browser module and its graphc_run ABI."},
-        {"external", "CPU stages compare ordered inline adapter operations, arguments "
-                     "and arbitrary typed replies. A proof does not check or authorize "
-                     "the provider. A mismatching call includes a source replay."},
+        {"storage", "CPU stages check the storage call sequence including implicit "
+                    "releases, scratch frames and literal transfers. Tickets are opaque. "
+                    "Check runtime_checked. Validate matching sites on the same function "
+                    "with inline preconditions. Use graph.verify_behavior for arena facts."},
+        {"external",
+         "CPU stages compare ordered inline or buffered adapter operations, arguments "
+         "and arbitrary typed replies. A proof does not check or authorize "
+         "the provider. Only inline mismatches can supply a replay."},
         {"device",
          "gpu_mlir checks row addresses and results. metal and wgsl also check "
          "unconditional shader source. metal_checked and webgpu check the CPU or "

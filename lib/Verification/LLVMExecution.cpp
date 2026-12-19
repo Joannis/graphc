@@ -23,7 +23,7 @@ using Block = llvm::BasicBlock;
 // Every active use of a scalar, including a return, needs a defined lane.
 using Datum = std::vector<std::optional<Term>>;
 using Bindings = std::unordered_map<const V *, Datum>;
-enum class Region { Arguments, Result, Source, Sink, Cursor, Literal, Scratch };
+enum class Region { Arguments, Result, Source, Sink, Cursor, Literal, Scratch, Memory };
 struct Address {
   Region region;
   Term offset;
@@ -139,8 +139,10 @@ struct Interpreter {
   std::map<const llvm::GlobalVariable *, std::string> literals;
 
   CallEffects &calls;
-  Interpreter(Inputs &frame, CallEffects &calls)
-      : z(frame.z), input(frame.bytes()), calls(calls) {}
+  const std::function<bool(const Term &)> &unreachable;
+  Interpreter(Inputs &frame, CallEffects &calls,
+              const std::function<bool(const Term &)> &unreachable)
+      : z(frame.z), input(frame.bytes()), calls(calls), unreachable(unreachable) {}
 
   void load(NodeID id, const std::string &text, const Target &target) {
     llvm::SMDiagnostic diag;
@@ -399,6 +401,71 @@ struct Interpreter {
     }
   }
 
+  Datum helper(const llvm::CallInst &call, const llvm::Function &fn, State &s) {
+    auto name = fn.getName();
+    bool literal = name == "graphc_own_buffer";
+    bool memory = name == "graphc_memory";
+    bool buffered = name == "graphc_buffered";
+    expect(
+        fn.isDeclaration() && fn.getFunctionType() == call.getFunctionType() &&
+            call.arg_size() == (literal    ? 5
+                                : buffered ? 9
+                                           : 6) &&
+            (literal ? fn.getReturnType()->isIntegerTy(32) : fn.getReturnType()->isVoidTy()),
+        "invalid worker helper declaration");
+    auto verify = [&](unsigned i, Region region) {
+      auto p = address(s, call.getArgOperand(i));
+      expect(p.region == region && fixed(p) == 0,
+             "incorrect worker context or private scratch");
+    };
+    auto word = [&](unsigned i) {
+      auto *arg = call.getArgOperand(i);
+      expect(arg->getType()->isIntegerTy(64), "invalid worker metadata");
+      return lane(read(z, s, arg));
+    };
+    verify(literal ? 4 : 5, Region::Scratch);
+    if (literal || memory)
+      verify(0, Region::Memory);
+    if (literal) {
+      auto size = CallEffects::constant(word(3));
+      auto *arg = call.getArgOperand(2);
+      std::string_view data;
+      if (size) {
+        auto p = address(s, arg);
+        expect(p.region == Region::Literal, "expected a private literal");
+        auto text = std::string_view(literals.at(p.global));
+        auto start = fixed(p);
+        expect(start <= text.size() && size <= text.size() - start,
+               "invalid literal transfer");
+        data = text.substr(start, size);
+      } else
+        expect(llvm::isa<llvm::ConstantPointerNull>(arg) &&
+                   !arg->getType()->getPointerAddressSpace(),
+               "expected null empty literal");
+      auto owner = calls.transfer(s.path, word(1), data, lane(s.scratch));
+      s.scratch.front() = owner;
+      return {CallEffects::status(owner)};
+    }
+    Terms metadata;
+    for (unsigned i = memory ? 1 : 0; i < 5; ++i)
+      metadata.push_back(word(i));
+    if (buffered) {
+      verify(6, Region::Memory);
+      metadata.push_back(word(7));
+      metadata.push_back(word(8));
+    }
+    auto &endpoint = memory ? calls.memory(metadata) : calls.resolve(metadata);
+    Terms data;
+    for (size_t j = 0; j < endpoint.words(); ++j)
+      data.push_back(lane(s.scratch, j));
+    auto reply = calls.exchange(s.path, endpoint, data, captured);
+    if (memory)
+      s.scratch.assign(GC_FRAME_WORDS, std::nullopt);
+    for (size_t j = 0; j < reply.size(); ++j)
+      s.scratch.at(j) = reply[j];
+    return {};
+  }
+
   Datum operation(const I &op, State &s, unsigned depth) {
     auto arg = [&](size_t i) { return read(z, s, op.getOperand(i)); };
     auto word = [&](size_t i) { return lane(arg(i)); };
@@ -452,28 +519,8 @@ struct Interpreter {
         s.path = z.bool_val(false);
         return {};
       }
-      if (fn->getName() == "graphc_external") {
-        expect(fn->isDeclaration() && fn->getReturnType()->isVoidTy() &&
-                   call->arg_size() == 6 && fn->getFunctionType() == call->getFunctionType(),
-               "invalid external declaration");
-        Terms metadata;
-        for (unsigned j = 0; j < 5; ++j) {
-          expect(call->getArgOperand(j)->getType()->isIntegerTy(64),
-                 "invalid external metadata");
-          metadata.push_back(lane(read(z, s, call->getArgOperand(j))));
-        }
-        auto p = address(s, call->getArgOperand(5));
-        expect(p.region == Region::Scratch && fixed(p) == 0,
-               "external call without private scratch");
-        auto &endpoint = calls.resolve(metadata);
-        Terms data;
-        for (size_t j = 0; j < 4 + endpoint.inputs; ++j)
-          data.push_back(lane(s.scratch, j));
-        auto reply = calls.exchange(s.path, endpoint, data);
-        for (size_t j = 0; j < reply.size(); ++j)
-          s.scratch.at(j) = reply[j];
-        return {};
-      }
+      if (cpuHelper(fn->getName()))
+        return helper(*call, *fn, s);
       auto it = units.find(fn->getName().str());
       if (it == units.end())
         reject("unresolved direct call");
@@ -598,6 +645,8 @@ struct Interpreter {
           return;
         auto dest = position.at(to);
         size_t pass = round + (dest <= rank);
+        if (dest <= rank && unreachable(next.path))
+          return;
         if (pass > MaxProofIterations) {
           cutoff = cutoff || next.path;
           return;
@@ -690,22 +739,27 @@ struct Interpreter {
       pointers.emplace(fn.getArg(index), Address{region, z.bv_val(0, 64)});
     };
     if (sig.framed()) {
-      size_t count = 2 + (sig.effects.input ? 2 : 0) + (sig.effects.output ? 3 : 0);
+      size_t count = sig.effects.memory
+                         ? 8
+                         : 2 + (sig.effects.input ? 2 : 0) + (sig.effects.output ? 3 : 0);
       expect(fn.arg_size() == count && fn.getReturnType()->isVoidTy(),
              "invalid framed entry");
       pointer(Region::Arguments);
       pointer(Region::Result);
-      if (sig.effects.input) {
-        expect(input, "missing input length");
+      if (sig.effects.input || sig.effects.memory) {
+        expect(input || !sig.effects.input, "missing input length");
         pointer(Region::Source);
-        args.push_back(input->length);
+        args.push_back(input ? input->length : z.bv_val(0, 64));
       }
-      if (sig.effects.output) {
-        captured.emplace(z);
+      if (sig.effects.output || sig.effects.memory) {
+        if (sig.effects.output)
+          captured.emplace(z);
         pointer(Region::Sink);
-        args.push_back(ByteEffects::capacity(z));
+        args.push_back(captured ? ByteEffects::capacity(z) : z.bv_val(0, 64));
         pointer(Region::Cursor);
       }
+      if (sig.effects.memory)
+        pointer(Region::Memory);
       result.resize(sig.result.width(), z.bv_val(0, 64));
       written.resize(result.size(), z.bool_val(false));
     } else {
@@ -731,8 +785,9 @@ struct Interpreter {
 
 LLVMResult evaluateLLVM(Inputs &frame, const Signature &sig, const Target &target,
                         NodeID root, const std::map<NodeID, std::string> &modules,
-                        CallEffects &calls) {
-  Interpreter ir(frame, calls);
+                        CallEffects &calls,
+                        const std::function<bool(const Term &)> &unreachable) {
+  Interpreter ir(frame, calls, unreachable);
   for (auto &[id, text] : modules)
     ir.load(id, text, target);
   auto *entry =

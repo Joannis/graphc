@@ -1,6 +1,7 @@
 #pragma once
 #include "ByteEffects.h"
 #include "CallEffects.h"
+#include <functional>
 
 namespace graphc::detail::symbolic {
 // Execute the compiler's actual IR, starting at its public worker ABI.
@@ -12,5 +13,6 @@ struct LLVMResult {
   std::optional<ByteEffects> bytes{};
 };
 LLVMResult evaluateLLVM(Inputs &, const Signature &, const Target &, NodeID root,
-                        const std::map<NodeID, std::string> &modules, CallEffects &);
+                        const std::map<NodeID, std::string> &modules, CallEffects &,
+                        const std::function<bool(const Term &)> &unreachable);
 } // namespace graphc::detail::symbolic

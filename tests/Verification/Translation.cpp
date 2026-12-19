@@ -179,6 +179,29 @@ TEST(Translation, ByteEffectsCompareObservedContentsAndProveAddressBounds) {
   }
 }
 
+TEST(Translation, StorageCommandsAndLiteralBytesMustMatchAtBothBoundaries) {
+  Signature sig{{Type::bytes()}, Type::I64, {false, false, true}};
+  Value length = Array{"length", a};
+  Signature make{{}, Type::bytes(), {false, false, true}};
+  Value literal = Array{"bytes_literal", "ABCD"};
+  auto target = Target::native();
+  for (auto check : {checkIR, checkMachine}) {
+    // Replace the implicit release with a length command. Both have a
+    // four-word request and a single reply, which this code ignores.
+    auto missing = check(target, "graphc_memory(ptr %1, i64 3,",
+                         "graphc_memory(ptr %1, i64 6,", length, sig);
+    EXPECT_EQ(missing.at("status"), Value("unsupported"));
+    EXPECT_NE(missing.at("reason").string().find("memory command"), std::string::npos);
+    for (auto &pending : {check(target, "store i64 %2,", "store i64 0,", length, sig),
+                          check(target, "ABCD", "ABCE", literal, make),
+                          check(target, "store i64 0,", "store i64 7,", literal, make)}) {
+      EXPECT_EQ(pending.at("status"), Value("unknown"));
+      EXPECT_EQ(pending.at("runtime_checked"), Value(false));
+      EXPECT_FALSE(pending.find("counterexample"));
+    }
+  }
+}
+
 TEST(Translation, CallFrameAndOperationIdentityMustMatchTheCheckedOrigin) {
   Signature sig{{Type::I64}, Type::I64, {}, {{"log.entry", {{Type::I64}, Type::I64}}}};
   Value body = Array{"external", "log.entry", a};
