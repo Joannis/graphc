@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .collections import collections_package
 from .composition import verified_operations
+from .coverage import durations, extrema, search
 from .encoding import encoding_package
 from .generics import generalize
 from .http import http_package
@@ -80,6 +81,26 @@ def releases():
     yield http_package()
     yield resource_package()
     yield service_resources()
+
+    for p in (math_package(), collections_package(), time_package()):
+        if p.name == "std.math":
+            numeric(p)
+            generalize(p)
+            extrema(p)
+        elif p.name == "std.collections":
+            sorting(p)
+            verified_operations(p)
+            generalize(p)
+            search(p)
+        else:
+            durations(p)
+        p.manifest["version"] = "2.4.0"
+        yield p
+    # assert_sorted pins the complete public is_sorted descriptor.
+    testing = testing_package()
+    testing.manifest["dependencies"]["std.collections"] = "^2.4.0"
+    testing.manifest["version"] = "2.4.0"
+    yield testing
 
 
 def main(output):

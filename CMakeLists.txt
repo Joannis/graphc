@@ -183,7 +183,7 @@ add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sou
   lib/API/Packages.cpp lib/API/Workspace.cpp lib/API/WorkspaceGraph.cpp lib/API/WorkspaceFiles.cpp
   lib/Packages/Conformance.cpp
   lib/API/SourceBuild.cpp lib/API/Application.cpp lib/API/ApplicationSource.cpp lib/API/ApplicationBuild.cpp
-  lib/API/Library.cpp lib/API/Discovery.cpp lib/API/LibraryComparison.cpp
+  lib/API/Library.cpp lib/API/Coverage.cpp lib/API/Discovery.cpp lib/API/LibraryComparison.cpp
   lib/API/Composition.cpp lib/API/Dataflow.cpp lib/API/Generics.cpp lib/API/Improvement.cpp
   lib/API/References.cpp lib/API/Expressions.cpp lib/API/Extract.cpp lib/API/Merge.cpp
   lib/API/Structural.cpp lib/API/Find.cpp lib/API/Refactor.cpp
@@ -201,7 +201,7 @@ add_custom_command(OUTPUT "${graphc_standard}"
           stdlib/encoding.py stdlib/strings.py stdlib/services.py stdlib/json.py stdlib/net.py
           stdlib/resources.py
           stdlib/http.py stdlib/http_head.py stdlib/http_syntax.py stdlib/http_body.py stdlib/http_response.py
-          stdlib/json_lines.py stdlib/specializations.py stdlib/composition.py stdlib/generics.py
+          stdlib/coverage.py stdlib/json_lines.py stdlib/specializations.py stdlib/composition.py stdlib/generics.py
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
   VERBATIM)
 target_sources(graphc_api PRIVATE lib/API/Standard.cpp "${graphc_standard}")

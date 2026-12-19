@@ -680,6 +680,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                           library::SelectedResult, library::CheckedFlow, library::Generic}},
         {"catalog", "Install a launcher-selected package set. Only direct exports and local "
                     "bindings are selectable."},
+        {"coverage", "Use stdlib.coverage to count current proofs, tests and missing "
+                     "contracts per export. Filter by package or root. verify checks only "
+                     "contracts. No assumption about adequacy or live adapters."},
         {"discovery", "Use stdlib.search for lexical hints. stdlib.find checks typed "
                       "requirements. Pass a request object or up to eight requests. Use "
                       "offset, limit, verbose and a pinned snapshot."},

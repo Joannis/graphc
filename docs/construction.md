@@ -1,0 +1,47 @@
+# Verified application construction
+
+Start with the [build](../README.md#build-from-a-clean-checkout) and
+[agent guide](agents.md). The examples below use the public interface and
+a temporary graph. Contracts, tests and analyses share the ordinary
+verification cache. A branch, a launcher policy and an execution environment
+are separate inputs. A successful scoped check never discharges a stronger
+publication policy.
+
+## Phase B · Verified applications
+
+| Milestone | Operation | What it establishes | Executable example |
+| --- | --- | --- | --- |
+| 29 | [`graph.verify_behavior`](rfcs/0108-application-behavior.md) | Preconditions, results, observable call order and data relationships across a typed call graph. The native replies in the model can vary independently. | [Behavior](../tests/Integration/behavior.py) |
+| 30 | [Structural induction](rfcs/0109-structural-induction.md) and [storage proofs](rfcs/0110-storage-proofs.md) | Strict descent of recursive values, flat sequence contents, lexical transfers and arena budgets. | [Trees](../tests/Integration/structural_induction.py), [storage](../tests/Integration/storage_proofs.py) |
+| 31 | [`graph.verify_transactions`](rfcs/0111-transactions.md) | Check histories of actual transition functions under a chosen isolation model. A crash, rollback, stale read or lost acknowledgement may change the result. | [Interleavings](../tests/Integration/transactions.py) |
+| 32 | [`graph.adapter_plan`](rfcs/0112-adapter-conformance.md) and `graphc build --probe` | Compare selected real native calls to reviewed replay fixtures. An operator can gate the build on these observations while retaining the adapter assumptions. | [Conformance](../tests/Integration/conformance.py) |
+| 33 | [`stdlib.coverage`](rfcs/0113-proof-coverage.md) | Inspect current proof and test evidence by published contract, package or statically reachable entry. | [Invalidation](../tests/Integration/proof_coverage.py), [installed packages](../tests/Integration/semantic_library.py) |
+
+```sh
+ctest --preset dev -R '^(api\.(behavior|structural_induction|storage_proofs|transactions|conformance|proof_coverage)|acceptance\.(standard_library|semantic_library))$'
+```
+
+### Rally acceptance application
+
+The companion workspace in `../graphpkg/packages` contains a checked
+two-player scoreboard. From that directory run `./test.sh` for an
+isolated build with an exact lock, the query cache audit, standalone
+adapter probes, live HTTPS and SQLite checks, and a warm versus fresh
+edit. Set `SANITIZE=1` for a sanitizer build of the tools. Set `BROWSER=1`
+with local Chromium and Playwright for the viewport checks. These tests
+run on loopback with temporary credentials and databases.
+
+The application checks the score transition and expected revision in
+the graph. It obtains a write transaction, rereads the current revision,
+writes the planned score and revision, checks the change count, commits,
+and only then acknowledges success. A stale form gets HTTP 409. Two
+separate clients can still request distinct changes after a refresh.
+
+Inspect `graph.app_obligations` and `graph.app_test` in the checked project.
+The named checks cover the transition, transaction model and protocol
+ordering. They rely on the interpretation of SQL, the connection and commit
+semantics, transport, host scheduler and OS. The interleaving model is
+finite. Three standalone command probes exercise a subset of the adapter
+against a disposable file. Revalidating their evidence runs zero live calls.
+The package coverage query counts public contracts and omits private
+helpers. None of these metrics certifies the whole service.

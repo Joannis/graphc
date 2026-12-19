@@ -94,6 +94,14 @@ element smaller than the threshold or returns the vector length.
 entire preceding prefix. The other four form the [verified ID file
 program](semantic-library.md#prove-a-multi-input-program).
 
+In 2.4, `math.min_index` and `math.max_index` return a proved witness
+position for nonempty vectors. `collection.index_of` proves the first match
+or absence. `collection.is_sorted` proves that acceptance implies adjacent
+order. `time.seconds`, `time.milliseconds` and `time.microseconds` check
+the representable interval and establish exact nanosecond results on it.
+Use the matching `std.testing` 2.4 release when upgrading `std.collections`.
+Its sortedness assertion pins the stronger public descriptor.
+
 The 2.3 releases of `std.collections` and `std.math` expose seven
 [generic declarations](../stdlib/generics.py). Both three-element sorting
 networks, first-below search, minimum, maximum and clamp accept integer

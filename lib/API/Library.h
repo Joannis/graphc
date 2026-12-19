@@ -47,6 +47,7 @@ struct Catalog {
   Match evaluate(const Entry &, const Value &request);
   std::vector<const Entry *> lookup(const Value &request) const;
   Value evidence(const Entry &, const Value &request, bool verbose);
+  Value coverage(const Value &request, const Value &args);
   Value challenges(const Entry &, const Value &request);
   Value inspect(std::string_view op, const Value &args, const Value &request);
   Value compose(std::string_view op, const Value &request);

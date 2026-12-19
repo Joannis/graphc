@@ -135,6 +135,18 @@ def discovery(client):
     assert catalog["stdlib.get_evidence"]["request"]["properties"]["verify"]["default"] is False
     guide = client.call("describe", topic="stdlib")
     assert "stdlib.find" in guide["operations"]
+    counts = request(client, "coverage", {"gap": "contract"}, limit=1)
+    assert counts["stats"]["query_executions"] == 0
+    assert counts["counts"]["specified"] + counts["total"] == counts["counts"]["exports"]
+    assert counts["counts"]["specified"] == counts["counts"]["proven"]
+    assert counts["counts"]["tested"] == counts["counts"]["exports"]
+    assert counts["packages"]["std.math"]["version"] == "2.4.0"
+    assert counts["packages"]["std.math"]["proven"] == 14
+    assert counts["packages"]["std.time"]["proven"] == 8
+    ordered = request(client, "coverage", {"capability": "collection.is_sorted"})
+    assert ordered["total"] == 1 and ordered["items"][0]["proven"]
+    sample = request(client, "coverage", {"gap": "external"}, limit=2)
+    assert sample["total"] > 2 and all(r["external"] for r in sample["items"])
     assert request(client, "find", guide["example"])["total"] == 2
     natural = request(
         client, "search", {"text": "transform an unordered collection into an ordered permutation"}

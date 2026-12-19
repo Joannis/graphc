@@ -27,8 +27,8 @@ in direct dependencies and locally registered functions can be selected.
 A release lock determines what is installed. A resolution determines which
 specific implementations and evidence a program uses.
 
-The eleven selected 2.x releases expose 139 implementations. Their 425
-obligations comprise 374 worker tests and 51 formal contracts. GraphC also
+The eleven selected 2.x releases expose 141 implementations. Their 447
+obligations comprise 387 worker tests and 60 formal contracts. GraphC also
 checks seven generic declarations. Every package exports a
 proved law. For example, `std.time.after` depends on the public
 `std.math.checked_add` theorem. Its time-domain contract and proof inputs
@@ -36,6 +36,20 @@ remain inspectable through `stdlib.get_evidence` with `verbose: true`.
 
 For a decoder that reports malformed input, search for `checked hexadecimal decoder`
 or request the [`encoding.hex_decode_checked` capability](stdlib.md#decode-untrusted-hex-text).
+
+## Inspect proof coverage
+
+```sh
+"$cli" call "$db" stdlib.coverage --args '{"request":{"gap":"proof"},"limit":5}' \
+  | jq '{counts,packages,examples:[.items[].name]}'
+```
+
+Set `request.root` to an entry UUID to audit its statically reachable
+package exports. Inspect `contracts` on a row for statements, assumptions
+and evidence keys. A default scan runs no tests and makes no solver
+queries. To verify the selected statements, use `request.verify`.
+A contract can establish a single bound or one direction of an implication.
+Inspect the property before relying on it. See [RFC 0113](rfcs/0113-proof-coverage.md).
 
 ## Find an ordered permutation
 
@@ -477,6 +491,7 @@ environment details, costs, exclusions and per-query reuse.
 | --- | --- |
 | `stdlib.search`, `stdlib.describe` | Retrieve short descriptions or use `verbose` to inspect the five records and their revisions. |
 | `stdlib.find`, `stdlib.get_implementations` | Filter for eligible implementations or inspect individual alternatives with reasons. |
+| `stdlib.coverage` | Count declared contracts, reusable proofs, tests and trust boundaries by export. |
 | `stdlib.get_generics`, `stdlib.generalize` | Inspect checked parametric declarations or propose one for a verified local implementation. |
 | `stdlib.get_contract`, `stdlib.get_assumptions` | Inspect typed formulas, domain restrictions, effects, grants and external assumptions. |
 | `stdlib.get_evidence` | Read cached tests and proofs, optionally for one `obligation`. Set `verify` to check missing evidence. |

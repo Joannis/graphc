@@ -483,6 +483,10 @@ const std::vector<Method> &methods() {
        "sizes"},
       true);
   static const std::vector<Method> methods{
+      {"stdlib.coverage",
+       "Audit public export contracts, current proof gaps, tests and external assumptions.",
+       {},
+       view({"id", "capability", "request", "requests", "verbose"}, true)},
       {"stdlib.search",
        "Rank capabilities using terms or descriptions. Text only guides retrieval.",
        {},
@@ -1073,6 +1077,25 @@ void validate(std::string_view op, const Value &args) {
 // Their semantic search schemas describe type patterns and assumptions.
 static void semanticFields(Object &fields, std::string_view op) {
   Object uuid{{"type", "string"}, {"format", "uuid"}};
+  if (op == "stdlib.coverage") {
+    Object extra;
+    extra["root"] = uuid;
+    extra["package"] = Object{{"type", "string"}};
+    extra["include_transitive"] = Object{{"type", "boolean"}};
+    extra["verify"] = Object{{"type", "boolean"},
+                             {"description", "Check contracts only. Tests stay read-only."}};
+    extra["gap"] = Object{{"enum", Array{"contract", "proof", "tests", "external", "index"}}};
+    extra["id"] = uuid;
+    extra["capability"] = Object{{"type", "string"}};
+    fields["request"] = Object{{"type", "object"},
+                               {"additionalProperties", false},
+                               {"properties", std::move(extra)}};
+    fields["requests"] = Object{{"type", "array"},
+                                {"minItems", 1},
+                                {"maxItems", 8},
+                                {"items", Object{{"$ref", "#/properties/request"}}}};
+    return;
+  }
   Object terms{{"type", "array"}, {"items", Object{{"type", "string"}}}, {"maxItems", 32}};
   for (auto name : {"properties", "features", "evidence", "objectives"})
     fields[name] = terms;

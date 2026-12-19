@@ -59,6 +59,10 @@ ORIGINAL = {
     # Generic declarations and representative proofs from 60e3c47.
     "std.collections@2.3.0": "1484adfcb0cdabdb53e47c8de12a66798d5b5d9dac9732ea785eb9ca7216004c",
     "std.math@2.3.0": "fcca272e802e931993072a8beb34e18ddbeabaad5b47ef0ccff89438b4a2707a",
+    "std.math@2.4.0": "5313f899501057864cddca3c759b3f31bc3a693859e321c4f30a2d3c914f77a0",
+    "std.collections@2.4.0": "9687a174d68d58d8bc9289f56eeb99b5b9f643d60fc1e065e980a2519f0db4fc",
+    "std.testing@2.4.0": "54d6bb3f75d3565a4cfe9bf8dd3b45ae189a49d0af977b6298147a7cec2a699d",
+    "std.time@2.4.0": "8184425247f3a3eb62daeab2c293601ec29c4b190468064b359fc926786778ee",
     # Service actions and HTTP/1.1 wire functions.
     "std.net@2.0.0": "9c3da82a339347b7284176584178ee254b0f118d1b6c43ac214fd275d4f1f448",
     "std.http@2.0.0": "bd8199d43d0c5a8f0425857758b45f7b4e881b42b76b799043814d6f841e8563",
@@ -236,6 +240,15 @@ def numeric(client, rng):
         client.call("math." + name, *args, error="assertion")
     vectors = [[rng.randrange(-20, 20) for _ in range(rng.randrange(1, 21))] for _ in range(20)]
     rows = [[xs] for xs in vectors]
+    for name, operation in (("min", min), ("max", max)):
+        client.batch("math." + name + "_of", rows, [operation(xs) for xs in vectors])
+        client.batch("math." + name + "_index", rows, [xs.index(operation(xs)) for xs in vectors])
+    for name, unit in (("seconds", 10**9), ("milliseconds", 10**6), ("microseconds", 1000)):
+        lo, hi = -((-MIN) // unit), MAX // unit
+        values = [lo, lo + 1, -1, 0, 1, hi - 1, hi]
+        client.batch("time." + name, [[x] for x in values], [x * unit for x in values])
+        for x in (lo - 1, hi + 1):
+            client.call("time." + name, x, error="assertion")
     client.batch("math.sum", rows, [sum(xs) for xs in vectors])
     client.batch("math.mean", rows, [statistics.mean(xs) for xs in vectors])
     for xs in (vectors[0], vectors[-1]):
@@ -259,6 +272,9 @@ def numeric(client, rng):
 def collections(client, rng):
     vectors = [[rng.randrange(-5, 6) for _ in range(n)] for n in range(32)]
     rows = [[xs] for xs in vectors]
+    client.batch("collections.is_sorted", rows, [xs == sorted(xs) for xs in vectors])
+    client.batch("collections.index_of", [[xs, 1] for xs in vectors],
+                 [xs.index(1) if 1 in xs else -1 for xs in vectors])
     client.batch("collections.sort", rows, [sorted(xs) for xs in vectors])
     client.batch("collections.reverse", rows, [xs[::-1] for xs in vectors])
     client.batch("collections.unique", rows, [list(dict.fromkeys(xs)) for xs in vectors])

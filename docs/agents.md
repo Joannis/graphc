@@ -606,6 +606,20 @@ to a later build through `--adapter-policy` or to the MCP launcher via
 for uncovered operations and outstanding assumptions. These checks cover
 only the observed fixture. See [RFC 0112](rfcs/0112-adapter-conformance.md).
 
+### Audit the contracts used by a program
+
+```json
+{"op":"stdlib.coverage","args":{"request":{"root":"<entry-uuid>","gap":"proof"},"limit":10}}
+```
+
+Read `counts` before looking at individual gaps. Each package includes
+its version and digest. A missing proof can mean an absent contract,
+invalidated evidence or an unresolved or refuted obligation. Use
+`request.verify` to recheck selected contracts without running tests.
+Use `gap` values `tests`, `external`, `contract` or `index` to inspect other
+gaps. A proof concerns only the declared property and its preconditions.
+See [RFC 0113](rfcs/0113-proof-coverage.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

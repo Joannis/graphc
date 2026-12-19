@@ -7,7 +7,9 @@ LLVM and MLIR handle compilation. A local SQLite store holds immutable program
 revisions and the evidence behind reusable work.
 
 The [language and verification guide](docs/language-and-verification.md)
-maps 16 workflows to MCP operations and runnable examples. Try the
+maps language features to MCP operations and runnable examples.
+The [construction guide](docs/construction.md) follows application
+behavior, transaction checks, native conformance and proof coverage. Try the
 [completion tracker](#verify-and-reload-a-completion-tracker) to test
 one graph against retries, power loss and a live code change.
 
