@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as work:
     run("cache", "export", producer, remote, "--sign", key, error="signer")
     key.chmod(0o600)
     batch = run("cache", "export", producer, remote, "--sign", key)
-    assert batch["worker"] == pin and batch["records"] == 6, batch
+    assert batch["worker"] == pin and batch["records"] == 6 and batch["version"] == 1, batch
     assert batch["snapshot"] == source["snapshot"]
     manifest = batch["manifest"]
     transfer = ("cache", "import", consumer, remote, manifest)

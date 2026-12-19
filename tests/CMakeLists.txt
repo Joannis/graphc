@@ -272,6 +272,9 @@ set_tests_properties(api.pgo PROPERTIES TIMEOUT 180)
 add_test(NAME api.tensor COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/tensor.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.tensor PROPERTIES TIMEOUT 180)
+add_test(NAME api.evidence_exchange COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/evidence_exchange.py --bin $<TARGET_FILE_DIR:graphc> ${device_browser_options})
+set_tests_properties(api.evidence_exchange PROPERTIES TIMEOUT 180)
 add_test(NAME api.device_validation COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/device_validation.py --bin $<TARGET_FILE_DIR:graphc> ${device_browser_options})
 set_tests_properties(api.device_validation PROPERTIES TIMEOUT 180)

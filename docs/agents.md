@@ -496,6 +496,17 @@ for every kernel. Keep the per-row reference checks enabled. Device
 compiler and hardware behavior remain assumptions. See
 [RFC 0129](rfcs/0129-device-validation.md).
 
+### Share analysis evidence across workers
+
+The CLI operator can verify under a policy and use
+`graphc cache export DB DIR --sign KEY --policy-file POLICY`
+on the same snapshot. A receiver can use
+`graphc cache import DB DIR MANIFEST --trust WORKER --expect-snapshot DIGEST`.
+The worker pin comes from the operator. Run verification locally under
+the intended policy. Inspect query reuse and executions separately.
+The MCP server cannot sign batches or grant trust. See
+[RFC 0130](rfcs/0130-analysis-exchange.md).
+
 ### Check event sequences
 
 Use `graph.verify_temporal` on a pure reducer or live step with `request.initial`.

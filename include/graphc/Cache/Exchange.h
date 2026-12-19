@@ -16,7 +16,7 @@ public:
   // digest match the producer's store.
   static Value publish(const Engine &validated, const Path &directory, const Path &key);
   static Value ingest(Store &store, const Path &directory, Digest manifest,
-                      Digest trustedWorker);
+                      Digest trustedWorker, std::optional<Digest> expectedSnapshot = {});
   // Requires an offline store. Derived results can depend on any imported entry.
   static int64_t clear(Store &store);
 };

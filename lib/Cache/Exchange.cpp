@@ -8,7 +8,7 @@ namespace graphc {
 namespace {
 using detail::Statement;
 using exchange::Directory;
-constexpr int64_t Version = 1;
+constexpr int64_t Legacy = 1, Extended = 2;
 constexpr int64_t MaxRecords = 1'000'000;
 constexpr size_t MaxPageRecords = 256;
 constexpr size_t PageBudget = 2 * 1024 * 1024;
@@ -17,16 +17,63 @@ constexpr std::array<std::string_view, 12> Builtins{
     "type_check",   "mlir",      "llvm_ir",      "compile", "run_test",    "verify_contract",
     "verify_proof", "reproduce", "check_module", "fixture", "type_layout", "constant_value"};
 
+// Only queries that can be observed through the published compiler and
+// evidence policy roots are transferable. In particular, never persist
+// stateful worker requests, launches or live adapter probes in a batch.
+constexpr std::string_view EvidenceQueries[] = {"verify_behavior",
+                                                "verify_temporal",
+                                                "verify_transactions",
+                                                "verify_distributed",
+                                                "verify_crash_consistency",
+                                                "spec_adequacy",
+                                                "validate_translation",
+                                                "finite_step",
+                                                "reachable_states",
+                                                "portable_theorem",
+                                                "derive_certificate",
+                                                "certificate",
+                                                "generic_theorem",
+                                                "algebraic_law",
+                                                "specialization",
+                                                "check_derivative",
+                                                "forward_ad",
+                                                "reverse_ad",
+                                                "check_optimization",
+                                                "profile_binding",
+                                                "profile_equivalence",
+                                                "equivalence",
+                                                "library_profile",
+                                                "library_binding",
+                                                "library_resource",
+                                                "library_bounds",
+                                                "library_resolution",
+                                                "contract_implication",
+                                                "resource_summary",
+                                                "gpu_mlir",
+                                                "metal",
+                                                "wgsl",
+                                                "wasm_object",
+                                                "wasm_bridge",
+                                                "wasm_link"};
 void expect(bool valid) {
   if (!valid)
     throw Error("attestation", "malformed or unsupported cache manifest");
 }
 
-void checkRecord(const Value &identity, const Value &trace) {
+int64_t checkQuery(std::string_view kind, const Value &parameters) {
+  if (std::ranges::find(Builtins, kind) != Builtins.end()) {
+    expect(parameters.isNull());
+    return Legacy;
+  }
+  expect(std::ranges::find(EvidenceQueries, kind) != std::end(EvidenceQueries));
+  expect(encode(parameters).size() <= 256 * 1024);
+  return Extended;
+}
+
+int64_t checkRecord(const Value &identity, const Value &trace) {
   auto &fields = identity.array();
-  expect(fields.size() == 6 && fields[0].integer() == 1 && fields[4].isNull());
-  auto &kind = fields[1].string();
-  expect(std::find(Builtins.begin(), Builtins.end(), kind) != Builtins.end());
+  expect(fields.size() == 6 && fields[0].integer() == 1);
+  auto version = checkQuery(fields[1].string(), fields[4]);
   expect(!fields[2].string().empty());
   NodeID::parse(fields[3].string());
   fields[5].object();
@@ -46,14 +93,13 @@ void checkRecord(const Value &identity, const Value &trace) {
     } else if (tag == "resolved" && r.size() == 3)
       Digest::parse(r[2].string());
     else if (tag == "query" && r.size() == 5) {
-      const auto &child = r[2].string();
-      expect(std::find(Builtins.begin(), Builtins.end(), child) != Builtins.end());
-      expect(r[3].isNull());
+      version = std::max(version, checkQuery(r[2].string(), r[3]));
       Digest::parse(r[4].string());
     } else {
       throw Error("attestation", "invalid dependency trace");
     }
   }
+  return version;
 }
 
 struct Publisher {
@@ -61,6 +107,7 @@ struct Publisher {
   Array pages;
   Array records;
   size_t pageSize = 0;
+  int64_t version = Legacy;
 
   void flush() {
     if (records.empty())
@@ -85,7 +132,7 @@ struct Publisher {
     expect(hash("query", identity) == result.identity &&
            hash("inputs", trace) == result.inputs);
     auto id = decode(identity), deps = decode(trace);
-    checkRecord(id, deps);
+    version = std::max(version, checkRecord(id, deps));
     // Keep a page small enough for the canonical decoder even with long traces.
     auto size = identity.size() + trace.size() + 80;
     if (records.size() == MaxPageRecords || pageSize + size > PageBudget)
@@ -137,26 +184,28 @@ Value CacheExchange::publish(const Engine &engine, const Path &path, const Path 
   for (const auto &[_, entry] : engine.memo)
     publisher.append(*store.db, entry.result, entry.loaded);
   publisher.flush();
-  auto message = encode(Array{Protocol, Version, signer.worker().hex(), view.digest().hex(),
-                              engine.memo.size(), std::move(publisher.pages)});
+  auto message =
+      encode(Array{Protocol, publisher.version, signer.worker().hex(), view.digest().hex(),
+                   engine.memo.size(), std::move(publisher.pages)});
   auto id = directory.put("cache-attestation", signer.sign(message));
-  return Object{{"worker", signer.worker().hex()},
-                {"manifest", id.hex()},
-                {"snapshot", view.digest().hex()},
-                {"records", engine.memo.size()},
-                {"bytes", directory.bytes()}};
+  return Object{{"version", publisher.version},  {"worker", signer.worker().hex()},
+                {"manifest", id.hex()},          {"snapshot", view.digest().hex()},
+                {"records", engine.memo.size()}, {"bytes", directory.bytes()}};
 }
 
 Value CacheExchange::ingest(Store &store, const Path &path, Digest manifest,
-                            Digest trustedWorker) {
+                            Digest trustedWorker, std::optional<Digest> expectedSnapshot) {
   Directory directory(path);
   auto envelope = directory.read("cache-attestation", manifest);
   auto signedValue = exchange::authenticate(envelope, trustedWorker);
   auto &header = signedValue.array();
-  expect(header.size() == 6 && header[0].string() == Protocol &&
-         header[1].integer() == Version);
+  expect(header.size() == 6 && header[0].string() == Protocol);
+  auto version = header[1].integer();
+  expect(version == Legacy || version == Extended);
   expect(header[2].string() == trustedWorker.hex());
   auto source = Digest::parse(header[3].string());
+  if (expectedSnapshot && *expectedSnapshot != source)
+    throw Error("snapshot_mismatch", "signed batch and selected snapshot differ");
   auto count = header[4].integer();
   expect(count > 0 && count <= MaxRecords);
   auto &pages = header[5].array();
@@ -172,7 +221,7 @@ Value CacheExchange::ingest(Store &store, const Path &path, Digest manifest,
     for (const auto &entry : entries.array()) {
       auto &row = entry.array();
       expect(++total <= count && row.size() == 3);
-      checkRecord(row[0], row[1]);
+      expect(checkRecord(row[0], row[1]) <= version);
       auto identity = encode(row[0]), trace = encode(row[1]);
       auto key = hash("query", identity);
       expect(!previous || *previous < key);
@@ -186,11 +235,9 @@ Value CacheExchange::ingest(Store &store, const Path &path, Digest manifest,
   }
   expect(total == count);
   transaction.commit();
-  return Object{{"worker", trustedWorker.hex()},
-                {"manifest", manifest.hex()},
-                {"source_snapshot", source.hex()},
-                {"records", total},
-                {"inserted", inserted},
+  return Object{{"version", version},         {"worker", trustedWorker.hex()},
+                {"manifest", manifest.hex()}, {"source_snapshot", source.hex()},
+                {"records", total},           {"inserted", inserted},
                 {"bytes", directory.bytes()}};
 }
 int64_t CacheExchange::clear(Store &store) {

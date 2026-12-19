@@ -103,12 +103,19 @@ Value cacheCommand(int argc, char **argv) {
     Store store(argv[3]);
     return Object{{"removed", CacheExchange::clear(store)}};
   }
-  if (op == "import" && argc == 8 && std::string_view(argv[6]) == "--trust") {
+  if (op == "import" &&
+      (argc == 8 || (argc == 10 && std::string_view(argv[8]) == "--expect-snapshot")) &&
+      std::string_view(argv[6]) == "--trust") {
     auto worker = Digest::parse(argv[7]), manifest = Digest::parse(argv[5]);
+    std::optional<Digest> snapshot;
+    if (argc == 10)
+      snapshot = Digest::parse(argv[9]);
     Store store(argv[3]);
-    return CacheExchange::ingest(store, argv[4], manifest, worker);
+    return CacheExchange::ingest(store, argv[4], manifest, worker, snapshot);
   }
-  throw Error("usage", "graphc cache keygen KEY | export DB DIR --sign KEY [options] | "
-                       "import DB DIR MANIFEST --trust WORKER | clear DB --all");
+  throw Error(
+      "usage",
+      "graphc cache keygen KEY | export DB DIR --sign KEY [options] | "
+      "import DB DIR MANIFEST --trust WORKER [--expect-snapshot DIGEST] | clear DB --all");
 }
 } // namespace graphc

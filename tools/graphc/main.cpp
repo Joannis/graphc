@@ -106,11 +106,12 @@ Value help(std::string_view command = {}) {
       {"snapshot", Array{"graphc snapshot export DB NEW_FILE [--module UUID] [view]",
                          "graphc snapshot import DB FILE [--branch NAME] [--expect DIGEST] "
                          "[--compose] [--allow-spec-changes] [options]"}},
-      {"cache", Array{"graphc cache keygen NEW_KEY",
-                      "graphc cache export DB DIR --sign KEY [--target TRIPLE] [--module "
-                      "UUID] [view] [options]",
-                      "graphc cache import DB DIR MANIFEST --trust WORKER",
-                      "graphc cache clear DB --all"}}};
+      {"cache",
+       Array{"graphc cache keygen NEW_KEY",
+             "graphc cache export DB DIR --sign KEY [--target TRIPLE] [--module "
+             "UUID] [view] [options]",
+             "graphc cache import DB DIR MANIFEST --trust WORKER [--expect-snapshot DIGEST]",
+             "graphc cache clear DB --all"}}};
   if (command.empty())
     return Object{{"commands", std::move(commands)},
                   {"help", "graphc COMMAND --help"},

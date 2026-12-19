@@ -122,6 +122,37 @@ TEST(CacheExchange, ExportRehashesEvictedBlobsBeforeWritingThem) {
   EXPECT_FALSE(std::filesystem::exists(rejected / hash("blob", std::string(1, '\0')).hex()));
 }
 
+TEST(CacheExchange, RejectsUnlistedOperationsAndParametersEvenInChildTraces) {
+  TemporaryStore tmp;
+  auto path = tmp.dir / "test.gckey";
+  CacheExchange::createWorker(path);
+  Store source(tmp.file);
+  auto tx = source.begin();
+  auto id = NodeID::named("policy.export");
+  tx.put(makeFunction(id, Signature{{}, Type::I64}, 42));
+  auto graph = tx.commit();
+  auto define = [&](Engine &engine) {
+    for (auto query : {"run_test", "launch"})
+      engine.define(query, "unlisted", Object{}, [](Context &ctx, NodeID id, const Value &) {
+        return ctx.read(id).revision.hex();
+      });
+    engine.define("verify_behavior", "test", Object{},
+                  [](Context &ctx, NodeID id, const Value &args) {
+                    return ctx.query(args.at("query").string(), id, true);
+                  });
+  };
+  Engine producer(source, graph);
+  define(producer);
+  for (auto query : {"run_test", "launch"}) {
+    Engine checked(source, graph, CacheMode::LookupOnly);
+    define(checked);
+    auto params = Object{{"query", query}};
+    auto expected = producer.run("verify_behavior", id, params);
+    EXPECT_EQ(checked.run("verify_behavior", id, params).output, expected.output);
+    EXPECT_THROW(CacheExchange::publish(checked, tmp.dir / "transfer", path), Error);
+  }
+}
+
 TEST(CacheExchange, MultiplePagesRequirePinnedSignatureEvenForRehashedFiles) {
   TemporaryStore tmp;
   auto key = tmp.dir / "worker.gckey";
