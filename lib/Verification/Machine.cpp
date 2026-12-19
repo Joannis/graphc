@@ -54,7 +54,7 @@ void setup(CPU &cpu) {
       cpu.store({Region::Stack, static_cast<int64_t>((i - 6) * 8)}, 64, value);
   };
   cpu.write("SP", Address{Region::Stack, 0});
-  if (signature.framed()) {
+  if (run.framed) {
     argument(0, Address{Region::Input, 0});
     argument(1, Address{Region::Output, 0});
     size_t i = 2;
@@ -382,7 +382,7 @@ void CPU::leave() {
   if (!s.frames.empty())
     return;
   Term value = immediate(0);
-  if (run.signature.framed()) {
+  if (run.framed) {
     auto output = [&](int64_t slot) {
       return little(8, [&](int64_t i) {
         auto it = s.output.find(slot * 8 + i);
@@ -470,14 +470,16 @@ Term CPU::raw(const Term &value) {
                              "object_nan_" + std::to_string(run.result.instructions));
 }
 
-LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target, NodeID root,
-                    const Objects &objects, size_t &peak, symbolic::CallEffects &calls,
+LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target,
+                    const symbolic::CPUEntry &abi, const Objects &objects, size_t &peak,
+                    symbolic::CallEffects &calls,
                     const std::function<bool(const Term &)> &unreachable) {
-  auto image = readImage(target, objects);
+  auto image = readImage(target, objects, abi);
   Execution run{image,
                 sig,
                 !target.triple.starts_with("x86_64"),
                 target.triple.starts_with("arm64-apple-"),
+                abi.framed,
                 frame.z,
                 calls,
                 unreachable,
@@ -490,7 +492,7 @@ LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target, N
   auto &entry = run.work.emplace_back(State{frame.z.bool_val(true), "", 0});
   CPU initial{run, entry};
   setup(initial);
-  initial.enter(hostSymbol(root, sig.framed(), sig.effects));
+  initial.enter(abi.name);
   while (!run.work.empty()) {
     auto state = std::move(run.work.back());
     run.work.pop_back();

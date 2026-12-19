@@ -1,5 +1,7 @@
 #include "../../tools/graph-runner/Tasks.h"
 #include "../../lib/Runtime/Reply.h"
+#include "../../lib/Verification/Analysis.h"
+#include "../../lib/Verification/TaskValidation.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Verification.h"
@@ -101,6 +103,64 @@ TEST(TaskGroup, AnEntryCannotMasqueradeAsAnOrdinaryPureCalleeOrExport) {
     EXPECT_NO_THROW(invalid.run("type_check", entry));
     EXPECT_THROW(invalid.run("type_check", other), Error);
     EXPECT_THROW(publicExports(invalid), Error);
+  }
+}
+
+TEST(TaskGroup, TranslationChecksChannelWiringAndEveryCompiledTaskEntry) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(leaf, unary, x));
+  tx.put(makeFunction(join, binary, Array{"sub", x, y}));
+  tx.put(group(declaration()));
+  auto view = tx.commit();
+  auto target = Target::native();
+  Engine checked(store, view);
+  registerSemantics(checked);
+  auto fn = Function::deserialize(checked.run("type_check", entry).bytes);
+  auto schedule = taskSchedule(view, entry).object();
+  EXPECT_NO_THROW(detail::validateTaskSchedule(fn, declaration(), schedule));
+  auto steps = schedule.at("steps").array();
+  auto last = steps.back().object();
+  auto args = last.at("args").array();
+  std::swap(args[0], args[1]);
+  last["args"] = args;
+  steps.back() = last;
+  schedule["steps"] = steps;
+  EXPECT_THROW(detail::validateTaskSchedule(fn, declaration(), schedule), Error);
+  for (bool object : {false, true}) {
+    Engine engine(store, view);
+    registerSemantics(engine);
+    auto corrupt = [&](std::string &ir) {
+      // Only the scheduler entry is faulty. Leave the sequential graph
+      // implementation and the task's ordinary entry unchanged.
+      auto begin = ir.find("define void @" + taskSymbol(entry, leaf));
+      auto at = ir.find("store i64 %5,", begin);
+      if (at == std::string::npos)
+        throw Error("test", "task entry missing");
+      ir.replace(at, std::string("store i64 %5,").size(), "store i64 0,");
+    };
+    engine.define("llvm_ir", "task_ir", object, [&](Context &ctx, NodeID id, const Value &) {
+      auto body = Function::deserialize(ctx.query("type_check", id));
+      auto ir = lowerMLIR(materialize(body), id, target);
+      if (!object && id == entry)
+        corrupt(ir);
+      return ir;
+    });
+    engine.define("compile", "task_object", object,
+                  [&](Context &ctx, NodeID id, const Value &) {
+                    auto ir = ctx.query("llvm_ir", id);
+                    if (object && id == entry)
+                      corrupt(ir);
+                    return emitObject(ir, id, target);
+                  });
+    detail::registerTranslation(engine, target, {});
+    auto proof =
+        decode(engine.run("validate_translation", entry, Object{{"stage", "backend"}}).bytes);
+    ASSERT_EQ(proof.at("status"), Value("disproven"));
+    EXPECT_EQ(proof.at("failed_stage"), Value(object ? "object" : "llvm_ir"));
+    EXPECT_EQ(proof.at("failed_task"), Value(leaf.str()));
+    EXPECT_EQ(proof.at("task_counterexample").at("args"), Value(Array{1}));
+    EXPECT_EQ(engine.events("jit_link"), 0u);
   }
 }
 

@@ -70,12 +70,46 @@ inline bool cpuHelper(std::string_view name) {
          name == "graphc_own_buffer";
 }
 
-// Defined implementation and entry names in the GraphC CPU ABI. The exact
-// entry for the requested signature is checked again at invocation.
-inline bool cpuSymbol(NodeID id, std::string_view name) {
-  return name == symbol(id) || name == entrySymbol(id) || name == frameSymbol(id) ||
-         name == inputSymbol(id) || name == hostSymbol(id, true, {false, true}) ||
-         name == hostSymbol(id, true, {true, true}) ||
-         name == hostSymbol(id, true, {false, false, true});
-}
+// The scheduler calls one framed thunk per distinct target in the
+// group module, including scalar tasks. Ordinary functions have exactly
+// one public host entry in addition to the implementation symbol.
+struct CPUEntry {
+  const std::map<NodeID, Function> &functions;
+  NodeID unit;
+  bool framed;
+  std::string name;
+  CPUEntry(const std::map<NodeID, Function> &functions, NodeID id,
+           std::optional<NodeID> group)
+      : functions(functions), unit(group.value_or(id)),
+        framed(group || functions.at(id).sig.framed()),
+        name(group ? taskSymbol(*group, id)
+                   : hostSymbol(id, framed, functions.at(id).sig.effects)) {}
+
+  size_t definitions(NodeID id) const {
+    auto &fn = functions.at(id);
+    return 1 + (fn.taskGroup ? fn.callees.size() : 1);
+  }
+  // A wrapper module contains references belonging to the other jobs.
+  // They may be absent from this worker's slice. An actual call into
+  // an absent procedure still fails at execution of the instruction.
+  bool sibling(std::string_view label) const {
+    auto &fn = functions.at(unit);
+    if (fn.taskGroup)
+      for (auto &[id, sig] : fn.callees)
+        if (!functions.contains(id) && label == symbol(id))
+          return true;
+    return false;
+  }
+  bool allows(NodeID id, std::string_view label) const {
+    if (label == symbol(id))
+      return true;
+    auto &fn = functions.at(id);
+    if (!fn.taskGroup)
+      return label == hostSymbol(id, fn.sig.framed(), fn.sig.effects);
+    for (auto &[target, sig] : fn.callees)
+      if (label == taskSymbol(id, target))
+        return true;
+    return false;
+  }
+};
 } // namespace graphc::detail::symbolic

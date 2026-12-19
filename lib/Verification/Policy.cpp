@@ -185,12 +185,12 @@ Value statistics(const Engine &engine, bool verbose) {
     if (name == "type_check" || name == "type_layout" || name == "constant_value" ||
         name == "check_module" || name == "verify_contract" || name == "verify_proof" ||
         name == "discover_invariants" || name == "invariant_candidate" ||
-        name == "validate_translation" || name == "verify_temporal" ||
-        name == "reachable_states" || name == "verify_crash_consistency" ||
-        name == "finite_step" || name == "verify_transactions" ||
-        name == "verify_distributed" || name == "certificate" || name == "portable_theorem" ||
-        name == "derive_certificate" || name == "check_certificate" ||
-        name == "spec_adequacy" || name == "verify_behavior" ||
+        name == "validate_translation" || name == "validate_task_entry" ||
+        name == "verify_temporal" || name == "reachable_states" ||
+        name == "verify_crash_consistency" || name == "finite_step" ||
+        name == "verify_transactions" || name == "verify_distributed" ||
+        name == "certificate" || name == "portable_theorem" || name == "derive_certificate" ||
+        name == "check_certificate" || name == "spec_adequacy" || name == "verify_behavior" ||
         name == "check_optimization" || name == "profile_equivalence" ||
         name == "check_derivative" || name == "generic_theorem" || name == "algebraic_law" ||
         name == "specialization" || name == "resource_summary" || name == "library_bounds" ||

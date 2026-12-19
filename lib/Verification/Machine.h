@@ -52,7 +52,7 @@ struct Procedure {
 };
 using Image = std::map<std::string, Procedure, std::less<>>;
 using Objects = std::map<NodeID, std::string>;
-Image readImage(const Target &, const Objects &);
+Image readImage(const Target &, const Objects &, const symbolic::CPUEntry &);
 
 // Pointers may be copied and spilled, but never observed as integers.
 // Only bounded byte regions permit symbolic address calculations.
@@ -104,7 +104,7 @@ struct State {
 struct Execution {
   const Image &image;
   const Signature &signature;
-  bool arm, darwin;
+  bool arm, darwin, framed;
   z3::context &z;
   symbolic::CallEffects &calls;
   const std::function<bool(const Term &)> &unreachable;
@@ -191,7 +191,7 @@ struct CPU {
   void x86(const Instruction &);
 };
 
-LLVMResult evaluate(Inputs &, const Signature &, const Target &, NodeID root, const Objects &,
-                    size_t &peak, symbolic::CallEffects &,
+LLVMResult evaluate(Inputs &, const Signature &, const Target &, const symbolic::CPUEntry &,
+                    const Objects &, size_t &peak, symbolic::CallEffects &,
                     const std::function<bool(const Term &)> &unreachable);
 } // namespace graphc::detail::machine

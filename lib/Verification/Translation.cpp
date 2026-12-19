@@ -4,6 +4,7 @@
 #include "Device.h"
 #include "LLVMExecution.h"
 #include "Machine.h"
+#include "TaskValidation.h"
 #include "WasmProgram.h"
 #include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/GuardCodes.h"
@@ -162,7 +163,7 @@ Term smallConjuncts(const Term &path) {
 // Compare the independently interpreted ABI outcome with the semantics of
 // the typed call graph. No runner output or candidate contract is assumed.
 std::string validate(Context &ctx, NodeID id, const Value &request, const Target &target,
-                     SolverOptions options) {
+                     SolverOptions options, std::optional<NodeID> group = {}) {
   const auto args = request.isNull() ? Value(Object{}) : request;
   for (auto &[key, value] : args.object())
     if (key != "candidate" && key != "requires" && key != "stage")
@@ -246,13 +247,21 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     auto read = [&](NodeID root) {
       if (browser || !kernel.empty())
         return closedProgram(ctx, root);
-      return readProgram(ctx, root, [](const Function &fn) {
-        if (fn.taskGroup)
-          throw Error("unsupported", "CPU task group requires scheduler validation",
-                      fn.id.str());
+      return readProgram(ctx, root, [&](const Function &fn) {
+        if (fn.taskGroup && fn.id != root)
+          throw Error("unsupported", "nested task group", fn.id.str());
       });
     };
     auto left = read(id);
+    if (group) {
+      // Only a task's own callees and its containing wrapper module
+      // determine its proof. The group query below checks the union.
+      auto owner = Function::deserialize(ctx.query("type_check", *group));
+      if (!owner.taskGroup || !owner.callees.contains(id) ||
+          owner.callees.at(id) != left.functions.at(id).sig ||
+          !left.functions.emplace(*group, std::move(owner)).second)
+        return answer("unsupported", "missing or inconsistent task entry");
+    }
     auto right = candidate == id ? std::optional<Program>{} : std::optional{read(candidate)};
     auto &source = left.functions.at(id);
     auto &sig = source.sig;
@@ -261,6 +270,64 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       return answer("incompatible", "different signatures");
     report["graph"] = left.closures.at(id).digest.hex();
     report["implementation"] = translated.closures.at(candidate).digest.hex();
+    if (source.taskGroup || translated.functions.at(candidate).taskGroup) {
+      if (candidate != id || (args.find("requires") && args.at("requires") != Value(true)))
+        return answer("unsupported", "task entries require the original, unrestricted group");
+      auto declaration = ctx.read(id).payload.at("tasks");
+      auto schedule = TaskGroup::parse(declaration).lower(sig, [&](NodeID task) {
+        return source.callees.at(task);
+      });
+      validateTaskSchedule(source, declaration, schedule);
+      report["task_group"] = describeTasks(schedule);
+      report["scheduler_checked"] = false;
+      report["boundary"] = "typed channel schedule and all worker entries in commit order";
+      // Independent, universal checks also cover jobs executed speculatively
+      // before a preceding error cancels their delivery.
+      Array wrappers;
+      std::map<NodeID, Value> checked;
+      uint64_t peak = 0, instructions = 0;
+      for (auto &[worker, signature] : source.callees) {
+        auto bytes = ctx.query("validate_task_entry", id,
+                               Object{{"worker", worker.str()}, {"stage", stage}});
+        auto proof = decode(bytes);
+        auto &status = proof.at("status").string();
+        if (status != "proven") {
+          report["failed_task"] = worker.str();
+          report["task_evidence"] = hash("blob", bytes).hex();
+          if (auto *witness = proof.find("counterexample"))
+            report["task_counterexample"] = *witness;
+          return answer(status, proof.find("reason") ? proof.at("reason").string()
+                                                     : "unresolved task entry");
+        }
+        wrappers.emplace_back(
+            Object{{"id", worker.str()}, {"evidence", hash("blob", bytes).hex()}});
+        for (auto &unit : proof.at("modules").array()) {
+          auto member = NodeID::parse(unit.at("id").string());
+          auto [it, fresh] = checked.emplace(member, unit);
+          if ((!fresh && it->second != unit) || !left.functions.contains(member))
+            return answer("unknown", "inconsistent task artifacts");
+        }
+        instructions += proof.at("expanded_instructions").unsignedInteger();
+        if (object)
+          peak = std::max(peak, proof.at("modeled_stack_bytes").unsignedInteger());
+      }
+      if (checked.size() != left.functions.size())
+        return answer("unknown", "incomplete task artifact coverage");
+      Array modules;
+      for (auto &[member, unit] : checked)
+        modules.push_back(std::move(unit));
+      report["modules"] = std::move(modules);
+      report["checked_wrappers"] = wrappers.size();
+      report["wrappers"] = std::move(wrappers);
+      report["expanded_instructions"] = instructions;
+      if (object) {
+        report["machine_code_checked"] = true;
+        report["modeled_stack_bytes"] = peak;
+      }
+      return answer("proven");
+    }
+    if (group)
+      report["task_entry"] = taskSymbol(*group, id);
     auto pre = checkPredicate(args.find("requires") ? args.at("requires") : Value(true), sig,
                               false, "requires");
     Signature domainSig = sig;
@@ -395,10 +462,10 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
           ctx.nonReusable();
         return status == z3::unsat;
       };
-      auto ir =
-          object ? machine::evaluate(frame, sig, target, candidate, modules, peak, calls,
-                                     unreachable)
-                 : evaluateLLVM(frame, sig, target, candidate, modules, calls, unreachable);
+      CPUEntry abi(translated.functions, candidate, group);
+      auto ir = object ? machine::evaluate(frame, sig, target, abi, modules, peak, calls,
+                                           unreachable)
+                       : evaluateLLVM(frame, sig, target, abi, modules, calls, unreachable);
       if (object) {
         report["machine_code_checked"] = true;
         report["modeled_stack_bytes"] = peak;
@@ -578,6 +645,15 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
 } // namespace
 
 void registerTranslation(Engine &engine, const Target &target, SolverOptions options) {
+  engine.define("validate_task_entry", GRAPHC_TRANSLATION_VERSION,
+                Object{{"target", target.identity()}, {"verifier", solverIdentity(options)}},
+                [options, target](Context &ctx, NodeID id, const Value &args) {
+                  auto &stage = args.at("stage");
+                  if (args.object().size() != 2 || (stage != "llvm_ir" && stage != "object"))
+                    throw Error("field", "expected a single CPU task translation stage");
+                  return validate(ctx, NodeID::parse(args.at("worker").string()),
+                                  Object{{"stage", stage}}, target, options, id);
+                });
   engine.define("validate_translation", GRAPHC_TRANSLATION_VERSION,
                 Object{{"target", target.identity()}, {"verifier", solverIdentity(options)}},
                 [options, target](Context &ctx, NodeID id, const Value &args) {

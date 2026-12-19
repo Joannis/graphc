@@ -182,3 +182,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0134 — Validate worker byte input, static text and captured output](rfcs/0134-byte-validation.md)
 - [0135 — Check ordered external calls through the worker ABI](rfcs/0135-call-validation.md)
 - [0136 — Validate storage and buffered calls across CPU lowering](rfcs/0136-storage-validation.md)
+- [0137 — Check scheduled channels and compiled task entries](rfcs/0137-task-validation.md)

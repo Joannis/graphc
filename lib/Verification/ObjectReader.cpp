@@ -150,7 +150,7 @@ struct Decoder {
     return {name(*sym, darwin), {}};
   }
 
-  void add(Image &image, NodeID id, const std::string &bytes) {
+  void add(Image &image, NodeID id, const std::string &bytes, const symbolic::CPUEntry &abi) {
     auto file = take(ObjectFile::createObjectFile(llvm::MemoryBufferRef(bytes, "graphc")));
     require(file->isLittleEndian() && file->isRelocatableObject() &&
                 file->getBytesInAddress() == 8 &&
@@ -178,14 +178,14 @@ struct Decoder {
                   *part == *section,
               "unexpected external definition");
       auto label = name(sym, darwin);
-      require(symbolic::cpuSymbol(id, label), "unexpected defined symbol");
+      require(abi.allows(id, label), "unexpected defined symbol");
       auto address = take(sym.getAddress());
       require(address < text.size() && starts.emplace(address, label).second,
               "invalid symbol offset");
     }
-    require(starts.size() == 2 && starts.begin()->first == 0 &&
+    require(starts.size() == abi.definitions(id) && starts.begin()->first == 0 &&
                 starts.begin()->second == symbol(id),
-            "expected one function and its worker entry");
+            "expected a function and its exact worker entries");
 
     std::map<int64_t, Relocation> relocs;
     for (auto part : file->sections()) {
@@ -327,15 +327,17 @@ struct Decoder {
 };
 } // namespace
 
-Image readImage(const Target &target, const Objects &objects) {
+Image readImage(const Target &target, const Objects &objects, const symbolic::CPUEntry &abi) {
   Decoder decoder(target);
   Image image;
   for (auto &[id, bytes] : objects)
-    decoder.add(image, id, bytes);
+    decoder.add(image, id, bytes, abi);
   for (auto &[name, body] : image)
     for (auto &[pc, op] : body.instructions)
       if (!op.target.empty() && op.target != "graphc_fail" && !symbolic::cpuHelper(op.target))
-        require(op.target.starts_with("graphc_fn_") && image.contains(op.target),
+        require(op.target.starts_with("graphc_fn_") &&
+                    (image.contains(op.target) ||
+                     (abi.allows(abi.unit, name) && abi.sibling(op.target))),
                 "call outside the pinned implementation closure");
   return image;
 }

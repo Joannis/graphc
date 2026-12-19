@@ -144,7 +144,7 @@ struct Interpreter {
               const std::function<bool(const Term &)> &unreachable)
       : z(frame.z), input(frame.bytes()), calls(calls), unreachable(unreachable) {}
 
-  void load(NodeID id, const std::string &text, const Target &target) {
+  void load(NodeID id, const std::string &text, const Target &target, const CPUEntry &abi) {
     llvm::SMDiagnostic diag;
     auto module = llvm::parseAssemblyString(text, diag, llvmContext);
     expect(module && !llvm::verifyModule(*module), "invalid module");
@@ -170,6 +170,7 @@ struct Interpreter {
         literals.emplace(&g, std::string(array->getNumElements(), '\0'));
       }
     }
+    size_t definitions = 0;
     for (auto &fn : *module) {
       expect(!fn.isVarArg() && fn.getCallingConv() == llvm::CallingConv::C &&
                  fn.hasExternalLinkage(),
@@ -183,10 +184,13 @@ struct Interpreter {
         expect(attr.isStringAttribute() && attr.getKindAsString() == "graphc.node" &&
                    attr.getValueAsString() == id.str(),
                "unexpected function attributes");
-      if (!fn.isDeclaration())
-        expect(fn.hasFnAttribute("graphc.node") && cpuSymbol(id, fn.getName()),
+      if (!fn.isDeclaration()) {
+        expect(fn.hasFnAttribute("graphc.node") && abi.allows(id, fn.getName()),
                "unrecognized definition");
+        ++definitions;
+      }
     }
+    expect(definitions == abi.definitions(id), "missing CPU function definition");
     units.emplace(symbol(id), std::move(module));
   }
 
@@ -730,7 +734,7 @@ struct Interpreter {
 
   // Use the ordinary control-flow interpreter for the public entry, including
   // its length guards and initialization of the shared output cursor.
-  Term wrapper(llvm::Function &fn, const Signature &sig, Term &returned) {
+  Term wrapper(llvm::Function &fn, const Signature &sig, Term &returned, bool framed) {
     Terms args;
     Addresses pointers;
     auto pointer = [&](Region region) {
@@ -738,7 +742,7 @@ struct Interpreter {
       args.push_back(z.bv_val(0, 64));
       pointers.emplace(fn.getArg(index), Address{region, z.bv_val(0, 64)});
     };
-    if (sig.framed()) {
+    if (framed) {
       size_t count = sig.effects.memory
                          ? 8
                          : 2 + (sig.effects.input ? 2 : 0) + (sig.effects.output ? 3 : 0);
@@ -771,7 +775,7 @@ struct Interpreter {
     }
     returned = z.bool_val(true);
     auto value = execute(fn, args, returned, 0, pointers);
-    if (!sig.framed())
+    if (!framed)
       return lane(value);
     for (auto &present : written)
       unsafe = unsafe || (returned && !present);
@@ -784,14 +788,13 @@ struct Interpreter {
 } // namespace
 
 LLVMResult evaluateLLVM(Inputs &frame, const Signature &sig, const Target &target,
-                        NodeID root, const std::map<NodeID, std::string> &modules,
+                        const CPUEntry &abi, const std::map<NodeID, std::string> &modules,
                         CallEffects &calls,
                         const std::function<bool(const Term &)> &unreachable) {
   Interpreter ir(frame, calls, unreachable);
   for (auto &[id, text] : modules)
-    ir.load(id, text, target);
-  auto *entry =
-      ir.units.at(symbol(root))->getFunction(hostSymbol(root, sig.framed(), sig.effects));
+    ir.load(id, text, target, abi);
+  auto *entry = ir.units.at(symbol(abi.unit))->getFunction(abi.name);
   expect(entry && !entry->isDeclaration(), "missing worker entry");
   for (size_t i = 0; i < frame.args.size(); ++i) {
     auto value = slots::pack(frame.args[i]);
@@ -799,7 +802,7 @@ LLVMResult evaluateLLVM(Inputs &frame, const Signature &sig, const Target &targe
       ir.words.push_back(slots::slice(value, j, 1));
   }
   auto returned = frame.z.bool_val(false);
-  auto output = ir.wrapper(*entry, sig, returned);
+  auto output = ir.wrapper(*entry, sig, returned, abi.framed);
   return {output,          returned,    ir.failure,
           ir.unsafe,       ir.cutoff,   ir.nanPath,
           ir.instructions, ir.floating, std::move(ir.captured)};

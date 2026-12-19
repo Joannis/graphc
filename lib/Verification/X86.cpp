@@ -280,13 +280,19 @@ void CPU::x86(const Instruction &i) {
       if (n <= 16)
         return put(reg(0), lowBits(value, n));
       auto data = number(value);
-      // The unsigned remainder cannot exceed its numerator, including
-      // SMT's x % 0 == x. Preserve a demonstrably zero-extended value
-      // through MOV32 to share the same 64-bit remainder expression.
+      // Unsigned quotient and remainder are bounded by the numerator
+      // for a nonzero divisor. Preserve that wide term through a MOV32
+      // on the narrow fast path. For zero, keep the exact SMT results
+      // (all ones for division, the numerator for remainder), even though
+      // reaching the hardware divide by zero is independently unsafe.
       if (n == 32 && width(data) == 64 && data.is_app() &&
-          data.decl().decl_kind() == Z3_OP_BUREM &&
-          (data.arg(0).extract(63, 32) == 0).simplify().is_true())
+          (data.decl().decl_kind() == Z3_OP_BUREM ||
+           data.decl().decl_kind() == Z3_OP_BUDIV) &&
+          (data.arg(0).extract(63, 32) == 0).simplify().is_true()) {
+        if (data.decl().decl_kind() == Z3_OP_BUDIV)
+          data = choose(data.arg(1) == 0, immediate(UINT32_MAX), data);
         return put(reg(0), data);
+      }
       return put(reg(0), narrow(data, n));
     }
   }

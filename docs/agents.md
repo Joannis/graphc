@@ -501,6 +501,14 @@ worker and the code that handles their replies. Use `graph.verify_behavior`
 for bounds, contents and ownership claims. A possible abstract mismatch
 stays unresolved. See [RFC 0136](rfcs/0136-storage-validation.md).
 
+### Validate scheduled tasks
+
+Request the CPU `backend` stage on the original task group. Inspect
+`task_group.schedule` and `wrappers` for the channel plan and the
+per-target evidence. A `task_counterexample` supplies inputs to the
+identified task. The scheduler and its timing still require separate
+checks. See [RFC 0137](rfcs/0137-task-validation.md).
+
 ### Check linked WebAssembly
 
 Call `graph.validate_translation` with `request:{"stage":"wasm"}`

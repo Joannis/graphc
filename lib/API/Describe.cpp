@@ -161,6 +161,9 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Use request.stage backend to also check relocatable object instructions and "
          "callee-saved registers. The CPU linker and worker remain trusted. "
          "Stage wasm validates the linked pure browser module and its graphc_run ABI."},
+        {"tasks", "For a group validate all worker entries and their channel schedule. "
+                  "Use the original group with no precondition. Inspect task_group, "
+                  "wrappers and scheduler_checked. The scheduler itself remains trusted."},
         {"storage", "CPU stages check the storage call sequence including implicit "
                     "releases, scratch frames and literal transfers. Tickets are opaque. "
                     "Check runtime_checked. Validate matching sites on the same function "

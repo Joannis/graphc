@@ -1,5 +1,6 @@
 #include "Analysis.h"
 #include "AnalysisQueries.h"
+#include "graphc/Semantics/Tasks.h"
 #include <algorithm>
 
 namespace graphc {
@@ -172,7 +173,8 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
     item["reusable"] = result.reusable;
     for (auto name : {"theorem", "digest", "reason", "stage", "method", "boundary",
                       "statement", "closure", "external_sites", "provider_checked",
-                      "external_model", "memory_commands", "memory_model", "runtime_checked"})
+                      "external_model", "memory_commands", "memory_model", "runtime_checked",
+                      "scheduler_checked", "checked_wrappers", "failed_task"})
       if (auto *detail = observation.find(name))
         item[name] = *detail;
     if (status != required || !result.reusable) {
@@ -190,6 +192,13 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
                   rule.id.str());
     }
     auto stage = translationStage(rule);
+    if (!stage.empty() && observation.find("task_group")) {
+      auto plan = taskSchedule(engine.view(), rule.id);
+      if (plan.isNull() || Value(describeTasks(plan)) != observation.at("task_group"))
+        throw Error("nonreproducible", "task schedule differs from translation evidence",
+                    rule.id.str());
+      item["task_group"] = observation.at("task_group");
+    }
     if (auto kernel = deviceTranslation(stage); !kernel.empty()) {
       require(observation.at("gpu_mlir_checked").boolean(), "missing GPU module validation");
       auto check = [&](std::string_view query, std::string_view field) {

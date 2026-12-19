@@ -12,7 +12,7 @@ struct LLVMResult {
   bool floating;
   std::optional<ByteEffects> bytes{};
 };
-LLVMResult evaluateLLVM(Inputs &, const Signature &, const Target &, NodeID root,
+LLVMResult evaluateLLVM(Inputs &, const Signature &, const Target &, const CPUEntry &,
                         const std::map<NodeID, std::string> &modules, CallEffects &,
                         const std::function<bool(const Term &)> &unreachable);
 } // namespace graphc::detail::symbolic
