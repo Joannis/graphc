@@ -31,7 +31,7 @@ integration test that uses the agent interface.
 | [Trace data across boundaries](agents.md#trace-classifications-through-packages) | `information_flow`, `graph.information_flow`, `graph.app_obligations` | Enforce declared classifications and report trusted native clears through application and package calls. | [Packages](../tests/Integration/information_flow.py) |
 | [Check storage](agents.md#check-crash-consistency) | `crash_consistency`, `graph.verify_crash_consistency` | Check interrupted writes, torn cells and repeated recovery in a storage model with explicit barriers. | [Journal](../tests/Integration/crash_consistency.py) |
 | [Check delivery](agents.md#check-repeated-and-reordered-delivery) | `distributed`, `graph.verify_distributed` | Check a finite workload against its reference under bounded retries, duplication, loss and reordering. | [Replicas](../tests/Integration/distributed.py) |
-| [Check a proof elsewhere](agents.md#export-and-check-an-executable-proof) | `certificates`, `graph.certificate`, `graph.check_certificate`, `graph-proof` | Verify a discrete executable contract against a trusted theorem pin without solver search. | [Proofs](../tests/Integration/certificates.py) |
+| [Check a proof elsewhere](agents.md#export-and-check-an-executable-proof) | `certificates`, `graph.certificate`, `graph.check_certificate`, `graph-proof` | Verify a discrete executable contract against a trusted theorem pin without solver search. | [Proofs](../tests/Integration/certificates.py), [trees](../tests/Integration/tree_proofs.py) |
 
 A tool returning a valid JSON reply may still report a failed obligation.
 Inspect the specific status, model assumptions and counterexample. An

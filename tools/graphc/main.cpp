@@ -55,7 +55,8 @@ Value help(std::string_view command = {}) {
               "[options] [--capabilities FILE [--record NEW_FILE] | --replay FILE] [--stdin] "
               "[--stream [--lines] [--chunk-bytes N]] [--stdout] [-- ARG ...]"},
       {"verify", "graphc verify DB [--target TRIPLE] [--module UUID] [view] [options]"},
-      {"certificate", "graphc certificate DB CONTRACT NEW_FILE [view] [--no-cache]"},
+      {"certificate", "graphc certificate DB CONTRACT NEW_FILE [view] [--no-cache] "
+                      "[--solver-ms N] [--solver-rlimit N]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"live", "graphc live DB --root UUID [--state JSON] [--check UUID] [--branch NAME] "

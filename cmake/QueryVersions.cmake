@@ -55,7 +55,7 @@ graphc_query_version(graphc_verification ADEQUACY 1 ${symbolic} lib/Verification
 set(certificate_kernel ${graph} ${types} ${sites} lib/Semantics/Check.cpp lib/Semantics/Detached.h
   include/graphc/Verification/Certificate.h lib/Proof/Decision.h lib/Proof/Circuit.cpp
   lib/Proof/Checker.cpp lib/Proof/Theorem.cpp)
-graphc_query_version(graphc_verification CERTIFICATE 1 ${certificate_kernel} lib/Verification/Certificates.cpp)
+graphc_query_version(graphc_verification CERTIFICATE 2 ${certificate_kernel} lib/Verification/Certificates.cpp)
 set(finite ${graph} ${sites} ${types} lib/Semantics/Check.cpp lib/Verification/ClosedProgram.h
   lib/Verification/Sampling.cpp lib/Verification/Sampling.h lib/Verification/Finite.cpp
   lib/Verification/Finite.h lib/Verification/Reachability.cpp lib/Verification/Reachability.h)

@@ -1,3 +1,4 @@
+#include "../../lib/Proof/Decision.h"
 #include "graphc/Semantics/Function.h"
 #include "graphc/Verification/Certificate.h"
 #include <bit>
@@ -81,6 +82,56 @@ TEST(Certificates, SignedArithmeticAndRightShiftAgreeAtBoundaries) {
         check(theorem("i8", expression("rem"), eq(a % b)));
       }
     }
+}
+
+TEST(Certificates, EveryThreeRowTreeBitPatternMatchesTheConcreteDomain) {
+  // A Boolean tree of capacity three uses three rows of (tag, span, bit).
+  // Evaluate the circuit directly for all 4096 assignments, bypassing both
+  // the solver and proof generator. Only two leaves and four pairs are legal.
+  struct Concrete : certificate::Decisions {
+    unsigned mask = 0;
+    Concrete() : Decisions(12) {}
+    bool bit(certificate::Ref r) const { return r < 2 ? r : (mask >> (r - 2)) & 1; }
+    certificate::Ref select(certificate::Ref test, certificate::Ref yes,
+                            certificate::Ref no) override {
+      return bit(test) ? yes : no;
+    }
+  } sample;
+  Object shape{{"variant", Object{{"leaf", Object{{"x", "bool"}}},
+                                  {"pair", Object{{"left", "self"}, {"right", "self"}}}}},
+               {"capacity", 3}};
+  auto pair = [&](Value a, Value b) {
+    return Array{"variant", shape, "pair", Object{{"left", a}, {"right", b}}};
+  };
+  auto leaf = [&](bool b) { return Array{"variant", shape, "leaf", Object{{"x", b}}}; };
+  Array arg{"arg", 0};
+  auto field = [&](std::string key) { return Array{"case_field", arg, "pair", key}; };
+  Array swap{"if", Array{"is_case", arg, "pair"}, pair(field("right"), field("left")), arg};
+  auto source = theorem(shape, swap, Array{"eq", Array{"result"}, arg});
+  auto fn = source.at("functions").at(subject).object();
+  fn["interface"] = Object{{"params", Array{shape}}, {"result", shape}};
+  source["functions"] = Object{{subject, fn}};
+  certificate::Bundle program(source);
+  auto id = NodeID::parse(claim);
+  ASSERT_EQ(certificate::inputBits(program, id), 12u);
+  // Variables 0..8 contain the low bits of each physical lane. The three
+  // high span bits follow at 9..11. Enumerate the legal encodings directly.
+  for (unsigned m = 0; m < 4096; ++m) {
+    sample.mask = m;
+    auto answer = certificate::circuit(program, id, sample);
+    bool single = m == 2 || m == 6;
+    constexpr unsigned pairHeader = 1 | (1 << 1) | (1 << 4) | (1 << 7) | (1 << 9);
+    bool two = (m & ~((1u << 5) | (1u << 8))) == pairHeader;
+    bool different = bool(m & (1u << 5)) != bool(m & (1u << 8));
+    ASSERT_EQ(sample.bit(answer.domain), single || two) << m;
+    ASSERT_EQ(sample.bit(answer.violation), two && different) << m;
+  }
+  auto full = pair(leaf(true), leaf(false));
+  EXPECT_NO_THROW(check(theorem(shape, full, true)));
+  EXPECT_THROW(check(theorem(shape, pair(full, leaf(false)), true)), Error);
+  EXPECT_THROW(check(theorem(shape, pair(full, full), true)), Error);
+  auto wrong = Array{"case_field", leaf(false), "pair", "left"};
+  EXPECT_THROW(check(theorem(shape, wrong, true)), Error);
 }
 
 TEST(Certificates, RejectsUnreachableAndMalformedProofBindings) {

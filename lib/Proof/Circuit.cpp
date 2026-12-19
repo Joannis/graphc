@@ -23,6 +23,9 @@ struct Frame {
 unsigned tagWidth(const Type &type) {
   return std::max<unsigned>(1, std::bit_width(type.labels().size() - 1));
 }
+unsigned spanWidth(const Type &type) {
+  return type.recursive() ? std::bit_width(type.nodeCapacity()) : 0;
+}
 void lanes(const Type &type, std::vector<unsigned> &sizes) {
   switch (type.kind()) {
   case Kind::Integer:
@@ -38,10 +41,14 @@ void lanes(const Type &type, std::vector<unsigned> &sizes) {
     sizes.push_back(1);
     break;
   case Kind::Variant:
-    if (type.recursive())
-      throw Error("unsupported", "recursive values need a different proof calculus");
-    sizes.push_back(tagWidth(type));
-    break;
+    for (size_t row = 0; row < type.nodeCapacity(); ++row) {
+      sizes.push_back(tagWidth(type));
+      if (type.recursive())
+        sizes.push_back(spanWidth(type));
+      for (size_t i = 0; i < type.length(); ++i)
+        lanes(type.part(i), sizes);
+    }
+    return;
   case Kind::Array:
   case Kind::Record:
     break;
@@ -59,7 +66,7 @@ size_t width(const Type &t) {
 }
 size_t offset(const Type &type, size_t index) {
   size_t sum = type.kind() == Kind::Result    ? 1
-               : type.kind() == Kind::Variant ? tagWidth(type)
+               : type.kind() == Kind::Variant ? tagWidth(type) + spanWidth(type)
                                               : 0;
   for (size_t i = 0; i < index; ++i)
     sum += width(type.part(i));
@@ -99,11 +106,45 @@ std::vector<unsigned> widths(const Bundle &bundle, NodeID id) {
   return sizes;
 }
 
+// Enumerate small top-level shapes in preorder. This is only an optimization.
+// Every substituted bit will be constrained by a guard, and those guards must
+// cover the independently computed canonical domain. Larger shape sets use
+// fully symbolic offsets.
+using Shape = std::vector<size_t>;
+std::vector<Shape> treeShapes(const Type &type) {
+  constexpr size_t Limit = 32;
+  std::vector<Shape> shapes;
+  Shape prefix, children;
+  for (size_t tag = 0; tag < type.labels().size(); ++tag)
+    children.push_back(std::ranges::count_if(type.caseFields(tag),
+                                             [](auto &field) { return field.self(); }));
+  auto extend = [&](auto &self, size_t pending) -> void {
+    if (pending == 0) {
+      shapes.push_back(prefix);
+      return;
+    }
+    for (size_t tag = 0; tag < children.size(); ++tag) {
+      if (shapes.size() > Limit)
+        return;
+      if (pending + prefix.size() + children[tag] > type.nodeCapacity())
+        continue;
+      prefix.push_back(tag);
+      self(self, pending - 1 + children[tag]);
+      prefix.pop_back();
+    }
+  };
+  extend(extend, 1);
+  if (shapes.size() > Limit)
+    shapes.clear();
+  return shapes;
+}
+
 struct Circuit {
   const Bundle &bundle;
   Decisions &d;
   Word index;
   size_t operations = 0, depth = 0, work = 0;
+  bool shapeSplit = false;
   Ref choose(Ref c, Ref yes, Ref no) {
     if (++work > 4 * 1024 * 1024)
       throw Error("budget", "portable Boolean circuit exceeds the work limit");
@@ -246,7 +287,93 @@ struct Circuit {
       throw Error("unsupported", "unsupported portable operation: " + std::string(name(op)));
     }
   }
-  Ref valid(const Type &type, const Word &bits) {
+  Word span(const Type &type, const Word &bits) {
+    return slice(bits, tagWidth(type), spanWidth(type));
+  }
+
+  Ref validTree(const Type &type, const Word &bits) {
+    // tree[i][n] accepts exactly one complete subtree starting at row i
+    // and occupying n rows. Child rows are strictly later, so no recursive
+    // assumption or guessed well-foundedness enters the circuit.
+    const size_t count = type.nodeCapacity(), stride = bits.size() / count;
+    std::vector<Word> tree(count, Word(count + 1));
+    std::vector<size_t> arity;
+    for (size_t k = 0; k < type.labels().size(); ++k)
+      arity.push_back(std::ranges::count_if(type.caseFields(k),
+                                            [](const auto &field) { return field.self(); }));
+    const auto maximum = *std::ranges::max_element(arity);
+    for (size_t i = count; i-- > 0;) {
+      auto row = slice(bits, i * stride, stride);
+      auto tag = slice(row, 0, tagWidth(type));
+      auto length = span(type, row);
+      auto payload = valid(type, row, true);
+      Word cases(maximum + 1);
+      for (size_t k = 0; k < arity.size(); ++k)
+        cases[arity[k]] = any(cases[arity[k]], equal(tag, word(k, tag.size())));
+
+      // prefix[n] ends just after the header and exactly k child trees.
+      auto limit = count - i;
+      Word prefix(limit + 1);
+      prefix[1] = 1;
+      for (size_t k = 0; k <= maximum && k < limit; ++k) {
+        if (cases[k])
+          for (size_t n = k + 1; n <= limit; ++n)
+            tree[i][n] = any(tree[i][n], all(cases[k], prefix[n]));
+        if (k == maximum)
+          break;
+        Word next(limit + 1);
+        for (size_t n = k + 1; n < limit; ++n)
+          if (prefix[n])
+            for (size_t m = 1; n + m <= limit; ++m)
+              next[n + m] = any(next[n + m], all(prefix[n], tree[i + n][m]));
+        prefix = std::move(next);
+      }
+      for (size_t n = 1; n <= limit; ++n)
+        tree[i][n] = all(tree[i][n], all(payload, equal(length, word(n, length.size()))));
+    }
+    Ref suffix = 1, legal = 0;
+    for (size_t n = count; n > 0; --n) {
+      legal = any(legal, all(tree[0][n], suffix));
+      suffix = all(suffix, equal(slice(bits, (n - 1) * stride, stride), Word(stride)));
+    }
+    return legal;
+  }
+
+  Word moveRows(const Type &type, Word data, const Word &steps, bool towardsFront) {
+    auto stride = data.size() / type.nodeCapacity();
+    for (size_t k = 0; k < steps.size(); ++k) {
+      if (!steps[k])
+        continue;
+      auto shift = stride * (size_t(1) << k);
+      Word next(data.size());
+      if (shift < data.size())
+        for (size_t i = 0; i < data.size() - shift; ++i)
+          next[towardsFront ? i : i + shift] = data[towardsFront ? i + shift : i];
+      data = mux(steps[k], next, data);
+    }
+    return data;
+  }
+
+  Word subtree(const Type &type, Word bits, size_t tag, size_t field) {
+    auto count = type.nodeCapacity(), stride = bits.size() / count;
+    bits = moveRows(type, std::move(bits), word(1, 1), true);
+    for (size_t i = 0; i < field; ++i)
+      if (type.caseFields(tag)[i].self()) {
+        auto skip = span(type, bits);
+        bits = moveRows(type, std::move(bits), skip, true);
+      }
+    auto length = span(type, bits);
+    for (size_t row = 1; row < count; ++row) {
+      auto active = less(word(row, length.size()), length);
+      for (size_t bit = row * stride; bit < (row + 1) * stride; ++bit)
+        bits[bit] = all(active, bits[bit]);
+    }
+    return bits;
+  }
+
+  Ref valid(const Type &type, const Word &bits, bool singleRow = false) {
+    if (type.recursive() && !singleRow)
+      return validTree(type, bits);
     auto kind = type.kind();
     if (type.scalar())
       return 1;
@@ -342,6 +469,13 @@ struct Circuit {
     }
     case Op::If: {
       auto cond = child(0);
+      // A split can make a match arm or a result comparison unreachable.
+      // Keep the condition's definedness even when its value is constant.
+      if (shapeSplit && cond.boolean() < 2) {
+        auto arm = child(cond.boolean() ? 1 : 2);
+        arm.safe = all(cond.safe, arm.safe);
+        return arm;
+      }
       auto yes = child(1);
       auto no = child(2);
       auto safe = all(cond.safe, choose(cond.boolean(), yes.safe, no.safe));
@@ -401,15 +535,35 @@ struct Circuit {
     case Op::Error: {
       auto tag = expr.op == Op::Variant ? word(number, tagWidth(expr.type))
                                         : word(expr.op == Op::Ok, 1);
+      auto header = tag.size();
       tag.resize(size, 0);
+      auto length = word(1, spanWidth(expr.type));
       Ref safe = 1;
       for (size_t i = 0; i < expr.inputs.size(); ++i) {
         auto field = child(i);
         safe = all(safe, field.safe);
-        auto position = expr.op == Op::Variant ? expr.type.caseFields(number).at(i).index
-                                               : size_t(expr.op == Op::Error);
-        put(expr.type, tag, position, field.bits);
+        if (expr.op != Op::Variant) {
+          put(expr.type, tag, size_t(expr.op == Op::Error), field.bits);
+          continue;
+        }
+        auto &slot = expr.type.caseFields(number).at(i);
+        if (!slot.self()) {
+          put(expr.type, tag, slot.index, field.bits);
+          continue;
+        }
+        auto extent = span(expr.type, field.bits);
+        auto placed = moveRows(expr.type, std::move(field.bits), length, false);
+        for (size_t bit = 0; bit < tag.size(); ++bit)
+          tag[bit] = any(tag[bit], placed[bit]);
+        // Check the full sum before narrowing. A wrapped length could
+        // otherwise make an over-capacity constructor appear admissible.
+        extent.push_back(0);
+        length.push_back(0);
+        length = add(length, extent);
+        safe = all(safe, neg(less(word(expr.type.nodeCapacity(), length.size()), length)));
+        length.pop_back();
       }
+      std::copy(length.begin(), length.end(), tag.begin() + header);
       return {std::move(tag), safe};
     }
     case Op::CaseIndex:
@@ -430,7 +584,15 @@ struct Circuit {
       bool variant = expr.op == Op::CaseField;
       auto which = variant ? number / MaxSlots : size_t(expr.op == Op::Unwrap);
       auto validTag = equal(tag, word(which, tag.size()));
-      auto field = variant ? type.caseFields(which).at(number % MaxSlots).index : number;
+      auto field = number;
+      if (variant) {
+        auto index = number % MaxSlots;
+        auto &slot = type.caseFields(which).at(index);
+        if (slot.self())
+          return {subtree(type, std::move(value.bits), which, index),
+                  all(value.safe, validTag)};
+        field = slot.index;
+      }
       return {part(type, value.bits, field), all(value.safe, validTag)};
     }
     case Op::Field:
@@ -483,6 +645,60 @@ struct Circuit {
     }
   }
 
+  Ref specializeTree(const Type &type, const Shape &shape, Word &bits) {
+    auto stride = bits.size() / type.nodeCapacity();
+    std::vector<size_t> lengths(type.nodeCapacity());
+    for (size_t i = shape.size(); i-- > 0;) {
+      auto end = i + 1;
+      for (auto &field : type.caseFields(shape[i]))
+        if (field.self())
+          end += lengths.at(end);
+      lengths[i] = end - i;
+    }
+    Ref guard = 1;
+    Word padding;
+    for (size_t i = 0; i < lengths.size(); ++i) {
+      auto head = word(i < shape.size() ? shape[i] : 0, tagWidth(type));
+      auto extent = word(lengths[i], spanWidth(type));
+      head.insert(head.end(), extent.begin(), extent.end());
+      guard = all(guard, equal(slice(bits, i * stride, head.size()), head));
+      std::copy(head.begin(), head.end(), bits.begin() + i * stride);
+      for (size_t k = 0; k < type.labels().size(); ++k) {
+        if (i < shape.size() && k == shape[i])
+          continue;
+        for (auto &field : type.caseFields(k)) {
+          if (field.self())
+            continue;
+          auto start = i * stride + offset(type, field.index);
+          auto size = width(type.part(field.index));
+          for (size_t j = start; j < start + size; ++j) {
+            padding.push_back(bits.at(j));
+            bits[j] = 0;
+          }
+        }
+      }
+    }
+    // These are still primary inputs. Descending variable order lets each
+    // new zero check share the complete previously established suffix.
+    std::ranges::sort(padding, std::greater<>{});
+    Ref empty = 1;
+    for (auto bit : padding)
+      empty = choose(bit, 0, empty);
+    return all(guard, empty);
+  }
+
+  Obligation evaluate(const Claim &claim, const Function &fn, Frame frame) {
+    auto pre = eval(claim.pre, frame);
+    frame.claim = &claim;
+    auto body = eval(fn.body, frame);
+    frame.claim = nullptr;
+    frame.result = std::move(body.bits);
+    auto post = eval(claim.post, frame);
+    auto success = all(body.safe, all(post.safe, post.boolean()));
+    auto holds = all(pre.safe, choose(pre.boolean(), success, 1));
+    return {all(pre.safe, pre.boolean()), neg(holds)};
+  }
+
   Obligation run(NodeID id) {
     auto &claim = bundle.contracts.at(id);
     auto &fn = bundle.functions.at(claim.subject);
@@ -509,16 +725,28 @@ struct Circuit {
     }
     if (cursor < inputs.size())
       index = inputs.at(cursor);
-    auto pre = eval(claim.pre, frame);
-    frame.claim = &claim;
-    auto body = eval(fn.body, frame);
-    frame.claim = nullptr;
-    frame.result = std::move(body.bits);
-    auto post = eval(claim.post, frame);
-    auto domain = all(canonical, all(pre.safe, pre.boolean()));
-    auto success = all(body.safe, all(post.safe, post.boolean()));
-    auto holds = all(pre.safe, choose(pre.boolean(), success, 1));
-    return {domain, all(canonical, neg(holds))};
+    for (size_t i = 0; i < fn.sig.parameters.size(); ++i) {
+      const auto &type = fn.sig.parameters[i];
+      if (!type.recursive())
+        continue;
+      auto shapes = treeShapes(type);
+      if (shapes.empty())
+        continue;
+      shapeSplit = true;
+      Ref covered = 0, domain = 0, bad = 0;
+      for (const auto &shape : shapes) {
+        auto split = frame;
+        auto when = specializeTree(type, shape, split.args[i]);
+        covered = any(covered, when);
+        auto part = evaluate(claim, fn, std::move(split));
+        domain = any(domain, all(when, part.domain));
+        bad = any(bad, all(when, part.violation));
+      }
+      require(!all(canonical, neg(covered)), "incomplete shape split");
+      return {all(canonical, domain), all(canonical, bad)};
+    }
+    auto goal = evaluate(claim, fn, std::move(frame));
+    return {all(canonical, goal.domain), all(canonical, goal.violation)};
   }
 };
 } // namespace

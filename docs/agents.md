@@ -500,6 +500,12 @@ the digest from the consumer's trusted snapshot. No graph database or
 solver search is needed for the latter. See
 [RFC 0098](rfcs/0098-certificates.md) for proof scope and limits.
 
+[Bounded tree proofs](rfcs/0106-tree-certificates.md) can establish properties
+of constructors, projections and exhaustive matches over every canonical
+input of a recursive variant. Keep the executable call graph acyclic.
+Use the CLI to transport large proofs. `unknown` or `unsupported` issues
+no proof.
+
 ### Require a reviewed analysis before publication
 
 Launch with `--policy-file FILE` using [graphc.policy/2](rfcs/0102-analysis-policy.md).

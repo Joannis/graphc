@@ -90,8 +90,9 @@ complete proof. No abstract callee result is granted as an axiom.
 The first calculus models Booleans, fixed-width integers, signed and
 unsigned arithmetic, masking shifts, casts, guarded division, bounded
 folds, fixed arrays, records, enumerations, results and nonrecursive
-variants. Inactive payloads must be canonical. Floats, recursive types,
-dynamic storage, I/O, tasks, native calls, inductive annotations and
+variants. [Revision 2](0106-tree-certificates.md) also handles bounded
+recursive values. Inactive payloads must be canonical. Floats, recursive
+calls, dynamic storage, I/O, tasks, native calls, inductive annotations and
 special theorem kinds are outside this version. Traces about temporal
 progress or storage behavior are separate evidence. A proof here does
 not certify machine-code lowering, the host environment or an adapter.

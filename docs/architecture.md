@@ -151,3 +151,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0103 — Eligibility of executable inputs to semantic analyses](rfcs/0103-analysis-resolutions.md)
 - [0104 — Checked WebGPU batches with a WebAssembly reference](rfcs/0104-browser-gpu.md)
 - [0105 — Structured forms in expression operands](rfcs/0105-nested-forms.md)
+- [0106 — Portable proofs for bounded recursive values](rfcs/0106-tree-certificates.md)

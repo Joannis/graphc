@@ -231,7 +231,8 @@ Value describe(const SessionOptions &options, const Value &args) {
                 "FILE --expect THEOREM_DIGEST using an independently trusted theorem pin. No "
                 "database or solver search is needed for checking."},
         {"scope",
-         "Pure discrete computations over Boolean and fixed-width integer lanes. All "
+         "Pure discrete computations including bounded recursive variants, without recursive "
+         "calls. All "
          "reachable callees and their assumed contracts are included. Empty domains, "
          "unsupported operations and exhausted proof budgets never produce certificates."}};
   if (topic == "adequacy")
