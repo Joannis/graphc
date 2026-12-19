@@ -1057,6 +1057,18 @@ budget proof is reusable. The example checks the corrected program against
 Python integer arithmetic on 56 boundary pairs after restarting the server.
 The optional `--db` argument keeps the graph and its history for inspection.
 
+## Train a model and change its learning rate
+
+[Fit a line](examples/fit.py) to two points. GraphC specializes a typed
+loss function, differentiates it in reverse mode and runs gradient descent
+with the weights as live state. The rate changes after the first pass.
+The final weights are `[2, 1]`. See [the walkthrough](docs/language-and-verification.md#fit-a-line)
+to replay the same updates on Metal, WebAssembly and WebGPU.
+
+```sh
+python3 examples/fit.py --bin build/dev
+```
+
 ## Verify and reload a completion tracker
 
 Two jobs report completion with bits 1 and 2. Reports can arrive out of
@@ -1072,7 +1084,7 @@ work=$(mktemp -d)
 python3 examples/completion.py --bin build/dev --output "$work/tracker"
 ```
 
-The example keeps the SQLite graph and `exact.json`. It invokes
+The example keeps the SQLite graph, `policy.json` and `exact.json`. It invokes
 `graph-proof` with the theorem digest from the reviewed snapshot. That
 certificate covers the merge contract. Separate results cover temporal
 progress, delivery, durability and translation. See the

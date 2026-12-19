@@ -39,6 +39,56 @@ unsupported operation, unproved annotation, expired budget or open search
 frontier provides no permission to accept a candidate. Use `graph.explain`
 to inspect query dependencies. Check execution and reuse counters separately.
 
+## Fit a line
+
+The [training example](../examples/fit.py) uses the MCP interface to
+specialize squared error for two coordinates and the chosen precision.
+The second coordinate is always one, so the two weights are the slope
+and intercept. The inputs come from the line y = 2x + 1 at x = −1 and
+x = 1. A lexical lambda squares the residual of a dot product.
+
+```sh
+python3 examples/fit.py --bin build/dev
+python3 examples/fit.py --bin build/dev --precision f64
+```
+
+GraphC differentiates with respect to features, weights and target in
+one reverse pass. The update function takes the gradient field `d1` for
+the weights, multiplies it by the learning rate and subtracts it from
+the old state. Its action is the loss before that step. The three
+passes give the following results with these exactly representable inputs.
+
+| Pass | Rate | Losses in event order | Weights after the pass |
+| --- | ---: | --- | --- |
+| 1 | 0.125 | 1 and 9 | [1, 0.5] |
+| 2 | 0.25 | 0.25 and 2.25 | [2, 1] |
+| 3 | 0.25 | 0 and 0 | [2, 1] |
+
+Between the first and second pass, a reviewed reload changes the learning
+rate and preserves the weights. The program checks the new step against
+an attached fixed-point example. It replays the last four steps with the
+original input states and with the cache disabled. Use `--metal` on a Mac
+to compare those four rows against device execution. Independent GPU
+lanes require explicit input states.
+
+With `wasm-ld` and a WebGPU browser, export a checked f32 batch.
+
+```sh
+work=$(mktemp -d)
+python3 examples/fit.py --browser webgpu --output "$work/fit"
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$work/fit/browser"
+```
+
+Open `http://127.0.0.1:8000/` and enter the printed `batches` array.
+The checked device response should have the same four rows as `expected`.
+For a single update use
+`[[{"x":[-1,1],"y":-1},[1,0.5]]]`. It returns loss 0.25 and new weights
+[1.25, 0.25]. Use `--browser wasm` for the CPU-only page, which accepts
+one argument array without the outer batch dimension. See
+[the live comparison](../tests/Integration/training.py) for all four
+execution paths. These observations concern the selected points and
+precision. They establish no general convergence or rounding bound.
+
 ## Completion tracker
 
 [Run the example](../examples/completion.py) to exercise a single graph

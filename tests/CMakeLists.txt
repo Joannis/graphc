@@ -67,6 +67,10 @@ set_tests_properties(cli.targets cli.library PROPERTIES TIMEOUT 180)
 add_test(NAME acceptance.completion COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples/completion.py --bin $<TARGET_FILE_DIR:graph-mcp>)
 set_tests_properties(acceptance.completion PROPERTIES TIMEOUT 180)
+add_test(NAME acceptance.training COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/training.py --bin $<TARGET_FILE_DIR:graph-mcp>
+  $<$<BOOL:${GRAPHC_WASM_LD}>:--browser> COMMAND_EXPAND_LISTS)
+set_tests_properties(acceptance.training PROPERTIES TIMEOUT 180)
 add_test(NAME acceptance.demos COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples/demos.py --bin $<TARGET_FILE_DIR:graph-mcp>)
 add_test(NAME api.selected COMMAND ${Python3_EXECUTABLE}
