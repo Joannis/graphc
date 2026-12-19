@@ -571,6 +571,17 @@ and a locked build. A counterexample may include a replay for
 host replies. Exercise a concrete host separately to check its behavior.
 See [RFC 0108](rfcs/0108-application-behavior.md).
 
+### Prove storage-sensitive behavior
+
+For a byte-copy operation from a view to a new owner of length `n`, require
+`["ge",["memory_limit"],["add",96,["mul",2,["length",["arg",0]]]]]`.
+This allows two descriptors and two payloads. In `ensures`, compare
+`["at",["result"],["proof_index"]]` to the original argument under an
+in-range guard. Use `memory_peak` for temporary reservations and
+`memory_used` for retained storage. A `fresh_arena` proof includes import.
+Expand closed storage helpers via `arena_calls` or query the whole
+supported call closure with `graph.verify_behavior`. See [RFC 0110](rfcs/0110-storage-proofs.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

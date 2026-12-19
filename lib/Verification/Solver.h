@@ -15,7 +15,7 @@ struct Specification {
   bool output = false;
   std::optional<Expr> invariant{};
   bool sharedArena = false;
-  std::optional<Expr> expansion{};
+  std::optional<Function> expansion{};
   // Private to the induction hypothesis. Never inherited by a consumer.
   std::optional<size_t> descent{};
 };
@@ -26,12 +26,13 @@ using Summaries = std::map<NodeID, std::vector<Specification>>;
 struct SummaryBudget {
   size_t remaining = FormulaSlots;
   Specification read(const Value &contract, const Signature &sig,
-                     std::optional<Expr> expansion = {});
+                     std::optional<Function> expansion = {});
 };
 // A contract over an initially empty arena cannot be used as a summary
 // in an arbitrary caller or as a pure helper in an equivalence comparison.
 bool needsFreshArena(const Function &fn, const Specification &spec);
-void requireModeledMemory(const Function &fn, bool fresh = false, bool shared = false);
+void requireModeledMemory(const Function &fn, bool fresh = false, bool shared = false,
+                          bool inlined = false);
 Digest statementHash(const Value &payload);
 struct SolverResult {
   Status status;

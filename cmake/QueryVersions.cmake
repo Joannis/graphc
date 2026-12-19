@@ -50,8 +50,8 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/Solver.h lib/Verification/Solver.cpp lib/Verification/Contracts.cpp
   include/graphc/Verification/Library.h lib/Library/Generics.h lib/Library/Generics.cpp
   lib/Verification/Parametric.cpp)
-graphc_query_version(graphc_verification CONTRACT 16 ${symbolic})
-graphc_query_version(graphc_verification BEHAVIOR 1 ${symbolic} lib/Verification/ClosedProgram.h lib/Verification/Behavior.cpp)
+graphc_query_version(graphc_verification CONTRACT 17 ${symbolic})
+graphc_query_version(graphc_verification BEHAVIOR 2 ${symbolic} lib/Verification/ClosedProgram.h lib/Verification/Behavior.cpp)
 graphc_query_version(graphc_verification ADEQUACY 1 ${symbolic} lib/Verification/Adequacy.cpp)
 set(certificate_kernel ${graph} ${types} ${sites} lib/Semantics/Check.cpp lib/Semantics/Detached.h
   include/graphc/Verification/Certificate.h lib/Proof/Decision.h lib/Proof/Circuit.cpp
@@ -102,7 +102,7 @@ graphc_query_version(graphc_verification PGO 1 ${symbolic} lib/Verification/Clos
 graphc_query_version(graphc_verification EQUIVALENCE 5 ${symbolic}
   include/graphc/Verification/Equivalence.h lib/Verification/Equivalence.cpp
   lib/Verification/Relation.h lib/Verification/Relation.cpp lib/Verification/StorageRelation.cpp)
-graphc_query_version(graphc_verification SMT 13 ${symbolic}
+graphc_query_version(graphc_verification SMT 14 ${symbolic}
   lib/Verification/SMTPrinter.h lib/Verification/SMTPrinter.cpp)
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
   tools/graph-runner/Metal.mm lib/Runtime/Accelerator.cpp

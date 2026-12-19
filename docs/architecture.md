@@ -155,3 +155,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0107 — Algebraic laws over helper calls and compound values](rfcs/0107-compound-laws.md)
 - [0108 — Application behavior over typed call traces](rfcs/0108-application-behavior.md)
 - [0109 — Checked structural recursion on bounded variants](rfcs/0109-structural-induction.md)
+- [0110 — Owned sequence contracts across calls and control flow](rfcs/0110-storage-proofs.md)

@@ -11,7 +11,7 @@ static detail::Specification predicates(const Value &contract, const Signature &
 }
 
 detail::Specification detail::SummaryBudget::read(const Value &contract, const Signature &sig,
-                                                  std::optional<Expr> expansion) {
+                                                  std::optional<Function> expansion) {
   auto checked = predicates(contract, sig);
   auto charge = [&](auto &self, const Expr &expr) -> void {
     if (!expansion && (expr.op == Op::MemoryLimit || expr.op == Op::MemoryUsed ||
@@ -26,7 +26,7 @@ detail::Specification detail::SummaryBudget::read(const Value &contract, const S
   charge(charge, checked.pre);
   charge(charge, checked.post);
   if (expansion) {
-    charge(charge, *expansion);
+    charge(charge, expansion->body);
     checked.expansion = std::move(expansion);
   }
   return checked;
@@ -127,7 +127,7 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
     throw Error("unsupported", "arena_calls requires the memory effect", id.str());
   spec.sharedArena = calls != nullptr;
   bool fresh = detail::needsFreshArena(fn, spec);
-  detail::requireModeledMemory(fn, fresh, spec.sharedArena);
+  detail::requireModeledMemory(fn, fresh, spec.sharedArena, spec.sharedArena);
   if (fresh && node.payload.find("invariant"))
     throw Error("unsupported", "inductive checkpoints do not capture mutable storage",
                 subject.str());
@@ -151,11 +151,15 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
                   "each assumption must describe a non-recursive direct callee", id.str());
     bool expand = calls && std::ranges::find(calls->array(), Value(assumed.str())) !=
                                calls->array().end();
+    if (claim.spec.sharedArena && !expand && claim.fn.callees.at(callee).hasCollections())
+      throw Error("unsupported",
+                  "collection calls in a shared arena require explicit expansion",
+                  callee.str());
     auto &cases = claim.callees[callee];
     if (!cases.empty() && (expand || cases.front().expansion))
       throw Error("unsupported", "expected exactly one contract for an expanded call",
                   assumed.str());
-    std::optional<Expr> expansion;
+    std::optional<Function> expansion;
     if (expand) {
       // Read the actual checked implementation. A summary's postcondition
       // alone never justifies a call with an already-populated arena.
@@ -165,7 +169,7 @@ Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
         throw Error("unsupported", "an expanded call must be a closed memory function",
                     callee.str());
       detail::requireModeledMemory(child, true);
-      expansion = std::move(child.body);
+      expansion = std::move(child);
     } else if (purpose == Purpose::Export && claim.fn.callees.at(callee).effects.memory &&
                cases.empty()) {
       // Export has no proof result to inspect. Verification instead depends

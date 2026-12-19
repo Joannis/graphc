@@ -108,9 +108,11 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
   if (budget < cost)
     throw Error("unsupported", "expanded formula exceeds 65536 slots");
   budget -= cost;
-  if (arena &&
-      (expr.op == Op::TryAllocate || (expr.op == Op::Let && expr.inputs[0].type.owner())))
+  if (arena && expr.op == Op::TryAllocate)
     return allocationScope(expr, args, result, live, record);
+  if (arena &&
+      (expr.op == Op::Allocate || expr.op == Op::TextLiteral || expr.op == Op::BytesLiteral))
+    return allocate(expr, args, result, live, record, nullptr);
   if (expr.memoryOperation() && expr.op != Op::Each)
     return collection(expr, args, result, live, record);
   auto child = [&](size_t index) {
@@ -153,13 +155,9 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     return z3::zext(z3::select(input->bytes, index), 56);
   }
   case Op::Argument:
-    return args.at(expr.number);
-  case Op::Local: {
-    const auto &binding = locals.at(locals.size() - 1 - expr.number);
-    if (arena && (expr.type.owner() || expr.type.kind() == Kind::Mut))
-      return z3::concat(slots::slice(binding, 0, 2), arena->resolve(binding).values.length);
-    return binding;
-  }
+    return load(expr, args.at(expr.number));
+  case Op::Local:
+    return load(expr, locals.at(locals.size() - 1 - expr.number));
   case Op::Constant:
   case Op::Literal:
   case Op::Record:
@@ -313,6 +311,8 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     locals.push_back(value);
     auto body = child(1);
     locals.pop_back();
+    if (cleanup && cleanup->locals.contains(&expr))
+      arena->release(arena->resolve(value), live);
     return body;
   }
   case Op::Each:
@@ -351,8 +351,10 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
       locals.pop_back();
       if (each)
         locals.pop_back();
+      if (cleanup && cleanup->locals.contains(&expr))
+        arena->release(arena->resolve(state), active);
       live = (live && !more) || active;
-      state = z3::ite(more, step, state);
+      state = selectValue(expr.type, more, step, state);
     }
     return state;
   }
@@ -383,7 +385,7 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     auto yes = eval(expr.inputs.at(1), args, result, yesPath, record);
     auto no = eval(expr.inputs.at(2), args, result, noPath, record);
     live = yesPath || noPath;
-    return z3::ite(condition, yes, no);
+    return selectValue(expr.type, condition, yes, no);
   }
   case Op::Not:
     return !child(0);
@@ -606,7 +608,7 @@ Term Translation::apply(NodeID id, const Expr &origin, const Terms &actuals, Ter
       throw Error("unsupported", "missing callee contract", id.str());
     // Function bodies are closed over their own arguments and lexical locals.
     // The byte input, output cursor and path guards belong to the whole call.
-    return eval(bodies->at(id).body, actuals, nullptr, live);
+    return invoke(bodies->at(id), actuals, live);
   }
 
   const auto &cases = it->second;
@@ -633,7 +635,7 @@ Term Translation::apply(NodeID id, const Expr &origin, const Terms &actuals, Ter
   // or identify separate invocations by equality of their arguments.
   if (cases.front().expansion) {
     application = &origin;
-    auto value = eval(*cases.front().expansion, actuals, nullptr, live);
+    auto value = invoke(*cases.front().expansion, actuals, live);
     application = nullptr;
     return value;
   }

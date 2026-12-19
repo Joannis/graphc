@@ -1,14 +1,16 @@
 #include "Symbolic.h"
 #include "graphc/Semantics/Storage.h"
+#include "llvm/Support/Endian.h"
 
 namespace graphc::detail::symbolic {
-// Storage identities are static in this fragment. Source zero is the
-// immutable input. Choices of owner, calls and escaping loans are excluded.
+// Source zero is the immutable input, 1..MaxParameters are immutable
+// argument snapshots. Higher tags identify execution blocks including
+// the merged snapshots of owners transferred through a conditional.
 SymbolicArena::Block *SymbolicArena::source(const Term &tag) {
   uint64_t id;
   if (!tag.simplify().is_numeral_u64(id))
     throw Error("unsupported", "conditional owner in a local allocation proof");
-  if (!id)
+  if (id <= MaxParameters)
     return nullptr;
   auto it = blocks.find(id);
   if (it == blocks.end())
@@ -68,12 +70,124 @@ Term SymbolicArena::grow(Block &block, const Term &live, const Term &minimum, bo
   return fits;
 }
 
-Term Translation::allocationScope(const Expr &expr, const Terms &args, const Term *result,
-                                  Term &live, bool record) {
-  const auto &allocation = expr.inputs.at(0);
-  if (allocation.op != Op::Allocate)
-    throw Error("unsupported", "local allocation proofs require direct alloc bindings");
-  auto capacity = eval(allocation.inputs.at(0), args, result, live, record);
+// The contract arguments retain the pre-state. The execution uses a
+// distinct arena tag for each imported sequence. Typed loans in the body
+// alias that block and copies snapshot the writes at the time of copying.
+Term Translation::execute(const Function &fn, Term &live) {
+  if (!arena)
+    return eval(fn.body, frame.args, nullptr, live);
+  Terms arguments = frame.args;
+  for (auto &[pos, source] : frame.collections) {
+    auto stride = gc_cost(source.type.storageFormat());
+    auto size = z.bv_val(GC_DESCRIPTOR_BYTES, 64) + source.length * z.bv_val(stride, 64);
+    require(live, z3::ule(size, arena->limit - arena->used), "argument_import", true,
+            fn.body);
+    arena->charge(live, size);
+    auto id = arena->next++;
+    arena->blocks.emplace(
+        id, SymbolicArena::Block{source, source.length, live, MaxProofIterations + 1});
+    arguments[pos] = z3::concat(z.bv_val(static_cast<uint64_t>(id), 64),
+                                z3::concat(z.bv_val(0, 64), source.length));
+  }
+  return invoke(fn, arguments, live);
+}
+
+Term Translation::invoke(const Function &fn, const Terms &arguments, Term &live) {
+  if (!arena || !fn.sig.effects.memory)
+    return eval(fn.body, arguments, nullptr, live);
+  // Reuse the same lexical cleanup plan as lowering. A move into a
+  // return, binding, or callee must not release its source at scope exit.
+  auto plan = checkOwnership(fn);
+  auto *outer = cleanup;
+  cleanup = &plan;
+  auto output = eval(fn.body, arguments, nullptr, live);
+  for (auto pos : plan.parameters)
+    arena->release(arena->resolve(arguments.at(pos)), live);
+  cleanup = outer;
+  if (fn.sig.result.owner()) {
+    auto &block = arena->resolve(output);
+    require(live, block.alive, "invalid_owner", true, fn.body);
+    output = z3::concat(slots::slice(output, 0, 2), block.values.length);
+  }
+  return output;
+}
+
+Term Translation::load(const Expr &expr, const Term &value) {
+  if (cleanup && (expr.type.owner() || expr.type.kind() == Kind::Mut)) {
+    auto length = arena->resolve(value).values.length;
+    return z3::concat(slots::slice(value, 0, 2), length);
+  }
+  return value;
+}
+
+Value Translation::concreteResult(const z3::model &model, const Term &output,
+                                  const Type &type) {
+  if (!type.owner())
+    return slots::concrete(model, output, type);
+  auto &sequence = arena->resolve(output).values;
+  size_t remaining = std::min(size_t(4096), FormulaSlots / (1 + sequence.writes.size()));
+  return sequence.concrete(model, remaining);
+}
+
+// Ownership checking has established that both arms transfer the same
+// bindings and that no loans escape. Give the selected owner a single
+// new symbolic tag, without allocating anything in the modeled arena.
+// Reads of the old arrays (including previously emitted bytes) keep their
+// immutable snapshots. Only spans from the chosen branch are active.
+Term Translation::selectValue(const Type &type, const Term &condition, const Term &yes,
+                              const Term &no) {
+  if (!arena || !type.owner())
+    return z3::ite(condition, yes, no);
+  auto &a = arena->resolve(yes), &b = arena->resolve(no);
+  if (&a == &b)
+    return z3::concat(slots::slice(yes, 0, 2), a.values.length);
+  if (a.values.positions || b.values.positions)
+    throw Error("unsupported", "conditional transfers of hash tables are not modeled");
+  auto count = a.values.writes.size() + b.values.writes.size();
+  if (count > MaxExpressionOperations || budget < count)
+    throw Error("unsupported", "conditional storage exceeds the formula budget");
+  budget -= count;
+  auto id = arena->next++;
+  SymbolicCollection values(z, type, id);
+  values.length = z3::ite(condition, a.values.length, b.values.length);
+  values.data = z3::ite(condition, a.values.data, b.values.data);
+  auto append = [&](const Term &take, const SymbolicCollection &source) {
+    for (const auto &span : source.writes)
+      values.writes.push_back(
+          {span.begin, z3::ite(take, span.end, span.begin), span.source, span.bias});
+  };
+  append(condition, a.values);
+  append(!condition, b.values);
+  auto out =
+      z3::concat(z.bv_val(uint64_t(id), 64), z3::concat(z.bv_val(0, 64), values.length));
+  arena->blocks.emplace(id, SymbolicArena::Block{std::move(values),
+                                                 z3::ite(condition, a.capacity, b.capacity),
+                                                 z3::ite(condition, a.alive, b.alive),
+                                                 std::max(a.maxLength, b.maxLength)});
+  return out;
+}
+
+Term Translation::allocate(const Expr &allocation, const Terms &args, const Term *result,
+                           Term &live, bool record, Term *success) {
+  std::string encoded;
+  size_t count = 0;
+  bool text = allocation.op == Op::TextLiteral;
+  auto capacity = z.bv_val(0, 64);
+  if (text || allocation.op == Op::BytesLiteral) {
+    // Use the canonical transfer encoding, just as for typed arguments.
+    // Charge for every store and bound the solver's array expression depth.
+    if (allocation.text->size() > (text ? 4 : 1) * MaxExpressionOperations)
+      throw Error("unsupported", "owned literal exceeds 4096 elements");
+    encoded = text ? allocation.type.encodeCollection(*allocation.text) : *allocation.text;
+    count = encoded.size() / (text ? 4 : 1);
+    if (count > MaxExpressionOperations || count > budget / 2)
+      throw Error("unsupported", "owned literal exceeds the formula budget");
+    budget -= 2 * count;
+    capacity = z.bv_val(uint64_t(count), 64);
+  } else if (allocation.op == Op::Allocate)
+    capacity = eval(allocation.inputs.at(0), args, result, live, record);
+  else
+    throw Error("unsupported", "expected a flat collection allocation");
   auto free = arena->limit - arena->used;
   auto header = z.bv_val(GC_DESCRIPTOR_BYTES, 64);
   auto stride = gc_cost(allocation.type.storageFormat());
@@ -81,31 +195,44 @@ Term Translation::allocationScope(const Expr &expr, const Terms &args, const Ter
   auto fits =
       z3::ule(capacity, z.bv_val((MaxMemoryBytes - GC_DESCRIPTOR_BYTES) / stride, 64)) &&
       z3::ule(header + capacity * cost, free);
-  bool attempt = expr.op == Op::TryAllocate;
-  if (!attempt)
+  if (success)
+    *success = fits;
+  else
     require(live, fits, "allocation", record, allocation);
-  auto yesPath = attempt ? live && fits : live;
+  auto active = live && fits;
   auto id = arena->next++;
   auto &block =
       arena->blocks
           .emplace(id, SymbolicArena::Block{SymbolicCollection(z, allocation.type, id),
-                                            capacity, yesPath})
+                                            capacity, active})
           .first->second;
-  block.values.length = z.bv_val(0, 64);
-  arena->charge(yesPath, header + capacity * cost);
-  locals.push_back(z3::concat(z.bv_val(static_cast<uint64_t>(id), 64), z.bv_val(0, 128)));
+  block.values.length = z.bv_val(uint64_t(count), 64);
+  block.maxLength = count;
+  for (size_t i = 0; i < count; ++i) {
+    uint32_t item = text ? llvm::support::endian::read32be(encoded.data() + 4 * i)
+                         : static_cast<unsigned char>(encoded[i]);
+    block.values.data = z3::store(block.values.data, z.bv_val(uint64_t(i), 64),
+                                  z.bv_val(item, text ? 21 : 8));
+  }
+  arena->charge(active, header + capacity * cost);
+  return z3::concat(z.bv_val(static_cast<uint64_t>(id), 64),
+                    z3::concat(z.bv_val(0, 64), block.values.length));
+}
+
+Term Translation::allocationScope(const Expr &expr, const Terms &args, const Term *result,
+                                  Term &live, bool record) {
+  auto fits = z.bool_val(false);
+  auto owner = allocate(expr.inputs.at(0), args, result, live, record, &fits);
+  auto yesPath = live && fits;
+  locals.push_back(owner);
   auto yes = eval(expr.inputs.at(1), args, result, yesPath, record);
   locals.pop_back();
-  arena->release(block, yesPath);
-  arena->blocks.erase(id);
-  if (!attempt) {
-    live = yesPath;
-    return yes;
-  }
+  if (cleanup && cleanup->locals.contains(&expr))
+    arena->release(arena->resolve(owner), yesPath);
   auto noPath = live && !fits;
   auto no = eval(expr.inputs.at(2), args, result, noPath, record);
   live = yesPath || noPath;
-  return z3::ite(fits, yes, no);
+  return selectValue(expr.type, fits, yes, no);
 }
 
 // Overlay the copied portion of the source array followed by each of its

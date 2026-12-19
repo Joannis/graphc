@@ -6,10 +6,15 @@ namespace graphc::detail {
 bool needsFreshArena(const Function &fn, const Specification &spec) {
   if (!fn.sig.effects.memory)
     return false;
-  bool needed = spec.sharedArena;
+  bool needed = spec.sharedArena || fn.sig.result.owner();
   auto visit = [&](const Expr &expr) {
-    needed |= expr.op == Op::Allocate || expr.op == Op::MemoryLimit ||
-              expr.op == Op::MemoryUsed || expr.op == Op::MemoryPeak;
+    needed |= expr.op == Op::Allocate || expr.op == Op::TextLiteral ||
+              expr.op == Op::BytesLiteral || expr.op == Op::MemoryLimit ||
+              expr.op == Op::MemoryUsed || expr.op == Op::MemoryPeak || expr.op == Op::Mut ||
+              expr.op == Op::Drop || expr.op == Op::Move ||
+              (expr.op >= Op::Push && expr.op <= Op::Remove) || expr.op == Op::Sort ||
+              expr.op == Op::SortBy || expr.op == Op::Clear ||
+              (expr.op == Op::Put && expr.memoryOperation());
   };
   eachExpression(fn.body, visit);
   eachExpression(spec.pre, visit);
@@ -17,22 +22,30 @@ bool needsFreshArena(const Function &fn, const Specification &spec) {
   return needed;
 }
 
-void requireModeledMemory(const Function &fn, bool fresh, bool shared) {
+void requireModeledMemory(const Function &fn, bool fresh, bool shared, bool inlined) {
   if (!fn.sig.effects.memory)
     return;
   auto reject = [&](std::string reason) {
     throw Error("unsupported", std::move(reason), fn.id.str());
   };
-  for (const auto &type : fn.sig.parameters)
+  auto storage = [&](const Type &type) {
     if (type.nested())
       reject("nested storage is outside the collection proof model");
-  if (fn.sig.result.collection())
-    reject("a returned allocation is outside the collection proof model");
-  if (fresh && (fn.sig.hasCollections() || (!shared && !fn.callees.empty())))
-    reject("a local allocation proof needs inline arguments and explicit call expansion");
+    if (fresh && type.collection() && type.storage().kind() != Type::Kind::Bytes &&
+        type.storage().kind() != Type::Kind::DynamicVector &&
+        type.storage().kind() != Type::Kind::Text)
+      reject("fresh arena inputs and returns must be flat sequences");
+  };
+  for (const auto &type : fn.sig.parameters)
+    storage(type);
+  storage(fn.sig.result);
+  if (!fresh && fn.sig.result.collection())
+    reject("a returned allocation requires a fresh arena");
+  if (fresh && !shared && !fn.callees.empty())
+    reject("a local allocation proof needs explicit call expansion");
   // A read-only summary keyed by a descriptor could otherwise be reused
   // after writes to the very same block.
-  if (shared)
+  if (shared && !inlined)
     for (auto &[id, sig] : fn.callees)
       if (sig.hasCollections())
         reject("a shared arena proof cannot pass storage to a summary");
@@ -40,8 +53,8 @@ void requireModeledMemory(const Function &fn, bool fresh, bool shared) {
     if (expr.type.nested())
       reject("nested storage is outside the collection proof model");
     if ((expr.op == Op::Fold || expr.op == Op::Each) && expr.type.indirect())
-      reject("a symbolic loop requires an inline accumulator");
-    if (expr.op == Op::Call && expr.type.collection())
+      storage(expr.type);
+    if (!inlined && expr.op == Op::Call && expr.type.collection())
       reject("a collection-returning call has no read-only summary");
     if (!expr.memoryOperation())
       return;
@@ -56,15 +69,15 @@ void requireModeledMemory(const Function &fn, bool fresh, bool shared) {
     case Op::Get:
     case Op::GetOr:
     case Op::Each:
-    case Op::Move:
-      if (fresh && expr.op == Op::Move)
-        reject("a local allocation proof cannot transfer ownership");
       return;
+    case Op::Move:
     case Op::Insert:
     case Op::TryInsert:
     case Op::Remove:
     case Op::Sort:
     case Op::SortBy:
+    case Op::TextLiteral:
+    case Op::BytesLiteral:
     case Op::Allocate:
     case Op::TryAllocate:
     case Op::Mut:
@@ -260,8 +273,11 @@ Term Translation::collection(const Expr &expr, const Terms &args, const Term *re
   const auto &source = expr.inputs[0].type;
   bool range = source.kind() == Kind::Range;
   auto size = slots::slice(value, range ? 1 : 2, 1);
-  if (expr.op == Op::Capacity && arena && source.kind() != Kind::View)
-    return arena->resolve(value).capacity;
+  if (expr.op == Op::Capacity && arena && source.kind() != Kind::View) {
+    // The pre-state arguments were imported at their exact length.
+    if (auto *block = arena->source(slots::slice(value, 0, 1)))
+      return block->capacity;
+  }
   if (expr.op == Op::Length || expr.op == Op::Capacity)
     return size;
   if (expr.op == Op::EmitBytes) {

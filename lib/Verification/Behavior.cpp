@@ -135,7 +135,7 @@ std::string behavior(Context &ctx, NodeID subject, const Value &request,
       if (op.buffers)
         throw Error("unsupported", "buffered adapter outside inline trace model: " + name,
                     fn.id.str());
-    requireModeledMemory(fn, fn.sig.effects.memory, true);
+    requireModeledMemory(fn, fn.sig.effects.memory, true, true);
   });
   auto &fn = code.functions.at(subject);
   auto &sig = fn.sig;
@@ -184,7 +184,7 @@ std::string behavior(Context &ctx, NodeID subject, const Value &request,
   }
 
   auto live = domain;
-  auto output = tx.eval(fn.body, frame.args, nullptr, live);
+  auto output = tx.execute(fn, live);
   auto returned = live;
   auto bound = observations.bind(frame, trace);
   auto assertion = tx.eval(post, bound, &output, live);
@@ -239,7 +239,7 @@ std::string behavior(Context &ctx, NodeID subject, const Value &request,
   if (!sig.capabilities.empty())
     example["replay"] = transcript(sig, trace, model);
   if (model.eval(returned, true).is_true()) {
-    example["actual"] = slots::concrete(model, output, sig.result);
+    example["actual"] = tx.concreteResult(model, output, sig.result);
     if (sig.effects.output)
       tx.describeOutput(example, model);
   }

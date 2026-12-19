@@ -1309,9 +1309,14 @@ Value describe(const SessionOptions &options, const Value &args) {
                       "[\"local\",0] is the accumulator and [\"local\",1] the completed "
                       "iteration count. Prove initiation, preservation and the exit claim. "
                       "SAT may describe an unreachable state and yields unknown."},
-        {"arena_calls", "Sorted subset of 1..8 assumption UUIDs. Check each closed memory "
-                        "body in the caller's arena. Requires inline arguments and results. "
-                        "Its fresh-entry postcondition is never assumed at the call."},
+        {"arena_calls",
+         "Sorted subset of 1..8 assumption UUIDs. Check each closed memory "
+         "body in the caller's arena. Expand all calls passing flat sequences. "
+         "Its fresh-entry postcondition is never assumed at the call."},
+        {"fresh_arena",
+         "With flat collection arguments and memory effects, use memory_limit for imports "
+         "and reservations. Argument expressions in ensures see the original data. Returned "
+         "owners and borrowed inputs remain charged at memory_used."},
         {"projection", "Set projection to graphc.guarantee/1 beside contract. List 1..16 "
                        "proved assumptions for the same pure inline subject. Only the "
                        "requested domain and postcondition flow to downstream proofs."},

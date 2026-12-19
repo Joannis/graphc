@@ -1,5 +1,6 @@
 #pragma once
 #include "../Semantics/Invariant.h"
+#include "../Semantics/Ownership.h"
 #include "Solver.h"
 #include "SymbolicOutput.h"
 
@@ -143,6 +144,8 @@ public:
   }
 
   Term eval(const Expr &, const Terms &, const Term *result, Term &live, bool record = true);
+  Term execute(const Function &, Term &live);
+  Value concreteResult(const z3::model &, const Term &, const Type &);
   Term apply(NodeID id, const Expr &origin, const Terms &actuals, Term &live);
   const Term &constraints() const { return assumptions; }
   const Term &outputLength() const { return emitted.length; }
@@ -205,6 +208,11 @@ public:
 private:
   ExternalTrace *trace = nullptr;
   std::optional<SymbolicArena> arena;
+  const Cleanup *cleanup = nullptr;
+  Term invoke(const Function &, const Terms &, Term &);
+  Term load(const Expr &, const Term &);
+  Term selectValue(const Type &, const Term &condition, const Term &yes, const Term &no);
+  Term allocate(const Expr &, const Terms &, const Term *, Term &, bool, Term *fits);
   Term allocationScope(const Expr &, const Terms &, const Term *, Term &, bool);
   Term mutate(const Expr &, const Terms &, const Term *, Term &, bool);
   Term byteArray(const Term &origin);

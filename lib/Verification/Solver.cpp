@@ -159,7 +159,7 @@ struct Problem : Inputs {
 
   Term evaluate(const Function &fn, const Specification &spec) {
     auto live = domain;
-    auto body = translation.eval(fn.body, args, nullptr, live);
+    auto body = translation.execute(fn, live);
     returned = live;
     auto post = translation.eval(spec.post, args, &body, live);
     translation.require(live, post, "postcondition", true, spec.post);
@@ -321,7 +321,7 @@ SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Functio
       translation.describeCheckpoint(example, failure, model);
       locateWitness(example, *failure.origin, ctx, *obligation, fn, spec);
       if (model.eval(problem.returned, true).is_true()) {
-        example["actual"] = slots::concrete(model, body, fn.sig.result);
+        example["actual"] = translation.concreteResult(model, body, fn.sig.result);
         if (fn.sig.effects.output)
           translation.describeOutput(example, model);
       }
