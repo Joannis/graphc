@@ -294,7 +294,7 @@ Value Session::call(std::string_view op, const Value &args) {
     return api::describe(options, args);
   if (op == "graph.requirements") {
     const auto &policy = options.policy;
-    Object header{{"format", EvidencePolicy::Format},
+    Object header{{"format", policy.format()},
                   {"require", describeRequirements(policy.global())}};
     policy.identify(header);
     if (auto digest = policy.publicInterface())
@@ -309,6 +309,9 @@ Value Session::call(std::string_view op, const Value &args) {
     for (const auto &[id, pin] : policy.pins())
       if (!filter || *filter == id)
         page.append([&] { return Object{{"id", id.str()}, {"revision", pin.hex()}}; });
+    for (const auto &rule : policy.analyses())
+      if (!filter || *filter == rule.id)
+        page.append([&] { return rule.value(); });
     return std::move(page).finish(std::move(header));
   }
   if (op == "graph.begin") {

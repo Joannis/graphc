@@ -2,6 +2,7 @@
 #include "graphc/Verification/Verification.h"
 
 namespace graphc::detail {
+void checkAnalyses(Engine &, Report &);
 void registerAdequacy(Engine &, SolverOptions);
 void registerCertificates(Engine &);
 void registerDistributed(Engine &);

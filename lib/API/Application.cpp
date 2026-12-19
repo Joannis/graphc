@@ -325,7 +325,7 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                 {"kind", source.service ? "service" : "command"},
                 {"snapshot", graph.digest().hex()},
                 {"checked", report.checked},
-                {"obligations", report.evidence.size()},
+                {"obligations", report.evidence.size() + report.analyses.size()},
                 {"packages", lock.packages.size()},
                 {"lock_digest", digest.hex()},
                 {"review", review.hex()},
@@ -336,6 +336,8 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                 {"database", host.database.string()},
                 {"unchanged", changes.empty()},
                 {"written", publish}};
+  if (!report.analyses.empty())
+    result["analysis_checks"] = report.analyses.size();
   if (rules || inspect) {
     checkedPolicy["enabled"] = bool(rules);
     checkedPolicy["outstanding"] = std::move(outstanding);
@@ -368,6 +370,8 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   if (browser) {
     if (evidence)
       throw Error("policy", "native object reproduction does not cover WebAssembly");
+    if (options.policy.requiresTranslation())
+      throw Error("policy", "CPU translation validation does not cover WebAssembly");
     if (source.service || source.transport || host.compile || !host.links.isNull() ||
         host.approvedPolicy || !sig.capabilities.empty())
       throw Error("wasm",

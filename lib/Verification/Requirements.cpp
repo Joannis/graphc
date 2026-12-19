@@ -54,11 +54,12 @@ EvidencePolicy::EvidencePolicy(Policy base) : builtin(base) {
 }
 
 EvidencePolicy EvidencePolicy::parse(const Value &document) {
-  if (document.at("format").string() != Format)
+  auto format = document.at("format").string();
+  if (format != Format && format != AnalysisFormat)
     throw Error("policy", "unsupported policy format");
   for (const auto &[field, ignored] : document.object())
     if (field != "format" && field != "require" && field != "subjects" && field != "pins" &&
-        field != "public_interface")
+        field != "public_interface" && !(format == AnalysisFormat && field == "analyses"))
       throw Error("policy", "unknown policy field");
   EvidencePolicy result;
   auto coverage = parseChecks(document.at("require"), false);
@@ -71,6 +72,20 @@ EvidencePolicy EvidencePolicy::parse(const Value &document) {
       result.pinned.emplace(NodeID::parse(id), Digest::parse(revision.string()));
   if (auto *api = document.find("public_interface"))
     result.exports = Digest::parse(api->string());
+  if (format == AnalysisFormat) {
+    auto &list = document.at("analyses").array();
+    if (list.empty() || list.size() > 32)
+      throw Error("policy", "expected 1..32 required analyses");
+    std::map<std::string, AnalysisRule> sorted;
+    for (auto &item : list) {
+      auto rule = AnalysisRule::parse(item);
+      auto key = encode(rule.value());
+      if (!sorted.emplace(key, std::move(rule)).second)
+        throw Error("policy", "duplicate analysis requirement");
+    }
+    for (auto &[key, rule] : sorted)
+      result.rules.push_back(std::move(rule));
+  }
   result.identity = hash("policy", encode(result.value()));
   return result;
 }
@@ -81,10 +96,16 @@ Object EvidencePolicy::value() const {
     subjects[id.str()] = describeRequirements(requirements);
   for (const auto &[id, digest] : pinned)
     pins[id.str()] = digest.hex();
-  Object result{{"format", Format},
+  Object result{{"format", format()},
                 {"require", describeRequirements(checks)},
                 {"subjects", std::move(subjects)},
                 {"pins", std::move(pins)}};
+  if (!rules.empty()) {
+    Array entries;
+    for (auto &rule : rules)
+      entries.emplace_back(rule.value());
+    result["analyses"] = std::move(entries);
+  }
   if (exports)
     result["public_interface"] = exports->hex();
   return result;

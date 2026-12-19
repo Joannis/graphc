@@ -571,8 +571,8 @@ const std::vector<Method> &methods() {
        {},
        {"topic"}},
       {"graph.requirements",
-       "Read the trusted publication policy and page through subject requirements and "
-       "pinned obligations. Use id for the rules on a single UUID.",
+       "Read the trusted publication policy and page through subject requirements, "
+       "pinned obligations and analysis rules. Use id for the rules on a single UUID.",
        {},
        {"id", "limit", "offset"}},
       {"graph.begin",

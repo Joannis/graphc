@@ -231,11 +231,12 @@ Reachability::Reachability(const Snapshot &snapshot, const EvidencePolicy &polic
   // The execution roots answer "unreachable". A declaration is removable
   // only if all references from other retained bindings are also absent.
   auto live = reachable;
+  auto analyses = policy.analysisRoots();
   for (auto subject : snapshot.select()) {
     if (live.contains(subject))
       continue;
     if (!declaration(snapshot.at(subject)) || policy.subjects().contains(subject) ||
-        policy.pins().contains(subject))
+        policy.pins().contains(subject) || analyses.contains(subject))
       live.insert(subject);
   }
   mark(snapshot, live);

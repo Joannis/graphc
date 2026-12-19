@@ -50,7 +50,13 @@ need no real network or disk faults.
 ```sh
 work=$(mktemp -d)
 python3 examples/completion.py --bin build/dev --output "$work/tracker"
+build/dev/graphc verify "$work/tracker/tracker.sqlite" --policy-file "$work/tracker/policy.json" --verbose
 ```
+
+The example writes a [launch policy](rfcs/0102-analysis-policy.md) with
+seven required analyses and the reviewed contract revision. The second
+command checks the updated graph under that same policy. In production,
+review the models independently and protect the file outside the draft.
 
 1. The merge takes two unsigned bytes, an incoming report and the old
    completion mask. A weak promise to include the incoming bits allows

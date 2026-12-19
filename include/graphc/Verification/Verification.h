@@ -40,6 +40,7 @@ struct Report {
   Array diagnostics;
   Array artifacts;
   std::optional<NodeID> target;
+  Array analyses{};
   bool ok() const;
   Value value(const Engine &engine, bool verbose = false) const;
 };

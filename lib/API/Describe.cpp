@@ -1048,6 +1048,10 @@ Value describe(const SessionOptions &options, const Value &args) {
     options.policy.identify(result, "publication");
     result["require"] = describeRequirements(options.policy.global());
     result["subjects"] = options.policy.subjects().size();
+    if (!options.policy.analyses().empty()) {
+      result["format"] = options.policy.format();
+      result["analyses"] = options.policy.analyses().size();
+    }
     result["pins"] = options.policy.pins().size();
     if (auto digest = options.policy.publicInterface())
       result["public_interface"] = digest->hex();

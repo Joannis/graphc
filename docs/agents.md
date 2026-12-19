@@ -476,6 +476,18 @@ the digest from the consumer's trusted snapshot. No graph database or
 solver search is needed for the latter. See
 [RFC 0098](rfcs/0098-certificates.md) for proof scope and limits.
 
+### Require a reviewed analysis before publication
+
+Launch with `--policy-file FILE` using [graphc.policy/2](rfcs/0102-analysis-policy.md).
+Use `graph.requirements` to page through the reviewed analyses and
+`graph.verify` without `id` to enforce them on a draft. Inspect
+`analysis_checks`, verbose results and diagnostics. A failed rule blocks
+a commit, build or live update. Run its `op`, `id` and `request` directly
+on that view to investigate. In a storage or delivery rule, obtain
+`references` from the reviewed specification and observer closure digests.
+Pin critical contract revisions independently. The [completion example](../examples/completion.py)
+builds such a policy and uses it across an implementation change.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`
@@ -1026,7 +1038,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | Operation | Arguments and behavior |
 | --- | --- |
 | graph.describe | Discover the overview, expression grammar, payloads, active policy or an executable example with optional `topic`. No graph data is read. |
-| graph.requirements | Inspect the launch policy. Lists subject rules and pinned test or contract revisions. Optional `id` filters that list. Global rules always apply. |
+| graph.requirements | Inspect the launch policy. Lists subject rules, pinned test or contract revisions and required analyses. Optional `id` filters that list. Global rules always apply. |
 | graph.packages | List installed libraries and public functions. Optional `name`, `verbose` and `include_lock`. |
 | graph.package_catalog | List releases in trusted sources. Optional `name`. |
 | graph.package_resolve | Resolve a `manifest` or check an exact `lock` against the catalog. Returns the lock and its digest. |

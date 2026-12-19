@@ -77,14 +77,32 @@ def models(ids):
     }
 
 
-def verify(call, ids):
+def verify(call, ids, rules=None):
     artifacts = {}
     for name, (method, subject, request) in models(ids).items():
         result = call(method, id=ids[subject], request=request)
         if result["status"] != "proven":
             raise RuntimeError(f"{name} unresolved: {result}")
         artifacts[name] = result["artifact"]
+        if rules is not None:
+            rule = {"op": "graph." + method, "id": ids[subject], "request": request}
+            # A change in the reference or observer requires a new review.
+            pins = {k: result[k] for k in ("specification", "observe") if k in request}
+            if pins:
+                rule["references"] = pins
+            rules.append(rule)
     return artifacts
+
+
+def review_policy(call, ids):
+    exact = ids["exact"]
+    rules = [{"op": "graph.adequacy", "id": exact, "request": {"intent": EXACT}},
+             {"op": "graph.certificate", "id": exact}]
+    artifacts = verify(call, ids, rules)
+    policy = {"format": "graphc.policy/2", "require": [],
+              "pins": {exact: call("query", id=exact, fields=[])["revision"]},
+              "analyses": rules}
+    return policy, artifacts
 
 
 def try_faults(call, ids):
@@ -135,13 +153,17 @@ def demonstrate(tools, work, browser):
         action = call("describe", topic="crash_consistency")["action"]
         ids = publish(call, tracker(action))
         faults = try_faults(call, ids)
-        before = verify(call, ids)
+        policy, before = review_policy(call, ids)
+    policy_file = work / "policy.json"
+    policy_file.write_text(json.dumps(policy, indent=2) + "\n")
+    with Client(mcp, db, "--policy-file", policy_file) as session:
+        call = session.call
         old = call("certificate", id=ids["exact"], request={"mode": "export"})
 
         # Change the implementation but preserve its contract and the active state.
         first = call("live_start", id=ids["step"], state=0)
         one = call("live_step", **pins(first), event=1)
-        assert one["state"] == 1 and not one["action"]
+        assert first["analysis_checks"] == 7 and one["state"] == 1 and not one["action"]
         publish(call, [{"op": "graph.mutate", "args": {
             "id": ids["merge"], "body": ["bit_or", OLD, EVENT]}}])
         after = verify(call, ids)
@@ -163,13 +185,15 @@ def demonstrate(tools, work, browser):
         assert proof_result["status"] == "proven"
         warm = call("certificate", id=ids["exact"])
         assert warm["stats"]["query_executions"] == 0
-    with Client(mcp, db, "--no-cache") as session:
+    with Client(mcp, db, "--no-cache", "--policy-file", policy_file) as session:
         fresh = verify(session.call, ids)
         assert fresh == after
     issued = run(cli, "certificate", db, ids["exact"], proof)
     checked = run(tools / "graph-proof", proof, "--expect", pin)
     assert checked["status"] == "proven" and checked["digest"] == issued["digest"]
     if browser:
+        # CPU IR validation cannot authorize a different backend. The browser
+        # export is a separate, explicitly requested demonstration.
         run(cli, "build", db, "--root", ids["step"], "--wasm", work / "browser")
     return {"ids": ids, "rejected": faults, "verified_artifacts": after,
             "live_states": [first["state"], one["state"], changed["state"], two["state"]],

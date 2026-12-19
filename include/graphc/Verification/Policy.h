@@ -12,16 +12,34 @@ enum class Requirement { Type, Effects, Unit, Integration, Contract, Reproduce }
 using Requirements = std::set<Requirement>;
 Array describeRequirements(const Requirements &);
 
+// An operator-supplied analysis on a specific function or contract.
+// Reference pins identify the closed model functions independently of
+// the implementation being checked.
+struct AnalysisRule {
+  NodeID id;
+  std::string operation;
+  Value request;
+  std::map<std::string, Digest, std::less<>> references;
+  static AnalysisRule parse(const Value &);
+  Object value() const;
+  bool contract() const;
+};
+
 // A trusted launch decision, independent of graph contents and evidence.
 // Both built-in names and external declarations use the same resolver.
 class EvidencePolicy {
 public:
   static constexpr std::string_view Format = "graphc.policy/1";
+  static constexpr std::string_view AnalysisFormat = "graphc.policy/2";
+  std::string_view format() const { return analyses().empty() ? Format : AnalysisFormat; }
   EvidencePolicy(Policy builtin = Policy::Default);
   static EvidencePolicy parse(const Value &);
   Object value() const;
   void identify(Object &result, std::string key = "policy") const;
 
+  const std::vector<AnalysisRule> &analyses() const { return rules; }
+  std::set<NodeID> analysisRoots() const;
+  bool requiresTranslation() const;
   const Requirements &global() const { return checks; }
   const std::map<NodeID, Requirements> &subjects() const { return selected; }
   const std::map<NodeID, Digest> &pins() const { return pinned; }
@@ -31,6 +49,7 @@ public:
 private:
   Policy builtin;
   Requirements checks{Requirement::Type, Requirement::Effects};
+  std::vector<AnalysisRule> rules;
   std::map<NodeID, Requirements> selected;
   std::map<NodeID, Digest> pinned;
   std::optional<Digest> exports, identity;

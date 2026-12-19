@@ -366,6 +366,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   if (build.wasm) {
     if (requireObjects)
       throw Error("policy", "native object reproduction does not cover a WebAssembly build");
+    if (read.requirePolicy && options.policy.requiresTranslation())
+      throw Error("policy", "CPU translation validation does not cover WebAssembly");
     auto module = linkWebAssembly(engine, *build.root);
     Object result{{"ok", true},
                   {"entry", build.root->str()},

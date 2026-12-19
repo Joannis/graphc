@@ -1,4 +1,5 @@
 #include "../Semantics/Functions.h"
+#include "Analysis.h"
 #include "Application.h"
 #include "Assertions.h"
 #include "graphc/Packages/Package.h"
@@ -162,11 +163,13 @@ Value Report::value(const Engine &engine, bool verbose) const {
   for (const auto &entry : evidence)
     if (verbose || !satisfied(entry))
       observations.push_back(entry.value());
-  if (verbose)
+  if (verbose) {
+    observations.insert(observations.end(), analyses.begin(), analyses.end());
     observations.insert(observations.end(), artifacts.begin(), artifacts.end());
+  }
   Object result{{"ok", ok()},
                 {"checked", checked},
-                {"obligations", evidence.size() + artifacts.size()},
+                {"obligations", evidence.size() + artifacts.size() + analyses.size()},
                 {"results", std::move(observations)},
                 {"diagnostics", diagnostics},
                 {"stats", statistics(engine, verbose)},
@@ -175,6 +178,8 @@ Value Report::value(const Engine &engine, bool verbose) const {
     result["target"] = target->str();
   else {
     required.identify(result);
+    if (!required.analyses().empty())
+      result["analysis_checks"] = analyses.size();
     if (required.global().contains(Requirement::Reproduce))
       result["reproducible_artifacts"] = artifacts.size();
   }
@@ -250,6 +255,15 @@ void checkPins(Report &report, const Snapshot &snapshot, const ExportTable &expo
         info["actual"] = node->revision.hex();
       report.diagnostics.push_back(std::move(info));
     }
+  }
+  for (const auto &rule : policy.analyses()) {
+    auto *node = snapshot.find(rule.id);
+    auto expected = rule.contract() ? NodeKind::Contract : NodeKind::Function;
+    if (!node || node->kind != expected)
+      report.diagnostics.push_back(diagnostic(
+          Error("missing_subject",
+                "expected " + std::string(name(expected)) + " for " + rule.operation,
+                rule.id.str())));
   }
   for (const auto &[id, checks] : policy.subjects()) {
     const auto *node = snapshot.find(id);
@@ -391,6 +405,8 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
   if (global.contains(Requirement::Integration) && !hasIntegration)
     report.diagnostics.push_back(
         diagnostic(Error("missing_integration", "policy requires an integration test")));
+  if (!target && report.ok() && !required.analyses().empty())
+    detail::checkAnalyses(engine, report);
   if (global.contains(Requirement::Reproduce) && report.ok()) {
     functions.clear();
     for (auto id : snapshot.select({NodeKind::Function}))

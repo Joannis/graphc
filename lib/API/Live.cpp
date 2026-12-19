@@ -110,6 +110,8 @@ std::shared_ptr<const LiveCode> prepare(Engine &engine, const SessionOptions &op
   Array proofs;
   for (auto &e : report.evidence)
     proofs.emplace_back(Array{e.obligation.str(), e.key.hex(), e.output.hex()});
+  for (auto &check : report.analyses)
+    proofs.emplace_back(Array{check.at("rule"), check.at("key"), check.at("evidence")});
   auto digest =
       hash("live-code/1",
            encode(Array{snapshot.digest().hex(), entry.str(), sig.description(),
@@ -264,7 +266,9 @@ Value Session::live(std::string_view op, const Value &args) {
   result["ok"] = true;
   result["status"] = start ? "started" : preview ? "preview" : "reloaded";
   result["stats"] = statistics(engine, verbose);
-  result["obligations"] = report.evidence.size();
+  result["obligations"] = report.evidence.size() + report.analyses.size();
+  if (!report.analyses.empty())
+    result["analysis_checks"] = report.analyses.size();
   if (before) {
     auto review =
         hash("live-review/1",
