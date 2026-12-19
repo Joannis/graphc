@@ -83,7 +83,8 @@ Array topics() {
           "temporal",
           "information_flow",
           "crash_consistency",
-          "distributed"};
+          "distributed",
+          "certificates"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -216,6 +217,21 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"bounds", "max_states, max_transitions, trace_offset. Exhausted search budgets "
                    "yield unknown. Failure traces include replica and message indices. The "
                    "model covers the supplied finite workload and transport bounds."}};
+  if (topic == "certificates")
+    return Object{
+        {"format", "graphc.certificate/1"},
+        {"workflow",
+         "Call graph.certificate on a contract id, optionally with request.mode pin (theorem "
+         "only) or export (include a small certificate). The default summary derives and "
+         "checks the proof. graph.check_certificate takes request.certificate and compares "
+         "against the current pinned theorem."},
+        {"cli", "graphc certificate DB CONTRACT NEW_FILE [view]. Verify with graph-proof "
+                "FILE --expect THEOREM_DIGEST using an independently trusted theorem pin. No "
+                "database or solver search is needed for checking."},
+        {"scope",
+         "Pure discrete computations over Boolean and fixed-width integer lanes. All "
+         "reachable callees and their assumed contracts are included. Empty domains, "
+         "unsupported operations and exhausted proof budgets never produce certificates."}};
   if (topic == "adequacy")
     return Object{
         {"format", "graphc.adequacy/1"},

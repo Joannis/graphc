@@ -12,10 +12,12 @@ constexpr size_t MaxFrame = 1024 * 1024;
 // checked once for the frame. Only escaped text needs decoding after that.
 class Parser {
 public:
-  explicit Parser(std::string_view text) : text(text) {}
+  explicit Parser(std::string_view text, size_t maxBytes = MaxFrame, size_t items = 100000)
+      : text(text), maxBytes(maxBytes), remaining(items) {}
   Value parse() {
-    if (text.size() > MaxFrame || !llvm::json::isUTF8(text))
-      fail("expected a UTF-8 request of at most 1 MiB");
+    if (text.size() > maxBytes || !llvm::json::isUTF8(text))
+      fail(maxBytes == MaxFrame ? "expected a UTF-8 request of at most 1 MiB"
+                                : "expected a UTF-8 document of at most 16 MiB");
     auto result = value(0);
     spaces();
     if (pos != text.size())
@@ -26,7 +28,7 @@ public:
 private:
   std::string_view text;
   size_t pos = 0;
-  size_t remaining = 100000;
+  size_t maxBytes, remaining;
   [[noreturn]] void fail(const char *message) const {
     throw Error("json", std::string(message) + " at byte " + std::to_string(pos));
   }
@@ -189,6 +191,9 @@ private:
 } // namespace
 
 Value parseJSON(std::string_view text) { return Parser(text).parse(); }
+Value parseDocument(std::string_view text) {
+  return Parser(text, 16 * MaxFrame, 1'000'000).parse();
+}
 bool readFrame(std::istream &input, std::string &line) {
   line.clear();
   bool oversized = false;

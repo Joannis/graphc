@@ -821,6 +821,16 @@ const std::vector<Method> &methods() {
        "exactly-once reference transition and optional replica agreement.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.check_certificate",
+       "Check a portable proof against the contract and implementation closure in this "
+       "snapshot without solving.",
+       {"id"},
+       view({"request", "verbose"})},
+      {"graph.certificate",
+       "Pin or derive a portable proof for a contract. The standalone checker validates "
+       "local decision steps without a solver.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.adequacy",
        "Check a contract for empty domains, missing or ambiguous outputs and unmet intent. "
        "Or use a function id with request.ensures. See topic adequacy.",

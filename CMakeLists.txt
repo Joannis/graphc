@@ -136,6 +136,12 @@ if(GRAPHC_SANITIZE)
 endif()
 add_dependencies(graphc_runtime graph-runner)
 
+# The standalone certificate checker links neither the solver nor code generation.
+add_library(graphc_certificates lib/Proof/Checker.cpp lib/Proof/Theorem.cpp lib/Proof/Circuit.cpp)
+target_link_libraries(graphc_certificates PUBLIC graphc_semantics)
+add_executable(graph-proof tools/graph-proof/main.cpp)
+target_link_libraries(graph-proof PRIVATE graphc_certificates graphc_wire)
+
 add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Library/Bounds.cpp lib/Library/Generics.cpp lib/Verification/Parametric.cpp
   lib/Library/Templates.cpp lib/Verification/Specializations.cpp lib/Verification/Differentiation.cpp
@@ -154,6 +160,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Evaluations.cpp
   lib/Verification/CrashConsistency.cpp
   lib/Verification/Distributed.cpp
+  lib/Verification/Certificates.cpp
   lib/Verification/Adequacy.cpp lib/Verification/Contracts.cpp lib/Verification/Solver.cpp lib/Verification/Symbolic.cpp
   lib/Verification/SymbolicMemory.cpp lib/Verification/SymbolicArena.cpp
   lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
@@ -162,7 +169,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/StorageRelation.cpp
   lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)
-target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::Z3 GraphC::LLVM)
+target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE graphc_certificates GraphC::Z3 GraphC::LLVM)
 
 add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
@@ -196,7 +203,7 @@ target_sources(graphc_api PRIVATE lib/API/Standard.cpp "${graphc_standard}")
 target_include_directories(graphc_api PRIVATE "${PROJECT_BINARY_DIR}/generated")
 add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graphc/Cache.cpp
   tools/graphc/Standard.cpp tools/graphc/Application.cpp tools/Project.cpp
-  tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp tools/graphc/Packages.cpp)
+  tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp tools/graphc/Certificate.cpp tools/graphc/Packages.cpp)
 target_include_directories(graphc PRIVATE "${PROJECT_BINARY_DIR}/generated")
 target_link_libraries(graphc PRIVATE graphc_api graphc_exchange GraphC::LLVM SQLite::SQLite3
   GraphC::Z3 GraphC::Sodium)

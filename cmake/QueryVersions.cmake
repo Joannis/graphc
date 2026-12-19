@@ -31,7 +31,7 @@ set(evidence ${guards} include/graphc/Verification/Verification.h include/graphc
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
 graphc_query_version(graphc_semantics TYPE 12 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
-  lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
+  lib/Semantics/Functions.cpp lib/Semantics/Functions.h lib/Semantics/Detached.h)
 graphc_query_version(graphc_semantics MODULE 7 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
 set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/Accelerator.cpp)
@@ -52,6 +52,10 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Verification/Parametric.cpp)
 graphc_query_version(graphc_verification CONTRACT 15 ${symbolic})
 graphc_query_version(graphc_verification ADEQUACY 1 ${symbolic} lib/Verification/Adequacy.cpp)
+set(certificate_kernel ${graph} ${types} ${sites} lib/Semantics/Check.cpp lib/Semantics/Detached.h
+  include/graphc/Verification/Certificate.h lib/Proof/Decision.h lib/Proof/Circuit.cpp
+  lib/Proof/Checker.cpp lib/Proof/Theorem.cpp)
+graphc_query_version(graphc_verification CERTIFICATE 1 ${certificate_kernel} lib/Verification/Certificates.cpp)
 set(finite ${graph} ${sites} ${types} lib/Semantics/Check.cpp lib/Verification/ClosedProgram.h
   lib/Verification/Sampling.cpp lib/Verification/Sampling.h lib/Verification/Finite.cpp
   lib/Verification/Finite.h lib/Verification/Reachability.cpp lib/Verification/Reachability.h)

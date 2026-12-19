@@ -11,7 +11,7 @@ target_sources(graphc_tests PRIVATE Invalidation/SemanticLibrary.cpp Invalidatio
 target_sources(graphc_tests PRIVATE Unit/MemoryTest.cpp Verification/Memory.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_memory)
 target_sources(graphc_tests PRIVATE Verification/Composition.cpp Verification/Equivalence.cpp
-  Verification/Translation.cpp Verification/Temporal.cpp)
+  Verification/Translation.cpp Verification/Temporal.cpp Verification/Certificates.cpp)
 target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
 set(graphc_unit_timeout 90)
 if(GRAPHC_SANITIZE)
@@ -208,6 +208,9 @@ set_tests_properties(api.crash_consistency PROPERTIES TIMEOUT 180)
 add_test(NAME api.distributed COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/distributed.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.distributed PROPERTIES TIMEOUT 180)
+add_test(NAME api.certificates COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/certificates.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.certificates PROPERTIES TIMEOUT 180)
 add_test(NAME api.adequacy COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/adequacy.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.adequacy PROPERTIES TIMEOUT 180)

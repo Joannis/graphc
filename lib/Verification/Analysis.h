@@ -3,6 +3,7 @@
 
 namespace graphc::detail {
 void registerAdequacy(Engine &, SolverOptions);
+void registerCertificates(Engine &);
 void registerDistributed(Engine &);
 void registerCrashConsistency(Engine &);
 void registerTemporal(Engine &, SolverOptions);

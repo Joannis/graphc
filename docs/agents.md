@@ -443,6 +443,18 @@ Inspect `completed_states` and `exhausted_states` separately. Replay
 copies after acknowledgment. See [RFC 0097](rfcs/0097-distributed.md)
 and [the distributed test](../tests/Integration/distributed.py).
 
+### Export and check an executable proof
+
+Use `graph.certificate` on a contract id. The default derives a summary.
+Use `request.mode = "pin"` to obtain the exact theorem digest from a reviewed
+snapshot without solving. Use `mode = "export"` for small proofs. Supply
+`request.certificate` to `graph.check_certificate` to check against that
+snapshot. For any size, export with `graphc certificate DB CONTRACT NEW_FILE`.
+On another machine run `graph-proof FILE --expect THEOREM_DIGEST` using
+the digest from the consumer's trusted snapshot. No graph database or
+solver search is needed for the latter. See
+[RFC 0098](rfcs/0098-certificates.md) for proof scope and limits.
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

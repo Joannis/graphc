@@ -143,3 +143,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0095 — Information flow across classified exports](rfcs/0095-information-flow.md)
 - [0096 — Crash consistency of executable persistence plans](rfcs/0096-crash-consistency.md)
 - [0097 — Retry, ordering and replica consistency](rfcs/0097-distributed.md)
+- [0098 — Portable proof certificates for executable contracts](rfcs/0098-certificates.md)

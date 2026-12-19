@@ -37,6 +37,8 @@ with tempfile.TemporaryDirectory() as tmp:
     app = root / "double"
     run(sdk / "bin/graphc", "build", root / "demo.sqlite", "--exe", app)
     assert native(app, 21) == "42"
+    assert (sdk / "bin/graph-proof").is_file()
+    assert (sdk / "include/graphc/Verification/Certificate.h").is_file()
     assert (sdk / "include/graphc/Runtime/Library.h").is_file()
     assert (sdk / "include/graphc/Packages/Native.h").is_file()
     subprocess.run([compiler, "-std=c11", "-I", sdk / "include", "-fsyntax-only",

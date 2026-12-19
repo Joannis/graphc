@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as work:
     assert catalog == run(cli, "-h") == run(cli, "help")
     assert set(catalog["commands"]) == {
         "version", "init", "tools", "demo", "build", "run", "verify", "session", "live", "preview", "apply",
-        "call", "snapshot", "cache", "smt", "package", "stdlib", "add", "install", "test",
+        "call", "snapshot", "cache", "smt", "certificate", "package", "stdlib", "add", "install", "test",
         "obligations"}
     for cmd in catalog["commands"]:
         assert run(cli, cmd, "--help")["usage"] == catalog["commands"][cmd]
@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as work:
         ["cache", "keygen", "--all"], ["cache", "keygen", "--help"],
         ["cache", "export", "new", "--no-cache", "--sign", "key"],
         ["cache", "export", "new", "cas", "--sign", "--no-cache"],
-        ["smt","new","--no-cache"], ["smt","new","bundle","--policy","release"],
+        ["certificate","new","--no-cache"], ["smt","new","--no-cache"], ["smt","new","bundle","--policy","release"],
         ["snapshot", "import", "--no-cache", "missing.gcs"],
         ["snapshot", "export", "new", "--no-cache"],
         ["build", "new", "--out", "--no-cache"], ["verify", "--verbose"],

@@ -22,6 +22,7 @@ Value initCommand(int argc, char **argv);
 Value standardCommand(int argc, char **argv);
 Value snapshotCommand(int argc, char **argv);
 Value smtCommand(int argc, char **argv);
+Value certificateCommand(int argc, char **argv);
 Value oneShot(int argc, char **argv);
 int serveCLI(int argc, char **argv);
 int liveCLI(int argc, char **argv);
@@ -54,6 +55,7 @@ Value help(std::string_view command = {}) {
               "[options] [--capabilities FILE [--record NEW_FILE] | --replay FILE] [--stdin] "
               "[--stream [--lines] [--chunk-bytes N]] [--stdout] [-- ARG ...]"},
       {"verify", "graphc verify DB [--target TRIPLE] [--module UUID] [view] [options]"},
+      {"certificate", "graphc certificate DB CONTRACT NEW_FILE [view] [--no-cache]"},
       {"smt", "graphc smt DB NEW_DIR [--root UUID] [view] [--no-cache]"},
       {"session", "graphc session DB [options] < requests.jsonl"},
       {"live", "graphc live DB --root UUID [--state JSON] [--check UUID] [--branch NAME] "
@@ -160,7 +162,7 @@ Value help(std::string_view command = {}) {
                    command == "preview" || command == "package";
   bool pinned = command == "build" || command == "run" || command == "verify" ||
                 command == "snapshot" || command == "cache";
-  if (pinned || command == "smt" || command == "package")
+  if (pinned || command == "smt" || command == "certificate" || command == "package")
     result["view"] = "--branch NAME | --branch=NAME | --snapshot N";
   if (authoring || pinned) {
     auto flags = launchFlags(authoring);
@@ -292,6 +294,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "build" || std::string_view(argv[1]) == "run"))
     return buildCommand(argc, argv, raw);
+  if (argc >= 2 && std::string_view(argv[1]) == "certificate")
+    return certificateCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "smt")
     return smtCommand(argc, argv);
   if (argc >= 2 && std::string_view(argv[1]) == "snapshot")

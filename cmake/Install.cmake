@@ -1,7 +1,7 @@
 include(CMakePackageConfigHelpers)
 
 set(graphc_exports "")
-foreach(component Options Graph Query Exchange Semantics Dialect ABI Compiler Wire Runtime Verification API)
+foreach(component Options Graph Query Exchange Semantics Dialect ABI Compiler Wire Runtime Certificates Verification API)
   string(TOLOWER "${component}" lower)
   set_target_properties(graphc_${lower} PROPERTIES EXPORT_NAME "${component}")
   list(APPEND graphc_exports graphc_${lower})
@@ -10,7 +10,8 @@ set_target_properties(graphc PROPERTIES EXPORT_NAME cli)
 set_target_properties(graph-mcp PROPERTIES EXPORT_NAME mcp)
 set_target_properties(graph-opt PROPERTIES EXPORT_NAME opt)
 set_target_properties(graph-runner PROPERTIES EXPORT_NAME runner)
-list(APPEND graphc_exports graphc graph-mcp graph-opt graph-runner)
+set_target_properties(graph-proof PROPERTIES EXPORT_NAME proof)
+list(APPEND graphc_exports graphc graph-mcp graph-opt graph-runner graph-proof)
 
 if(APPLE)
   set(graphc_origin "@loader_path")

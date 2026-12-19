@@ -1,5 +1,6 @@
 #include "../Query/Index.h"
 #include "Body.h"
+#include "Detached.h"
 #include "Invariant.h"
 #include "Layouts.h"
 #include "Ownership.h"
@@ -43,6 +44,7 @@ struct Checker {
   }
 
   const Value *failed = nullptr;
+  const detail::Bindings *bindings = nullptr;
 
   Expr root(const Value &v, const Type &type, std::string_view field) {
     try {
@@ -173,11 +175,12 @@ struct Checker {
     }
     if (op == "const") {
       arity(1);
-      expect(ctx != nullptr, "const is only valid in a function body");
+      expect(ctx || bindings, "const is only valid in a function body");
       auto id = NodeID::parse(a[1].string());
       if (auto it = constants.find(id); it != constants.end())
         return it->second;
-      auto constant = Constant::parse(decode(ctx->query("constant_value", id)));
+      auto constant = ctx ? Constant::parse(decode(ctx->query("constant_value", id)))
+                          : bindings->constant(id);
       return constants.emplace(id, literal(constant.type, constant.value, id)).first->second;
     }
     if (op == "array") {
@@ -422,10 +425,11 @@ struct Checker {
       return call;
     }
     if (op == "call") {
-      expect(ctx && a.size() >= 2, "invalid call or call in predicate");
+      expect((ctx || bindings) && a.size() >= 2, "invalid call or call in predicate");
       auto target = NodeID::parse(a[1].string());
       if (!calls.contains(target)) {
-        auto signature = readSignature(*ctx, target, true);
+        auto signature =
+            ctx ? readSignature(*ctx, target, true) : bindings->signature(target);
         for (const auto &type : signature.parameters)
           charge(type);
         charge(signature.result);
@@ -464,7 +468,7 @@ struct Checker {
     }
     if (op == "assert") {
       arity(2);
-      expect(ctx != nullptr, "assertions cannot appear in predicates");
+      expect(ctx || bindings, "assertions cannot appear in predicates");
       auto condition = check(a[1], depth + 1), value = check(a[2], depth + 1);
       expect(condition.type == Bool, "assertions require bool");
       return {Op::Assert, value.type, 0, {}, {std::move(condition), std::move(value)}};
@@ -787,6 +791,29 @@ std::string checkFunction(Context &ctx, NodeID id, const Value &) {
   }
 }
 } // namespace
+
+const Signature &detail::Bindings::signature(NodeID id) const {
+  auto entry = signatures.find(id);
+  if (entry == signatures.end())
+    throw Error("type", "missing function in closed bindings", id.str());
+  return entry->second;
+}
+const Constant &detail::Bindings::constant(NodeID id) const {
+  auto entry = constants.find(id);
+  if (entry == constants.end())
+    throw Error("type", "missing constant in closed bindings", id.str());
+  return entry->second;
+}
+Function detail::detached(NodeID id, const Value &body, const Bindings &bindings,
+                          const Type::Resolver &resolve) {
+  auto &sig = bindings.signature(id);
+  if (sig.effects != Effects{} || !sig.capabilities.empty() || sig.hasCollections())
+    throw Error("unsupported", "independent checking requires pure inline values", id.str());
+  Checker checker{sig, nullptr, Scope::Body, resolve};
+  checker.bindings = &bindings;
+  auto checked = checker.root(body, sig.result, "body");
+  return {id, sig, std::move(checked), std::move(checker.calls)};
+}
 
 Signature readSignature(Context &ctx, NodeID id, bool asCallee) {
   if (ctx.kind(id) != NodeKind::Function)
