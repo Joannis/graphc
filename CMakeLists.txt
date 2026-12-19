@@ -63,7 +63,7 @@ target_link_libraries(graphc_dialect PUBLIC GraphC::MLIR graphc_graph)
 
 add_library(graphc_abi lib/Lowering/ABI.cpp)
 target_link_libraries(graphc_abi PUBLIC graphc_graph)
-add_library(graphc_compiler lib/Lowering/Accelerator.cpp lib/Lowering/Materialize.cpp lib/Lowering/Lower.cpp
+add_library(graphc_compiler lib/Lowering/Tensor.cpp lib/Lowering/Accelerator.cpp lib/Lowering/Materialize.cpp lib/Lowering/Lower.cpp
   lib/Lowering/Codegen.cpp lib/Lowering/WebAssembly.cpp lib/Lowering/Units.cpp lib/Lowering/Catalog.cpp)
 target_link_libraries(graphc_compiler PUBLIC graphc_semantics graphc_abi PRIVATE graphc_dialect)
 add_dependencies(graphc_compiler GraphCSemIncGen)
@@ -104,7 +104,7 @@ file(READ lib/Runtime/BrowserWorker.mjs GRAPHC_BROWSER_WORKER)
 configure_file(cmake/Hosts.h.in generated/Hosts.h @ONLY)
 add_library(graphc_wire lib/API/JSON.cpp lib/API/Parse.cpp)
 target_link_libraries(graphc_wire PUBLIC graphc_graph PRIVATE GraphC::LLVM)
-add_library(graphc_runtime lib/Runtime/Accelerator.cpp lib/Runtime/Input.cpp lib/Runtime/Output.cpp lib/Runtime/Fixture.cpp
+add_library(graphc_runtime lib/Runtime/Tensor.cpp lib/Runtime/Accelerator.cpp lib/Runtime/Input.cpp lib/Runtime/Output.cpp lib/Runtime/Fixture.cpp
   lib/Runtime/Capabilities.cpp lib/Runtime/Broker.cpp lib/Runtime/Process.cpp
   lib/Runtime/AsyncPlan.cpp lib/Runtime/Async.cpp lib/Runtime/Runner.cpp lib/Runtime/Stream.cpp lib/Runtime/Reply.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp
   lib/Runtime/Library.cpp)
@@ -180,7 +180,7 @@ add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
 add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sources.cpp
-  lib/API/Session.cpp lib/API/Differentiation.cpp lib/API/Optimization.cpp lib/API/Async.cpp lib/API/Live.cpp lib/API/LiveStore.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
+  lib/API/Session.cpp lib/API/Differentiation.cpp lib/API/Optimization.cpp lib/API/Async.cpp lib/API/Tensor.cpp lib/API/Live.cpp lib/API/LiveStore.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/Packages.cpp lib/API/Workspace.cpp lib/API/WorkspaceGraph.cpp lib/API/WorkspaceFiles.cpp
   lib/Packages/Conformance.cpp
   lib/API/SourceBuild.cpp lib/API/Application.cpp lib/API/ApplicationSource.cpp lib/API/ApplicationBuild.cpp

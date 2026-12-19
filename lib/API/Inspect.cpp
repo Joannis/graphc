@@ -4,6 +4,7 @@
 #include "Internal.h"
 #include "Structural.h"
 #include "graphc/Lowering/Accelerator.h"
+#include "graphc/Lowering/Tensor.h"
 #include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Module.h"
@@ -256,7 +257,8 @@ Value explain(Engine &engine, const Value &args) {
   auto target = id(args);
   auto kind = engine.view().at(target).kind;
   auto defaultQuery =
-      library::isOptimization(engine.view().at(target))                ? "check_optimization"
+      library::is(engine.view().at(target), tensor::Format)            ? "tensor_layout"
+      : library::isOptimization(engine.view().at(target))              ? "check_optimization"
       : library::is(engine.view().at(target), library::Derivative)     ? "check_derivative"
       : library::is(engine.view().at(target), library::Specialization) ? "specialization"
       : TypeDefinition::accepts(engine.view().at(target))              ? "type_layout"
@@ -277,9 +279,18 @@ Value explain(Engine &engine, const Value &args) {
           query == "profile_binding" || query == "wasm_object" || query == "wasm_bridge" ||
           acceleratorFormat(query) || query == "reproduce"))))
     throw Error("query", "no such built-in query for this node kind", target.str());
-  if (args.find("request") && !supportsAnalysis(query, kind))
-    throw Error("field", "request is only supported for analysis queries");
-  auto inspection = engine.explain(query, target, analysisParameters(args));
+  Value parameters;
+  if (query == "tensor_layout") {
+    parameters = args.find("request") ? args.at("request") : Value(Object{});
+    for (auto &[key, field] : parameters.object())
+      if (key != "shapes" || !std::holds_alternative<Array>(field.data))
+        throw Error("field", "expected tensor request with shapes");
+  } else {
+    if (args.find("request") && !supportsAnalysis(query, kind))
+      throw Error("field", "request is only supported for analysis and tensor queries");
+    parameters = analysisParameters(args);
+  }
+  auto inspection = engine.explain(query, target, parameters);
   auto fields = header(engine.view());
   fields["id"] = target.str();
   fields["query"] = query;

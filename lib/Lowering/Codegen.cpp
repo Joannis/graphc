@@ -2,6 +2,7 @@
 #include "WebAssembly.h"
 #include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/Compiler.h"
+#include "graphc/Lowering/Tensor.h"
 #include <algorithm>
 #include <array>
 #include <llvm/AsmParser/Parser.h>
@@ -137,6 +138,7 @@ void registerCompiler(Engine &engine, const Target &target) {
   target.validate();
   registerSemantics(engine);
   registerAccelerator(engine);
+  tensor::registerLayout(engine);
   detail::registerWebAssembly(engine, target.optimization);
   engine.define("mlir", GRAPHC_MLIR_VERSION,
                 Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 11}},

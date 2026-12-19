@@ -1,6 +1,7 @@
 #include "References.h"
 #include "../Semantics/Body.h"
 #include "../Semantics/TypeReferences.h"
+#include "graphc/Lowering/Tensor.h"
 #include "graphc/Runtime/Async.h"
 #include "graphc/Semantics/Flow.h"
 #include "graphc/Semantics/Module.h"
@@ -154,6 +155,11 @@ struct Resolver {
     case NodeKind::Environment:
       if (auto *tag = field(data, "format"); tag && *tag == AsyncPlan::Format)
         eachFieldValue(data, "handlers", [&](Value &id) { bind(id); });
+      else if (tag && *tag == tensor::Format)
+        eachFieldValue(data, "steps", [&](Value &step) {
+          bind(step, "kernel");
+          bind(step, "product");
+        });
       break;
     case NodeKind::Module:
       exports(data);

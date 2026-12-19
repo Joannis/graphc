@@ -322,6 +322,8 @@ Value Session::call(std::string_view op, const Value &args) {
     return async(op, args);
   if (op.starts_with("graph.live_") || op == "graph.reload")
     return live(op, args);
+  if (op == "graph.tensor_plan")
+    return api::runTensor(store, view(args), options, args, false);
   if (op == "graph.execute")
     return execute(args);
   if (op == "graph.output") {

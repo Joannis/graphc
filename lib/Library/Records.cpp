@@ -4,6 +4,7 @@
 #include "Dataflow.h"
 #include "Generics.h"
 #include "Templates.h"
+#include "graphc/Lowering/Tensor.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Runtime/Async.h"
 #include <algorithm>
@@ -15,15 +16,16 @@ using D = DependencyKind;
 using K = NodeKind;
 
 constexpr std::pair<std::string_view, K> formats[] = {
-    {Capability, K::Interface},     {Specification, K::Interface},
-    {Implementation, K::Operation}, {Applicability, K::Effect},
-    {Evidence, K::Environment},     {Resolution, K::Environment},
-    {Dataflow, K::Environment},     {Bounded, K::Environment},
-    {Generic, K::Operation},        {SelectedResult, K::Environment},
-    {Hierarchy, K::Environment},    {CheckedFlow, K::Environment},
-    {Template, K::Operation},       {Specialization, K::Environment},
-    {Derivative, K::Environment},   {Optimization, K::Environment},
-    {Tuning, K::Environment},       {AsyncPlan::Format, K::Environment}};
+    {Capability, K::Interface},      {Specification, K::Interface},
+    {Implementation, K::Operation},  {Applicability, K::Effect},
+    {Evidence, K::Environment},      {Resolution, K::Environment},
+    {Dataflow, K::Environment},      {Bounded, K::Environment},
+    {Generic, K::Operation},         {SelectedResult, K::Environment},
+    {Hierarchy, K::Environment},     {CheckedFlow, K::Environment},
+    {Template, K::Operation},        {Specialization, K::Environment},
+    {Derivative, K::Environment},    {Optimization, K::Environment},
+    {Tuning, K::Environment},        {AsyncPlan::Format, K::Environment},
+    {tensor::Format, K::Environment}};
 
 std::string_view format(const Value &payload) {
   if (auto *obj = std::get_if<Object>(&payload.data)) {
@@ -146,7 +148,10 @@ Node record(NodeID id, const Value &data, Value metadata) try {
       std::ranges::find_if(formats, [&](auto field) { return field.first == tag; });
   if (descriptor == std::end(formats))
     throw Error("library", "unknown semantic library record");
-  if (tag == AsyncPlan::Format) {
+  if (tag == tensor::Format) {
+    for (auto kernel : tensor::kernels(data))
+      edges.push_back({kernel, D::Interface});
+  } else if (tag == AsyncPlan::Format) {
     for (auto handler : AsyncPlan::parse(data).handlers)
       edges.push_back({handler, D::Interface});
     std::sort(edges.begin(), edges.end());
@@ -366,7 +371,9 @@ void validate(const Snapshot &snapshot) {
       auto canonical = record(id, node.payload);
       require(node.kind == canonical.kind && node.dependencies == canonical.dependencies,
               "inconsistent semantic record edges");
-      if (is(node, AsyncPlan::Format))
+      if (is(node, tensor::Format))
+        tensor::check(snapshot, node.payload);
+      else if (is(node, AsyncPlan::Format))
         (void)AsyncPlan::parse(node.payload).check(snapshot);
       else if (is(node, Implementation))
         checkImplementation(snapshot, node);

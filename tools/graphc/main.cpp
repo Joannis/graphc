@@ -3,6 +3,7 @@
 #include "Selection.h"
 #include "graphc/API/JSON.h"
 #include "graphc/API/Session.h"
+#include "graphc/Lowering/Tensor.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Runtime/Async.h"
 #include "graphc/Runtime/Protocol.h"
@@ -289,6 +290,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"flow_format", FlowFormat},
                   {"task_format", TaskFormat},
                   {"async_format", AsyncPlan::Format},
+                  {"tensor_format", tensor::Format},
                   {"workspace_format", PackageWorkspace::Format},
                   {"test_bytes_format", PackageWorkspace::BytesFormat},
                   {"application_format", ApplicationHost::Format},

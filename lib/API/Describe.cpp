@@ -72,6 +72,7 @@ Array topics() {
           "flow",
           "tasks",
           "async",
+          "tensor",
           "callbacks",
           "generics",
           "differentiation",
@@ -94,6 +95,8 @@ Array topics() {
 
 Value describe(const SessionOptions &options, const Value &args) {
   auto topic = text(args, "topic", "overview");
+  if (topic == "tensor")
+    return tensorHelp();
   if (topic == "async")
     return asyncHelp();
   if (topic == "tasks") {

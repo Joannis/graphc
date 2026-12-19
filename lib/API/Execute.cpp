@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "graphc/Lowering/Tensor.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Fixture.h"
@@ -10,6 +11,11 @@ namespace graphc {
 Value Session::execute(const Value &args) {
   outputs.clear();
   streamOutput.reset();
+  auto graph = view(args);
+  if (args.find("id") && library::is(graph.at(api::id(args)), tensor::Format))
+    return api::runTensor(store, graph, options, args, true);
+  if (args.find("devices") || args.find("if_plan"))
+    throw Error("arguments", "devices and if_plan require a tensor environment");
   auto runner = options.runner;
   auto device = api::text(args, "device", "cpu");
   if (device != "cpu" && device != "metal" && device != "metal_checked")
@@ -23,7 +29,7 @@ Value Session::execute(const Value &args) {
       throw Error("limit", "memory_bytes exceeds the session budget");
     runner.memoryBytes = amount;
   }
-  Engine engine(store, view(args), options.cache);
+  Engine engine(store, std::move(graph), options.cache);
   if (!api::flag(args, "live"))
     (void)packages::installed(engine.view());
   registerVerification(engine, options.target, runner, options.solver);

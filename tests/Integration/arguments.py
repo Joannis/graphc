@@ -39,6 +39,7 @@ with tempfile.TemporaryDirectory() as work:
     assert version["flow_format"] == "graphc.flow/1"
     assert version["task_format"] == "graphc.tasks/1"
     assert version["async_format"] == "graphc.async/1"
+    assert version["tensor_format"] == "graphc.tensor/1"
     assert version["application_format"] == "graphc.app/1"
     assert version["application_adapters"] == "graphc.adapters/1"
     assert version["workspace_format"] == "graphc.workspace/1"

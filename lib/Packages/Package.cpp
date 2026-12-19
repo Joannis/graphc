@@ -1,6 +1,7 @@
 #include "../Graph/Operands.h"
 #include "../Verification/Component.h"
 #include "Internal.h"
+#include "graphc/Lowering/Tensor.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Runtime/Async.h"
 #include "graphc/Verification/Library.h"
@@ -28,7 +29,8 @@ bool variantDescriptor(const Value &type) {
 }
 
 int requiredSemantics(const Node &node) {
-  if (library::is(node, library::Tuning) || library::is(node, AsyncPlan::Format))
+  if (library::is(node, library::Tuning) || library::is(node, AsyncPlan::Format) ||
+      library::is(node, tensor::Format))
     return 19;
   if (library::is(node, library::Template) || library::is(node, library::Specialization) ||
       library::is(node, library::Derivative) || library::is(node, library::Optimization))

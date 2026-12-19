@@ -70,3 +70,4 @@ or inferred formulas can change verification authority.
 | --- | --- | --- |
 | 39 | [Asynchronous tasks](rfcs/0119-async-runtime.md) | [Run a cancellable tree](../tests/Integration/async_runtime.py) with isolated workers, timeouts, bounded mailboxes and live input. |
 | 40 | [Durable state](rfcs/0121-durable-live-state.md) and [hot reload](rfcs/0122-live-listener.md) | [Recover a lost response](../tests/Integration/checkpoint.py) and [retain clients](../tests/Integration/live_listener.py) across promotion, rollback and migration. |
+| 41 | [Typed tensors](rfcs/0124-tensor-programs.md) on [worker grids](rfcs/0123-scalar-grids.md) | [Execute batched matrix products](../tests/Integration/tensor.py) with explicit reduction order, pinned code and CPU-checked Metal. |

@@ -34,6 +34,12 @@ graphc_query_version(graphc_semantics TYPE 13 ${graph} ${types} lib/Semantics/Ch
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h lib/Semantics/Detached.h)
 graphc_query_version(graphc_semantics MODULE 7 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
+graphc_query_version(graphc_compiler TENSOR 1 ${types} lib/Semantics/Check.cpp
+  include/graphc/Lowering/Tensor.h lib/Lowering/Tensor.cpp)
+graphc_query_version(graphc_api TENSOR_EXECUTION 1
+  include/graphc/Lowering/Tensor.h lib/Lowering/Tensor.cpp
+  include/graphc/Runtime/Tensor.h lib/Runtime/Tensor.cpp lib/Runtime/Runner.cpp
+  lib/API/Tensor.cpp)
 set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/Accelerator.cpp)
 graphc_query_version(graphc_compiler GPU 2 ${gpu})
 graphc_query_version(graphc_compiler SHADER 2 ${gpu})

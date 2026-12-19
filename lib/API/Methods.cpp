@@ -49,11 +49,11 @@ std::string_view fieldType(std::string_view key) {
       key == "stream" || key == "manifest" || key == "lock" || key == "request" ||
       key == "constraints" || key == "bindings" || key == "sizes" || key == "packages")
     return "object";
-  if (key == "args" || key == "inputs" || key == "dependencies" || key == "changes" ||
-      key == "fields" || key == "edits" || key == "ids" || key == "roots" ||
-      key == "params" || key == "steps" || key == "left_contracts" ||
-      key == "right_contracts" || key == "requests" || key == "properties" ||
-      key == "evidence" || key == "objectives" || key == "features" ||
+  if (key == "args" || key == "inputs" || key == "devices" || key == "shapes" ||
+      key == "dependencies" || key == "changes" || key == "fields" || key == "edits" ||
+      key == "ids" || key == "roots" || key == "params" || key == "steps" ||
+      key == "left_contracts" || key == "right_contracts" || key == "requests" ||
+      key == "properties" || key == "evidence" || key == "objectives" || key == "features" ||
       key == "required_effects")
     return "array";
   if (key == "wait_ms" || key == "generation" || key == "sequence" || key == "limit" ||
@@ -345,7 +345,12 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["enum"] =
         Array{"object", "mlir", "llvm_ir", "gpu_mlir", "metal", "wgsl", "wasm", "webgpu"};
   if (key == "device")
-    result["enum"] = Array{"cpu", "metal", "metal_checked"};
+    result["enum"] = Array{"cpu", "metal", "metal_checked", "auto"};
+  if (key == "if_plan")
+    result["pattern"] = "^[a-f0-9]{64}$";
+  if (key == "devices")
+    result["items"] =
+        Object{{"enum", Array{"host", "cpu", "metal", "metal_checked", "auto"}}};
   if (key == "triple") {
     result["enum"] = Target::triples();
     result["description"] = "Compilation target. Defaults to the session target.";
@@ -363,6 +368,7 @@ Object property(std::string_view key, const ToolSelection &selection) {
                            "check_module",
                            "fixture",
                            "type_layout",
+                           "tensor_layout",
                            "constant_value",
                            "gpu_mlir",
                            "metal",
@@ -868,6 +874,11 @@ const std::vector<Method> &methods() {
        "Or use a function id with request.ensures. See topic adequacy.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.tensor_plan",
+       "Specialize a committed tensor graph to input shapes. Review placement, strides, "
+       "grids and object pins before graph.execute. See topic tensor.",
+       {"id"},
+       {"branch", "snapshot", "shapes", "device", "devices", "if_plan", "verbose"}},
       {"graph.async_start",
        "Start a committed, checked graphc.async/1 task tree on isolated workers. "
        "Supply the environment node id and typed initial state. See topic async.",
@@ -1024,10 +1035,12 @@ const std::vector<Method> &methods() {
        "further bytes. Supply input inline or input_digest from graph.input. External calls "
        "require replay or live=true with host grants. Live calls can have side effects. "
        "Use stream with one initial state and input or ordered stream.fixtures for chunked "
-       "I/O. Use device metal or metal_checked for pure row kernels. See topic gpu.",
+       "I/O. Use device metal or metal_checked for pure row kernels. For a tensor id use "
+       "args with dense shapes and values. Pin with if_plan. See topics gpu and tensor.",
        {},
        view({"id", "entry", "expect_interface", "args", "inputs", "input", "input_digest",
-             "live", "replay", "memory_bytes", "stream", "verbose", "device"})},
+             "live", "replay", "memory_bytes", "stream", "verbose", "device", "devices",
+             "if_plan"})},
       {"graph.output",
        "Retrieve up to 32768 bytes by digest from the latest execution or successful live "
        "step. Data is UTF-8 or a hex object.",

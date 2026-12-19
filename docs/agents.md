@@ -712,6 +712,22 @@ A tensor kernel can run up to 8192 scalar rows in one worker launch. Ordinary
 `graph.execute` function batches retain their 256-case limit. Inspect the
 guard index and callee location as described by [RFC 0123](rfcs/0123-scalar-grids.md).
 
+### Run a tensor program
+
+Call `graph.describe` with `topic: "tensor"`. Preview, review and commit the
+returned changes with specification-edit permission. Use the resulting
+`dense` id and example `shapes` with `graph.tensor_plan`. Inspect the step
+counts and device choices. Call `graph.execute` with that id, example
+`args`, the same device preference and the returned plan as `if_plan`.
+Expect `[5, 7, 11, 13]` in the first result's flat `values`.
+
+Use `device: "auto"` or `devices: ["metal_checked", "cpu"]` for an eligible
+Apple GPU. Shaped arguments have `shape`, flat row-major `values` and an
+optional matching `type`. A changed shape or implementation needs a fresh
+plan. Inspect cached dependencies with `graph.explain` and
+`request: {"shapes": [[2,3], [3,2], [2]]}`.
+See [tensor semantics and limits](rfcs/0124-tensor-programs.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`
