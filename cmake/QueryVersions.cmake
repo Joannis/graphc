@@ -51,6 +51,7 @@ set(symbolic ${sites} ${graph} ${types} ${evidence}
   include/graphc/Verification/Library.h lib/Library/Generics.h lib/Library/Generics.cpp
   lib/Verification/Parametric.cpp)
 graphc_query_version(graphc_verification CONTRACT 15 ${symbolic})
+graphc_query_version(graphc_verification BEHAVIOR 1 ${symbolic} lib/Verification/ClosedProgram.h lib/Verification/Behavior.cpp)
 graphc_query_version(graphc_verification ADEQUACY 1 ${symbolic} lib/Verification/Adequacy.cpp)
 set(certificate_kernel ${graph} ${types} ${sites} lib/Semantics/Check.cpp lib/Semantics/Detached.h
   include/graphc/Verification/Certificate.h lib/Proof/Decision.h lib/Proof/Circuit.cpp

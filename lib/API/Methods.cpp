@@ -833,6 +833,11 @@ const std::vector<Method> &methods() {
        "local decision steps without a solver.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.verify_behavior",
+       "Prove a typed postcondition across calls, byte streams and arbitrary inline host "
+       "replies. See topic behavior for observable call order, counts, arguments and results.",
+       {"id", "request"},
+       view({"verbose"})},
       {"graph.adequacy",
        "Check a contract for empty domains, missing or ambiguous outputs and unmet intent. "
        "Or use a function id with request.ensures. See topic adequacy.",

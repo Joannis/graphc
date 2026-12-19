@@ -77,6 +77,7 @@ Array topics() {
           "wasm",
           "pgo",
           "live",
+          "behavior",
           "adequacy",
           "invariants",
           "translation",
@@ -236,6 +237,28 @@ Value describe(const SessionOptions &options, const Value &args) {
          "calls. All "
          "reachable callees and their assumed contracts are included. Empty domains, "
          "unsupported operations and exhausted proof budgets never produce certificates."}};
+  if (topic == "behavior")
+    return Object{
+        {"format", "graphc.behavior/1"},
+        {"request",
+         Object{
+             {"requires", true},
+             {"ensures", Array{"if", Array{"eq", Array{"result"}, 303},
+                               Array{"eq", Array{"call_count", "store.commit"}, 1}, true}}}},
+        {"workflow",
+         "Use graph.verify_behavior on a function. Optional covers requires a reachable "
+         "scenario. In graphc.app/2 set obligations.behavior "
+         "to a map of names to {request, id?, op?}. Defaults are the entry and "
+         "graph.verify_behavior. A reachable component id or $alias scopes the claim to that "
+         "function. graph.verify_temporal is also supported."},
+        {"trace", "Call projections in ensures use a capability name. [call_count,name] "
+                  "counts active calls. [call_arg,name,i,j], [call_result,name,i] and "
+                  "[call_order,name,i] select argument j, result or global order of "
+                  "occurrence i. Indices start at zero. Guard missing calls with if."},
+        {"scope",
+         "Checks actual acyclic bodies, guard safety, stream effects and every well-typed "
+         "inline adapter reply. A failed universal claim can include a replay. It does not "
+         "establish that any particular adapter can supply that reply."}};
   if (topic == "adequacy")
     return Object{
         {"format", "graphc.adequacy/1"},

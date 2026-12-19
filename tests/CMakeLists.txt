@@ -224,6 +224,9 @@ set_tests_properties(api.tree_proofs PROPERTIES TIMEOUT 180)
 add_test(NAME api.certificates COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/certificates.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.certificates PROPERTIES TIMEOUT 180)
+add_test(NAME api.behavior COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/behavior.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.behavior PROPERTIES TIMEOUT 180)
 add_test(NAME api.analysis_policy COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/analysis_policy.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.analysis_policy PROPERTIES TIMEOUT 180)

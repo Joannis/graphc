@@ -259,7 +259,7 @@ Source Source::load(Files &files) {
   return source;
 }
 
-NodeID Source::stage(Transaction &tx, const Installation &packages) const {
+NodeID Source::stage(Transaction &tx, const Installation &packages) {
   if (transport && (!manifest.dependencies.contains(*transport) ||
                     packages.lock.packages.at(*transport).manifest.transport.isNull()))
     throw Error("application", "expected a direct transport dependency");
@@ -276,6 +276,24 @@ NodeID Source::stage(Transaction &tx, const Installation &packages) const {
   }
   auto batch = sourceBatch(*manifest.module, documents, false, std::move(aliases));
   auto locals = stageSources(tx, batch);
+  if (!policy.isNull()) {
+    if (auto *claims = policy.find("behavior")) {
+      auto bound = claims->object();
+      for (auto &[label, claim] : bound) {
+        if (auto *ref = claim.find("id"); ref && ref->string().starts_with('$')) {
+          auto fields = claim.object();
+          auto *id = batch.at("refs").find(ref->string().substr(1));
+          if (!id)
+            throw Error("reference", "unknown behavior target " + ref->string());
+          fields["id"] = *id;
+          claim = std::move(fields);
+        }
+      }
+      auto rules = policy.object();
+      rules["behavior"] = std::move(bound);
+      policy = std::move(rules);
+    }
+  }
   auto name = entry;
   if (name.starts_with('$')) {
     if (auto *ref = batch.at("refs").find(name.substr(1)))

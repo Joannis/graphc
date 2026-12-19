@@ -3,6 +3,8 @@
 
 namespace graphc::detail {
 void checkAnalyses(Engine &, Report &);
+void checkAnalysis(Engine &, Report &, const AnalysisRule &);
+void registerBehavior(Engine &, SolverOptions);
 void registerAdequacy(Engine &, SolverOptions);
 void registerCertificates(Engine &);
 void registerDistributed(Engine &);

@@ -34,6 +34,16 @@ struct SymbolicInput {
   }
 };
 
+// The behavior query models every completed external call with a distinct
+// arbitrary reply. Calls in untaken arms do not consume trace positions.
+struct ExternalEvent {
+  std::string operation;
+  Term active;
+  Terms arguments;
+  Term result;
+};
+using ExternalTrace = std::vector<ExternalEvent>;
+
 struct Failure {
   Term condition;
   std::string reason;
@@ -124,6 +134,7 @@ public:
     if (frame.memoryBytes)
       arena.emplace(*frame.memoryBytes);
   }
+  void observe(ExternalTrace &events) { trace = &events; }
   void induct(const Function &fn, const Expr &predicate) {
     loop = &inductionFold(fn.body);
     invariant = &predicate;
@@ -192,6 +203,7 @@ public:
   }
 
 private:
+  ExternalTrace *trace = nullptr;
   std::optional<SymbolicArena> arena;
   Term allocationScope(const Expr &, const Terms &, const Term *, Term &, bool);
   Term mutate(const Expr &, const Terms &, const Term *, Term &, bool);

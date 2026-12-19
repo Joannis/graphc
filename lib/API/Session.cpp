@@ -31,7 +31,8 @@ Object analysisResolutions(Engine &engine, const EvidencePolicy &policy,
   Object selected;
   bool translation = query == "validate_translation";
   bool model = query == "verify_crash_consistency" || query == "verify_distributed";
-  if (!translation && !model && query != "verify_temporal" && query != "discover_invariants")
+  if (!translation && !model && query != "verify_temporal" && query != "verify_behavior" &&
+      query != "discover_invariants")
     return {};
   auto check = [&](std::string role, NodeID root) {
     auto resolutions = library::checkResolutions(engine, policy, root);

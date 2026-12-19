@@ -153,3 +153,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0105 — Structured forms in expression operands](rfcs/0105-nested-forms.md)
 - [0106 — Portable proofs for bounded recursive values](rfcs/0106-tree-certificates.md)
 - [0107 — Algebraic laws over helper calls and compound values](rfcs/0107-compound-laws.md)
+- [0108 — Application behavior over typed call traces](rfcs/0108-application-behavior.md)

@@ -8,6 +8,7 @@ struct AnalysisQuery {
   bool function, contract;
 };
 inline constexpr AnalysisQuery Analyses[] = {
+    {"graph.verify_behavior", "verify_behavior", true, false},
     {"graph.adequacy", "spec_adequacy", true, true},
     {"graph.certificate", "certificate", false, true},
     {"graph.check_certificate", "check_certificate", false, true},

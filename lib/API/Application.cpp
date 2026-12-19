@@ -354,6 +354,11 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
     checkedPolicy["outstanding"] = std::move(outstanding);
     result["semantic_obligations"] = std::move(checkedPolicy);
   }
+  if (auto *behavior = rules ? rules->find("behavior") : nullptr) {
+    result["behavior_checks"] = behavior->object().size();
+    result["obligations"] =
+        result.at("obligations").unsignedInteger() + behavior->object().size();
+  }
   if (auto tasks = taskSchedule(graph, entry); !tasks.isNull())
     result["tasks"] = describeTasks(tasks);
   if (source.transport)

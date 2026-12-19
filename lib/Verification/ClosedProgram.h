@@ -17,9 +17,9 @@ inline void discrete(const Type &type) {
       discrete(type.part(i));
 }
 
-// Read an acyclic, pure typed program exclusively through tracked queries.
+// Read an acyclic typed program exclusively through tracked queries.
 // Limit depth along every path, including a shared callee reached twice.
-inline Program closedProgram(Context &ctx, NodeID root) {
+template <class Check> Program readProgram(Context &ctx, NodeID root, Check check) {
   Program program;
   std::set<NodeID> live;
   size_t remaining = 16 * 1024 * 1024;
@@ -35,10 +35,7 @@ inline Program closedProgram(Context &ctx, NodeID root) {
       throw Error("limit", "typed program exceeds 16 MiB", id.str());
     remaining -= bytes.size();
     auto fn = Function::deserialize(bytes);
-    if (fn.taskGroup || fn.sig.effects != Effects{} || !fn.sig.capabilities.empty() ||
-        fn.sig.hasCollections())
-      throw Error("unsupported", "expected pure inline values without tasks or host calls",
-                  id.str());
+    check(fn);
     auto digest = hash("blob", bytes);
     Array key{1, id.str(), "body", digest.hex()};
     int64_t depth = 1;
@@ -57,5 +54,14 @@ inline Program closedProgram(Context &ctx, NodeID root) {
   };
   visit(visit, root);
   return program;
+}
+
+inline Program closedProgram(Context &ctx, NodeID root) {
+  return readProgram(ctx, root, [](const Function &fn) {
+    if (fn.taskGroup || fn.sig.effects != Effects{} || !fn.sig.capabilities.empty() ||
+        fn.sig.hasCollections())
+      throw Error("unsupported", "expected pure inline values without tasks or host calls",
+                  fn.id.str());
+  });
 }
 } // namespace graphc::detail

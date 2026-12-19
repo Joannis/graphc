@@ -18,7 +18,7 @@ struct Source {
   Documents documents;
   Value policy{};
   static Source load(Files &);
-  NodeID stage(Transaction &, const packages::Installation &) const;
+  NodeID stage(Transaction &, const packages::Installation &);
 };
 
 Value scaffold(Files &, const Value &);

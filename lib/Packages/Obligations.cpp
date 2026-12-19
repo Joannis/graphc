@@ -1,4 +1,5 @@
 #include "../Semantics/Sites.h"
+#include "../Verification/Analysis.h"
 #include "ObligationSummary.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Packages/Package.h"
@@ -730,7 +731,7 @@ struct Analysis : Flow {
 
   Object run(NodeID entry, const Value &v) {
     fields(v, {"format", "params", "result", "operations", "deadline_ms", "input_labels",
-               "classifications"});
+               "classifications", "behavior"});
     require(v.at("format") == (boundaries ? ClassifiedObligations : Obligations),
             "wrong obligations format");
     auto sig = readSignature(driver->view(), entry);
@@ -870,6 +871,58 @@ Digest obligationDigest(const Value &policy) {
 void validateOperation(const Value &rule, const CallInterface &sig) {
   (void)parse(rule, sig);
 }
+// A checked program can require proofs on its entry and the components
+// reachable from that entry. A named component claim never covers an
+// unchecked caller. The path is selection evidence, not proof it executes.
+static Object behavior(Engine &engine, NodeID entry, const Value &claims,
+                       Array &outstanding) {
+  require(!claims.object().empty() && claims.object().size() <= 32 &&
+              encode(claims).size() <= 256 * 1024,
+          "expected 1..32 behavior requirements up to 256 KiB");
+  std::map<NodeID, NodeID> parent{{entry, entry}};
+  std::vector<NodeID> work{entry};
+  for (size_t i = 0; i < work.size(); ++i) {
+    auto from = work[i];
+    for (auto edge : engine.view().at(from).dependencies)
+      if (edge.kind == DependencyKind::Implementation &&
+          parent.emplace(edge.target, from).second)
+        work.push_back(edge.target);
+  }
+  Object checked;
+  Report report{Policy::Default, 0, {}, {}, {}, {}};
+  for (auto &[label, claim] : claims.object()) {
+    require(Type::validLabel(label), "invalid behavior name " + label);
+    auto fields = claim.object();
+    fields.try_emplace("id", entry.str());
+    fields.try_emplace("op", "graph.verify_behavior");
+    auto rule = AnalysisRule::parse(fields);
+    require(rule.operation == "graph.verify_behavior" ||
+                rule.operation == "graph.verify_temporal",
+            "expected a behavior or temporal requirement");
+    require(parent.contains(rule.id) && engine.view().at(rule.id).kind == NodeKind::Function,
+            "behavior subject is outside the application call graph: " + label);
+    Array path;
+    for (auto id = rule.id; id != entry; id = parent.at(id))
+      path.push_back(id.str());
+    path.push_back(entry.str());
+    std::ranges::reverse(path);
+    detail::checkAnalysis(engine, report, rule);
+    if (!report.diagnostics.empty()) {
+      auto failure = report.diagnostics.back().object();
+      failure["claim"] = label;
+      failure["path"] = std::move(path);
+      outstanding.emplace_back(std::move(failure));
+      throw Error("behavior_failed", "undischarged application behavior: " + label,
+                  rule.id.str());
+    }
+    auto item = report.analyses.back().object();
+    item["path"] = std::move(path);
+    item["scope"] = rule.id == entry ? "entry" : "component";
+    checked[label] = std::move(item);
+  }
+  return checked;
+}
+
 Object checkObligations(Engine &engine, NodeID entry, const Value &request,
                         Array &outstanding, const Snapshot *source) {
   const auto &snapshot = source ? *source : engine.view();
@@ -885,20 +938,27 @@ Object checkObligations(Engine &engine, NodeID entry, const Value &request,
       throw e.atNode(entry.str());
     }
   };
-  if (engine.cacheMode() == CacheMode::Disabled)
-    return walk();
-  try {
-    return Analysis(engine, policy, false).run(entry, policy);
-  } catch (const Error &error) {
-    if (error.code == "corrupt" || error.code == "database" || error.code == "missing_blob" ||
-        error.code == "nondeterminism" || error.code == "cache_miss")
-      throw;
-    // Replay the complete path without renaming to recover original
-    // locations, live tickets and discharge actions on both failing arms.
-    auto result = walk();
-    if (error.code != "obligation_width")
-      throw;
-    return result;
-  }
+  auto check = [&]() -> Object {
+    if (engine.cacheMode() == CacheMode::Disabled)
+      return walk();
+    try {
+      return Analysis(engine, policy, false).run(entry, policy);
+    } catch (const Error &error) {
+      if (error.code == "corrupt" || error.code == "database" ||
+          error.code == "missing_blob" || error.code == "nondeterminism" ||
+          error.code == "cache_miss")
+        throw;
+      // Replay the complete path without renaming to recover original
+      // locations, live tickets and discharge actions on both failing arms.
+      auto result = walk();
+      if (error.code != "obligation_width")
+        throw;
+      return result;
+    }
+  };
+  auto report = check();
+  if (auto *claims = policy.find("behavior"))
+    report["behavior"] = behavior(engine, entry, *claims, outstanding);
+  return report;
 }
 } // namespace graphc::packages

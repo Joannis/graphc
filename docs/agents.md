@@ -533,6 +533,33 @@ while the body still has a valid proof. Resolve that dependency before
 using the program. A cached proof or a detached certificate cannot refresh
 the selection.
 
+### Require behavior across calls
+
+Use `graph.describe` with topic `behavior`. Ask `graph.verify_behavior`
+about a function before making a claim mandatory. For example, place the
+following map under `obligations.behavior` in a checked application that
+uses a Boolean commit adapter.
+
+```json
+{
+  "commitBeforeAck": {
+    "request": {
+      "ensures": ["if", ["eq", ["result"], 303],
+                  ["call_result", "store.commit", 0], true],
+      "covers": ["eq", ["result"], 303]
+    }
+  }
+}
+```
+
+With no `id` the claim covers the entry. Set `id` to a reachable UUID or
+local alias for a component. Inspect `semantic_obligations.behavior`
+for scope, path and evidence. Use `graph.app_obligations`, `graph.app_test`
+and a locked build. A counterexample may include a replay for
+`graph.execute` in the worker. The model allows arbitrary typed
+host replies. Exercise a concrete host separately to check its behavior.
+See [RFC 0108](rfcs/0108-application-behavior.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

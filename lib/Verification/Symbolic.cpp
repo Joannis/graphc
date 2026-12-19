@@ -385,6 +385,19 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
   }
   case Op::Not:
     return !child(0);
+  case Op::External: {
+    if (!trace)
+      throw Error("unsupported", "external calls require a behavior model");
+    Terms actuals;
+    for (size_t i = 0; i < expr.inputs.size(); ++i)
+      actuals.push_back(child(i));
+    if (trace->size() >= 256)
+      throw Error("unsupported", "external trace exceeds 256 expanded call sites");
+    auto reply = variable(z, "external_" + std::to_string(trace->size()), expr.type);
+    assumptions = assumptions && z3::implies(live, slots::valid(reply, expr.type));
+    trace->push_back({expr.capability, live, std::move(actuals), reply});
+    return reply;
+  }
   case Op::Call: {
     Terms actuals;
     for (size_t i = 0; i < expr.inputs.size(); ++i)

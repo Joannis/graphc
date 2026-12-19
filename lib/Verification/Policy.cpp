@@ -95,7 +95,7 @@ Value statistics(const Engine &engine, bool verbose) {
         name == "reachable_states" || name == "verify_crash_consistency" ||
         name == "finite_step" || name == "verify_distributed" || name == "certificate" ||
         name == "portable_theorem" || name == "derive_certificate" ||
-        name == "check_certificate" || name == "spec_adequacy" ||
+        name == "check_certificate" || name == "spec_adequacy" || name == "verify_behavior" ||
         name == "check_optimization" || name == "profile_equivalence" ||
         name == "check_derivative" || name == "generic_theorem" || name == "algebraic_law" ||
         name == "specialization" || name == "resource_summary" || name == "library_bounds" ||

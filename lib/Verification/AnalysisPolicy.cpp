@@ -26,6 +26,9 @@ AnalysisRule AnalysisRule::parse(const Value &value) {
   require(encode(value).size() <= 128 * 1024, "analysis rule exceeds 128 KiB");
   if (op == "graph.certificate") {
     require(request.isNull(), "require a complete certificate without a request mode");
+  } else if (op == "graph.verify_behavior") {
+    require(!request.isNull() && request.find("ensures"), "behavior requires ensures");
+    fields(request, {"requires", "ensures", "covers"});
   } else if (op == "graph.adequacy" || op == "graph.validate_translation") {
     if (!request.isNull()) {
       if (op == "graph.adequacy")
@@ -120,43 +123,47 @@ bool EvidencePolicy::requiresTranslation() const {
 // a verified answer for this exact subject, request and reviewed references
 // discharges the rule. Exhaustion and unsupported fragments deny publication.
 void detail::checkAnalyses(Engine &engine, Report &report) {
-  for (auto &rule : report.required.analyses()) {
-    Object item{{"kind", "analysis"},
-                {"op", rule.operation},
-                {"subject", rule.id.str()},
-                {"rule", hash("analysis-rule/1", encode(rule.value())).hex()}};
-    try {
-      auto result = engine.run(analysisQuery(rule.operation), rule.id, rule.request);
-      auto observation = decode(result.bytes);
-      auto &status = observation.at("status").string();
-      auto required = rule.operation == "graph.adequacy" ? "determinate" : "proven";
-      item["key"] = hash("verification", result.identity.hex() + result.inputs.hex()).hex();
-      item["evidence"] = result.output.hex();
-      item["status"] = status;
-      item["reusable"] = result.reusable;
-      for (auto name : {"theorem", "digest", "reason", "stage", "method"})
-        if (auto *detail = observation.find(name))
-          item[name] = *detail;
-      if (status != required || !result.reusable)
-        throw Error("analysis_failed",
-                    rule.operation + " requires " + required + " with reusable evidence",
+  for (auto &rule : report.required.analyses())
+    checkAnalysis(engine, report, rule);
+}
+
+void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &rule) {
+  Object item{{"kind", "analysis"},
+              {"op", rule.operation},
+              {"subject", rule.id.str()},
+              {"rule", hash("analysis-rule/1", encode(rule.value())).hex()}};
+  try {
+    auto result = engine.run(analysisQuery(rule.operation), rule.id, rule.request);
+    auto observation = decode(result.bytes);
+    auto &status = observation.at("status").string();
+    auto required = rule.operation == "graph.adequacy" ? "determinate" : "proven";
+    item["key"] = hash("verification", result.identity.hex() + result.inputs.hex()).hex();
+    item["evidence"] = result.output.hex();
+    item["status"] = status;
+    item["reusable"] = result.reusable;
+    for (auto name : {"theorem", "digest", "reason", "stage", "method", "boundary",
+                      "statement", "closure"})
+      if (auto *detail = observation.find(name))
+        item[name] = *detail;
+    if (status != required || !result.reusable)
+      throw Error("analysis_failed",
+                  rule.operation + " requires " + required + " with reusable evidence",
+                  rule.id.str());
+    for (auto &[role, expected] : rule.references) {
+      auto &actual = observation.at(role);
+      if (actual != expected.hex()) {
+        item["role"] = role;
+        item["actual"] = actual;
+        item["expected"] = expected.hex();
+        throw Error("reference_mismatch", "reviewed " + role + " closure changed",
                     rule.id.str());
-      for (auto &[role, expected] : rule.references) {
-        auto &actual = observation.at(role);
-        if (actual != expected.hex()) {
-          item["role"] = role;
-          item["actual"] = actual;
-          item["expected"] = expected.hex();
-          throw Error("reference_mismatch", "reviewed " + role + " closure changed",
-                      rule.id.str());
-        }
       }
-      report.analyses.emplace_back(std::move(item));
-    } catch (const Error &e) {
-      auto error = diagnostic(e.atNode(rule.id.str())).object();
-      error.insert(item.begin(), item.end());
-      report.diagnostics.emplace_back(std::move(error));
     }
+    report.analyses.emplace_back(std::move(item));
+  } catch (const Error &e) {
+    auto error = diagnostic(e.atNode(rule.id.str())).object();
+    error.insert(item.begin(), item.end());
+    report.diagnostics.emplace_back(std::move(error));
   }
 }
 } // namespace graphc

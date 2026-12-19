@@ -415,6 +415,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   packages::obligations::registerQueries(engine);
   library::registerQueries(engine, target, solver);
   detail::pgo::registerQueries(engine, target, runner, solver);
+  detail::registerBehavior(engine, solver);
   detail::registerAdequacy(engine, solver);
   detail::registerCertificates(engine);
   detail::registerDistributed(engine);
