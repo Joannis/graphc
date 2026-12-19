@@ -465,7 +465,7 @@ the IR boundary. See [RFC 0093](rfcs/0093-translation.md).
 ### Require a reviewed CPU object
 
 Use `graph.validate_translation` with `request:{"stage":"backend"}`
-to compare a pure function to its LLVM IR and emitted native objects.
+to compare an inline function to its LLVM IR and emitted native objects.
 Use `stage:"object"` for only the downstream question. Inspect
 `checks`, `failed_stage`, `modules`, `machine_code_checked` and `boundary`.
 A reusable `proven` answer covers the stated input domain and the
@@ -474,6 +474,14 @@ analysis. An example [policy](rfcs/0127-object-validation.md) rule is
 `{"op":"graph.validate_translation","id":"<function UUID>","request":{"stage":"backend"}}`.
 Inspect `checked_units`, `object_set` and `restricted_domain` in the
 verbose verification results.
+
+### Check byte operations in a CPU translation
+
+Use the CPU stages with `input` or `output` effects. A successful
+comparison checks reported length and every captured byte as well as
+the returned value. Inspect `output_length` or `output_byte` differences
+in the counterexample. An unresolved address bound cannot authorize
+publication. See [RFC 0134](rfcs/0134-byte-validation.md).
 
 ### Check linked WebAssembly
 

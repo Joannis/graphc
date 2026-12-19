@@ -4,6 +4,7 @@
 #include <algorithm>
 
 namespace graphc::detail::machine {
+using symbolic::ByteEffects;
 namespace {
 constexpr int64_t StackBudget = 32768, OffsetLimit = 1 << 20;
 constexpr size_t MaxPaths = 4096, MaxPending = 96, MaxVisits = 65536;
@@ -55,6 +56,18 @@ void setup(CPU &cpu) {
   if (signature.framed()) {
     argument(0, Address{Region::Input, 0});
     argument(1, Address{Region::Output, 0});
+    size_t i = 2;
+    if (signature.effects.input) {
+      require(run.source, "missing byte input");
+      argument(i++, Address{Region::Source, 0});
+      argument(i++, run.source->length);
+    }
+    if (signature.effects.output) {
+      run.result.bytes.emplace(run.z);
+      argument(i++, Address{Region::Sink, 0});
+      argument(i++, ByteEffects::capacity(run.z));
+      argument(i++, Address{Region::Cursor, 0});
+    }
   } else {
     require(signature.result.width() == 1 && run.inputs.size() <= MaxParameters,
             "invalid register entry");
@@ -66,10 +79,22 @@ void setup(CPU &cpu) {
 
 Address CPU::offset(const Word &base, int64_t delta) const {
   auto a = pointer(base);
-  require(a.region != Region::Link && delta >= -OffsetLimit && delta <= OffsetLimit,
+  require(a.region != Region::Link && a.region != Region::Page && delta >= -OffsetLimit &&
+              delta <= OffsetLimit,
           "invalid address computation");
   a.offset += delta;
   require(a.offset >= -OffsetLimit && a.offset <= OffsetLimit, "unsupported address range");
+  return a;
+}
+Address CPU::indexed(const Word &base, const Term &delta) const {
+  auto a = pointer(base);
+  require(width(delta) == 64, "invalid index width");
+  if (a.region != Region::Source && a.region != Region::Sink) {
+    int64_t n = 0;
+    require(delta.simplify().is_numeral_i64(n), "variable index outside byte storage");
+    return offset(base, n);
+  }
+  a.index = a.index ? *a.index + delta : delta;
   return a;
 }
 Word CPU::read(const std::string &name, unsigned n) {
@@ -87,7 +112,7 @@ Word CPU::read(const std::string &name, unsigned n) {
   return it->second;
 }
 Term CPU::bits(const std::string &name, unsigned n) {
-  return narrow(number(read(name, name.starts_with("XMM") ? 128 : 64)), n);
+  return lowBits(read(name, name.starts_with("XMM") ? 128 : 64), n);
 }
 int64_t CPU::sp() const {
   auto it = s.registers.find("SP");
@@ -118,6 +143,21 @@ Word CPU::load(Address where, unsigned n) {
   scalarSize(n);
   auto base = where.offset, bytes = int64_t(n / 8);
   require((run.memoryWork += bytes) <= 2 * 1024 * 1024, "machine memory work limit");
+  if (where.region == Region::Literal) {
+    require(base >= 0, "invalid literal offset");
+    return symbolic::literalBytes(z, where.data, base, bytes);
+  }
+  if (where.region == Region::Source) {
+    require(run.source, "missing input frame");
+    auto index = where.index.value_or(immediate(0)) + immediate(base);
+    unsafe(!ByteEffects::fits(index, bytes, run.source->length));
+    return symbolic::readBytes(*run.source, index, bytes);
+  }
+  if (where.region == Region::Cursor) {
+    require(!base && n == 64 && run.result.bytes, "invalid output cursor read");
+    unsafe(!run.result.bytes->initialized);
+    return run.result.bytes->length;
+  }
   if (where.region == Region::Input) {
     require(base >= 0 && base + bytes <= int64_t(run.inputs.size() * 8),
             "load outside input frame");
@@ -143,10 +183,22 @@ void CPU::store(Address where, unsigned n, const Word &value) {
   scalarSize(n);
   auto base = where.offset, bytes = int64_t(n / 8);
   require((run.memoryWork += bytes) <= 2 * 1024 * 1024, "machine memory work limit");
+  if (where.region == Region::Cursor) {
+    require(!base && n == 64 && run.result.bytes, "invalid output cursor store");
+    run.result.bytes->setLength(s.path, number(value));
+    return;
+  }
+  if (where.region == Region::Sink) {
+    require(run.result.bytes.has_value(), "missing output buffer");
+    auto index = where.index.value_or(immediate(0)) + immediate(base);
+    unsafe(!ByteEffects::fits(index, bytes, ByteEffects::capacity(z)));
+    run.result.bytes->store(s.path, index, lowBits(value, n));
+    return;
+  }
   if (where.region == Region::Output) {
     require(base >= 0 && base + bytes <= int64_t(run.signature.result.width() * 8),
             "store outside output frame");
-    split(narrow(number(value), n), [&](unsigned i, Term data) {
+    split(lowBits(value, n), [&](unsigned i, Term data) {
       s.output.insert_or_assign(base + i, std::move(data));
     });
     return;
@@ -166,7 +218,7 @@ void CPU::store(Address where, unsigned n, const Word &value) {
     require(n == 64, "partial store of an address");
     s.stack.emplace(base, *a);
   } else {
-    split(narrow(number(value), n),
+    split(lowBits(value, n),
           [&](unsigned i, Term data) { s.stack.emplace(base + i, std::move(data)); });
   }
 }
@@ -254,6 +306,10 @@ void CPU::leave() {
 void CPU::jump(int64_t target) {
   require(run.image.at(s.function).instructions.contains(target),
           "branch outside a procedure or into an instruction");
+  if (target < s.pc && run.splits && run.unreachable(s.path)) {
+    s.done = true;
+    return;
+  }
   if (target < s.pc && ++s.frames.back().backedges[target] > MaxProofIterations) {
     run.result.cutoff = run.result.cutoff || s.path;
     s.done = true;
@@ -318,10 +374,16 @@ Term CPU::raw(const Term &value) {
 }
 
 LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target, NodeID root,
-                    const Objects &objects, size_t &peak) {
+                    const Objects &objects, size_t &peak,
+                    const std::function<bool(const Term &)> &unreachable) {
   auto image = readImage(target, objects);
-  Execution run{image, sig, !target.triple.starts_with("x86_64"),
-                target.triple.starts_with("arm64-apple-"), frame.z};
+  Execution run{image,
+                sig,
+                !target.triple.starts_with("x86_64"),
+                target.triple.starts_with("arm64-apple-"),
+                frame.z,
+                unreachable,
+                frame.bytes()};
   for (size_t i = 0; i < frame.args.size(); ++i) {
     auto packed = slots::pack(frame.args[i]);
     for (size_t j = 0; j < sig.parameters[i].width(); ++j)
@@ -330,10 +392,12 @@ LLVMResult evaluate(Inputs &frame, const Signature &sig, const Target &target, N
   auto &entry = run.work.emplace_back(State{frame.z.bool_val(true), "", 0});
   CPU initial{run, entry};
   setup(initial);
-  initial.enter(hostSymbol(root, sig.framed(), {}));
+  initial.enter(hostSymbol(root, sig.framed(), sig.effects));
   while (!run.work.empty()) {
     auto state = std::move(run.work.back());
     run.work.pop_back();
+    if (run.splits >= 8 && run.unreachable(state.path))
+      continue;
     CPU cpu{run, state};
     while (!state.done) {
       require(++run.result.instructions <= MaxVisits, "machine instruction expansion limit");

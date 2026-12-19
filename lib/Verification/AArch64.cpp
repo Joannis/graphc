@@ -111,7 +111,12 @@ void transfer(CPU &cpu, const Instruction &i) {
           "unsupported memory transfer");
   op.remove_prefix(unscaled ? 4 : 3);
   bool pre = op.ends_with("pre"), post = op.ends_with("post");
-  auto suffix = pre ? "pre" : post ? "post" : pair || unscaled ? "i" : "ui";
+  bool indexed = op.ends_with("roX") || op.ends_with("roW");
+  auto suffix = pre                ? "pre"
+                : post             ? "post"
+                : pair || unscaled ? "i"
+                : indexed          ? (op.ends_with("roW") ? "roW" : "roX")
+                                   : "ui";
   require(op.ends_with(suffix), "unmodeled memory addressing");
   op.remove_suffix(std::string_view(suffix).size());
   auto n = op == "Q"                ? 128
@@ -124,8 +129,19 @@ void transfer(CPU &cpu, const Instruction &i) {
   int count = pair ? 2 : 1, first = (pre || post) ? 1 : 0, base = first + count;
   auto address = physical(i.reg(base));
   auto ptr = cpu.read(address);
-  auto delta = i.imm(base + 1) * (pair || !(pre || post || unscaled) ? n / 8 : 1);
-  auto moved = cpu.offset(ptr, delta);
+  auto resolve = [&] {
+    if (!indexed) {
+      auto delta = i.imm(base + 1) * (pair || !(pre || post || unscaled) ? n / 8 : 1);
+      return cpu.offset(ptr, delta);
+    }
+    require(!pair && !unscaled && !pre && !post, "invalid indexed transfer");
+    auto index = cpu.bits(physical(i.reg(base + 1)), i.op.ends_with("roX") ? 64 : 32);
+    index = widen(index, 64, i.imm(base + 2) != 0);
+    if (i.imm(base + 3))
+      index = index * cpu.immediate(n / 8);
+    return cpu.indexed(ptr, index);
+  };
+  auto moved = resolve();
   if (pre || post) {
     require(physical(i.reg(0)) == address, "invalid register writeback");
     for (int k = 0; k < count; ++k)
@@ -170,6 +186,21 @@ void CPU::arm64(const Instruction &i) {
   if (run.darwin)
     for (auto &operand : i.operands)
       require(operand.name != "X18" && operand.name != "W18", "reserved platform register");
+  if (auto &ref = i.literal) {
+    // An ADRP pair must name exactly the same atom and addend before
+    // we can treat it as the address of an immutable object.
+    if (op == "ADRP")
+      return write(reg(0), Address{Region::Page, ref->offset, {}, ref->bytes});
+    auto page = pointer(read(reg(1)));
+    require(page.region == Region::Page && page.offset == ref->offset &&
+                page.data.data() == ref->bytes.data(),
+            "unmatched AArch64 literal page");
+    page.region = Region::Literal;
+    if (op == "ADDXri")
+      return write(reg(0), page);
+    require(op == "LDRBBui", "unmodeled page-relative operation");
+    return put(number(load(page, 8)));
+  }
   if (op == "BL")
     return enter(i.target);
   if (op == "RET") {
@@ -340,6 +371,13 @@ void CPU::arm64(const Instruction &i) {
       if (!set && n == 64 && std::holds_alternative<Address>(base))
         return write(reg(0), offset(base, sub ? -amount : amount));
       return put(arithmetic(word(1), immediate(amount, n), sub, set));
+    }
+    if (!sub && !set && n == 64 && mode == "rs") {
+      auto left = read(reg(1)), right = read(reg(2));
+      if (std::holds_alternative<Address>(left))
+        return write(reg(0), indexed(left, shifted(number(right), i.imm(3))));
+      if (std::holds_alternative<Address>(right) && !i.imm(3))
+        return write(reg(0), indexed(right, number(left)));
     }
     if (mode.starts_with("rx")) {
       auto extend = i.imm(3);

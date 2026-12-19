@@ -76,7 +76,7 @@ graphc_query_version(graphc_verification STATES 1 ${finite} lib/Verification/Tra
 graphc_query_version(graphc_verification TEMPORAL 1 ${symbolic} ${finite} lib/Verification/Temporal.cpp)
 set(machine lib/Verification/Machine.h lib/Verification/Machine.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp)
-graphc_query_version(graphc_verification TRANSLATION 5 ${machine} ${symbolic} ${abi}
+graphc_query_version(graphc_verification TRANSLATION 6 lib/Verification/ByteEffects.h ${machine} ${symbolic} ${abi}
   lib/Verification/ClosedProgram.h lib/Verification/ScalarFP.h lib/Verification/LLVMExecution.h
   lib/Verification/LLVMExecution.cpp lib/Verification/WasmProgram.h lib/Verification/WasmProgram.cpp
   lib/Verification/WasmExecution.cpp lib/Verification/Translation.cpp

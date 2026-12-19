@@ -37,6 +37,7 @@ struct Relocation {
   std::string symbol;
   std::string constant;
   int64_t relativeEnd = 4;
+  std::optional<Literal> literal{};
 };
 
 struct Decoder {
@@ -75,23 +76,61 @@ struct Decoder {
     require(bool(decoder), "missing LLVM instruction decoder");
   }
 
-  Relocation read(const ObjectFile &object, RelocationRef rel) const {
+  Relocation read(const ObjectFile &object, RelocationRef rel, unsigned extra) const {
     auto sym = rel.getSymbol();
     require(sym != object.symbol_end(), "missing relocation symbol");
     auto flags = take(sym->getFlags());
     require(!(flags & SymbolRef::SF_Weak), "weak relocation");
+    auto dataReference = [&](Literal::Use use, int64_t addend) -> Relocation {
+      auto section = take(sym->getSection());
+      require(section != object.section_end() && !(flags & SymbolRef::SF_Global) &&
+                  !section->isVirtual() && !section->isCompressed() && addend >= 0 &&
+                  take(section->getName()) == (darwin ? "__const" : ".rodata"),
+              "expected a private literal");
+      if (darwin)
+        require(llvm::cast<MachOObjectFile>(object).getSectionFinalSegmentName(
+                    section->getRawDataRefImpl()) == "__TEXT" &&
+                    section->relocation_begin() == section->relocation_end(),
+                "invalid read-only Mach-O literal section");
+      else
+        require(ELFSectionRef(*section).getFlags() == llvm::ELF::SHF_ALLOC,
+                "invalid read-only ELF literal section");
+      auto address = take(sym->getAddress());
+      auto data = take(section->getContents());
+      auto start = address - section->getAddress();
+      require(address >= section->getAddress() && start < data.size() &&
+                  uint64_t(addend) < data.size() - start,
+              "literal outside read-only section");
+      return {{}, {}, 4, Literal{use, data, int64_t(start) + addend}};
+    };
     if (darwin) {
       auto &file = llvm::cast<MachOObjectFile>(object);
       auto info = file.getRelocation(rel.getRawDataRefImpl());
-      require(rel.getType() == llvm::MachO::ARM64_RELOC_BRANCH26 &&
-                  !file.isRelocationScattered(info) &&
-                  file.getPlainRelocationExternal(info) && file.getAnyRelocationPCRel(info) &&
+      require(!file.isRelocationScattered(info) && file.getPlainRelocationExternal(info) &&
                   file.getAnyRelocationLength(info) == 2,
+              "invalid Mach-O text relocation");
+      bool relative = file.getAnyRelocationPCRel(info);
+      if (relative && rel.getType() == llvm::MachO::ARM64_RELOC_PAGE21)
+        return dataReference(Literal::Use::Page, extra);
+      if (!relative && rel.getType() == llvm::MachO::ARM64_RELOC_PAGEOFF12)
+        return dataReference(Literal::Use::Low, extra);
+      require(relative && rel.getType() == llvm::MachO::ARM64_RELOC_BRANCH26 && !extra,
               "unmodeled Mach-O text relocation");
     } else {
       auto addend = take(ELFRelocationRef(rel).getAddend());
+      if (arm) {
+        if (rel.getType() == llvm::ELF::R_AARCH64_ADR_PREL_PG_HI21)
+          return dataReference(Literal::Use::Page, addend);
+        if (rel.getType() == llvm::ELF::R_AARCH64_ADD_ABS_LO12_NC)
+          return dataReference(Literal::Use::AddLow, addend);
+        if (rel.getType() == llvm::ELF::R_AARCH64_LDST8_ABS_LO12_NC)
+          return dataReference(Literal::Use::ByteLow, addend);
+      }
       if (!arm && rel.getType() == llvm::ELF::R_X86_64_PC32) {
         auto section = take(sym->getSection());
+        if (section != object.section_end() && take(section->getName()) == ".rodata" &&
+            addend >= -4 && addend <= 32 * 1024 * 1024)
+          return dataReference(Literal::Use::Relative, addend + 4);
         require(section != object.section_end() && !(flags & SymbolRef::SF_Global) &&
                     take(section->getName()).starts_with(".rodata.cst") &&
                     !(ELFSectionRef(*section).getFlags() &
@@ -139,8 +178,7 @@ struct Decoder {
                   *part == *section,
               "unexpected external definition");
       auto label = name(sym, darwin);
-      require(label == symbol(id) || label == entrySymbol(id) || label == frameSymbol(id),
-              "unexpected defined symbol");
+      require(symbolic::cpuSymbol(id, label), "unexpected defined symbol");
       auto address = take(sym.getAddress());
       require(address < text.size() && starts.emplace(address, label).second,
               "invalid symbol offset");
@@ -158,15 +196,36 @@ struct Decoder {
         auto relocated = take(part.getRelocatedSection());
         if (relocated == file->section_end())
           continue;
-        if (take(relocated->getName()).starts_with(".rodata.cst"))
+        if (take(relocated->getName()).starts_with(".rodata"))
           require(part.relocation_begin() == part.relocation_end(), "relocated literal pool");
         if (*relocated != *section)
           continue;
       }
-      for (auto rel : part.relocations())
-        require(rel.getOffset() < text.size() &&
-                    relocs.emplace(rel.getOffset(), read(*file, rel)).second,
+      std::optional<uint64_t> offset;
+      unsigned addend = 0;
+      for (auto rel : part.relocations()) {
+        // Mach-O literals with a nonzero offset have two consecutive
+        // records at one location. The first is a signed 24-bit addend.
+        if (darwin && rel.getType() == llvm::MachO::ARM64_RELOC_ADDEND) {
+          auto &obj = llvm::cast<MachOObjectFile>(*file);
+          auto info = obj.getRelocation(rel.getRawDataRefImpl());
+          require(!offset && !obj.isRelocationScattered(info) &&
+                      !obj.getPlainRelocationExternal(info) &&
+                      !obj.getAnyRelocationPCRel(info) &&
+                      obj.getAnyRelocationLength(info) == 2,
+                  "invalid Mach-O page addend");
+          addend = obj.getPlainRelocationSymbolNum(info);
+          require(addend && addend < (1u << 23), "unsupported Mach-O addend");
+          offset = rel.getOffset();
+          continue;
+        }
+        require((!offset || *offset == rel.getOffset()) && rel.getOffset() < text.size() &&
+                    relocs.emplace(rel.getOffset(), read(*file, rel, addend)).second,
                 "invalid or overlapping relocations");
+        offset.reset();
+        addend = 0;
+      }
+      require(!offset, "unpaired Mach-O page addend");
     }
 
     Procedure *body = nullptr;
@@ -221,7 +280,29 @@ struct Decoder {
       if (fixup != relocs.end() && fixup->first < inst.next) {
         auto relativeEnd = fixup->second.relativeEnd;
         require(fixup->first == inst.next - relativeEnd, "unexpected relocation offset");
-        if (!fixup->second.symbol.empty()) {
+        if (auto &literal = fixup->second.literal) {
+          using Use = Literal::Use;
+          auto use = literal->use;
+          if (arm) {
+            bool page = use == Use::Page && inst.op == "ADRP" && !inst.imm(1);
+            bool add = (use == Use::Low || use == Use::AddLow) && inst.op == "ADDXri" &&
+                       !inst.imm(2) && !inst.imm(3);
+            bool load = (use == Use::Low || use == Use::ByteLow) && inst.op == "LDRBBui" &&
+                        !inst.imm(2);
+            require(size == 4 && (page || add || load),
+                    "unexpected AArch64 address relocation");
+          } else {
+            auto &op = inst.op;
+            require(use == Use::Relative && size > 4 &&
+                        (op == "LEA64r" || op == "MOV8rm" || op == "MOV16rm" ||
+                         op == "MOV32rm" || op == "MOV64rm" || op == "MOVZX32rm8" ||
+                         op == "MOVZX32rm16") &&
+                        inst.reg(1) == "RIP" && inst.imm(2) == 1 && inst.reg(3) == "-" &&
+                        !inst.imm(4) && inst.reg(5) == "-",
+                    "unexpected x86 literal relocation");
+          }
+          inst.literal = literal;
+        } else if (!fixup->second.symbol.empty()) {
           require((arm ? (inst.op == "BL" && size == 4)
                        : (inst.op == "CALL64pcrel32" && size == 5)) &&
                       inst.imm(0) == 0,

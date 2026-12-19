@@ -94,15 +94,31 @@ void CPU::x86(const Instruction &i) {
     auto n = width(data);
     if (dst.starts_with("XMM"))
       return write(dst, widen(data, 128));
-    write(dst, n < 32 ? replaceLow(bits(dst), data) : widen(data, 64));
+    if (n >= 32)
+      return write(dst, widen(data, 64));
+    auto prior = read(dst);
+    if (auto *full = std::get_if<Term>(&prior))
+      return write(dst, replaceLow(*full, data));
+    if (auto *partial = std::get_if<Partial>(&prior); partial && width(partial->low) > n)
+      return write(dst, Partial{replaceLow(partial->low, data)});
+    write(dst, Partial{data});
   };
   auto memory = [&](size_t j) {
-    require(i.reg(j + 2) == "-" && i.imm(j + 1) == 1 && i.reg(j + 4) == "-" &&
-                i.reg(j) != "RIP",
-            "expected a direct stack or argument frame access");
-    return offset(read(reg(j)), i.imm(j + 3));
+    auto scale = i.imm(j + 1);
+    require(i.reg(j + 4) == "-" && i.reg(j) != "-" && i.reg(j) != "RIP" &&
+                (scale == 1 || scale == 2 || scale == 4 || scale == 8),
+            "unsupported machine addressing");
+    auto base = read(reg(j));
+    if (i.reg(j + 2) == "-")
+      return offset(base, i.imm(j + 3));
+    auto index = read(reg(j + 2));
+    if (scale == 1 && std::holds_alternative<Address>(index))
+      std::swap(base, index);
+    return offset(indexed(base, number(index) * immediate(scale)), i.imm(j + 3));
   };
   auto fetch = [&](size_t j, unsigned n) -> Word {
+    if (i.literal)
+      return load({Region::Literal, i.literal->offset, {}, i.literal->bytes}, n);
     if (i.reg(j) != "RIP")
       return load(memory(j), n);
     require(!i.imm(j + 3) && i.reg(j + 2) == "-" && i.reg(j + 4) == "-" &&
@@ -147,6 +163,8 @@ void CPU::x86(const Instruction &i) {
     unsigned n = op == "CBW" ? 16 : op == "CWDE" ? 32 : 64;
     return put("RAX", widen(bits("RAX", n / 2), n, true));
   }
+  if (op == "LEA64r" && i.literal)
+    return write(reg(0), Address{Region::Literal, i.literal->offset, {}, i.literal->bytes});
   if (op == "LEA64r" || op == "LEA64_32r") {
     auto scale = i.imm(2), disp = i.imm(4);
     require(i.reg(5) == "-" && i.reg(1) != "RIP" &&
@@ -154,7 +172,9 @@ void CPU::x86(const Instruction &i) {
             "unsupported effective address");
     auto base = i.reg(1) == "-" ? Word(immediate(0)) : read(reg(1));
     if (std::holds_alternative<Address>(base)) {
-      require(i.reg(3) == "-" && op == "LEA64r", "nonconstant address offset");
+      require(op == "LEA64r", "narrowed address");
+      if (i.reg(3) != "-")
+        base = indexed(base, word(3, 64) * immediate(scale));
       return write(reg(0), offset(base, disp));
     }
     auto index = i.reg(3) == "-" ? immediate(0) : word(3, 64);
@@ -257,6 +277,8 @@ void CPU::x86(const Instruction &i) {
       auto value = mode == "rr" ? read(reg(1)) : fetch(1, n);
       if (n == 64)
         return write(reg(0), value);
+      if (n <= 16)
+        return put(reg(0), lowBits(value, n));
       auto data = number(value);
       // The unsigned remainder cannot exceed its numerator, including
       // SMT's x % 0 == x. Preserve a demonstrably zero-extended value
@@ -361,11 +383,24 @@ void CPU::x86(const Instruction &i) {
     bool imm = mode == "ri8" || mode == "ri32" || mode == "ri" || mode == "i8" ||
                mode == "i16" || mode == "i32" ||
                (stem == "IMUL" && (mode == "rri" || mode == "rri8" || mode == "rri32"));
+    if (stem == "CMP" && (mode == "mi8" || mode == "mi32" || mode == "mi")) {
+      arithmetic(number(fetch(0, n)), immediate(i.imm(5), n), true);
+      return;
+    }
     require(mode == "rr" || mode == "rm" || imm, "unsupported binary operand form");
     auto dst = accumulator ? std::string("RAX") : reg(0);
     size_t left = compare ? 0 : 1, right = accumulator ? 0 : left + 1;
     auto source = accumulator ? dst : reg(left);
     auto original = read(source);
+    if (n == 64 && stem == "ADD" && mode == "rr") {
+      auto index = read(reg(right));
+      if (std::holds_alternative<Address>(index))
+        std::swap(original, index);
+      if (std::holds_alternative<Address>(original)) {
+        s.flags = {};
+        return write(dst, indexed(original, number(index)));
+      }
+    }
     if (n == 64 && imm && (stem == "ADD" || stem == "SUB") &&
         std::holds_alternative<Address>(original)) {
       s.flags = {};
@@ -376,7 +411,7 @@ void CPU::x86(const Instruction &i) {
       logic(zero);
       return put(dst, zero);
     }
-    auto x = narrow(number(original), n);
+    auto x = lowBits(original, n);
     auto y = imm            ? immediate(i.imm(right), n)
              : mode == "rm" ? number(fetch(right, n))
                             : word(right, n);

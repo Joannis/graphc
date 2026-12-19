@@ -155,11 +155,12 @@ Value describe(const SessionOptions &options, const Value &args) {
                      "lowering of a replacement implementation against the original, or "
                      "request.requires to restrict valid inputs."},
         {"scope",
-         "Pure inline functions, supported LLVM instructions, bounded loop expansion. "
-         "Compares every result lane and guard reason through the LLVM entry wrapper. "
+         "CPU inline functions including byte input, output and static text. Supported "
+         "instructions and bounded loop expansion. Checks every result lane, output byte "
+         "and guard reason through the LLVM entry wrapper. "
          "Use request.stage backend to also check relocatable object instructions and "
          "callee-saved registers. The CPU linker and worker remain trusted. "
-         "Stage wasm validates the linked browser module and its graphc_run ABI."},
+         "Stage wasm validates the linked pure browser module and its graphc_run ABI."},
         {"device",
          "gpu_mlir checks row addresses and results. metal and wgsl also check "
          "unconditional shader source. metal_checked and webgpu check the CPU or "

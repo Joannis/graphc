@@ -145,6 +145,39 @@ TEST(Translation, FinalObjectMustAgreeEvenWithProvenIR) {
       EXPECT_FALSE(truncated.at("machine_code_checked").boolean());
     }
 }
+TEST(Translation, ByteEffectsCompareObservedContentsAndProveAddressBounds) {
+  Signature out{{Type::I64}, Type::I64, {.output = true}};
+  Value body = Array{"let", Array{"emit_text", "ABCD"}, a};
+  Signature input{{Type::I64}, Type::I64, {.input = true}};
+  Value read = Array{"byte", a};
+  for (auto &triple : Target::triples()) {
+    SCOPED_TRACE(triple.string());
+    auto target = Target::forTriple(triple.string());
+    // Change the literal without touching the result, the cursor or the
+    // guard. A proof about return bits alone would miss this change.
+    for (auto &failure : {checkIR(target, "ABCD", "ABXD", body, out),
+                          checkMachine(target, "ABCD", "ABXD", body, out)}) {
+      ASSERT_EQ(failure.at("status"), Value("disproven"));
+      EXPECT_EQ(failure.at("reason"), Value("output_byte"));
+      auto &case0 = failure.at("counterexample");
+      EXPECT_EQ(case0.at("offset"), Value(2));
+      EXPECT_EQ(case0.at("source_byte"), Value(67));
+      EXPECT_EQ(case0.at("lowered_byte"), Value(88));
+      EXPECT_EQ(case0.at("source"), case0.at("lowered"));
+    }
+    // A non-strict guard permits a read just past the end. Such a read
+    // must not be modeled as a real counterexample from an arbitrary byte.
+    for (auto &pending : {checkIR(target, "icmp ult", "icmp ule", read, input),
+                          checkMachine(target, "icmp ult", "icmp ule", read, input)}) {
+      EXPECT_EQ(pending.at("status"), Value("unknown"));
+      ASSERT_TRUE(pending.find("unresolved_input"));
+      EXPECT_FALSE(pending.find("counterexample"));
+    }
+    auto writable = checkIR(target, "private constant", "private global", body, out);
+    EXPECT_EQ(writable.at("status"), Value("unsupported"));
+  }
+}
+
 TEST(Translation, ObjectValidationSeesGuardAndABIChanges) {
   for (auto &triple : Target::triples()) {
     SCOPED_TRACE(triple.string());

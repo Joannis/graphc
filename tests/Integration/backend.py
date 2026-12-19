@@ -67,7 +67,7 @@ def main(tools, root):
         assert {k for k, v in modules(checked).items() if modules(updated)[k] != v} == {ids["add"]}
         assert updated["stats"]["compilation_executions"] == 1
         call("abort", tx=tx)
-        for key in ("echo", "large"):
+        for key in ("large",):
             for mode in [machine, all_stages]:
                 refusal = call("validate_translation", id=ids[key], request=mode)
                 assert refusal["status"] == "unsupported" and not refusal["machine_code_checked"]
@@ -100,7 +100,7 @@ def main(tools, root):
     for opt in [[], ["-O2"]]:
         with Client(mcp, db, *flags, *opt) as client:
             for target in targets:
-                for key in sorted(ids.keys() - {"echo", "large"}):
+                for key in sorted(ids.keys() - {"large"}):
                     proof = client.call("validate_translation", id=ids[key], triple=target, request=machine)
                     assert proof["stage"] == "object" and proof["status"] == "proven", (key, proof)
                     assert proof["expanded_instructions"] and proof["modeled_stack_bytes"] >= 0
@@ -142,7 +142,7 @@ def main(tools, root):
         limited = client.call("validate_translation", id=ids["cond"], request=machine)
         assert limited["status"] == "unknown" and not limited["reusable"]
         assert client.call("verify", error=True)["diagnostics"][0]["status"] == "unknown"
-    unsupported = policy("echo", machine)
+    unsupported = policy("large", machine)
     with Client(mcp, db, *unsupported) as client:
         refusal = client.call("execute", id=ids["cond"], args=[0, 1], error=True)
         assert refusal["diagnostics"][0]["status"] == "unsupported"

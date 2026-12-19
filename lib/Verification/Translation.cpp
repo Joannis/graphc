@@ -207,9 +207,20 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     return encode(report);
   };
   try {
-    auto left = closedProgram(ctx, id);
-    auto right = candidate == id ? std::optional<Program>{}
-                                 : std::optional{closedProgram(ctx, candidate)};
+    auto read = [&](NodeID root) {
+      if (browser || !kernel.empty())
+        return closedProgram(ctx, root);
+      return readProgram(ctx, root, [](const Function &fn) {
+        if (fn.taskGroup || fn.sig.effects.memory || !fn.sig.capabilities.empty() ||
+            fn.sig.hasCollections())
+          throw Error(
+              "unsupported",
+              "CPU validation requires inline values without tasks, memory or adapters",
+              fn.id.str());
+      });
+    };
+    auto left = read(id);
+    auto right = candidate == id ? std::optional<Program>{} : std::optional{read(candidate)};
     auto &source = left.functions.at(id);
     auto &sig = source.sig;
     auto &translated = right ? *right : left;
@@ -294,7 +305,30 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         modules.emplace(node, std::move(text));
       }
       report["modules"] = std::move(units);
-      auto ir = object ? machine::evaluate(frame, sig, target, candidate, modules, peak)
+      // Pruning only discards paths proven unreachable in the input domain.
+      // An inconclusive solver leaves the ordinary expansion limits in force.
+      unsigned allowance = (sig.effects.input || sig.effects.output) ? 256 : 0;
+      auto unreachable = [&](const Term &path) {
+        if (!allowance)
+          return false;
+        auto simplified = path.simplify();
+        if (simplified.is_false())
+          return true;
+        if (simplified.is_true())
+          return false;
+        --allowance;
+        z3::solver solver(z);
+        configure(solver, {std::min(options.timeoutMs, 25u),
+                           std::min(options.resourceLimit, 50000u)});
+        solver.add(domain && simplified);
+        ctx.event("solver_check");
+        auto status = solver.check();
+        if (status == z3::unknown)
+          ctx.nonReusable();
+        return status == z3::unsat;
+      };
+      auto ir = object ? machine::evaluate(frame, sig, target, candidate, modules, peak,
+                                           unreachable)
                        : evaluateLLVM(frame, sig, target, candidate, modules);
       if (object) {
         report["machine_code_checked"] = true;
@@ -304,6 +338,15 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       return ir;
     };
     auto ir = evaluate();
+    std::optional<Term> expectedByte;
+    if (sig.effects.input || sig.effects.output)
+      report["effects"] = sig.effects.value();
+    if (sig.effects.output) {
+      if (!ir.bytes)
+        return answer("unsupported", "missing byte output model");
+      ir.unsafe = ir.unsafe || (ir.returned && ir.bytes->invalid());
+      expectedByte = graph.outputAt(ir.bytes->index);
+    }
     report["expanded_instructions"] = ir.instructions;
     z3::solver solver(z, frame.logic(predicate.usesFloat() || graph.usesFloat() ||
                                          ir.floating || !kernel.empty(),
@@ -334,6 +377,13 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
           mismatch((live != ir.returned) || (guard != ir.failure) || ir.unsafe || ir.cutoff);
       if (status == z3::unsat)
         status = mismatch(live && ir.returned && value != ir.output);
+      if (status == z3::unsat && expectedByte) {
+        auto &out = *ir.bytes;
+        status = mismatch(
+            live && ir.returned &&
+            (graph.outputLength() != out.length ||
+             (z3::ult(out.index, out.length) && *expectedByte != z3::zext(out.value, 56))));
+      }
       return status;
     };
     auto status = compare();
@@ -358,7 +408,10 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     }
 
     auto model = solver.get_model();
-    bool canonical = canonicalize(ctx, solver, frame.args, model, options);
+    std::optional<Term> offset;
+    if (expectedByte)
+      offset = ir.bytes->index;
+    bool canonical = selectWitness(ctx, solver, frame, offset, model, options);
     if (!canonical)
       ctx.nonReusable();
     auto example = frame.witness(model, sig);
@@ -397,9 +450,26 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     };
     example["source"] = describe(live, guard, value);
     example["lowered"] = describe(ir.returned, ir.failure, ir.output);
+    std::string reason = "result";
+    if (selected(live != ir.returned || guard != ir.failure))
+      reason = "guard";
+    else if (expectedByte && selected(live && ir.returned && value == ir.output)) {
+      auto &out = *ir.bytes;
+      auto number = [&](const Term &item) {
+        return model.eval(item, true).get_numeral_uint64();
+      };
+      example["source_output_length"] = number(graph.outputLength());
+      example["lowered_output_length"] = number(out.length);
+      reason = "output_length";
+      if (selected(graph.outputLength() == out.length)) {
+        reason = "output_byte";
+        example["offset"] = number(out.index);
+        example["source_byte"] = number(*expectedByte);
+        example["lowered_byte"] = number(out.value);
+      }
+    }
     report["counterexample"] = std::move(example);
-    return answer("disproven",
-                  selected(live != ir.returned || guard != ir.failure) ? "guard" : "result");
+    return answer("disproven", reason);
   } catch (const Error &e) {
     if (e.code != "unsupported" && !(browser && e.code == "wasm") &&
         !(!kernel.empty() && (e.code == "accelerator" || e.code == "mlir")))

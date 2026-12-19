@@ -1,5 +1,6 @@
 #pragma once
 #include "LLVMExecution.h"
+#include <functional>
 #include <map>
 #include <variant>
 
@@ -22,12 +23,20 @@ struct Operand {
   std::string name;
   int64_t value = 0;
 };
+// Views refer to immutable object bytes held for the whole interpretation.
+struct Literal {
+  enum class Use { Page, Low, AddLow, ByteLow, Relative };
+  Use use;
+  std::string_view bytes;
+  int64_t offset;
+};
 struct Instruction {
   int64_t pc, next;
   std::string op;
   std::vector<Operand> operands{};
   std::string target{};
   std::string constant{};
+  std::optional<Literal> literal{};
   const std::string &reg(size_t i) const {
     require(i < operands.size() && !operands[i].name.empty(), "expected a register");
     return operands[i].name;
@@ -45,15 +54,26 @@ using Image = std::map<std::string, Procedure, std::less<>>;
 using Objects = std::map<NodeID, std::string>;
 Image readImage(const Target &, const Objects &);
 
-// Pointers may be copied, spilled and offset by constants, but never
-// observed as integers. A saved return address is an opaque link token.
-enum class Region { Input, Output, Stack, Link };
+// Pointers may be copied and spilled, but never observed as integers.
+// Only bounded byte regions permit symbolic address calculations.
+enum class Region { Input, Output, Stack, Link, Source, Sink, Cursor, Page, Literal };
 struct Address {
   Region region;
   int64_t offset;
-  bool operator==(const Address &) const = default;
+  std::optional<Term> index{};
+  std::string_view data{};
+  bool operator==(const Address &other) const {
+    return region == other.region && data.data() == other.data.data() &&
+           offset == other.offset && bool(index) == bool(other.index) &&
+           (!index || z3::eq(*index, *other.index));
+  }
 };
-using Word = std::variant<Term, Address>;
+// A byte-register write can replace the low part of a dead pointer.
+// Retain only bits known after that write. Never reconstruct the pointer.
+struct Partial {
+  Term low;
+};
+using Word = std::variant<Term, Address, Partial>;
 using Registers = std::map<std::string, Word, std::less<>>;
 struct Flags {
   std::optional<Term> negative, zero, carry, overflow, parity;
@@ -86,6 +106,8 @@ struct Execution {
   const Signature &signature;
   bool arm, darwin;
   z3::context &z;
+  const std::function<bool(const Term &)> &unreachable;
+  const symbolic::SymbolicInput *source = nullptr;
   Terms inputs{};
   std::vector<State> work{};
   size_t nextLink = 0, splits = 0, memoryWork = 0, peak = 0;
@@ -115,6 +137,11 @@ inline Term number(const Word &word) {
     unsupported("pointer used as a number");
   return *bits;
 }
+inline Term lowBits(const Word &word, unsigned bits) {
+  if (auto *p = std::get_if<Partial>(&word))
+    return narrow(p->low, bits);
+  return narrow(number(word), bits);
+}
 inline Address pointer(const Word &word) {
   auto *address = std::get_if<Address>(&word);
   if (!address)
@@ -141,6 +168,7 @@ struct CPU {
 
   Term immediate(int64_t value, unsigned n = 64) const { return z.bv_val(value, n); }
   Address offset(const Word &, int64_t) const;
+  Address indexed(const Word &, const Term &) const;
   Word read(const std::string &name, unsigned bits = 64);
   Term bits(const std::string &name, unsigned n = 64);
   void write(const std::string &name, Word word);
@@ -162,5 +190,5 @@ struct CPU {
 };
 
 LLVMResult evaluate(Inputs &, const Signature &, const Target &, NodeID root, const Objects &,
-                    size_t &peak);
+                    size_t &peak, const std::function<bool(const Term &)> &unreachable);
 } // namespace graphc::detail::machine

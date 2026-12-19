@@ -22,9 +22,17 @@ using Block = llvm::BasicBlock;
 // Every active use of a scalar, including a return, needs a defined lane.
 using Datum = std::vector<std::optional<Term>>;
 using Bindings = std::unordered_map<const V *, Datum>;
+enum class Region { Arguments, Result, Source, Sink, Cursor, Literal };
+struct Address {
+  Region region;
+  Term offset;
+  const llvm::GlobalVariable *global = nullptr;
+};
+using Addresses = std::unordered_map<const V *, Address>;
 struct State {
   Term path;
   Bindings values;
+  Addresses pointers{};
 };
 [[noreturn]] void reject(std::string message) {
   throw Error("unsupported", "LLVM validation: " + message);
@@ -123,7 +131,12 @@ struct Interpreter {
   llvm::LLVMContext llvmContext;
   std::map<std::string, std::unique_ptr<llvm::Module>, std::less<>> units;
 
-  explicit Interpreter(z3::context &context) : z(context) {}
+  const SymbolicInput *input;
+  Terms words, result, written;
+  std::optional<ByteEffects> captured;
+  std::map<const llvm::GlobalVariable *, std::string> literals;
+
+  explicit Interpreter(Inputs &frame) : z(frame.z), input(frame.bytes()) {}
 
   void load(NodeID id, const std::string &text, const Target &target) {
     llvm::SMDiagnostic diag;
@@ -132,9 +145,25 @@ struct Interpreter {
     expect(module->getTargetTriple().str() == target.triple &&
                module->getDataLayoutStr() == target.layout,
            "wrong target or layout");
-    expect(module->global_empty() && module->alias_empty() && module->ifunc_empty() &&
+    expect(module->alias_empty() && module->ifunc_empty() &&
                module->getModuleInlineAsm().empty(),
            "unexpected global state");
+    for (auto &g : module->globals()) {
+      auto *array = llvm::dyn_cast<llvm::ArrayType>(g.getValueType());
+      expect(g.isConstant() && g.hasPrivateLinkage() && g.hasInitializer() &&
+                 !g.isThreadLocal() && !g.isExternallyInitialized() &&
+                 g.getAddressSpace() == 0 && g.getName().starts_with("graphc_text_") &&
+                 array && array->getElementType()->isIntegerTy(8) &&
+                 array->getNumElements() && array->getNumElements() <= MaxStaticTextBytes,
+             "expected an immutable private byte literal");
+      if (auto *data = llvm::dyn_cast<llvm::ConstantDataArray>(g.getInitializer()))
+        literals.emplace(&g, data->getAsString().str());
+      else {
+        expect(llvm::isa<llvm::ConstantAggregateZero>(g.getInitializer()),
+               "expected constant bytes");
+        literals.emplace(&g, std::string(array->getNumElements(), '\0'));
+      }
+    }
     for (auto &fn : *module) {
       expect(!fn.isVarArg() && fn.getCallingConv() == llvm::CallingConv::C &&
                  fn.hasExternalLinkage(),
@@ -149,9 +178,7 @@ struct Interpreter {
                    attr.getValueAsString() == id.str(),
                "unexpected function attributes");
       if (!fn.isDeclaration())
-        expect(fn.hasFnAttribute("graphc.node") &&
-                   (fn.getName() == symbol(id) || fn.getName() == entrySymbol(id) ||
-                    fn.getName() == frameSymbol(id)),
+        expect(fn.hasFnAttribute("graphc.node") && cpuSymbol(id, fn.getName()),
                "unrecognized definition");
     }
     units.emplace(symbol(id), std::move(module));
@@ -260,9 +287,132 @@ struct Interpreter {
     }
   }
 
+  // A symbolic offset is meaningful only within its original allocation.
+  // Never expose a pointer as an integer, even after a call or GEP.
+  Address address(const State &s, const V *v) const {
+    expect(v->getType()->isPointerTy() && !v->getType()->getPointerAddressSpace(),
+           "invalid address space");
+    if (auto it = s.pointers.find(v); it != s.pointers.end())
+      return it->second;
+    if (auto *global = llvm::dyn_cast<llvm::GlobalVariable>(v)) {
+      expect(literals.contains(global), "unknown literal");
+      return {Region::Literal, z.bv_val(0, 64), global};
+    }
+    if (auto *gep = llvm::dyn_cast<llvm::GEPOperator>(v)) {
+      // LLVM folds constant in-bounds references to private byte arrays.
+      auto *global = llvm::dyn_cast<llvm::GlobalVariable>(gep->getPointerOperand());
+      expect(gep->getNumIndices() == 1, "invalid literal GEP");
+      auto *offset = llvm::dyn_cast<llvm::ConstantInt>(gep->getOperand(1));
+      expect(global && literals.contains(global) &&
+                 gep->getSourceElementType()->isIntegerTy(8) && offset &&
+                 offset->getBitWidth() <= 64 && !offset->isNegative() &&
+                 offset->getZExtValue() <= literals.at(global).size(),
+             "invalid constant byte offset");
+      return {Region::Literal, z.bv_val(offset->getZExtValue(), 64), global};
+    }
+    reject("unrecognized pointer");
+  }
+
+  static uint64_t fixed(const Address &p) {
+    uint64_t n = 0;
+    expect(p.offset.simplify().is_numeral_u64(n), "expected a constant pointer offset");
+    return n;
+  }
+
+  static uint64_t slot(const Address &p, uint64_t limit) {
+    auto offset = fixed(p);
+    expect(offset % 8 == 0 && offset / 8 < limit, "invalid frame offset");
+    return offset / 8;
+  }
+
+  static void access(const Address &p, llvm::Type *type, unsigned alignment, bool simple) {
+    bool word = p.region == Region::Arguments || p.region == Region::Result ||
+                p.region == Region::Cursor;
+    expect(simple && type->isIntegerTy() &&
+               (type->isIntegerTy(64) || (!word && type->isIntegerTy(8))) &&
+               alignment <= (word ? 8u : 1u),
+           "invalid alignment, width or memory ordering");
+  }
+
+  Term load(const llvm::LoadInst &op, State &s) {
+    auto p = address(s, op.getPointerOperand());
+    access(p, op.getType(), op.getAlign().value(), op.isSimple());
+    unsigned bytes = width(op.getType()) / 8;
+    switch (p.region) {
+    case Region::Arguments:
+      return words.at(slot(p, words.size()));
+    case Region::Source:
+      expect(input, "undeclared byte input");
+      require(s, ByteEffects::fits(p.offset, bytes, input->length));
+      return readBytes(*input, p.offset, bytes);
+    case Region::Cursor:
+      expect(captured && fixed(p) == 0, "invalid output cursor read");
+      require(s, captured->initialized);
+      return captured->length;
+    case Region::Literal: {
+      auto &data = literals.at(p.global);
+      auto start = fixed(p);
+      if (start > data.size() || bytes > data.size() - start) {
+        require(s, z.bool_val(false));
+        return z.bv_val(0, bytes * 8);
+      }
+      return literalBytes(z, data, start, bytes);
+    }
+    default:
+      reject("unexpected read from write-only storage");
+    }
+  }
+
+  void store(const llvm::StoreInst &op, State &s) {
+    auto p = address(s, op.getPointerOperand());
+    auto *v = op.getValueOperand();
+    access(p, v->getType(), op.getAlign().value(), op.isSimple());
+    auto value = lane(read(z, s, v));
+    switch (p.region) {
+    case Region::Result: {
+      auto lane = slot(p, result.size());
+      result[lane] = z3::ite(s.path, value, result[lane]);
+      written[lane] = written[lane] || s.path;
+      break;
+    }
+    case Region::Sink:
+      expect(captured.has_value(), "undeclared byte output");
+      require(s,
+              ByteEffects::fits(p.offset, width(v->getType()) / 8, ByteEffects::capacity(z)));
+      captured->store(s.path, p.offset, value);
+      break;
+    case Region::Cursor:
+      expect(captured && fixed(p) == 0, "invalid output cursor write");
+      captured->setLength(s.path, value);
+      break;
+    default:
+      reject("write to immutable storage");
+    }
+  }
+
   Datum operation(const I &op, State &s, unsigned depth) {
     auto arg = [&](size_t i) { return read(z, s, op.getOperand(i)); };
     auto word = [&](size_t i) { return lane(arg(i)); };
+    if (auto *gep = llvm::dyn_cast<llvm::GetElementPtrInst>(&op)) {
+      auto p = address(s, gep->getPointerOperand());
+      auto *type = gep->getSourceElementType();
+      expect(gep->getNumIndices() == 1 && (type->isIntegerTy(8) || type->isIntegerTy(64)),
+             "unsupported pointer calculation");
+      auto index = word(1);
+      unsigned bits = index.get_sort().bv_size();
+      expect(bits <= 64, "oversized GEP index");
+      if (bits < 64)
+        index = z3::sext(index, 64 - bits);
+      p.offset = p.offset + index * z.bv_val(width(type) / 8, 64);
+      s.pointers.insert_or_assign(gep, std::move(p));
+      return {};
+    }
+    if (auto *opLoad = llvm::dyn_cast<llvm::LoadInst>(&op))
+      return {load(*opLoad, s)};
+    if (auto *opStore = llvm::dyn_cast<llvm::StoreInst>(&op)) {
+      store(*opStore, s);
+      return {};
+    }
     if (auto *call = llvm::dyn_cast<llvm::CallInst>(&op)) {
       auto *fn = call->getCalledFunction();
       expect(fn && call->getCallingConv() == llvm::CallingConv::C &&
@@ -291,11 +441,17 @@ struct Interpreter {
                  body->getFunctionType() == call->getFunctionType(),
              "incompatible callee declaration");
       Terms args;
+      Addresses bindings;
       for (auto &a : call->args()) {
-        width(a->getType());
-        args.push_back(lane(read(z, s, a)));
+        if (a->getType()->isPointerTy()) {
+          bindings.emplace(body->getArg(args.size()), address(s, a));
+          args.push_back(z.bv_val(0, 64));
+        } else {
+          width(a->getType());
+          args.push_back(lane(read(z, s, a)));
+        }
       }
-      return execute(*body, args, s.path, depth + 1);
+      return execute(*body, args, s.path, depth + 1, bindings);
     }
     if (llvm::isa<llvm::FCmpInst>(op) ||
         (llvm::isa<llvm::BinaryOperator>(op) && op.getType()->isFloatingPointTy()))
@@ -355,7 +511,8 @@ struct Interpreter {
   // Reverse postorder provides a join point for diamonds. Backedges start
   // another round. Every simultaneous phi is read before replacing any old
   // definition. An unexhausted path at the last round is a proof obligation.
-  Datum execute(llvm::Function &fn, const Terms &args, Term &live, unsigned depth) {
+  Datum execute(llvm::Function &fn, const Terms &args, Term &live, unsigned depth,
+                const Addresses &addresses) {
     expect(depth <= MaxCallDepth && fn.arg_size() == args.size(),
            "invalid call depth or arity");
     expect(fn.size() <= 4096, "too many blocks");
@@ -366,8 +523,13 @@ struct Interpreter {
       position[b] = blocks.size();
       blocks.push_back(b);
     }
-    State entry{live, {}};
+    State entry{live, {}, addresses};
     for (auto &a : fn.args()) {
+      if (addresses.contains(&a)) {
+        expect(a.getType()->isPointerTy() && !a.getType()->getPointerAddressSpace(),
+               "wrong pointer argument");
+        continue;
+      }
       auto &arg = args[a.getArgNo()];
       expect(width(a.getType()) == arg.get_sort().bv_size(), "wrong argument width");
       entry.values.emplace(&a, Datum{arg});
@@ -380,7 +542,7 @@ struct Interpreter {
       expect(aggregate->getNumElements() <= MaxSlots, "oversized return");
       for (auto *item : aggregate->elements())
         output.emplace_back(z.bv_val(0, width(item)));
-    } else
+    } else if (!fn.getReturnType()->isVoidTy())
       output.emplace_back(z.bv_val(0, width(fn.getReturnType())));
     live = z.bool_val(false);
     while (!pending.empty()) {
@@ -397,7 +559,7 @@ struct Interpreter {
           cutoff = cutoff || next.path;
           return;
         }
-        transfers += next.values.size();
+        transfers += next.values.size() + next.pointers.size();
         expect(transfers <= 2 * 1024 * 1024, "state merge budget exceeded");
         Bindings incoming;
         for (auto &phi : to->phis()) {
@@ -410,6 +572,19 @@ struct Interpreter {
         if (inserted)
           return;
         auto &old = it->second;
+        for (auto ptr = old.pointers.begin(); ptr != old.pointers.end();) {
+          auto found = next.pointers.find(ptr->first);
+          if (found == next.pointers.end()) {
+            ptr = old.pointers.erase(ptr);
+            continue;
+          }
+          auto &p = ptr->second;
+          auto &q = found->second;
+          expect(p.region == q.region && p.global == q.global, "ambiguous pointer origin");
+          if (!z3::eq(p.offset, q.offset))
+            p.offset = z3::ite(next.path, q.offset, p.offset);
+          ++ptr;
+        }
         for (auto i = old.values.begin(); i != old.values.end();) {
           auto j = next.values.find(i->first);
           if (j == next.values.end())
@@ -426,6 +601,10 @@ struct Interpreter {
           continue;
         charge(op);
         if (auto *ret = llvm::dyn_cast<llvm::ReturnInst>(&op)) {
+          if (fn.getReturnType()->isVoidTy()) {
+            live = live || s.path;
+            break;
+          }
           expect(ret->getReturnValue(), "missing return value");
           auto returned = read(z, s, ret->getReturnValue());
           for (size_t i = 0; i < returned.size(); ++i)
@@ -456,70 +635,51 @@ struct Interpreter {
     return output;
   }
 
-  // Only the generated straight-line ABI bridge is allowed to dereference
-  // pointers. Track concrete word indices in two disjoint bounded frames.
-  Term wrapper(llvm::Function &fn, const Terms &words, size_t size, bool framed,
-               Term &returned) {
-    expect(fn.size() == 1 && fn.arg_size() == (framed ? 2 : MaxParameters),
-           "invalid worker entry");
-    State state{z.bool_val(true), {}};
-    Datum out(size);
-    using Address = std::pair<unsigned, size_t>;
-    std::map<const V *, Address> pointers;
-    for (auto &arg : fn.args()) {
-      unsigned i = arg.getArgNo();
-      if (framed) {
-        expect(arg.getType()->isPointerTy() && arg.getType()->getPointerAddressSpace() == 0,
-               "invalid frame pointer");
-        pointers[&arg] = {i, 0};
-      } else {
-        expect(arg.getType()->isIntegerTy(64), "invalid scalar ABI");
-        state.values[&arg] = {i < words.size() ? words[i] : z.bv_val(0, 64)};
-      }
-    }
-    auto address = [&](const V *ptr) {
-      auto it = pointers.find(ptr);
-      if (it == pointers.end())
-        reject("unknown frame pointer");
-      return it->second;
+  // Use the ordinary control-flow interpreter for the public entry, including
+  // its length guards and initialization of the shared output cursor.
+  Term wrapper(llvm::Function &fn, const Signature &sig, Term &returned) {
+    Terms args;
+    Addresses pointers;
+    auto pointer = [&](Region region) {
+      auto index = args.size();
+      args.push_back(z.bv_val(0, 64));
+      pointers.emplace(fn.getArg(index), Address{region, z.bv_val(0, 64)});
     };
-    for (auto &op : fn.getEntryBlock()) {
-      charge(op);
-      if (auto *gep = llvm::dyn_cast<llvm::GetElementPtrInst>(&op)) {
-        auto [which, index] = address(gep->getPointerOperand());
-        expect(gep->getNumIndices() == 1 && gep->getSourceElementType()->isIntegerTy(64),
-               "non-word address");
-        auto *delta = llvm::dyn_cast<llvm::ConstantInt>(gep->getOperand(1));
-        expect(delta && delta->getBitWidth() <= 64 && delta->getSExtValue() >= 0 &&
-                   delta->getZExtValue() < MaxSlots,
-               "invalid frame offset");
-        pointers[gep] = {which, index + delta->getZExtValue()};
-      } else if (auto *load = llvm::dyn_cast<llvm::LoadInst>(&op)) {
-        auto [which, index] = address(load->getPointerOperand());
-        expect(!which && index < words.size() && load->getType()->isIntegerTy(64) &&
-                   load->isSimple() && load->getAlign().value() <= 8,
-               "invalid frame load");
-        state.values[load] = {words[index]};
-      } else if (auto *store = llvm::dyn_cast<llvm::StoreInst>(&op)) {
-        auto [which, index] = address(store->getPointerOperand());
-        expect(which == 1 && index < out.size() &&
-                   store->getValueOperand()->getType()->isIntegerTy(64) &&
-                   store->isSimple() && store->getAlign().value() <= 8,
-               "invalid frame store");
-        out[index] = lane(read(z, state, store->getValueOperand()));
-      } else if (auto *ret = llvm::dyn_cast<llvm::ReturnInst>(&op)) {
-        expect(framed == fn.getReturnType()->isVoidTy(), "wrong wrapper result");
-        if (!framed) {
-          expect(fn.getReturnType()->isIntegerTy(64) && size == 1, "wrong scalar result");
-          out[0] = lane(read(z, state, ret->getReturnValue()));
-        }
-      } else
-        state.values[&op] = operation(op, state, 0);
+    if (sig.framed()) {
+      size_t count = 2 + (sig.effects.input ? 2 : 0) + (sig.effects.output ? 3 : 0);
+      expect(fn.arg_size() == count && fn.getReturnType()->isVoidTy(),
+             "invalid framed entry");
+      pointer(Region::Arguments);
+      pointer(Region::Result);
+      if (sig.effects.input) {
+        expect(input, "missing input length");
+        pointer(Region::Source);
+        args.push_back(input->length);
+      }
+      if (sig.effects.output) {
+        captured.emplace(z);
+        pointer(Region::Sink);
+        args.push_back(ByteEffects::capacity(z));
+        pointer(Region::Cursor);
+      }
+      result.resize(sig.result.width(), z.bv_val(0, 64));
+      written.resize(result.size(), z.bool_val(false));
+    } else {
+      expect(fn.arg_size() == MaxParameters && fn.getReturnType()->isIntegerTy(64) &&
+                 sig.result.width() == 1 && words.size() <= MaxParameters,
+             "invalid scalar entry");
+      args = words;
+      args.resize(MaxParameters, z.bv_val(0, 64));
     }
-    returned = state.path;
-    Term answer = lane(out);
-    for (size_t i = 1; i < out.size(); ++i)
-      answer = z3::concat(answer, lane(out, i));
+    returned = z.bool_val(true);
+    auto value = execute(fn, args, returned, 0, pointers);
+    if (!sig.framed())
+      return lane(value);
+    for (auto &present : written)
+      unsafe = unsafe || (returned && !present);
+    auto answer = result.front();
+    for (size_t i = 1; i < result.size(); ++i)
+      answer = z3::concat(answer, result[i]);
     return answer;
   }
 };
@@ -527,20 +687,21 @@ struct Interpreter {
 
 LLVMResult evaluateLLVM(Inputs &frame, const Signature &sig, const Target &target,
                         NodeID root, const std::map<NodeID, std::string> &modules) {
-  Interpreter ir(frame.z);
+  Interpreter ir(frame);
   for (auto &[id, text] : modules)
     ir.load(id, text, target);
-  auto *entry = ir.units.at(symbol(root))->getFunction(hostSymbol(root, sig.framed(), {}));
+  auto *entry =
+      ir.units.at(symbol(root))->getFunction(hostSymbol(root, sig.framed(), sig.effects));
   expect(entry && !entry->isDeclaration(), "missing worker entry");
-  Terms words;
   for (size_t i = 0; i < frame.args.size(); ++i) {
     auto value = slots::pack(frame.args[i]);
     for (size_t j = 0; j < sig.parameters[i].width(); ++j)
-      words.push_back(slots::slice(value, j, 1));
+      ir.words.push_back(slots::slice(value, j, 1));
   }
   auto returned = frame.z.bool_val(false);
-  auto output = ir.wrapper(*entry, words, sig.result.width(), sig.framed(), returned);
-  return {output,    returned,   ir.failure,      ir.unsafe,
-          ir.cutoff, ir.nanPath, ir.instructions, ir.floating};
+  auto output = ir.wrapper(*entry, sig, returned);
+  return {output,          returned,    ir.failure,
+          ir.unsafe,       ir.cutoff,   ir.nanPath,
+          ir.instructions, ir.floating, std::move(ir.captured)};
 }
 } // namespace graphc::detail::symbolic
