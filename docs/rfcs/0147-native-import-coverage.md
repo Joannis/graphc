@@ -49,6 +49,14 @@ aliases. The implementation lists each mapping in
   `memset` and `memcmp` respectively, unless declared directly.
 * A short list of compiler-generated stack guards, the Darwin stack
   probe and the ELF global offset table are implicit toolchain imports.
+* Only a sanitizer build recognizes the driver's ASan and UBSan runtime
+  imports. These cover instrumented accesses, checked arithmetic, stack
+  and global registration, runtime startup and teardown. The compiler
+  also emits ASan memory operations for ordinary C aggregate initialization
+  and copying. The object cannot distinguish these from instrumented calls
+  to the corresponding memory functions. Check explicit source calls in
+  the adapter review. Ordinary memory function imports always require a
+  declaration.
 
 There is no general exemption for builtins or names starting with an
 underscore. A differently configured compiler can introduce additional
@@ -76,7 +84,8 @@ global catalog invalidation.
 
 [The integration test](../../tests/Integration/native_imports.py) removes
 a SQLite import declaration while keeping the source pin, verifies that
-the compiler produces no object, and restores the declaration. It then
+the compiler produces no object, and restores the declaration. It rejects
+unknown imports with sanitizer-style names on both presets. It then
 supplies updated objects with an extra SQLite function or POSIX call.
 Both cached and fresh links must reject the undeclared import without
 creating an executable. Restoring the original provider preserves the

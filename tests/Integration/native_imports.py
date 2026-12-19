@@ -45,6 +45,19 @@ def compile_member(root, cli):
     failed = run(root, *command, error="native_import")
     assert "sqlite3_column_type" in failed["message"] and not output.exists()
     save(manifest, kv.MANIFEST)
+    # Sanitized builds insert calls to the sanitizer runtimes. Only the
+    # compiler's recognized helpers can be implicit, including report widths.
+    for symbol in ("__asan_report_load42", "__ubsan_handle_unlisted"):
+        changed = f"extern int {symbol}(void);\n".encode() + source.replace(
+            b"sqlite3_libversion_number()", f"{symbol}()".encode()
+        )
+        (member / "adapter.c").write_bytes(changed)
+        digest = hashlib.sha256(changed).hexdigest()
+        save(member / "adapter.json", {**recipe, "sha256": digest})
+        failed = run(root, *command[:-1], digest, error="native_import")
+        assert symbol in failed["message"] and not output.exists()
+    (member / "adapter.c").write_bytes(source)
+    save(member / "adapter.json", recipe)
     approved = run(root, *command)
     assert approved["sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
 

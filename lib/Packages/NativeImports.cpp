@@ -60,7 +60,49 @@ llvm::StringRef sourceAPI(llvm::StringRef name, bool darwin) {
       .Default(name);
 }
 
+#ifdef GRAPHC_SANITIZED
+// Match the compiler-rt instrumentation emitted by the standalone C
+// driver. Even a C aggregate initializer can generate __asan_memset.
+// Neither sanitizer namespace is exempt as a whole.
+bool sanitizerSupport(llvm::StringRef name, bool darwin) {
+  if (name.consume_front("__ubsan_handle_"))
+    return llvm::StringSwitch<bool>(name)
+        .Cases({"add_overflow_abort", "sub_overflow_abort", "mul_overflow_abort",
+                "negate_overflow_abort", "divrem_overflow_abort", "shift_out_of_bounds_abort",
+                "out_of_bounds_abort", "pointer_overflow_abort", "type_mismatch_v1_abort",
+                "nonnull_arg_abort", "load_invalid_value_abort", "builtin_unreachable"},
+               true)
+        .Default(false);
+  if (!name.consume_front("__asan_"))
+    return darwin ? name == "__cxa_atexit" || name == "__dso_handle"
+                  : name == "__start_asan_globals" || name == "__stop_asan_globals";
+  if (name.consume_front("report_load") || name.consume_front("report_store"))
+    return llvm::StringSwitch<bool>(name)
+        .Cases({"1", "2", "4", "8", "16", "_n"}, true)
+        .Default(false);
+  if (name.consume_front("stack_malloc_") || name.consume_front("stack_free_"))
+    return name == "10" || (name.size() == 1 && name[0] >= '0' && name[0] <= '9');
+  if (darwin && name.consume_front("version_mismatch_check_apple_clang_"))
+    return llvm::StringSwitch<bool>(name)
+        .Cases({"1600", "1700", "1800", "1900", "2000", "2100"}, true)
+        .Default(false);
+  return llvm::StringSwitch<bool>(name)
+      .Cases({"init", "version_mismatch_check_v8", "option_detect_stack_use_after_return",
+              "shadow_memory_dynamic_address", "handle_no_return", "memcpy", "memset",
+              "memmove", "set_shadow_00", "set_shadow_f5", "set_shadow_f8",
+              "register_globals", "unregister_globals"},
+             true)
+      .Cases({"register_image_globals", "unregister_image_globals"}, darwin)
+      .Cases({"register_elf_globals", "unregister_elf_globals"}, !darwin)
+      .Default(false);
+}
+#endif
+
 bool compilerSupport(llvm::StringRef name, bool darwin) {
+#ifdef GRAPHC_SANITIZED
+  if (sanitizerSupport(name, darwin))
+    return true;
+#endif
   return name == "__stack_chk_fail" || name == "__stack_chk_guard" ||
          (darwin ? name == "__chkstk_darwin"
                  : name == "__stack_chk_fail_local" || name == "_GLOBAL_OFFSET_TABLE_");
