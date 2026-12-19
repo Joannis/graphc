@@ -257,5 +257,16 @@ TEST(ObligationSummary, RestrictRuleDependenciesAndRecheckCombinedCallCosts) {
   rules["deadline_ms"] = 5000;
   compare(store, tx.preview(), rules, "obligation_limit");
 }
+TEST(ObligationSummary, ServiceLabelsPersistAcrossTheStateChannel) {
+  const Object secret{{"labels", Array{"Private"}}};
+  auto rules = policy();
+  rules["result"] = secret;
+  EXPECT_THROW(packages::checkStateClassification(rules), Error);
+  rules["params"] = Array{secret, Object{}};
+  EXPECT_THROW(packages::checkStateClassification(rules), Error);
+  rules["params"] = Array{Object{}, secret};
+  EXPECT_NO_THROW(packages::checkStateClassification(rules));
+}
+
 } // namespace
 } // namespace graphc::test

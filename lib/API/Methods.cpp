@@ -806,6 +806,11 @@ const std::vector<Method> &methods() {
        "Return replayable safety failures or a repeating event cycle. See topic temporal.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.information_flow",
+       "Check an entry policy against helper calls and pinned classified package exports. "
+       "See topic information_flow.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.adequacy",
        "Check a contract for empty domains, missing or ambiguous outputs and unmet intent. "
        "Or use a function id with request.ensures. See topic adequacy.",
@@ -1173,7 +1178,8 @@ Array toolList(const ToolSelection &selection) {
       fields.emplace(key, property(key, selection));
     if (method.name.starts_with("stdlib."))
       semanticFields(fields, method.name);
-    else if (!analysisQuery(method.name).empty() || method.name == "graph.explain")
+    else if (!analysisQuery(method.name).empty() || method.name == "graph.information_flow" ||
+             method.name == "graph.explain")
       fields["request"] =
           Object{{"type", "object"},
                  {"description",

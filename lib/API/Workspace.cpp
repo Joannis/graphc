@@ -3,6 +3,7 @@
 #include "SourceBuild.h"
 #include "WorkspaceFiles.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Packages/Native.h"
 #include <algorithm>
 
 namespace graphc::api {
@@ -184,6 +185,26 @@ struct Build {
         summary["name"] = name;
         if (!summary.at("ok").boolean())
           return summary;
+        // Check self-contained classified exports before packaging. Native
+        // protocols and resource parameters need the application's real
+        // calling context and remain checked at the consumer.
+        Object checked;
+        for (auto &[label, item] : module.exports) {
+          if (item.classification.isNull() || !item.signature.capabilities.empty())
+            continue;
+          Engine engine(cache, snapshot, options.cache);
+          registerVerification(engine, options.target, options.runner, options.solver);
+          Object policy{{"format", Obligations},
+                        {"operations", Object{}},
+                        {"params", item.classification.at("params")},
+                        {"result", item.classification.at("result")}};
+          Array outstanding;
+          auto result = checkObligations(engine, item.target, policy, outstanding);
+          checked[label] = result.at("policy");
+          counts.accumulate(statistics(engine));
+        }
+        if (!checked.empty())
+          summary["classification_checks"] = std::move(checked);
         auto artifact = pack(snapshot, m);
         auto &release = artifact.release;
         solution.packages.at(name) = release;

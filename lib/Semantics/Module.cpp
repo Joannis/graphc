@@ -8,6 +8,37 @@ void require(bool valid, const char *reason) {
     throw Error("module", reason);
 }
 
+void checkClassification(const Value &rule, const Signature &sig) {
+  require(rule.at("format") == Module::Classification &&
+              rule.object().size() == 3 + size_t(rule.find("input_labels") != nullptr),
+          "expected graphc.classification/1 with params, result and optional input_labels");
+  auto labels = [](const Value &list) {
+    std::string last;
+    require(list.array().size() <= 16, "at most 16 classification labels");
+    for (auto &tag : list.array()) {
+      require(Type::validLabel(tag.string()) && tag.string() > last,
+              "classification labels must be sorted, unique identifiers");
+      last = tag.string();
+    }
+  };
+  auto mark = [&](const Value &item) {
+    if (item.object().empty())
+      return;
+    require(item.object().size() == 1 && !item.at("labels").array().empty(),
+            "expected an empty mark or a nonempty labels array");
+    labels(item.at("labels"));
+  };
+  auto &params = rule.at("params").array();
+  require(params.size() == sig.parameters.size(), "classification arity mismatch");
+  for (auto &param : params)
+    mark(param);
+  mark(rule.at("result"));
+  if (auto *input = rule.find("input_labels")) {
+    require(sig.effects.input && !input->array().empty(), "unexpected input classification");
+    labels(*input);
+  }
+}
+
 template <typename ReadSignature, typename ReadClaim>
 void check(NodeID id, SemanticRead node, ReadSignature signature, ReadClaim claim) try {
   require(node.kind == NodeKind::Module, "expected a module");
@@ -61,6 +92,8 @@ ExportTable collect(const Snapshot &snapshot, Validate validate) {
 Object Export::description() const {
   auto descriptor = signature.description();
   descriptor["target"] = target.str();
+  if (!classification.isNull())
+    descriptor["classification"] = classification;
   if (!contracts.empty()) {
     Object pins;
     for (auto &[id, digest] : contracts)
@@ -85,7 +118,9 @@ bool Module::accepts(const Node &node) {
 }
 
 Module Module::parse(const Value &payload) {
-  require(payload.at("format").string() == Format, "unsupported export format");
+  require(payload.at("format") == Format || payload.at("format") == ClassifiedFormat,
+          "unsupported export format");
+  std::map<NodeID, Value> classifications;
   const auto &api = payload.at("interface");
   const auto &names = api.at("exports").object();
   require(!names.empty() && names.size() <= 256, "expected 1..256 exports");
@@ -99,6 +134,14 @@ Module Module::parse(const Value &payload) {
       for (const auto &[id, revision] : contracts->object())
         descriptor.contracts.emplace(NodeID::parse(id), Digest::parse(revision.string()));
     }
+    if (auto *rule = value.find("classification")) {
+      checkClassification(*rule, descriptor.signature);
+      descriptor.classification = *rule;
+    }
+    auto [it, added] =
+        classifications.try_emplace(descriptor.target, descriptor.classification);
+    require(added || it->second == descriptor.classification,
+            "conflicting classifications on export aliases");
     module.exports.emplace(label, std::move(descriptor));
   }
   if (auto *entry = api.find("entry")) {
@@ -117,7 +160,11 @@ Value Module::payload() const {
   Object api{{"exports", std::move(names)}};
   if (entry)
     api["entry"] = *entry;
-  return Object{{"format", Format}, {"interface", std::move(api)}};
+  bool classified = false;
+  for (auto &[key, item] : exports)
+    classified |= !item.classification.isNull();
+  return Object{{"format", classified ? ClassifiedFormat : Format},
+                {"interface", std::move(api)}};
 }
 
 std::vector<Dependency> Module::dependencies() const {
@@ -151,7 +198,8 @@ NodeID ExportTable::resolve(std::optional<std::string_view> requested) const {
 }
 
 void Module::registerCheck(Engine &engine) {
-  engine.define("check_module", GRAPHC_MODULE_VERSION, Object{{"format", Module::Format}},
+  engine.define("check_module", GRAPHC_MODULE_VERSION,
+                Object{{"formats", Array{Module::Format, Module::ClassifiedFormat}}},
                 [](Context &ctx, NodeID id, const Value &) {
                   auto node = ctx.read(id);
                   check(

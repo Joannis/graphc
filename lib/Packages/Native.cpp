@@ -552,6 +552,13 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
                        const Value *policy) {
   const auto &program = engine.view();
   bool approved = links.at("format") == ObligationLinks;
+  auto installation = installed(source);
+  const auto &declared = approved ? links.at("obligations") : policy ? *policy : Value{};
+  if (bindClassifications(source, installation ? &*installation : nullptr, entry, declared) !=
+      declared)
+    throw Error("obligation_policy", "link is missing pinned export classifications");
+  if (service && !declared.isNull())
+    checkStateClassification(declared);
   if (approved) {
     const auto &rules = links.at("obligations");
     if (links.at("entry") != entry.str() ||
@@ -562,12 +569,11 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
     // A snapshot build has no source descriptor and must repeat the analysis.
     if (!application) {
       Array outstanding;
-      (void)checkObligations(engine, entry, rules, outstanding);
+      (void)checkObligations(engine, entry, rules, outstanding, &source);
     }
     policy = &rules;
   }
   auto required = readSignature(program, entry).capabilities;
-  auto installation = installed(source);
   std::set<NodeID> reachable;
   for (auto &unit : units)
     reachable.insert(unit.id);
@@ -685,7 +691,8 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
              (result && tagged(*result));
     };
     auto *input = policy->find("input_labels");
-    plan.classified = (input && !input->array().empty()) || classified(*policy);
+    plan.classified = policy->find("classifications") || (input && !input->array().empty()) ||
+                      classified(*policy);
     for (auto &[key, rule] : policy->at("operations").object()) {
       if (auto *timeout = rule.find("timeout_ms"))
         plan.timeouts[key] = timeout->unsignedInteger();

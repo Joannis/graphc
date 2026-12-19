@@ -275,6 +275,7 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   Array selected;
   auto *rules = source.policy.isNull() ? nullptr : &source.policy;
   try {
+    source.policy = bindClassifications(graph, &*dependencies, entry, source.policy);
     Object operations;
     if (rules)
       operations = rules->at("operations").object();
@@ -285,6 +286,8 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
       merged["operations"] = std::move(operations);
       *rules = std::move(merged);
       checkedPolicy = checkObligations(engine, entry, *rules, outstanding);
+      if (source.service)
+        checkStateClassification(*rules);
     }
     if (verified) {
       selected = library::checkResolutions(
@@ -304,6 +307,8 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
     auto answer = failure();
     answer["diagnostic"] = diagnostic(error);
     answer["outstanding"] = std::move(outstanding);
+    if (rules && rules->find("classifications"))
+      answer["classifications"] = rules->at("classifications");
     return answer;
   }
   if (!verified)

@@ -10,11 +10,15 @@ struct Export {
   NodeID target;
   Signature signature;
   std::map<NodeID, Digest> contracts{};
+  // A package export may require a checked information-flow boundary.
+  Value classification{};
   Object description() const;
 };
 
 struct Module {
   static constexpr std::string_view Format = "graphc.exports/1";
+  static constexpr std::string_view ClassifiedFormat = "graphc.exports/2";
+  static constexpr std::string_view Classification = "graphc.classification/1";
   std::map<std::string, Export, std::less<>> exports;
   std::optional<std::string> entry{};
   static bool validName(std::string_view);

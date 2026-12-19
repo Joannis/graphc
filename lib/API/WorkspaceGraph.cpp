@@ -144,8 +144,10 @@ Object descriptor(const Manifest &manifest, const Value &boundary, std::string l
 
 NodeID target(const Value &entry, const Object &refs) {
   if (std::holds_alternative<Object>(entry.data) &&
-      entry.object().size() != 1 + size_t(entry.find("semantic") != nullptr))
-    throw Error("workspace", "expected target and optional semantic in an export");
+      entry.object().size() != 1 + size_t(entry.find("semantic") != nullptr) +
+                                   size_t(entry.find("classification") != nullptr))
+    throw Error("workspace",
+                "expected target and optional semantic and classification in an export");
   const auto &value = std::holds_alternative<Object>(entry.data) ? entry.at("target") : entry;
   auto &name = value.string();
   if (!name.starts_with('$'))
@@ -243,6 +245,12 @@ Module assemble(Transaction &tx, const Member &member) {
     if (examples.empty())
       throw Error("workspace", "missing test for export " + label, subject.str());
     Export item{subject, readSignature(graph, subject)};
+    if (std::holds_alternative<Object>(entry.data))
+      if (auto *policy = entry.find("classification")) {
+        if (policy->isNull())
+          throw Error("module", "null classification");
+        item.classification = *policy;
+      }
     const Node *contract = nullptr;
     for (auto law : laws[subject]) {
       const auto &claim = graph.at(law);

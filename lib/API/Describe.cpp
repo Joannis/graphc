@@ -47,13 +47,41 @@ Object taskHelp() {
 } // namespace
 
 Array topics() {
-  return {
-      "overview", "function",        "types",       "expressions", "contract", "test",
-      "policy",   "module",          "example",     "input",       "constant", "batch",
-      "layout",   "capabilities",    "refactor",    "equivalence", "memory",   "packages",
-      "stdlib",   "service",         "native",      "flow",        "tasks",    "callbacks",
-      "generics", "differentiation", "gpu",         "wasm",        "pgo",      "live",
-      "adequacy", "invariants",      "translation", "temporal"};
+  return {"overview",
+          "function",
+          "types",
+          "expressions",
+          "contract",
+          "test",
+          "policy",
+          "module",
+          "example",
+          "input",
+          "constant",
+          "batch",
+          "layout",
+          "capabilities",
+          "refactor",
+          "equivalence",
+          "memory",
+          "packages",
+          "stdlib",
+          "service",
+          "native",
+          "flow",
+          "tasks",
+          "callbacks",
+          "generics",
+          "differentiation",
+          "gpu",
+          "wasm",
+          "pgo",
+          "live",
+          "adequacy",
+          "invariants",
+          "translation",
+          "temporal",
+          "information_flow"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -125,6 +153,22 @@ Value describe(const SessionOptions &options, const Value &args) {
          "State predicates refer to arg 0. Transition predicates see event, prior state and "
          "result. Fair events must recur infinitely. A repeat_from offset starts the "
          "repeating suffix. Use method=induction for an invariant over all inputs."}};
+  if (topic == "information_flow") {
+    Value secret = Object{{"labels", Array{"Private"}}};
+    return Object{
+        {"format", "graphc.information-flow/1"},
+        {"classification", Object{{"format", Module::Classification},
+                                  {"params", Array{secret}},
+                                  {"result", secret}}},
+        {"request", Object{{"params", Array{secret}}, {"result", secret}}},
+        {"workflow",
+         "Provide classification next to target in exports.json. Checked applications "
+         "inherit reachable pins. Use graph.information_flow with an id and optional "
+         "obligations fields or graph.app_obligations on a project."},
+        {"scope", "Labels propagate through helper bodies, branches and package boundaries. "
+                  "Only a declared native clears rule may remove a label. Native "
+                  "declarations and the receiving environment are trusted."}};
+  }
   if (topic == "adequacy")
     return Object{
         {"format", "graphc.adequacy/1"},

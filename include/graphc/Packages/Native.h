@@ -24,11 +24,17 @@ inline constexpr unsigned MaxNativeOptions = 64;
 Type nativeHandle();
 struct Installation;
 inline constexpr std::string_view Obligations = "graphc.obligations/1";
+inline constexpr std::string_view ClassifiedObligations = "graphc.obligations/2";
+// Merge or validate only the public boundaries reachable from entry.
+Value bindClassifications(const Snapshot &, const Installation *, NodeID entry,
+                          const Value &policy);
+void checkStateClassification(const Value &policy);
 inline constexpr std::string_view ObligationLinks = "graphc.obligation-links/1";
 inline constexpr std::string_view ApprovedResolution = "graphc.obligation-resolution/2";
 Digest obligationDigest(const Value &);
 void validateOperation(const Value &, const CallInterface &);
-Object checkObligations(Engine &, NodeID, const Value &, Array &outstanding);
+Object checkObligations(Engine &, NodeID, const Value &, Array &outstanding,
+                        const Snapshot *source = nullptr);
 bool checkApplicationResources(const Snapshot &, const Installation &, NodeID entry,
                                bool service, Object *operations = nullptr,
                                bool requirePinnedSites = false);

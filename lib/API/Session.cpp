@@ -6,6 +6,7 @@
 #include "Structural.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Lowering/Accelerator.h"
+#include "graphc/Packages/Native.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Tasks.h"
@@ -110,6 +111,40 @@ Value run(Engine &engine, const SessionOptions &options, std::string_view op,
   if (op == "graph.compile")
     return compile(engine, selectedTarget(options, args), options, args);
   registerVerification(engine, options.target, options.runner, options.solver);
+  if (op == "graph.information_flow") {
+    auto entry = id(args);
+    auto installation = packages::installed(engine.view());
+    auto request = args.find("request") ? args.at("request").object() : Object{};
+    request.try_emplace("format", packages::Obligations);
+    Object operations =
+        request.contains("operations") ? request.at("operations").object() : Object{};
+    if (installation)
+      packages::checkApplicationResources(engine.view(), *installation, entry, false,
+                                          &operations);
+    request["operations"] = std::move(operations);
+    auto policy = packages::bindClassifications(
+        engine.view(), installation ? &*installation : nullptr, entry, request);
+    Object answer{{"format", "graphc.information-flow/1"},
+                  {"id", entry.str()},
+                  {"policy", packages::obligationDigest(policy).hex()}};
+    Array outstanding;
+    try {
+      auto report = packages::checkObligations(engine, entry, policy, outstanding);
+      answer["status"] = "compatible";
+      if (report.contains("information_flow"))
+        answer["information_flow"] = report.at("information_flow");
+    } catch (const Error &e) {
+      if (e.code != "information_flow" && e.code != "obligation_unknown" &&
+          e.code != "obligation_width")
+        throw;
+      answer["status"] = e.code == "information_flow" ? "incompatible" : "unknown";
+      answer["diagnostic"] = diagnostic(e);
+      if (auto *pins = policy.find("classifications"))
+        answer["classifications"] = *pins;
+    }
+    answer["stats"] = statistics(engine, flag(args, "verbose"));
+    return answer;
+  }
   if (auto query = analysisQuery(op); !query.empty()) {
     (void)packages::installed(engine.view());
     auto subject = id(args);
@@ -495,8 +530,9 @@ Value Session::call(std::string_view op, const Value &args) {
       return api::expressionDiff(base, snapshot, args);
     return api::diff(store, options, base, snapshot, args);
   }
-  if (!api::analysisQuery(op).empty() || op == "graph.compile" || op == "graph.verify" ||
-      op == "graph.counterexamples" || op == "graph.smt") {
+  if (!api::analysisQuery(op).empty() || op == "graph.information_flow" ||
+      op == "graph.compile" || op == "graph.verify" || op == "graph.counterexamples" ||
+      op == "graph.smt") {
     Engine engine(store, snapshot, options.cache);
     return api::run(engine, options, op, args);
   }

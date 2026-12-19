@@ -196,6 +196,9 @@ set_tests_properties(api.invariants PROPERTIES TIMEOUT 180)
 add_test(NAME api.translation COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/translation.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.translation PROPERTIES TIMEOUT 180)
+add_test(NAME api.information_flow COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/information_flow.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.information_flow PROPERTIES TIMEOUT 180)
 add_test(NAME api.temporal COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/temporal.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.temporal PROPERTIES TIMEOUT 180)

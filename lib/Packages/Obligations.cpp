@@ -1,6 +1,7 @@
 #include "../Semantics/Sites.h"
 #include "ObligationSummary.h"
 #include "graphc/Packages/Native.h"
+#include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 #include <set>
@@ -181,6 +182,7 @@ struct Analysis : Flow {
   Engine *driver = nullptr;
   Context *context = nullptr;
   const Object &operations;
+  const Value *boundaries;
   const bool direct;
   size_t edgeBytes = 0;
   std::map<std::string, Rule> rules;
@@ -189,17 +191,24 @@ struct Analysis : Flow {
   std::optional<State> thenFailure;
   unsigned visits = 0;
   Analysis(Engine &e, const Value &policy, bool direct)
-      : driver(&e), operations(policy.at("operations").object()), direct(direct) {}
+      : driver(&e), operations(policy.at("operations").object()),
+        boundaries(policy.find("classifications")), direct(direct) {}
   Analysis(Context &ctx, const Value &params)
-      : context(&ctx), operations(params.at("operations").object()), direct(false) {}
+      : context(&ctx), operations(params.at("operations").object()),
+        boundaries(params.find("classifications")), direct(false) {}
   [[noreturn]] void reject(std::string code, std::string why) const {
     throw Error(std::move(code), std::move(why));
   }
   void compatible(const Mark &fact, const Mark &expected, std::string_view where) {
     if (fact.unit != expected.unit)
       reject("semantic_unit", "unit mismatch at " + std::string(where));
-    if (!std::ranges::includes(expected.tags, fact.tags))
-      reject("information_flow", "classification not accepted at " + std::string(where));
+    accepted(fact.tags, expected.tags, where);
+  }
+  void accepted(const Labels &actual, const Labels &allowed, std::string_view where) {
+    for (auto &tag : actual)
+      if (!allowed.contains(tag))
+        reject("information_flow",
+               "classification " + tag + " not accepted at " + std::string(where));
   }
   void valid(const Fact &f) {
     if (f.ticket && !state.live.contains(f.ticket))
@@ -333,11 +342,46 @@ struct Analysis : Flow {
     return out;
   }
   Fact call(NodeID id, const Signature &sig, std::vector<Fact> args, unsigned depth) {
+    auto *pin = boundaries ? boundaries->find(id.str()) : nullptr;
+    if (!pin)
+      return evaluateCall(id, sig, std::move(args), depth);
+    auto &source = pin->at("source").string();
+    auto &rule = pin->at("classification");
+    auto marks = signature(rule, sig);
+    // Check both sides. A declared classification cannot erase a dependency
+    // inferred from the body. Public arguments can acquire a classification
+    // inside a package and a constant result can itself be restricted.
+    for (size_t i = 0; i < args.size(); ++i) {
+      accepted(args[i].tags, marks.params[i].tags, source + " argument " + std::to_string(i));
+      include(args[i].tags, marks.params[i].tags);
+    }
+    if (sig.effects.input)
+      accepted(input, labels(rule, "input_labels"), source + " input");
+    auto result = evaluateCall(id, sig, std::move(args), depth);
+    accepted(result.tags, marks.result.tags, source + " result");
+    include(result.tags, marks.result.tags);
+    return result;
+  }
+
+  Fact evaluateCall(NodeID id, const Signature &sig, std::vector<Fact> args, unsigned depth) {
     for (auto &arg : args)
       valid(arg);
     if (!direct) {
       Boundary boundary;
       auto request = boundary.request(*this, operations, sig, args);
+      if (boundaries) {
+        auto scope = decode(context ? context->query("classification_scope", id)
+                                    : driver->run("classification_scope", id).bytes);
+        Object pins;
+        for (auto &target : scope.array())
+          if (auto *pin = boundaries->find(target.string()))
+            pins.emplace(target.string(), *pin);
+        if (!pins.empty()) {
+          auto fields = request.object();
+          fields["classifications"] = std::move(pins);
+          request = std::move(fields);
+        }
+      }
       // Keep parameterized traces small. A wide call sequence can always be
       // checked directly instead of materializing a very large cache record.
       edgeBytes += encode(request).size();
@@ -413,6 +457,37 @@ struct Analysis : Flow {
     return yes;
   }
 
+  // Ascend the finite set of possible accumulator classifications. Always
+  // retain the seed and count (zero trips and implicit control). Re-run the
+  // body when a later iteration could pass new labels across a boundary.
+  Fact pureFold(const Expr &expr, Frame &scope, unsigned depth, const Fact &range,
+                Fact seed) {
+    auto entry = state;
+    auto oldpc = pc;
+    include(pc, range.tags);
+    include(seed.tags, range.tags);
+    for (unsigned iteration = 0; iteration < 17; ++iteration) {
+      auto size = scope.locals.size();
+      Fact index;
+      index.tags = range.tags;
+      scope.locals.push_back(index);
+      scope.locals.push_back(seed);
+      auto step = eval(expr.inputs[2], scope, depth + 1);
+      scope.locals.resize(size);
+      ordinary(step);
+      if (state.live != entry.live || state.pending != entry.pending ||
+          step.unit != seed.unit)
+        reject("obligation_join", "loop changes obligations or units");
+      if (std::ranges::includes(seed.tags, step.tags)) {
+        pc = std::move(oldpc);
+        seed.identity = ++next;
+        return seed;
+      }
+      include(seed.tags, step.tags);
+    }
+    reject("obligation_unknown", "accumulator classification fixed point exceeded 17 passes");
+  }
+
   Fact eval(const Expr &expr, Frame &scope, unsigned depth) try {
     if (++visits > MaxVisits || depth > MaxDepth)
       reject("obligation_unknown", "analysis budget exceeded");
@@ -455,6 +530,9 @@ struct Analysis : Flow {
       if (carriesResult)
         transferResult(f, before);
       ordinary(f);
+      if (op == Op::Fold && !carriesResult && range.unit.empty() &&
+          scope.fn.sig.effects == Effects{} && scope.fn.sig.capabilities.empty())
+        return pureFold(expr, scope, depth, range, f);
       if (!range.unit.empty() || !range.tags.empty() || !f.tags.empty())
         reject("obligation_unknown", "classified or dimensional loop needs a summary");
       auto initial = state;
@@ -651,12 +729,18 @@ struct Analysis : Flow {
   }
 
   Object run(NodeID entry, const Value &v) {
-    fields(v, {"format", "params", "result", "operations", "deadline_ms", "input_labels"});
-    require(v.at("format") == Obligations, "expected graphc.obligations/1");
+    fields(v, {"format", "params", "result", "operations", "deadline_ms", "input_labels",
+               "classifications"});
+    require(v.at("format") == (boundaries ? ClassifiedObligations : Obligations),
+            "wrong obligations format");
     auto sig = readSignature(driver->view(), entry);
     auto marks = signature(v, sig);
     limit = bound(v, "deadline_ms", MaxDeadline);
     input = labels(v, "input_labels");
+    // All direct and transitive byte reads observe the same stream.
+    if (boundaries)
+      for (auto &[id, pin] : boundaries->object())
+        include(input, labels(pin.at("classification"), "input_labels"));
     require(operations.size() == sig.capabilities.size(),
             "supply exactly the entry operations");
     require(!limit || !operations.empty(), "native deadline requires native operations");
@@ -704,11 +788,22 @@ struct Analysis : Flow {
     Object counts;
     for (auto &[key, u] : state.usage)
       counts[key] = u.count;
-    return {{"policy", obligationDigest(v).hex()},
-            {"peak_live", peak},
-            {"acquisition_sites", created},
-            {"reserved_ms", state.elapsed},
-            {"max_calls", std::move(counts)}};
+    Object report{{"policy", obligationDigest(v).hex()},
+                  {"peak_live", peak},
+                  {"acquisition_sites", created},
+                  {"reserved_ms", state.elapsed},
+                  {"max_calls", std::move(counts)}};
+    Object trusted;
+    for (auto &[key, rule] : rules)
+      if (!rule.clears.empty())
+        trusted[key] = Array(rule.clears.begin(), rule.clears.end());
+    if (boundaries || !result.tags.empty() || !input.empty() || !trusted.empty())
+      report["information_flow"] =
+          Object{{"input_labels", Array(input.begin(), input.end())},
+                 {"result_labels", Array(result.tags.begin(), result.tags.end())},
+                 {"classifications", boundaries ? *boundaries : Value(Object{})},
+                 {"trusted_clears", std::move(trusted)}};
+    return report;
   }
 };
 
@@ -740,7 +835,25 @@ std::string shape(Context &ctx, NodeID id, const Value &) {
 }
 } // namespace
 
+// The parent supplies only policies that can affect this subtree. A sibling
+// export changing classification must not invalidate an unrelated helper.
+static std::string classificationScope(Context &ctx, NodeID id, const Value &) {
+  auto fn = Function::deserialize(ctx.query("type_check", id));
+  std::set<std::string> visited;
+  for (auto &[callee, sig] : fn.callees) {
+    visited.insert(callee.str());
+    auto nested = decode(ctx.query("classification_scope", callee));
+    for (auto &target : nested.array())
+      visited.insert(target.string());
+    if (visited.size() > 4096)
+      throw Error("obligation_width", "classification closure too large");
+  }
+  return encode(Array(visited.begin(), visited.end()));
+}
+
 void obligations::registerQueries(Engine &engine) {
+  engine.define("classification_scope", GRAPHC_OBLIGATION_SUMMARY_VERSION, {},
+                classificationScope);
   engine.define("obligation_shape", GRAPHC_OBLIGATION_SUMMARY_VERSION, {}, shape);
   engine.define("obligation_summary", GRAPHC_OBLIGATION_SUMMARY_VERSION,
                 Object{{"handle", nativeHandle().value()}},
@@ -749,12 +862,20 @@ void obligations::registerQueries(Engine &engine) {
                 });
 }
 
-Digest obligationDigest(const Value &policy) { return hash("obligations/1", encode(policy)); }
+Digest obligationDigest(const Value &policy) {
+  return hash(policy.at("format") == ClassifiedObligations ? "obligations/2"
+                                                           : "obligations/1",
+              encode(policy));
+}
 void validateOperation(const Value &rule, const CallInterface &sig) {
   (void)parse(rule, sig);
 }
-Object checkObligations(Engine &engine, NodeID entry, const Value &policy,
-                        Array &outstanding) {
+Object checkObligations(Engine &engine, NodeID entry, const Value &request,
+                        Array &outstanding, const Snapshot *source) {
+  const auto &snapshot = source ? *source : engine.view();
+  auto installation = installed(snapshot);
+  auto policy =
+      bindClassifications(snapshot, installation ? &*installation : nullptr, entry, request);
   auto walk = [&] {
     Analysis analysis(engine, policy, true);
     try {

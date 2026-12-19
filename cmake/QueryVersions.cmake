@@ -32,7 +32,7 @@ set(evidence ${guards} include/graphc/Verification/Verification.h include/graphc
   include/graphc/Runtime/Output.h lib/Runtime/Output.cpp)
 graphc_query_version(graphc_semantics TYPE 12 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   lib/Semantics/Functions.cpp lib/Semantics/Functions.h)
-graphc_query_version(graphc_semantics MODULE 6 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
+graphc_query_version(graphc_semantics MODULE 7 ${graph} ${types} lib/Semantics/Check.cpp lib/Semantics/Invariant.h
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
 set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/Accelerator.cpp)
 graphc_query_version(graphc_compiler GPU 1 ${gpu})
@@ -110,6 +110,7 @@ graphc_query_version(graphc_verification TEST 13 ${sites} ${graph} ${types} ${ab
   include/graphc/API/JSON.h lib/API/Parse.cpp lib/API/JSON.cpp
   lib/Runtime/HostObject.h lib/Runtime/Reply.h lib/Runtime/Reply.cpp
   lib/Verification/Sampling.h lib/Verification/Sampling.cpp)
-graphc_query_version(graphc_verification OBLIGATION_SUMMARY 1 ${graph} ${types} ${sites}
+graphc_query_version(graphc_verification OBLIGATION_SUMMARY 2 ${graph} ${types} ${sites}
   include/graphc/Packages/Native.h include/graphc/Runtime/Protocol.h
+  lib/Packages/Classifications.cpp include/graphc/Semantics/Module.h lib/Semantics/Module.cpp
   lib/Packages/Obligations.cpp lib/Packages/ObligationSummary.h lib/Packages/ObligationSummary.cpp)

@@ -410,6 +410,15 @@ Replay the returned `events` with `graph.live_step` for live signatures, repeati
 the suffix at `repeat_from`. Use `method:"induction"` for safety over all
 events without enumerating them. See [RFC 0094](rfcs/0094-temporal.md).
 
+### Trace classifications through packages
+
+Use `graph.describe` with `topic:"information_flow"` for a classified export
+example. Place `classification` beside `target` in a workspace export. Call
+`graph.information_flow` on a function ID with optional obligation fields
+in `request`. Inspect the result labels, source pins and trusted native
+clears. For applications run `graph.app_obligations`, `graph.app_test` and
+the locked build. See [RFC 0095](rfcs/0095-information-flow.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

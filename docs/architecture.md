@@ -140,3 +140,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0092 — Discovery of checked inductive and intermediate facts](rfcs/0092-invariants.md)
 - [0093 — Validation from the semantic graph through LLVM IR](rfcs/0093-translation.md)
 - [0094 — Temporal properties over executable event transitions](rfcs/0094-temporal.md)
+- [0095 — Information flow across classified exports](rfcs/0095-information-flow.md)

@@ -95,8 +95,8 @@ Value statistics(const Engine &engine, bool verbose) {
         name == "check_optimization" || name == "profile_equivalence" ||
         name == "check_derivative" || name == "generic_theorem" || name == "algebraic_law" ||
         name == "specialization" || name == "resource_summary" || name == "library_bounds" ||
-        name == "obligation_summary" || name == "obligation_shape" || name == "equivalence" ||
-        name == "reproduce")
+        name == "classification_scope" || name == "obligation_summary" ||
+        name == "obligation_shape" || name == "equivalence" || name == "reproduce")
       checks += s.executions;
     if (verbose) {
       Array nodes;
