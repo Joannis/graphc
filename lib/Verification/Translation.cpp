@@ -151,6 +151,13 @@ std::optional<Term> relaxedArithmetic(const Term &query, bool bounds) {
   return {};
 }
 
+bool hasConjunct(const Term &query, const Term &predicate) {
+  for (unsigned i = 0; i < query.num_args(); ++i)
+    if (z3::eq(query.arg(i), predicate))
+      return true;
+  return false;
+}
+
 // A proof of impossibility for even a subset of a path's conjuncts
 // suffices to discard it. Keep loop bounds cheap when other conditions
 // describe many earlier worker interactions. The full path still guards
@@ -544,20 +551,18 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     z3::solver solver(z, frame.logic(predicate.usesFloat() || graph.usesFloat() ||
                                          ir.floating || !kernel.empty(),
                                      sig.effects.output));
-    auto mismatch = [&](const Term &difference, bool result = false) {
-      auto active = result ? live && ir.returned && difference : difference;
-      auto violation = domain && graph.constraints() && active;
+    auto mismatch = [&](const Term &difference) {
+      auto violation = domain && graph.constraints() && difference;
       if (auto relaxed = relaxedArithmetic(violation, false)) {
         auto excluded = [&](const Term &term) {
           auto query = term.simplify();
-          // Native division can choose a narrow fast path or a full-width
-          // operation. Expose each guard to congruence without guessing
-          // which path ran. The exact violation implies their disjunction.
-          // Keep floating-point paths together. Adding an exact NaN guard
-          // can put the full floating operation back into a relaxed query.
-          if (object && result && !ir.floating) {
+          if (object && !ir.floating && query.is_and()) {
+            // An integer divide may use a narrow fast path or a full-width
+            // operation. Split only if the relaxed query itself requires
+            // this disjunction. An exact floating guard could reintroduce
+            // the entire floating operation into a relaxed query.
             auto paths = ir.returned.simplify();
-            if (paths.is_or() && paths.num_args() <= 4) {
+            if (paths.is_or() && paths.num_args() <= 4 && hasConjunct(query, paths)) {
               for (unsigned i = 0; i < paths.num_args(); ++i)
                 if (probe(query && paths.arg(i)) != z3::unsat)
                   return false;
@@ -613,15 +618,15 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         report["obligation"] = "result";
         if (sig.result.width() > 2 && sig.effects.memory) {
           for (size_t j = 0; j < sig.result.width(); ++j) {
-            status =
-                mismatch(slots::slice(value, j, 1) != slots::slice(ir.output, j, 1), true);
+            status = mismatch(live && ir.returned &&
+                              slots::slice(value, j, 1) != slots::slice(ir.output, j, 1));
             if (status != z3::unsat) {
               report["lane"] = j;
               break;
             }
           }
         } else
-          status = mismatch(value != ir.output, true);
+          status = mismatch(live && ir.returned && value != ir.output);
       }
       if (status == z3::unsat && expectedByte) {
         report["obligation"] = "output";

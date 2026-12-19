@@ -53,15 +53,18 @@ values. Subtraction, division and the independent choices of NaN payload
 keep their existing semantics.
 
 An optimized x86 conditional can reach an addition, a narrow unsigned
-divide or a full-width signed divide. For native integer checks with up
-to four disjunctive return paths, check the relaxed mismatch separately
-under every path guard. Every exact mismatch must have returned through
-at least one of them. A successful proof requires excluding disagreement
+divide or a full-width signed divide. For a native integer check, split
+on up to four return paths only when their disjunction appears as a
+top-level conjunct of the simplified relaxed mismatch. Check the same
+query under every path guard. Every mismatch must satisfy at least one
+of them. A successful proof requires excluding disagreement
 on all paths. Keep the combined exact query for counterexamples and the
 original combined relaxation for larger disjunctions and floating-point
 paths. An exact NaN guard can reintroduce the full floating-point
-operation into a relaxed query. The solver limits apply to each check
-and each check is counted.
+operation into a relaxed query. Preserve the construction order of the
+original query so that unrelated operations, including optimized signed
+division by a constant, retain their existing solver behavior. The solver
+limits apply to each check and each check is counted.
 
 ## Evidence and validation
 
