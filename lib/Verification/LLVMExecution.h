@@ -1,0 +1,14 @@
+#pragma once
+#include "Symbolic.h"
+
+namespace graphc::detail::symbolic {
+// Execute the compiler's actual IR, starting at its public worker ABI.
+// Only the immutable LLVM artifacts produced by the query engine reach here.
+struct LLVMResult {
+  Term output, returned, failure, unsafe, cutoff, nanPath;
+  size_t instructions;
+  bool floating;
+};
+LLVMResult evaluateLLVM(Inputs &, const Signature &, const Target &, NodeID root,
+                        const std::map<NodeID, std::string> &modules);
+} // namespace graphc::detail::symbolic

@@ -391,6 +391,15 @@ iteration count. Inspect `facts` and `established`. Preview the returned
 `changes` or copy the checkpoint into a draft claim and run `graph.verify`.
 See [RFC 0092](rfcs/0092-invariants.md).
 
+### Validate the lowering
+
+Use `graph.validate_translation` with a function ID to compare its typed
+semantics with its target's LLVM entry and callees. Set `request.candidate`
+to a replacement UUID or `request.requires` to a typed input restriction.
+On disagreement inspect the canonical arguments, source and lowered
+observations. Inspect `modules` for the precise IR artifacts. This checks
+the IR boundary. See [RFC 0093](rfcs/0093-translation.md).
+
 ### Check application obligations
 
 Create a checked project with `graphc init --template command --checked`

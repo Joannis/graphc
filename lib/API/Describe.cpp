@@ -47,12 +47,12 @@ Object taskHelp() {
 } // namespace
 
 Array topics() {
-  return {"overview", "function",        "types",    "expressions", "contract", "test",
-          "policy",   "module",          "example",  "input",       "constant", "batch",
-          "layout",   "capabilities",    "refactor", "equivalence", "memory",   "packages",
-          "stdlib",   "service",         "native",   "flow",        "tasks",    "callbacks",
-          "generics", "differentiation", "gpu",      "wasm",        "pgo",      "live",
-          "adequacy", "invariants"};
+  return {"overview", "function",        "types",      "expressions", "contract", "test",
+          "policy",   "module",          "example",    "input",       "constant", "batch",
+          "layout",   "capabilities",    "refactor",   "equivalence", "memory",   "packages",
+          "stdlib",   "service",         "native",     "flow",        "tasks",    "callbacks",
+          "generics", "differentiation", "gpu",        "wasm",        "pgo",      "live",
+          "adequacy", "invariants",      "translation"};
 }
 
 Value describe(const SessionOptions &options, const Value &args) {
@@ -98,6 +98,17 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"scope", "One unconditional outer fold or each. At a checkpoint local 0 is state "
                   "and local 1 is the completed iteration count. A proven checkpoint may "
                   "still leave the requested exit property unresolved."}};
+  if (topic == "translation")
+    return Object{
+        {"format", "graphc.translation/1"},
+        {"workflow", "Call graph.validate_translation with a function ID to check its "
+                     "emitted LLVM IR. Supply optional request.candidate to check the "
+                     "lowering of a replacement implementation against the original, or "
+                     "request.requires to restrict valid inputs."},
+        {"scope",
+         "Pure inline functions, supported LLVM instructions, bounded loop expansion. "
+         "Compares every result lane and guard reason through the LLVM entry wrapper. "
+         "Machine code generation and worker isolation remain separate."}};
   if (topic == "adequacy")
     return Object{
         {"format", "graphc.adequacy/1"},

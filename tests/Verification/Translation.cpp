@@ -1,0 +1,75 @@
+#include "../../lib/Verification/Analysis.h"
+#include <gtest/gtest.h>
+
+namespace graphc::test {
+namespace {
+const NodeID subject = NodeID::named("translation.entry");
+const Value a = Array{"arg", 0}, b = Array{"arg", 1};
+
+Value checkIR(const Target &target, std::string before = {}, std::string after = {},
+              Value body = Array{"add", a, b},
+              Signature sig = {{Type::I64, Type::I64}, Type::I64}) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(subject, sig, body));
+  Engine engine(store, tx.preview());
+  registerSemantics(engine);
+  // Simulate a faulty lowering pass. Neither the source graph nor its
+  // symbolic semantics changes. Never link the mutated module.
+  engine.define("llvm_ir", "mutation", Array{target.identity(), before, after},
+                [&](Context &ctx, NodeID id, const Value &) {
+                  auto typed = Function::deserialize(ctx.query("type_check", id));
+                  auto ir = lowerMLIR(materialize(typed), id, target);
+                  if (!before.empty()) {
+                    auto start = ir.find(before);
+                    if (start == std::string::npos)
+                      throw Error("test", "instruction missing from compiler output");
+                    ir.replace(start, before.size(), after);
+                  }
+                  return ir;
+                });
+  detail::registerTranslation(engine, target, {});
+  auto proof = engine.run("validate_translation", subject);
+  EXPECT_EQ(engine.events("jit_link"), 0u);
+  return decode(proof.bytes);
+}
+
+TEST(Translation, ChecksRealLoweringsAndCatchesAnArithmeticMutation) {
+  for (auto &triple : Target::triples()) {
+    auto target = Target::forTriple(triple.string(), 2);
+    EXPECT_EQ(checkIR(target).at("status"), Value("proven"));
+    auto changed = checkIR(target, "add i64", "sub i64");
+    EXPECT_EQ(changed.at("status"), Value("disproven"));
+    auto &example = changed.at("counterexample");
+    EXPECT_EQ(example.at("args"), Value(Array{0, 1}));
+    EXPECT_EQ(example.at("source").at("result"), Value(1));
+    EXPECT_EQ(example.at("lowered").at("result"), Value(-1));
+  }
+}
+TEST(Translation, ChecksFailureReasonAndPublicABI) {
+  auto target = Target::native();
+  auto guard =
+      checkIR(target, "graphc_fail(i64 1,", "graphc_fail(i64 2,", Array{"div", a, b});
+  EXPECT_EQ(guard.at("status"), Value("disproven"));
+  EXPECT_EQ(guard.at("counterexample").at("lowered").at("guard"), Value("assertion"));
+  EXPECT_EQ(guard.at("counterexample").at("source").at("guard"), Value("division"));
+  auto bridge =
+      checkIR(target, "zext i1", "sext i1", Array{"not", a}, {{Type::Bool}, Type::Bool});
+  EXPECT_EQ(bridge.at("status"), Value("disproven"));
+  EXPECT_EQ(bridge.at("counterexample").at("lowered").at("invalid_slot_encoding"),
+            Value(true));
+}
+TEST(Translation, UnmodeledFlagsAndUndefinedArithmeticNeverProve) {
+  auto target = Target::native();
+  EXPECT_EQ(checkIR(target, "add i64", "add nsw i64").at("status"), Value("unsupported"));
+  auto fast = checkIR(target, "fadd float", "fadd fast float", Array{"add", a, b},
+                      {{Type::F32, Type::F32}, Type::F32});
+  EXPECT_EQ(fast.at("status"), Value("unsupported"));
+  auto unsafe = checkIR(target, "add i64", "udiv i64");
+  EXPECT_NE(unsafe.at("status"), Value("proven"));
+  auto trap = checkIR(target, "add i64 %1, %2", "udiv i64 %1, 0");
+  EXPECT_EQ(trap.at("status"), Value("unknown"));
+  EXPECT_TRUE(trap.find("unresolved_input"));
+}
+} // namespace
+} // namespace graphc::test

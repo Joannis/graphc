@@ -148,6 +148,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
   lib/Verification/Invariants.cpp
+  lib/Verification/Translation.cpp lib/Verification/LLVMExecution.cpp
   lib/Verification/Adequacy.cpp lib/Verification/Contracts.cpp lib/Verification/Solver.cpp lib/Verification/Symbolic.cpp
   lib/Verification/SymbolicMemory.cpp lib/Verification/SymbolicArena.cpp
   lib/Verification/SymbolicTables.cpp lib/Verification/SymbolicOrder.cpp
@@ -156,7 +157,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Verification/StorageRelation.cpp
   lib/Verification/SMT.cpp
   lib/Verification/SMTPrinter.cpp)
-target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::Z3)
+target_link_libraries(graphc_verification PUBLIC graphc_runtime PRIVATE GraphC::Z3 GraphC::LLVM)
 
 add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)

@@ -796,6 +796,11 @@ const std::vector<Method> &methods() {
        "Inspect proposals before staging them. See topic invariants.",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.validate_translation",
+       "Compare graph semantics against the emitted LLVM IR, including frame conversion and "
+       "runtime guard codes. See topic translation.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.adequacy",
        "Check a contract for empty domains, missing or ambiguous outputs and unmet intent. "
        "Or use a function id with request.ensures. See topic adequacy.",

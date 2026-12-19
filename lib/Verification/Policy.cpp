@@ -90,10 +90,10 @@ Value statistics(const Engine &engine, bool verbose) {
     if (name == "type_check" || name == "type_layout" || name == "constant_value" ||
         name == "check_module" || name == "verify_contract" || name == "verify_proof" ||
         name == "discover_invariants" || name == "invariant_candidate" ||
-        name == "spec_adequacy" || name == "check_optimization" ||
-        name == "profile_equivalence" || name == "check_derivative" ||
-        name == "generic_theorem" || name == "algebraic_law" || name == "specialization" ||
-        name == "resource_summary" || name == "library_bounds" ||
+        name == "validate_translation" || name == "spec_adequacy" ||
+        name == "check_optimization" || name == "profile_equivalence" ||
+        name == "check_derivative" || name == "generic_theorem" || name == "algebraic_law" ||
+        name == "specialization" || name == "resource_summary" || name == "library_bounds" ||
         name == "obligation_summary" || name == "obligation_shape" || name == "equivalence" ||
         name == "reproduce")
       checks += s.executions;
