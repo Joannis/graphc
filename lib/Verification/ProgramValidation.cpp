@@ -50,7 +50,8 @@ std::string validateProgram(Context &ctx, NodeID root, const Target &target) {
       auto &status = proof.at("status").string();
       Object row{
           {"id", id.str()}, {"status", status}, {"evidence", hash("blob", bytes).hex()}};
-      for (auto key : {"failed_stage", "reason", "failed_task"})
+      for (auto key :
+           {"failed_stage", "reason", "failed_task", "obligation", "update", "lane"})
         if (auto *field = proof.find(key))
           row[key] = *field;
       if (id == root)

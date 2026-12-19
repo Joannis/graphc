@@ -31,6 +31,9 @@ def samples():
                rec(["add", row("k"), 1], ["add", row("v"), b])], effects=[]),
         create("freq", [view], pair, ["each", a, rec(0, 31),
                rec(["add", row("k"), e], ["add", row("v"), k])], effects=["memory"]),
+        create("seeds", ["i64", "i64"], pair, ["fold", 65536, a,
+               rec(["if", ["lt", b, 0], 1, 0], 31),
+               rec(["add", row("k"), e], ["add", row("v"), b])], effects=[]),
         create("twos", ["i64", "i64"], pair, ["fold", 65536, a, rec(0, 0),
                rec(["add", row("k"), b], ["add", row("v"), e])], effects=[]),
         create("branch", ["i64", "bool"], "i64",
@@ -43,6 +46,9 @@ def samples():
                rec(["add", row("k"), e], ["sub", row("v"), e])], effects=[]),
         each("escape", [view], ["add", s, ["if", ["eq", e, 60], 4,
              ["if", ["eq", e, 38], 5, 1]]]),
+        create("prefix", ["i64", "i64"], "i64", ["let", ["emit_text", "~"],
+               ["fold", 7, a, 0, ["add", s, ["if", ["lt", e, b], ["emit_text", "ON"],
+                                                 ["emit_text", "OFF"]]]]], effects=["output"]),
         each("tally", [view], ["add", s, 1]),
         each("sum", [view], ["add", s, e]),
         each("owner", ["bytes"], ["add", s, e]),
@@ -87,8 +93,8 @@ def main(tools, root):
                     cut = q["induction"]
                     if key == "sum":
                         assert cut["rotated"] == bool(optimization)
-                    assert cut["limit"] == (65536 if cut["kind"] == "fold" else 2**24)
-                    assert cut["state_words"] == (2 if key in ("pairs", "freq", "twos", "twins") else 1)
+                    assert cut["limit"] == (7 if key == "prefix" else 65536 if cut["kind"] == "fold" else 2**24)
+                    assert cut["state_words"] == (2 if key in ("pairs", "freq", "twos", "twins", "seeds") else 1)
                     assert not q["stats"]["jit_links"]
 
     with Client(mcp, db, *flags) as agent:
@@ -110,7 +116,7 @@ def main(tools, root):
         assert not fresh["stats"]["query_reused"]
 
     rules = [{"op": "graph.validate_translation", "id": ids[name], "request": mode}
-             for name in ("plus", "range", "owner", "safe", "map", "text", "pairs", "twice", "branch")]
+             for name in ("plus", "range", "owner", "safe", "map", "text", "pairs", "twice", "branch", "prefix")]
     policy = root / "policy.json"
     policy.write_text(json.dumps({"format": "graphc.policy/2", "require": [], "analyses": rules}))
     with Client(mcp, db, *flags, "--policy-file", policy) as agent:
@@ -122,6 +128,8 @@ def main(tools, root):
         def execute(key, *args, **kw):
             return call("execute", id=ids[key], args=list(args), **kw)
 
+        assert execute("prefix", 0, 3)["output"]["data"] == "~"
+        assert execute("prefix", 7, 3)["output"]["data"] == "~" + "ON" * 3 + "OFF" * 4
         assert execute("branch", -1, False)["result"] == 1
         assert execute("branch", 200, True)["result"] == 17 + sum(range(200))
         assert execute("twice", {"hex": "01" * 150})["result"] == 300

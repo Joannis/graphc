@@ -171,6 +171,28 @@ TEST(Translation, MachineInductionChecksAllIterationsAfterRegisterAllocation) {
     }
 }
 
+TEST(Translation, ChecksInductionPrefixAndEveryOutputCase) {
+  Signature out{{Type::I64, Type::I64}, Type::I64, {.output = true}};
+  Value body =
+      Array{"let", Array{"emit_text", "~"},
+            Array{"fold", 7, a, 0,
+                  Array{"add", Array{"local", 0},
+                        Array{"if", Array{"lt", Array{"local", 1}, b},
+                              Array{"emit_text", "ON"}, Array{"emit_text", "OFF"}}}}};
+  auto target = Target::native();
+  for (auto [before, after] :
+       {std::pair{"~", "!"}, std::pair{"OFF", "OXY"}, std::pair{"ON", "IN"}}) {
+    SCOPED_TRACE(before);
+    for (auto &changed : {checkIR(target, before, after, body, out),
+                          checkMachine(target, before, after, body, out)}) {
+      EXPECT_EQ(changed.at("status"), Value("unknown"));
+      EXPECT_EQ(changed.at("obligation"),
+                Value(before == std::string("~") ? "control" : "output"));
+      EXPECT_FALSE(changed.find("counterexample"));
+    }
+  }
+}
+
 TEST(Translation, FinalObjectMustAgreeEvenWithProvenIR) {
   for (auto &triple : Target::triples())
     for (auto opt : {0, 2}) {

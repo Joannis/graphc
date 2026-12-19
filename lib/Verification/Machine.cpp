@@ -447,8 +447,17 @@ void CPU::branch(const Term &test, int64_t target) {
 void CPU::unsafe(const Term &flag) {
   run.result.unsafe = run.result.unsafe || (s.path && flag);
 }
+Term Flags::less(bool inclusive) const {
+  if (comparison) {
+    auto &[x, y] = *comparison;
+    return inclusive ? x <= y : x < y;
+  }
+  auto test = flag(negative) != flag(overflow);
+  return inclusive ? flag(zero) || test : test;
+}
 void CPU::logic(const Term &result) {
   auto &f = s.flags;
+  f.comparison.reset();
   f.negative = bit(result, width(result) - 1);
   f.zero = result == immediate(0, width(result));
   f.carry = z.bool_val(false);
@@ -467,6 +476,10 @@ Term CPU::arithmetic(const Term &x, const Term &y, bool sub, bool flags) {
     logic(result);
     auto sign = width(x) - 1;
     auto a = bit(x, sign), b = bit(y, sign);
+    if (sub) {
+      s.flags.comparison = std::pair{x, y};
+      s.flags.zero = x == y;
+    }
     s.flags.overflow = (sub ? a != b : a == b) && (bit(result, sign) != a);
     s.flags.carry = sub ? (run.arm ? z3::uge(x, y) : z3::ult(x, y)) : z3::ult(result, x);
   }

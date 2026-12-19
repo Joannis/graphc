@@ -45,13 +45,13 @@ Term condition(const Flags &f, int64_t code, z3::context &z) {
   case 9:
     return !flag(f.carry) || flag(f.zero);
   case 10:
-    return flag(f.negative) == flag(f.overflow);
+    return !f.less();
   case 11:
-    return flag(f.negative) != flag(f.overflow);
+    return f.less();
   case 12:
-    return !flag(f.zero) && (flag(f.negative) == flag(f.overflow));
+    return !f.less(true);
   case 13:
-    return flag(f.zero) || (flag(f.negative) != flag(f.overflow));
+    return f.less(true);
   case 14:
   case 15:
     return z.bool_val(true);
@@ -242,6 +242,7 @@ void CPU::arm64(const Instruction &i) {
     set(s.flags.zero, 4);
     set(s.flags.carry, 2);
     set(s.flags.overflow, 1);
+    s.flags.comparison.reset();
     return;
   }
   if (op == "FMOVXDr" || op == "FMOVDXr" || op == "FMOVWSr" || op == "FMOVSWr" ||

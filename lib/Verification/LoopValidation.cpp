@@ -10,7 +10,12 @@ const Expr *LoopValidation::select(const Function &fn) {
   eachExpression(fn.body, [&](const Expr &expr) {
     if (expr.op == Op::Each || expr.op == Op::Fold) {
       ++traversals;
-      if (expr.op == Op::Each || expr.number > MaxProofIterations)
+      size_t cost = 0;
+      eachExpression(expr.inputs[2], [&](const Expr &) { ++cost; });
+      // Inlining even a short branch-heavy recurrence can be much more
+      // expensive than checking one arbitrary step.
+      if (expr.op == Op::Each || expr.number > MaxProofIterations ||
+          (expr.number >= 6 && cost >= 8))
         selected = &expr;
     }
   });
@@ -27,9 +32,10 @@ void LoopValidation::arrive(const Term &path, bool again, const Term &position,
   bad = bad || (path && position != prefix);
   if (output) {
     auto &out = *output;
-    // The sink starts empty. Forget bytes beyond the inductive cursor,
-    // and make each byte in the prefix independently arbitrary.
-    bad = bad || (path && (out.invalid() || out.length != 0 || out.written));
+    // Establish the concrete prefix before generalizing the cursor.
+    // Bytes beyond that cursor need to be written before being reported.
+    bad = bad || (path && (out.invalid() || out.length != initialLength ||
+                           (z3::ult(out.index, initialLength) && out.value != initialByte)));
     out.length = z3::ite(path, before, out.length);
     out.written = z3::ite(path, z3::ult(out.index, before), out.written);
     out.value = z3::ite(path, previous, out.value);
@@ -82,12 +88,17 @@ Term RuntimeReference::iterate(const Expr &expr, const Terms &args, Term &live) 
   cut.enter = cut.rotated ? live && n != 0 : live;
   auto range = cut.rotated ? (more || (n == 0 && i == 0)) : z3::ule(i, n);
   graph.assumptions = graph.assumptions && z3::implies(live, range && valid(arbitrary));
+  auto prefixSegments = graph.emitted.segments.size();
   if (function->sig.effects.output) {
-    if (!graph.emitted.segments.empty())
-      throw Error("unsupported", "output before loop induction point");
+    auto offset = ByteEffects::arbitraryIndex(z);
+    cut.initialLength = graph.emitted.length;
+    cut.initialByte = graph.outputAt(offset).extract(7, 0);
     auto prior = slots::boundedWord<MaxOutputBytes>(z, "iteration_prior_length");
     graph.assumptions = graph.assumptions && z3::ule(prior, graph.emitted.maximum());
-    cut.before = z3::ite(i == 0 || !cut.enter, word(0), prior);
+    cut.bad = cut.bad || (cut.enter && z3::ugt(cut.initialLength, graph.emitted.maximum()));
+    auto later = cut.enter && i != 0 && z3::uge(prior, cut.initialLength);
+    cut.before = z3::ite(later, prior, cut.initialLength);
+    cut.previous = z3::ite(z3::ult(offset, cut.initialLength), cut.initialByte, cut.previous);
     graph.emitted.length = cut.before;
   }
 
@@ -104,6 +115,12 @@ Term RuntimeReference::iterate(const Expr &expr, const Terms &args, Term &live) 
   auto result = child(2, step);
   releaseLocal(expr, expr.type, state, step);
   graph.locals.resize(graph.locals.size() - (each ? 3 : 2), word(0));
+  for (size_t j = prefixSegments;
+       j < graph.emitted.segments.size() && cut.outputCases.size() < 16; ++j) {
+    const auto &segment = graph.emitted.segments[j];
+    cut.outputCases.push_back(segment.end.is_ite() ? segment.end.arg(0)
+                                                   : segment.end != segment.begin);
+  }
   cut.next = slots::pack(result);
   cut.back = cut.rotated ? step && z3::ult(i + 1, n) : step;
   cut.bad = cut.bad || (step && !valid(result));

@@ -533,6 +533,14 @@ Inspect `induction.rotated` when the target skips the body on empty
 input. Layout inference is separate from checking every carried value
 in the compiled object.
 
+### Inspect unresolved loop proofs
+
+For `graph.validate_translation`, use the reported `obligation` to distinguish
+control and initiation, preservation, the returned result, the output cursor
+and emitted bytes. `update` and `lane` are zero-based. A partial set of
+successful paths never satisfies the publication gate. See
+[RFC 0141](rfcs/0141-loop-obligations.md).
+
 ### Check linked WebAssembly
 
 Call `graph.validate_translation` with `request:{"stage":"wasm"}`

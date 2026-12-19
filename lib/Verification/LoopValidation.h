@@ -15,9 +15,11 @@ struct LoopValidation {
   Term count = zero, index = slots::boundedWord<MaxIterations>(z, "iteration_index");
   Term initial = zero, carried = zero, next = zero;
   Term prefix = z.bv_val(0, 16);
+  Term initialLength = zero, initialByte = z.bv_val(0, 8);
   Term before = zero, previous = z.bv_const("iteration_prior_byte", 8);
   Term enter = z.bool_val(false), back = enter, entered = enter, observedBack = enter;
   Term bad = enter;
+  Terms updates, outputCases;
   bool modeled = false;
 
   LoopValidation(NodeID function, const Expr &expr, z3::context &z)

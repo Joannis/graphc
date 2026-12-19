@@ -172,11 +172,29 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
     item["evidence"] = result.output.hex();
     item["status"] = status;
     item["reusable"] = result.reusable;
-    for (auto name :
-         {"theorem", "digest", "reason", "stage", "method", "boundary", "statement",
-          "closure", "external_sites", "provider_checked", "external_model",
-          "memory_commands", "memory_model", "runtime_checked", "scheduler_checked",
-          "checked_wrappers", "failed_task", "coverage", "gaps", "induction"})
+    for (auto name : {"theorem",
+                      "digest",
+                      "reason",
+                      "stage",
+                      "method",
+                      "boundary",
+                      "statement",
+                      "closure",
+                      "external_sites",
+                      "provider_checked",
+                      "external_model",
+                      "memory_commands",
+                      "memory_model",
+                      "runtime_checked",
+                      "scheduler_checked",
+                      "checked_wrappers",
+                      "failed_task",
+                      "coverage",
+                      "gaps",
+                      "induction",
+                      "obligation",
+                      "update",
+                      "lane"})
       if (auto *detail = observation.find(name))
         item[name] = *detail;
     if (status != required || !result.reusable) {

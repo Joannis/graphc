@@ -96,8 +96,12 @@ std::optional<Term> relaxedArithmetic(const Term &query, bool bounds) {
         auto q = arbitrary(numerator, denominator);
         // Keep the range consequence needed when the processor divides
         // narrow operands in a wider register, including a zero high half.
-        if (bounds)
-          q = z3::ite(denominator == 0 || z3::ule(q, numerator), q, z.bv_val(0, 64));
+        if (bounds) {
+          auto inRange = z3::ule(q, numerator);
+          if (separate)
+            inRange = inRange && z3::ult(q, denominator);
+          q = z3::ite(denominator == 0 || inRange, q, z.bv_val(0, 64));
+        }
         auto mag = q.extract(bits - 1, 0);
         auto quotient = alternative ? *alternative : z3::ite(nx != ny, -mag, mag);
         result = separate ? z3::ite(nx, -mag, mag) : rem ? x - quotient * y : quotient;
@@ -471,7 +475,7 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       // Pruning only discards paths proven unreachable in the input domain.
       // An inconclusive solver leaves the ordinary expansion limits in force.
       unsigned allowance =
-          (sig.effects.input || sig.effects.output || interactions) ? 256 : 0;
+          (sig.effects.input || sig.effects.output || interactions || loop) ? 256 : 0;
       auto unreachable = [&](const Term &path) {
         if (!allowance)
           return false;
@@ -510,8 +514,8 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     if (sig.effects.output) {
       if (!ir.bytes)
         return answer("unsupported", "missing byte output model");
-      auto finish = loop ? ir.returned || loop->observedBack : ir.returned;
-      ir.unsafe = ir.unsafe || (finish && ir.bytes->invalid());
+      if (!loop)
+        ir.unsafe = ir.unsafe || (ir.returned && ir.bytes->invalid());
       expectedByte = graph.outputAt(ir.bytes->index);
       if (loop)
         expectedByte = z3::ite(z3::ult(ir.bytes->index, loop->before),
@@ -532,7 +536,7 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       }
       solver.reset();
       configure(solver, options);
-      solver.add(violation);
+      solver.add(loop ? violation.simplify() : violation);
       ctx.event("solver_check");
       return solver.check();
     };
@@ -549,18 +553,69 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         mismatchControl = mismatchControl || loop->difference();
       if (interactions)
         mismatchControl = mismatchControl || calls.difference();
+      report["obligation"] = "control";
       auto status = mismatch(mismatchControl);
-      if (status == z3::unsat)
-        status = mismatch(live && ir.returned && value != ir.output);
+      // Check the union of control paths once, then prove the relation
+      // on each individual return to the head. Conjoining proofs over
+      // paths is equivalent to refuting their disjunction. No edge may
+      // be skipped on the way to a successful answer.
+      if (loop && status == z3::unsat) {
+        report["obligation"] = "induction";
+        size_t ordinal = 0;
+        for (auto &update : loop->updates) {
+          status = mismatch(update);
+          if (status != z3::unsat) {
+            report["update"] = ordinal;
+            break;
+          }
+          ++ordinal;
+        }
+      }
+      if (status == z3::unsat) {
+        report["obligation"] = "result";
+        if (sig.result.width() > 2 && sig.effects.memory) {
+          for (size_t j = 0; j < sig.result.width(); ++j) {
+            status = mismatch(live && ir.returned &&
+                              slots::slice(value, j, 1) != slots::slice(ir.output, j, 1));
+            if (status != z3::unsat) {
+              report["lane"] = j;
+              break;
+            }
+          }
+        } else
+          status = mismatch(live && ir.returned && value != ir.output);
+      }
       if (status == z3::unsat && expectedByte) {
+        report["obligation"] = "output";
         auto &out = *ir.bytes;
         auto finish = live && ir.returned;
         if (loop)
           finish = finish || (loop->back && loop->observedBack);
-        status = mismatch(finish && (graph.outputLength() != out.length ||
-                                     (z3::ult(out.index, out.length) &&
-                                      *expectedByte != z3::zext(out.value, 56))));
+        auto different = *expectedByte != z3::zext(out.value, 56);
+        if (loop) {
+          report["obligation"] = "cursor";
+          status = mismatch(finish && (!out.initialized ||
+                                       z3::ugt(out.length, ByteEffects::capacity(z)) ||
+                                       graph.outputLength() != out.length));
+          different = !out.written || different;
+          auto path = finish && z3::ult(out.index, out.length);
+          if (status == z3::unsat) {
+            report["obligation"] = "output";
+            for (auto &emit : loop->outputCases) {
+              status = mismatch(path && emit && different);
+              if (status != z3::unsat)
+                break;
+              path = path && !emit;
+            }
+            if (status == z3::unsat)
+              status = mismatch(path && different);
+          }
+        } else
+          status = mismatch(finish && (graph.outputLength() != out.length ||
+                                       (z3::ult(out.index, out.length) && different)));
       }
+      if (status == z3::unsat)
+        report.erase("obligation");
       return status;
     };
     auto status = compare();

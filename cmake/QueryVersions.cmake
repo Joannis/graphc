@@ -78,7 +78,7 @@ graphc_query_version(graphc_verification TEMPORAL 1 ${symbolic} ${finite} lib/Ve
 set(machine lib/Verification/Machine.h lib/Verification/Machine.cpp lib/Verification/MachineLoop.h
   lib/Verification/MachineLoop.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp)
-graphc_query_version(graphc_verification TRANSLATION 12 ${machine} ${symbolic} ${abi}
+graphc_query_version(graphc_verification TRANSLATION 13 ${machine} ${symbolic} ${abi}
   lib/Verification/RuntimeReference.cpp lib/Verification/RuntimeReference.h
   lib/Verification/LoopValidation.cpp lib/Verification/LoopValidation.h
   lib/Verification/TaskValidation.cpp lib/Verification/TaskValidation.h

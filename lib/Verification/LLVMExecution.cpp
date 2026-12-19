@@ -705,7 +705,11 @@ struct Interpreter {
               actual = z3::zext(actual, 63);
               variable = variable.extract(0, 0);
             }
-            cut->bad = cut->bad || (next.path && actual != expected);
+            auto violation = next.path && actual != expected;
+            if (again)
+              cut->updates.push_back(violation);
+            else
+              cut->bad = cut->bad || violation;
             incomingValue = Datum{variable};
             ++i;
           }

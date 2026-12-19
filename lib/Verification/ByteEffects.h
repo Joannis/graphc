@@ -9,9 +9,12 @@ namespace graphc::detail::symbolic {
 struct ByteEffects {
   Term index, value, written, length, initialized;
   size_t work = 0;
+  static Term arbitraryIndex(z3::context &z) {
+    return z.bv_const("translation_output_index", 64);
+  }
   explicit ByteEffects(z3::context &z)
-      : index(z.bv_const("translation_output_index", 64)), value(z.bv_val(0, 8)),
-        written(z.bool_val(false)), length(z.bv_val(0, 64)), initialized(z.bool_val(false)) {}
+      : index(arbitraryIndex(z)), value(z.bv_val(0, 8)), written(z.bool_val(false)),
+        length(z.bv_val(0, 64)), initialized(z.bool_val(false)) {}
 
   static Term capacity(z3::context &z) {
     return z.bv_val(static_cast<uint64_t>(MaxOutputBytes), 64);

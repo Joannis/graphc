@@ -78,6 +78,10 @@ using Word = std::variant<Term, Address, Partial>;
 using Registers = std::map<std::string, Word, std::less<>>;
 struct Flags {
   std::optional<Term> negative, zero, carry, overflow, parity;
+  // After subtraction N xor V is exactly signed x < y, even on overflow.
+  // Keep the original comparison so guards share a term with the graph.
+  std::optional<std::pair<Term, Term>> comparison{};
+  Term less(bool inclusive = false) const;
 };
 struct Return {
   std::string caller;

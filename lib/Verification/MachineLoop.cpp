@@ -146,7 +146,7 @@ struct Spill {
 // successor. An unoptimized object often spills the entire phi vector in
 // order after the index. Use that order only to break ties. Require the
 // actual initial value and prove preservation for every live byte.
-void identifySpills(LoopValidation &loop, std::vector<Spill> &spills) {
+void identifySpills(LoopValidation &loop, std::vector<Spill> &spills, const Term &path) {
   auto size = loop.expr.type.width();
   for (size_t i = 0; i + size < spills.size(); ++i) {
     auto &index = spills[i];
@@ -157,9 +157,13 @@ void identifySpills(LoopValidation &loop, std::vector<Spill> &spills) {
     auto matches = [&](size_t j) {
       auto &previous = spills[i + j], &field = spills[i + j + 1];
       auto bits = field.bytes * 8;
+      auto initial = narrow(slots::slice(loop.initial, j, 1), bits);
+      // The backend may split an initial select into distinct paths to
+      // the header. Constants on those edges are only suggestions here.
       return field.base >= previous.base + previous.bytes &&
              field.base - (previous.base + previous.bytes) < 8 &&
-             same(field.seed, narrow(slots::slice(loop.initial, j, 1), bits));
+             (same(field.seed, initial) ||
+              (field.seed.simplify().is_numeral() && !initial.simplify().is_numeral()));
     };
     size_t matched = 0;
     while (matched < size && matches(matched))
@@ -170,11 +174,57 @@ void identifySpills(LoopValidation &loop, std::vector<Spill> &spills) {
     for (size_t j = 0; j < size; ++j) {
       auto &field = spills[i + j + 1];
       auto bits = field.bytes * 8;
+      loop.bad =
+          loop.bad || (path && field.seed != narrow(slots::slice(loop.initial, j, 1), bits));
       field.row = Cell{narrow(slots::slice(loop.carried, j, 1), bits),
                        narrow(slots::slice(loop.next, j, 1), bits)};
     }
     return;
   }
+}
+
+// With the complete path retained, conjuncts of the path may be used
+// as rewrites in the per-edge postcondition. This removes unselected
+// source arms and redundant operations on reconstructed spill lanes.
+Term edgeMismatch(const Term &path, const Term &changed) {
+  auto condition = path.simplify();
+  auto difference = changed.simplify();
+  if (difference.is_false() || condition.is_false())
+    return condition.ctx().bool_val(false);
+  z3::expr_vector from(path.ctx()), to(path.ctx());
+  std::vector<std::pair<Term, bool>> terms{{condition, true}};
+  std::set<unsigned> seen;
+  while (!terms.empty() && seen.size() < 256) {
+    auto [t, truth] = terms.back();
+    terms.pop_back();
+    if (!seen.insert(t.id()).second)
+      continue;
+    if (t.is_not()) {
+      terms.emplace_back(t.arg(0), !truth);
+      continue;
+    }
+    if (((truth && t.is_and()) || (!truth && t.is_or())) && t.num_args() <= 256) {
+      for (unsigned j = 0; j < t.num_args(); ++j)
+        terms.emplace_back(t.arg(j), truth);
+      continue;
+    }
+    if (t.is_true() || t.is_false())
+      continue;
+    from.push_back(t);
+    to.push_back(path.ctx().bool_val(truth));
+    if (truth && t.is_eq() && t.arg(0).is_bv()) {
+      auto x = t.arg(0), y = t.arg(1);
+      if (x.is_numeral() && !y.is_numeral())
+        std::swap(x, y);
+      if (!x.is_numeral() && y.is_numeral() && seen.insert(x.id()).second) {
+        from.push_back(x);
+        to.push_back(y);
+      }
+    }
+  }
+  if (!from.empty())
+    difference = difference.substitute(from, to).simplify();
+  return condition && difference;
 }
 
 Term changed(const Word &expected, const Word &observed, z3::context &z) {
@@ -292,7 +342,21 @@ void LoopFrame::start(Execution &run, State &state) {
     auto after = changes(samples, key, *seed);
     if (after.empty())
       continue;
-    if (auto row = relation(loop, *seed, after, changes(probes, key, *seed))) {
+    auto row = relation(loop, *seed, after, changes(probes, key, *seed));
+    // A target can implement a conditional counter with a bit extraction
+    // or a constant on one incoming edge. Establish that base under the
+    // incoming path before replacing the register with an arbitrary lane.
+    if (!row && width(*seed) <= 64)
+      for (size_t j = 0; j < loop.expr.type.width(); ++j) {
+        auto initial = narrow(slots::slice(loop.initial, j, 1), width(*seed));
+        if (initial.simplify().is_numeral() ||
+            !run.unreachable(state.path && *seed != initial))
+          continue;
+        row = Cell{narrow(slots::slice(loop.carried, j, 1), width(*seed)),
+                   narrow(slots::slice(loop.next, j, 1), width(*seed))};
+        break;
+      }
+    if (row) {
       word = row->head;
       registers.at(key) = row->successor;
     } else {
@@ -322,7 +386,7 @@ void LoopFrame::start(Execution &run, State &state) {
     spills.push_back({base, bytes, seed, std::move(after), {}});
     it = state.stack.find(base + bytes - 1);
   }
-  identifySpills(loop, spills);
+  identifySpills(loop, spills, state.path);
   for (auto &[base, bytes, seed, after, row] : spills) {
     if (!row)
       row = relation(loop, seed, after);
@@ -363,7 +427,7 @@ void LoopFrame::finish(LoopValidation &loop) {
       if (!change.is_false())
         mismatch = mismatch || change;
     }
-    loop.bad = loop.bad || (end.path && mismatch);
+    loop.updates.push_back(edgeMismatch(end.path, mismatch));
   }
 }
 } // namespace graphc::detail::machine

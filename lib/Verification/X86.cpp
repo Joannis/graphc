@@ -30,13 +30,13 @@ Term condition(const Flags &f, int64_t code) {
   case 11:
     return !flag(f.parity);
   case 12:
-    return flag(f.negative) != flag(f.overflow);
+    return f.less();
   case 13:
-    return flag(f.negative) == flag(f.overflow);
+    return !f.less();
   case 14:
-    return flag(f.zero) || (flag(f.negative) != flag(f.overflow));
+    return f.less(true);
   case 15:
-    return !flag(f.zero) && (flag(f.negative) == flag(f.overflow));
+    return !f.less(true);
   default:
     unsupported("invalid x86 condition");
   }
@@ -96,6 +96,14 @@ void CPU::x86(const Instruction &i) {
       return write(dst, widen(data, 128));
     if (n >= 32)
       return write(dst, widen(data, 64));
+    // A partial overwrite of an opaque incoming register can forget all
+    // prior bits. It does not read a pointer or require the same pointer
+    // on a later iteration. Any subsequent wider read still fails closed.
+    if (s.iteration && !s.definedRegisters.contains(dst)) {
+      auto old = s.registers.find(dst);
+      if (old == s.registers.end() || !std::holds_alternative<Term>(old->second))
+        return write(dst, Partial{data});
+    }
     auto prior = read(dst);
     if (auto *full = std::get_if<Term>(&prior))
       return write(dst, replaceLow(*full, data));
