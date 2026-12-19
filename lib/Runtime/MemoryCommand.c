@@ -33,8 +33,9 @@ static int read_owner(const struct spec *type, const char **cursor, int64_t *out
       return 0;
     if (!scanning) {
       memcpy(frame + 2, fields, item->width * sizeof(int64_t));
-      if (graphc_dispatch(&arena, GC_RECORD_INIT, frame)) {
-        allocation_error = 1;
+      int status = graphc_dispatch(&arena, GC_RECORD_INIT, frame);
+      if (status) {
+        allocation_error = status == GC_ALLOCATION;
         return 0;
       }
       out[0] = (int64_t)frame[0];
@@ -84,9 +85,11 @@ static int read_owner(const struct spec *type, const char **cursor, int64_t *out
       if (pass) {
         uint64_t frame[GC_FRAME_WORDS] = {format, owner, 0, UINT64_MAX};
         memcpy(frame + 4, words, item->width * sizeof(int64_t));
-        if (graphc_dispatch(&arena, gc_keys(format) ? GC_INSERT : GC_PUSH, frame) ||
-            !frame[0])
+        int status = graphc_dispatch(&arena, gc_keys(format) ? GC_INSERT : GC_PUSH, frame);
+        if (status || !frame[0]) {
+          allocation_error = status == GC_ALLOCATION;
           return 0;
+        }
       }
       ++n;
     }
@@ -100,8 +103,9 @@ static int read_owner(const struct spec *type, const char **cursor, int64_t *out
     }
     if (!pass) {
       count = n;
-      if (gc_alloc(&arena, format, count, &owner)) {
-        allocation_error = 1;
+      int status = gc_alloc(&arena, format, count, &owner);
+      if (status) {
+        allocation_error = status == GC_ALLOCATION;
         return 0;
       }
     } else {
@@ -127,7 +131,7 @@ static int read_collection(const struct spec *type, const struct gc_argument *ar
 }
 
 // Validate the entire return before committing even the first output byte.
-static int collection_result(const struct spec *type, uint64_t owner, int print) {
+static int collection_result(const struct spec *type, uint64_t owner, FILE *out) {
   uint64_t format = type->format, slot;
   GCBlock block;
   if (!gc_find(&arena, owner, &block, &slot) || block.format != format ||
@@ -138,12 +142,13 @@ static int collection_result(const struct spec *type, uint64_t owner, int print)
   int record = gc_kind(format) == GC_RECORD;
   if ((record && count != 1) || item->width != gc_lanes(format))
     return 0;
-#ifndef GRAPHC_MAX_OUTPUT
+#if !defined(GRAPHC_MAX_OUTPUT) || defined(GRAPHC_NATIVE_RECORD)
   int bytes = gc_kind(format) == GC_BYTES, text = gc_kind(format) == GC_TEXT;
-  if (print && !record)
-    fputs(bytes ? "{\"hex\":\"" : text ? "\"" : "[", stdout);
+  if (out && !record && fputs(bytes ? "{\"hex\":\"" : text ? "\"" : "[", out) == EOF)
+    return 0;
 #else
-  (void)print;
+  if (out)
+    return 0;
 #endif
   for (uint64_t i = 0; i < count; ++i) {
     int64_t words[GC_MAX_LANES];
@@ -151,25 +156,24 @@ static int collection_result(const struct spec *type, uint64_t owner, int print)
       uint64_t word = gc_lane(gc_item(&arena, &block, i), format, j);
       memcpy(words + j, &word, 8);
     }
-    if (!print && !valid_item(item, words))
+    if (!out && !valid_item(item, words))
       return 0;
-#ifndef GRAPHC_MAX_OUTPUT
-    if (print) {
-      if (bytes)
-        printf("%02x", (unsigned)words[0]);
-      else if (text)
-        write_point(stdout, (unsigned)words[0]);
-      else {
-        if (i)
-          putchar(',');
-        write_item(stdout, item, words);
-      }
+#if !defined(GRAPHC_MAX_OUTPUT) || defined(GRAPHC_NATIVE_RECORD)
+    if (out) {
+      if (bytes) {
+        if (fprintf(out, "%02x", (unsigned)words[0]) < 0)
+          return 0;
+      } else if (text) {
+        if (!write_point(out, (unsigned)words[0]))
+          return 0;
+      } else if ((i && fputc(',', out) == EOF) || !write_item(out, item, words))
+        return 0;
     }
 #endif
   }
-#ifndef GRAPHC_MAX_OUTPUT
-  if (print && !record)
-    fputs(bytes ? "\"}" : text ? "\"" : "]", stdout);
+#if !defined(GRAPHC_MAX_OUTPUT) || defined(GRAPHC_NATIVE_RECORD)
+  if (out && !record && fputs(bytes ? "\"}" : text ? "\"" : "]", out) == EOF)
+    return 0;
 #endif
   return 1;
 }

@@ -33,6 +33,9 @@ struct reply {
   int64_t words[64];
   uint64_t written;
   int complete;
+#ifdef GRAPHC_LEASE_POOL
+  int returned;
+#endif
 #ifdef GRAPHC_STATE_BYTES
   uint64_t state_bytes;
   uint8_t packed[GRAPHC_STATE_BYTES];
@@ -75,7 +78,7 @@ struct worker {
   struct reply *reply;
   int64_t until;
   pid_t pid;
-  int done;
+  int done, notified;
 #ifdef GRAPHC_LEASE_POOL
   int idle_plus_one;
 #endif
@@ -85,13 +88,13 @@ struct worker {
 // Fork transfers the idle descriptor to one worker. The child can send a
 // clean descriptor back over its private completion channel. Closing the
 // channel without receiving disposes of any queued rights in the kernel.
-static void discard_idle(struct worker *w) {
-  if (w->idle_plus_one)
-    close(w->idle_plus_one - 1);
+static inline int discard_idle(struct worker *w) {
+  int fd = w->idle_plus_one - 1;
   w->idle_plus_one = 0;
+  return fd < 0 || !close(fd);
 }
 
-static void exchange_lease(struct worker *w, int channel, int send_fd) {
+static int exchange_lease(struct worker *w, int channel, int send_fd) {
   union {
     struct cmsghdr align;
     unsigned char bytes[CMSG_SPACE(sizeof(int))];
@@ -110,26 +113,40 @@ static void exchange_lease(struct worker *w, int channel, int send_fd) {
     header->cmsg_type = SCM_RIGHTS;
     header->cmsg_len = CMSG_LEN(sizeof(int));
     memcpy(CMSG_DATA(header), &send_fd, sizeof send_fd);
-    (void)sendmsg(channel, &msg, MSG_DONTWAIT);
-    return;
+    ssize_t sent;
+    do {
+      sent = sendmsg(channel, &msg, MSG_DONTWAIT);
+    } while (sent < 0 && errno == EINTR);
+    return sent == 1;
   }
-  if (recvmsg(channel, &msg, MSG_DONTWAIT) != 1)
-    return;
+  // Expect exactly one reset descriptor on a successful, reaped step
+  // which explicitly advertised a transfer. Discard all unexpected rights.
+  ssize_t n;
+  do {
+    n = recvmsg(channel, &msg, MSG_DONTWAIT);
+  } while (n < 0 && errno == EINTR);
+  if (n != 1)
+    return 0;
+  int ok = byte == 1 && !(msg.msg_flags & (MSG_CTRUNC | MSG_TRUNC));
   for (struct cmsghdr *h = CMSG_FIRSTHDR(&msg); h; h = CMSG_NXTHDR(&msg, h)) {
     if (h->cmsg_level != SOL_SOCKET || h->cmsg_type != SCM_RIGHTS ||
-        h->cmsg_len < CMSG_LEN(sizeof(int)))
+        h->cmsg_len < CMSG_LEN(sizeof(int))) {
+      ok = 0;
       continue;
+    }
     size_t count = (h->cmsg_len - CMSG_LEN(0)) / sizeof(int);
     for (size_t i = 0; i < count; ++i) {
       int fd;
       memcpy(&fd, (unsigned char *)CMSG_DATA(h) + i * sizeof(int), sizeof fd);
-      if (count != 1 || w->idle_plus_one || (msg.msg_flags & MSG_CTRUNC) || fd < 3 ||
-          fd == INT_MAX || fcntl(fd, F_SETFD, FD_CLOEXEC))
-        close(fd);
-      else
+      if (!ok || count != 1 || w->idle_plus_one || fd < 3 || fd == INT_MAX ||
+          fcntl(fd, F_SETFD, FD_CLOEXEC)) {
+        abort_socket(fd);
+        ok = 0;
+      } else
         w->idle_plus_one = fd + 1;
     }
   }
+  return ok && w->idle_plus_one;
 }
 #endif
 struct service {
@@ -144,7 +161,7 @@ struct service {
   int private_state;
   struct state initial;
   struct channel listener;
-  int listening, finished;
+  int listening, finished, cleanup_failed;
   int64_t generation, shutdown_deadline;
   uint64_t accepted, timeouts, overloads;
   unsigned active, connected, running, cursor, peak_peers, peak_workers;
@@ -154,10 +171,7 @@ struct service {
   struct pollfd *polls;
 };
 
-static int fail(const char *error) {
-  fprintf(stderr, "{\"error\":\"%s\"}\n", error);
-  return 3;
-}
+static int fail(const char *error) { return gc_report(3, "{\"error\":\"%s\"}\n", error); }
 
 #ifdef GRAPHC_STATE_BYTES
 // The immutable launcher seed may be shared until a task commits new contents.
@@ -165,7 +179,7 @@ static int fail(const char *error) {
 static uint8_t seed[GRAPHC_STATE_BYTES];
 static uint64_t seed_size;
 static int save_state(uint64_t owner, uint8_t *packed, uint64_t *size) {
-  return collection_result(state_type, owner, 0) &&
+  return collection_result(state_type, owner, NULL) &&
          !graphc_export(&arena, state_type->format, owner, packed, GRAPHC_STATE_BYTES,
                         size) &&
          !graphc_release(&arena, owner) && !arena.live;
@@ -268,29 +282,29 @@ static struct state *state_for(struct service *s, struct task *t) {
 // code. A worker cannot keep a socket alive or modify a sibling's reply.
 static _Noreturn void execute_step(struct service *s, struct worker *w) {
   struct task *t = w->task;
-  if (s->listener.fd >= 0)
-    close(s->listener.fd);
+  if (s->listener.fd >= 0 && close(s->listener.fd))
+    _exit(3);
   for (unsigned i = 1; i <= s->concurrency; ++i)
-    if (s->tasks[i].peer.fd >= 0)
-      close(s->tasks[i].peer.fd);
+    if (s->tasks[i].peer.fd >= 0 && close(s->tasks[i].peer.fd))
+      _exit(3);
   for (unsigned i = 0; i < s->workers; ++i) {
     struct worker *other = &s->pool[i];
     if (other != w) {
 #ifdef GRAPHC_LEASE_POOL
-      discard_idle(other);
+      if (!discard_idle(other))
+        _exit(3);
 #endif
-      if (other->task)
-        close(other->done);
-      munmap(other->reply, sizeof *other->reply);
+      if ((other->task && close(other->done)) || munmap(other->reply, sizeof *other->reply))
+        _exit(3);
     }
   }
   // The parent enforces the millisecond deadline. Also bound a compute-only
   // step if the supervisor itself is killed during the invocation.
   sigset_t alarms;
-  sigemptyset(&alarms);
-  sigaddset(&alarms, SIGALRM);
-  if (signal(SIGALRM, SIG_DFL) == SIG_ERR || sigprocmask(SIG_UNBLOCK, &alarms, NULL))
+  if (sigemptyset(&alarms) || sigaddset(&alarms, SIGALRM) ||
+      signal(SIGALRM, SIG_DFL) == SIG_ERR || sigprocmask(SIG_UNBLOCK, &alarms, NULL))
     _exit(3);
+  // alarm returns the previous timer, not a status. Fork starts with none.
   alarm(s->step_ms / 1000 + 1);
   int64_t args[64] = {t->event,          s->listener.generation,
                       s->listener.nonce, t->peer.generation,
@@ -317,7 +331,7 @@ static _Noreturn void execute_step(struct service *s, struct worker *w) {
   uint64_t owner;
   struct buffer value = state->packed.data ? state->packed : (struct buffer){seed, seed_size};
   if (graphc_import(&arena, state_type->format, value.data, value.size, &owner) ||
-      !collection_result(state_type, owner, 0))
+      !collection_result(state_type, owner, NULL))
     _exit(3);
   args[EVENT_WORDS] = (int64_t)owner;
 #endif
@@ -337,15 +351,24 @@ static _Noreturn void execute_step(struct service *s, struct worker *w) {
   if (arena.live)
     _exit(3);
 #endif
-  r->complete = 1;
 #ifdef GRAPHC_LEASE_POOL
-  if (idle_fd >= 0)
-    exchange_lease(w, w->done, idle_fd);
+  if (idle_fd >= 0) {
+    int sent = exchange_lease(w, w->done, idle_fd);
+    if (close(idle_fd) || !sent)
+      _exit(3);
+    r->returned = 1;
+  }
 #endif
+  if (close(w->done))
+    _exit(3);
+  r->complete = 1;
   _exit(0);
 }
 
 static int launch(struct service *s, struct task *t, struct worker *w) {
+  int64_t now;
+  if (!now_ms(&now))
+    return fail("clock");
   int completion[2];
 #ifdef GRAPHC_LEASE_POOL
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, completion))
@@ -354,59 +377,82 @@ static int launch(struct service *s, struct task *t, struct worker *w) {
   if (pipe(completion))
     return fail("pipe");
 #endif
-  w->task = t;
-  w->until = now_ms() + s->step_ms;
+  w->until = now + s->step_ms;
   if (t->peer.fd >= 0)
     w->until = earlier(w->until, t->deadline);
   w->reply->written = 0;
   w->reply->complete = 0;
+#ifdef GRAPHC_LEASE_POOL
+  w->reply->returned = 0;
+#endif
   memset(w->reply->words, 0, sizeof w->reply->words);
   w->pid = fork();
+  if (w->pid < 0) {
+    abort_socket(completion[0]);
+    abort_socket(completion[1]);
+    return fail("fork");
+  }
+  w->task = t;
   if (w->pid == 0) {
-    close(completion[0]);
+    if (close(completion[0]) || fcntl(completion[1], F_SETFD, FD_CLOEXEC))
+      _exit(3);
     w->done = completion[1];
     execute_step(s, w);
   }
-  close(completion[1]);
-  if (w->pid < 0) {
-    close(completion[0]);
-    w->task = NULL;
-    return fail("fork");
-  }
+  // Register before any fallible cleanup so even launch errors are reaped.
   w->done = completion[0];
-#ifdef GRAPHC_LEASE_POOL
-  discard_idle(w);
-#endif
+  w->notified = 0;
   t->phase = RUNNING;
   if (++s->running > s->peak_workers)
     s->peak_workers = s->running;
+  if (close(completion[1]))
+    return fail("worker_channel");
+#ifdef GRAPHC_LEASE_POOL
+  if (!discard_idle(w))
+    return fail("lease_cleanup");
+#endif
   return 0;
 }
 
-static int reap(struct service *s, struct worker *w, int cancel) {
-  if (cancel)
-    kill(w->pid, SIGKILL);
+enum reap_status { STEP_FAILED, STEP_READY, STEP_PENDING };
+
+static enum reap_status reap(struct service *s, struct worker *w, int cancel) {
+  int kill_failed = cancel && kill(w->pid, SIGKILL) && errno != ESRCH;
   int code;
   pid_t pid;
   do {
-    pid = waitpid(w->pid, &code, 0);
+    pid = waitpid(w->pid, &code, cancel && !kill_failed ? 0 : WNOHANG);
   } while (pid < 0 && errno == EINTR);
+  // A completion channel can close before the process exits. Never let a
+  // live writer stall the supervisor or escape the absolute step deadline.
+  if (!cancel && !pid) {
+    w->notified = 1;
+    return STEP_PENDING;
+  }
+  if (!cancel && pid < 0 && errno != ECHILD) {
+    s->cleanup_failed = 1;
+    return reap(s, w, 1);
+  }
+  if (kill_failed || pid != w->pid)
+    s->cleanup_failed = 1;
+  int ok = !cancel && pid == w->pid && WIFEXITED(code) && !WEXITSTATUS(code);
+  struct reply *r = w->reply;
 #ifdef GRAPHC_LEASE_POOL
-  if (!cancel && pid == w->pid && WIFEXITED(code) && !WEXITSTATUS(code))
-    exchange_lease(w, w->done, -1);
+  if (ok && r->returned && !exchange_lease(w, w->done, -1))
+    ok = 0;
 #endif
-  close(w->done);
+  if (close(w->done))
+    s->cleanup_failed = 1;
   w->task = NULL;
   --s->running;
-  struct reply *r = w->reply;
-  if (cancel || pid != w->pid || !WIFEXITED(code) || WEXITSTATUS(code) || r->complete != 1 ||
-      r->written > sizeof r->bytes || !valid_item(reply_type, r->words))
-    return 0;
+  if (!ok || s->cleanup_failed || r->complete != 1 || r->written > sizeof r->bytes ||
+      !valid_item(reply_type, r->words))
+    return STEP_FAILED;
 #ifdef GRAPHC_STATE_BYTES
   if (r->state_bytes > sizeof r->packed)
-    return 0;
+    return STEP_FAILED;
 #endif
-  return 1;
+  return STEP_READY;
 }
 
 static int valid_action(const struct service *s, const struct task *t,

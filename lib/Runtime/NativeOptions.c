@@ -134,7 +134,7 @@ static int authorize_options(int *argc, char **argv) {
       strcmp(host->version, GRAPHC_TRANSPORT_VERSION) || !host->configure || !host->destroy ||
       !host->open || !host->handshake || !host->read || !host->write || !host->pending ||
       !host->shutdown || !host->close) {
-    fputs("{\"error\":\"transport_abi\"}\n", stderr);
+    gc_report(1, "{\"error\":\"transport_abi\"}\n");
     return 0;
   }
 #endif
@@ -142,12 +142,12 @@ static int authorize_options(int *argc, char **argv) {
   argv[next] = NULL;
   return 1;
 denied:
-  fputs("{\"error\":\"capability_denied\",\"required\":\"one --grant NAME and "
+  gc_report(1, "{\"error\":\"capability_denied\",\"required\":\"one --grant NAME and "
 #ifdef GRAPHC_TYPED_OPTIONS
-        "--option NAME VALUE matching each declared grant and option\"}\n",
+               "--option NAME VALUE matching each declared grant and option\"}\n"
 #else
-        "--option NAME /absolute/path for each declared grant and option\"}\n",
+               "--option NAME /absolute/path for each declared grant and option\"}\n"
 #endif
-        stderr);
+  );
   return 0;
 }

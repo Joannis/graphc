@@ -38,6 +38,7 @@ static int native_active;
 #ifdef GRAPHC_NATIVE_RECORD
 static const char *record_path;
 static int probe_stream;
+static void record_abort(void);
 static void record_args(const struct native_operation *, const GCNativeCallV2 *);
 static void record_result(const struct native_operation *, const int64_t *,
                           const GCNativeBuffer *);
@@ -95,14 +96,15 @@ static int authorize_native(int *argc, char **argv) {
             : p->abi != GRAPHC_NATIVE_ABI || !p->invoke) ||
         !library || !version || strcmp(op->library, library) ||
         strcmp(op->version, version)) {
-      fputs("{\"error\":\"native_abi\"}\n", stderr);
+      gc_report(1, "{\"error\":\"native_abi\"}\n");
       return 0;
     }
   }
   return 1;
 denied:
-  fputs("{\"error\":\"capability_denied\",\"required\":\"one --grant NAME per operation\"}\n",
-        stderr);
+  gc_report(
+      1,
+      "{\"error\":\"capability_denied\",\"required\":\"one --grant NAME per operation\"}\n");
   return 0;
 }
 
@@ -125,11 +127,18 @@ static unsigned native_issued, native_live;
 // A command or service activation runs in its own process. This state is
 // valid only during the synchronous final destructor of an owned resource.
 static int native_releasing, native_failed;
+// This can be reached from inside atexit. Never recursively enter exit()
+// or rerun a destructor. Dispose of any unpublished command recording.
+static _Noreturn void native_release_error(const char *error) {
+#ifdef GRAPHC_NATIVE_RECORD
+  record_abort();
+#endif
+  _exit(gc_report(2, "{\"error\":\"%s\"}\n", error));
+}
+
 void graphc_native_release_failed(void) {
-  if (!native_releasing) {
-    fputs("{\"error\":\"native_release_protocol\"}\n", stderr);
-    _exit(2);
-  }
+  if (!native_releasing)
+    native_release_error("native_release_protocol");
   native_failed = 1;
 }
 
@@ -162,7 +171,8 @@ static int native_destroy(GCNativeResource object) {
   if (native_failed && offered && idle_fd >= 0) {
     // The failed cleanup has already selected the failure arm. Never
     // recycle the possibly unhealthy descriptor or retry a failed close.
-    (void)close(idle_fd);
+    if (close(idle_fd))
+      gc_report(2, "{\"error\":\"native_lease_close\"}\n");
     idle_fd = -1;
   }
 #endif
@@ -189,10 +199,8 @@ static void native_finish(void) {
     if (h->owner && !native_drop(h))
       failed = 1;
   }
-  if (failed) {
-    fputs("{\"error\":\"native_release_failed\"}\n", stderr);
-    _exit(2);
-  }
+  if (failed)
+    native_release_error("native_release_failed");
 #ifdef GRAPHC_NATIVE_RECORD
   if (leaked)
     _exit(126);
@@ -207,10 +215,13 @@ static void native_finish(void) {
 // Each standalone command and service child owns its process timer. A
 // callback may shorten the remaining deadline, never extend the parent.
 static int64_t native_until, callback_until;
-static int64_t monotonic_us(void) {
+static inline int64_t monotonic_us(void) {
   struct timespec now;
-  if (clock_gettime(CLOCK_MONOTONIC, &now))
-    _exit(124);
+  // Reserve enough headroom for every representable millisecond timeout.
+  if (clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec < 0 || now.tv_nsec < 0 ||
+      now.tv_nsec >= 1000000000 ||
+      now.tv_sec > (INT64_MAX - (int64_t)UINT32_MAX * 1000 - 999999) / 1000000)
+    exit(gc_report(3, "{\"error\":\"clock\"}\n"));
   return (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
 }
 static void expired(int sig) {
@@ -230,7 +241,7 @@ static void arm_deadline(unsigned ms) {
   timer.it_value.tv_sec = left / 1000000;
   timer.it_value.tv_usec = left % 1000000;
   if (setitimer(ITIMER_REAL, &timer, NULL))
-    _exit(124);
+    exit(gc_report(3, "{\"error\":\"timer\"}\n"));
 }
 #else
 #define arm_deadline(ms) ((void)0)
@@ -239,9 +250,8 @@ static void arm_deadline(unsigned ms) {
 static int native_begin(void) {
 #ifdef GRAPHC_DEADLINE_MS
   sigset_t alarms;
-  sigemptyset(&alarms);
-  sigaddset(&alarms, SIGALRM);
-  if (signal(SIGALRM, expired) == SIG_ERR || sigprocmask(SIG_UNBLOCK, &alarms, NULL))
+  if (sigemptyset(&alarms) || sigaddset(&alarms, SIGALRM) ||
+      signal(SIGALRM, expired) == SIG_ERR || sigprocmask(SIG_UNBLOCK, &alarms, NULL))
     return 0;
   native_until = monotonic_us() + (int64_t)GRAPHC_DEADLINE_MS * 1000;
   arm_deadline(0);
@@ -253,9 +263,8 @@ static int native_begin(void) {
 }
 
 static _Noreturn void native_error(const char *error, const char *name, uint64_t site) {
-  fprintf(stderr, "{\"error\":\"%s\",\"name\":\"%s\",\"site\":%" PRIu64 "}\n", error, name,
-          site);
-  exit(2);
+  exit(gc_report(2, "{\"error\":\"%s\",\"name\":\"%s\",\"site\":%" PRIu64 "}\n", error, name,
+                 site));
 }
 
 static struct native_handle *native_lookup(const struct native_operation *op,
@@ -349,10 +358,10 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
     returning_lease = op->mode == NATIVE_RELEASE && handle->creator->mode == NATIVE_LEASE;
 #endif
     frame[0] = native_drop(handle);
-    arm_deadline(0);
 #ifdef GRAPHC_LEASE_POOL
     returning_lease = 0;
 #endif
+    arm_deadline(0);
 #ifdef GRAPHC_NATIVE_RECORD
     record_result(op, frame, NULL);
 #endif
@@ -387,15 +396,14 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
 #endif
   int status =
       op->provider2 ? op->provider2->invoke(&call) : op->provider->invoke(&call.base);
-  arm_deadline(0);
 #ifdef GRAPHC_LEASE_POOL
   taking_lease = 0;
 #endif
   GCNativeResource object = call.base.created;
   int created = object.data && object.destroy;
   if (status || (creating ? !created : object.data != NULL || object.destroy != NULL)) {
-    if (created)
-      (void)native_destroy(object);
+    if (created && !native_destroy(object))
+      native_error("native_release_failed", op->name, site);
     native_error("capability_failed", op->name, site);
   }
   if (created) {
@@ -406,6 +414,9 @@ static void native_dispatch(uint64_t high, uint64_t low, uint64_t site, uint64_t
     result[0] = native_issued;
     result[1] = nonce;
   }
+  // A synchronous clock or timer error invokes the exit handlers. Make
+  // transferred ownership visible to cleanup before touching the timer.
+  arm_deadline(0);
   if (call.output.capacity != op->output_bytes || call.output.kind != kind ||
       call.output.written > op->output_bytes)
     native_error("capability_response", op->name, site);

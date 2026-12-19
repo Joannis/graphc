@@ -31,7 +31,7 @@ struct spec {
 };
 #ifdef GRAPHC_MEMORY_BYTES
 static int read_owner(const struct spec *, const char **, int64_t *);
-static int collection_result(const struct spec *, uint64_t, int);
+static int collection_result(const struct spec *, uint64_t, FILE *);
 #endif
 
 static const char *skip(const char *p) {
@@ -220,8 +220,10 @@ static int read_number(const struct spec *type, const char **cursor, int64_t *ou
     }
     // strtod may report ERANGE for representable subnormals. Reject only
     // overflow and nonzero decimal values rounded all the way to zero.
+    errno = 0;
     double n = strtod(start, &end);
-    if (end != p || !isfinite(n) || (n == 0 && nonzero) || !pack_float(type->bits, n, out))
+    if ((errno && (errno != ERANGE || fabs(n) > DBL_MIN)) || end != p || !isfinite(n) ||
+        (n == 0 && nonzero) || !pack_float(type->bits, n, out))
       return 0;
   } else {
     errno = 0;
@@ -440,7 +442,7 @@ static unsigned valid_tree(const struct spec *type, const int64_t *words,
 static int valid_item(const struct spec *type, const int64_t *words) {
 #ifdef GRAPHC_MEMORY_BYTES
   if (type->format)
-    return collection_result(type, (uint64_t)*words, 0);
+    return collection_result(type, (uint64_t)*words, NULL);
 #endif
   switch (type->kind) {
   case INTEGER:
@@ -498,102 +500,101 @@ static int valid_item(const struct spec *type, const int64_t *words) {
 }
 
 #if !defined(GRAPHC_MAX_OUTPUT) || defined(GRAPHC_NATIVE_RECORD)
-static void write_point(FILE *out, unsigned c) {
-  if (c < 32) {
-    fprintf(out, "\\u%04x", c);
-  } else if (c < 128) {
-    if (c == '"' || c == '\\')
-      fputc('\\', out);
-    fputc((int)c, out);
-  } else {
-    unsigned extra = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
-    unsigned lead = extra == 1 ? 0xc0 : extra == 2 ? 0xe0 : 0xf0;
-    fputc((int)(lead | (c >> (6 * extra))), out);
-    while (extra) {
-      --extra;
-      fputc((int)(0x80 | ((c >> (6 * extra)) & 0x3f)), out);
-    }
+// Propagate every formatting and stream error, including failures in
+// recursively nested owners. The outer caller also flushes the stream.
+static inline int write_point(FILE *out, unsigned c) {
+  if (c < 32)
+    return fprintf(out, "\\u%04x", c) >= 0;
+  if (c < 128) {
+    if ((c == '"' || c == '\\') && fputc('\\', out) == EOF)
+      return 0;
+    return fputc((int)c, out) != EOF;
   }
+  unsigned extra = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+  unsigned lead = extra == 1 ? 0xc0 : extra == 2 ? 0xe0 : 0xf0;
+  if (fputc((int)(lead | (c >> (6 * extra))), out) == EOF)
+    return 0;
+  while (extra) {
+    --extra;
+    if (fputc((int)(0x80 | ((c >> (6 * extra)) & 0x3f)), out) == EOF)
+      return 0;
+  }
+  return 1;
 }
 
-static void write_item(FILE *out, const struct spec *type, const int64_t *words) {
+static int write_item(FILE *out, const struct spec *type, const int64_t *words) {
 #ifdef GRAPHC_MEMORY_BYTES
-  if (type->format) {
-    (void)collection_result(type, (uint64_t)*words, 1);
-    return;
-  }
+  if (type->format)
+    return collection_result(type, (uint64_t)*words, out);
 #endif
   switch (type->kind) {
   case INTEGER:
-    fprintf(out, "%" PRId64, *words);
-    return;
+    return fprintf(out, "%" PRId64, *words) >= 0;
   case UNSIGNED_INTEGER:
-    fprintf(out, "%" PRIu64, (uint64_t)*words);
-    return;
+    return fprintf(out, "%" PRIu64, (uint64_t)*words) >= 0;
   case FLOATING: {
     char text[32];
-    snprintf(text, sizeof(text), "%.17g", unpack_float(type->bits, *words));
-    fputs(text, out);
-    if (!strpbrk(text, ".eE"))
-      fputs(".0", out);
-    return;
+    int n = snprintf(text, sizeof(text), "%.17g", unpack_float(type->bits, *words));
+    return n > 0 && (size_t)n < sizeof text && fputs(text, out) != EOF &&
+           (strpbrk(text, ".eE") || fputs(".0", out) != EOF);
   }
   case BOOLEAN:
-    fputs(*words ? "true" : "false", out);
-    return;
+    return fputs(*words ? "true" : "false", out) != EOF;
   case ENUMERATION:
-    fprintf(out, "\"%s\"", type->names[*words]);
-    return;
+    return fprintf(out, "\"%s\"", type->names[*words]) >= 0;
   case STRING:
-    fputc('"', out);
+    if (fputc('"', out) == EOF)
+      return 0;
     for (unsigned i = 0; i < *words; ++i)
-      write_point(out, (unsigned)words[i + 1]);
-    fputc('"', out);
-    return;
+      if (!write_point(out, (unsigned)words[i + 1]))
+        return 0;
+    return fputc('"', out) != EOF;
   case ARRAY:
   case VECTOR: {
     unsigned count = type->count;
     if (type->kind == VECTOR)
       count = (unsigned)*words++;
-    fputc('[', out);
-    for (unsigned i = 0; i < count; ++i) {
-      if (i)
-        fputc(',', out);
-      write_item(out, type->parts[0], words + i * type->parts[0]->width);
-    }
-    fputc(']', out);
-    return;
+    if (fputc('[', out) == EOF)
+      return 0;
+    for (unsigned i = 0; i < count; ++i)
+      if ((i && fputc(',', out) == EOF) ||
+          !write_item(out, type->parts[0], words + i * type->parts[0]->width))
+        return 0;
+    return fputc(']', out) != EOF;
   }
   case VARIANT: {
     const struct spec *arm = type->parts[*words];
     unsigned stride = type->width / type->bits, next = stride;
-    fprintf(out, "{\"%s\":{", type->names[*words]);
+    if (fprintf(out, "{\"%s\":{", type->names[*words]) < 0)
+      return 0;
     for (unsigned i = 0; i < arm->count; ++i) {
-      fprintf(out, "%s\"%s\":", i ? "," : "", arm->names[i]);
-      if (arm->parts[i])
-        write_item(out, arm->parts[i], words + arm->bits + offset(arm, i));
-      else {
-        write_item(out, type, words + next);
+      if (fprintf(out, "%s\"%s\":", i ? "," : "", arm->names[i]) < 0)
+        return 0;
+      if (arm->parts[i]) {
+        if (!write_item(out, arm->parts[i], words + arm->bits + offset(arm, i)))
+          return 0;
+      } else {
+        if (!write_item(out, type, words + next))
+          return 0;
         next += (unsigned)words[next + 1] * stride;
       }
     }
-    fputs("}}", out);
-    return;
+    return fputs("}}", out) != EOF;
   }
   case RECORD:
   case RESULT: {
-    fputc('{', out);
+    if (fputc('{', out) == EOF)
+      return 0;
     unsigned fields = type->kind == RESULT ? 1 : type->count;
     for (unsigned i = 0; i < fields; ++i) {
       unsigned key = type->kind == RESULT ? (*words ? 0 : 1) : i;
-      if (i)
-        fputc(',', out);
-      fprintf(out, "\"%s\":", type->names[key]);
-      write_item(out, type->parts[key], words + offset(type, key));
+      if ((i && fputc(',', out) == EOF) || fprintf(out, "\"%s\":", type->names[key]) < 0 ||
+          !write_item(out, type->parts[key], words + offset(type, key)))
+        return 0;
     }
-    fputc('}', out);
-    return;
+    return fputc('}', out) != EOF;
   }
   }
+  return 0;
 }
 #endif

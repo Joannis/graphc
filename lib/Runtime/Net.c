@@ -72,21 +72,31 @@ static void cancel_service(int number) {
   stopping = stopping ? 2 : 1;
 }
 
-static int64_t now_ms(void) {
+// A clock failure is a host failure. Propagate it to the supervisor so it
+// still stops children and releases active sockets and shared mappings.
+static inline int now_ms(int64_t *value) {
   struct timespec t;
-  if (clock_gettime(CLOCK_MONOTONIC, &t) < 0) {
-    fputs("{\"error\":\"clock\"}\n", stderr);
-    exit(3);
-  }
-  return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+  if (clock_gettime(CLOCK_MONOTONIC, &t) || t.tv_sec < 0 ||
+      t.tv_sec > (INT64_MAX - MAX_SERVICE_TIMEOUT_MS - 999) / 1000 || t.tv_nsec < 0 ||
+      t.tv_nsec >= 1000000000)
+    return 0;
+  *value = (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+  return 1;
 }
 
 static int64_t earlier(int64_t a, int64_t b) { return a < b ? a : b; }
 
-static void retire(struct channel *channel) {
-  if (channel->fd >= 0)
-    close(channel->fd);
+// Consume the ticket on either outcome. Never retry a failed close on a
+// descriptor number which might already have been reassigned.
+static inline int retire(struct channel *channel) {
+  int fd = channel->fd;
   *channel = (struct channel){.fd = -1};
+  return fd < 0 || !close(fd);
+}
+
+static inline void abort_socket(int fd) {
+  if (close(fd))
+    gc_report(3, "{\"error\":\"socket_cleanup\"}\n");
 }
 
 static int matches(const struct channel *channel, const int64_t *handle) {
@@ -97,9 +107,10 @@ static int matches(const struct channel *channel, const int64_t *handle) {
 static int issue(struct channel *channel, int fd, int64_t *generation) {
   int64_t nonce;
   int flags = fcntl(fd, F_GETFL);
-  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 || *generation == INT64_MAX ||
-      getentropy(&nonce, sizeof nonce) < 0) {
-    close(fd);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
+      fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || *generation == INT64_MAX ||
+      getentropy(&nonce, sizeof nonce)) {
+    abort_socket(fd);
     return 0;
   }
   *channel = (struct channel){fd, ++*generation, nonce};
@@ -119,7 +130,7 @@ static int bind_grant(struct channel *listener, struct endpoint *grant, int64_t 
       bind(fd, (struct sockaddr *)&grant->address, grant->length) ||
       getsockname(fd, (struct sockaddr *)&bound, &length) || length != grant->length ||
       bound.ss_family != family) {
-    close(fd);
+    abort_socket(fd);
     return 0;
   }
   if (family == AF_INET) {

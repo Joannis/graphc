@@ -35,7 +35,8 @@ static void close_peer(struct service *s, struct task *t) {
     }
 #endif
     --s->connected;
-    retire(&t->peer);
+    if (!retire(&t->peer))
+      s->cleanup_failed = 1;
   }
 }
 
@@ -149,22 +150,29 @@ static void shutdown_peer(struct service *s, struct task *t) {
   int rc = graphc_transport.shutdown(t->transport);
   if (pending_io(t, rc))
     return;
-  if (rc != GCTR_OK && rc != GCTR_EOF)
+  if (rc != GCTR_OK && rc != GCTR_EOF) {
     transport_failure(s, rc);
+    terminal(s, t, DISCONNECTED, 0);
+    return;
+  }
   terminal(s, t, CLOSED, 0);
 }
 #endif
 
 // Signal EOF before draining a bounded tail of an early-rejected upload.
 // Draining is itself an asynchronous operation, including the final close.
-static void finish_peer(struct service *s, struct task *t) {
+static void finish_peer(struct service *s, struct task *t, int64_t now) {
 #ifdef GRAPHC_TRANSPORT
-  t->until = earlier(t->deadline, now_ms() + 250);
+  t->until = earlier(t->deadline, now + 250);
   t->phase = DRAINING;
   shutdown_peer(s, t);
 #else
-  if (t->event == SENT && !t->eof && !shutdown(t->peer.fd, SHUT_WR)) {
-    t->until = earlier(t->deadline, now_ms() + 250);
+  if (t->event == SENT && !t->eof) {
+    if (shutdown(t->peer.fd, SHUT_WR)) {
+      terminal(s, t, DISCONNECTED, 0);
+      return;
+    }
+    t->until = earlier(t->deadline, now + 250);
     t->limit = GRAPHC_MAX_INPUT;
     t->phase = DRAINING;
     return;
@@ -173,7 +181,7 @@ static void finish_peer(struct service *s, struct task *t) {
 #endif
 }
 
-static int dispatch(struct service *s, struct task *t, const int64_t *a) {
+static int dispatch(struct service *s, struct task *t, const int64_t *a, int64_t now) {
   struct task *controller = s->tasks;
   if (a[2] == STOP) {
     s->finished = 1;
@@ -197,9 +205,11 @@ static int dispatch(struct service *s, struct task *t, const int64_t *a) {
       return fail("listen");
     s->listening = 1;
     ready(t, LISTENING, 0);
-    printf("{\"event\":\"listening\",\"host\":\"%s\",\"port\":%u}\n", s->grant.host,
-           s->grant.port);
-    return fflush(stdout) == EOF || ferror(stdout) ? fail("output") : 0;
+    if (printf("{\"event\":\"listening\",\"host\":\"%s\",\"port\":%u}\n", s->grant.host,
+               s->grant.port) < 0 ||
+        !gc_flush(stdout))
+      return gc_output_error();
+    return 0;
   case ACCEPT:
     // The launcher grants a window of concurrent accepts. Once full, pause
     // both polling and the accept timer until a terminal action frees a slot.
@@ -209,12 +219,12 @@ static int dispatch(struct service *s, struct task *t, const int64_t *a) {
       controller->phase = ACCEPTING;
       controller->limit = (size_t)a[4];
       if (t == controller || !controller->until)
-        controller->until = now_ms() + a[4];
+        controller->until = now + a[4];
     }
     return 0;
   case RECEIVE:
   case SEND:
-    t->until = earlier(now_ms() + a[4], t->deadline);
+    t->until = earlier(now + a[4], t->deadline);
     t->count = 0;
     t->limit = (size_t)a[3];
     t->phase = a[2] == SEND ? WRITING : READING;
@@ -226,11 +236,12 @@ static int dispatch(struct service *s, struct task *t, const int64_t *a) {
     return 0;
   case CLOSE:
     if (t->peer.fd >= 0)
-      finish_peer(s, t);
+      finish_peer(s, t, now);
     else {
       if (t != controller)
         release_task(s, t);
-      retire(&s->listener);
+      if (!retire(&s->listener))
+        return fail("listener_cleanup");
       s->listening = 0;
       ready(controller, CLOSED, 0);
     }
@@ -243,11 +254,20 @@ static int dispatch(struct service *s, struct task *t, const int64_t *a) {
 static int complete(struct service *s, struct worker *w, int expired) {
   struct task *t = w->task;
   struct reply *r = w->reply;
-  int ok = reap(s, w, expired);
-  expired |= now_ms() >= w->until;
+  enum reap_status outcome = reap(s, w, expired);
+  if (outcome == STEP_PENDING)
+    return 0;
+  if (s->cleanup_failed)
+    return fail("worker_cleanup");
+  int64_t now;
+  if (!now_ms(&now))
+    return fail("clock");
+  expired |= now >= w->until;
+  int ok = outcome == STEP_READY;
   if (expired || !ok || !valid_action(s, t, r)) {
 #ifdef GRAPHC_LEASE_POOL
-    discard_idle(w);
+    if (!discard_idle(w))
+      return fail("lease_cleanup");
 #endif
     int code = fail(expired ? "step_timeout" : !ok ? "step_failed" : "service_action");
     if (t == s->tasks)
@@ -260,7 +280,8 @@ static int complete(struct service *s, struct worker *w, int expired) {
   }
   if (!commit(s, t, r)) {
 #ifdef GRAPHC_LEASE_POOL
-    discard_idle(w);
+    if (!discard_idle(w))
+      return fail("lease_cleanup");
 #endif
     if (t == s->tasks)
       return fail("buffer_limit");
@@ -271,10 +292,10 @@ static int complete(struct service *s, struct worker *w, int expired) {
       overflow(s, t);
     return 0;
   }
-  int result = dispatch(s, t, r->words);
+  int result = dispatch(s, t, r->words, now);
 #ifdef GRAPHC_LEASE_POOL
-  if (result)
-    discard_idle(w);
+  if (result && !discard_idle(w))
+    return fail("lease_cleanup");
 #endif
   return result;
 }
@@ -299,7 +320,13 @@ static int admit(struct service *s) {
     ++s->active;
     if (++s->connected > s->peak_peers)
       s->peak_peers = s->connected;
-    int64_t now = now_ms();
+    int64_t now;
+    if (!now_ms(&now)) {
+      // The slot has a descriptor but is still UNUSED, so the final
+      // cleanup pass cannot discover it by phase.
+      release_task(s, t);
+      return fail("clock");
+    }
     controller->until = now + (int64_t)controller->limit;
     t->deadline = now + s->connection_ms;
 #ifdef GRAPHC_TRANSPORT
@@ -332,7 +359,7 @@ static void transfer(struct service *s, struct task *t) {
 #ifdef GRAPHC_TRANSPORT
     size_t sent = 0;
     int status = graphc_transport.write(t->transport, t->io.data + t->count, size, &sent);
-    if (pending_io(t, status))
+    if (!sent && pending_io(t, status))
       return;
     if (status != GCTR_OK || !sent || sent > size) {
       transport_failure(s, status);
@@ -361,9 +388,10 @@ static void transfer(struct service *s, struct task *t) {
 #ifdef GRAPHC_TRANSPORT
   size_t received = 0;
   int status = graphc_transport.read(t->transport, chunk, size, &received);
-  if (pending_io(t, status))
+  if (!received && pending_io(t, status))
     return;
-  if (status != GCTR_EOF && (status != GCTR_OK || !received || received > size)) {
+  if (status == GCTR_EOF ? received != 0
+                         : (status != GCTR_OK || !received || received > size)) {
     transport_failure(s, status);
     terminal(s, t, DISCONNECTED, 0);
     return;
@@ -374,7 +402,9 @@ static void transfer(struct service *s, struct task *t) {
   if (n < 0 && retry_io())
     return;
   if (t->phase == DRAINING) {
-    if (n <= 0 || !(t->limit -= (size_t)n))
+    if (n < 0)
+      terminal(s, t, DISCONNECTED, 0);
+    else if (!n || !(t->limit -= (size_t)n))
       terminal(s, t, CLOSED, 0);
     return;
   }
@@ -413,7 +443,10 @@ static int schedule(struct service *s) {
     s->cursor = (s->cursor + 1) % (s->concurrency + 1);
     if (t->phase != READY)
       continue;
-    if (t->peer.fd >= 0 && (++t->steps > MAX_PEER_STEPS || now_ms() >= t->deadline)) {
+    int64_t now;
+    if (!now_ms(&now))
+      return fail("clock");
+    if (t->peer.fd >= 0 && (++t->steps > MAX_PEER_STEPS || now >= t->deadline)) {
       terminal(s, t, TIMEOUT, 0);
       if (t->phase != READY)
         continue;
@@ -428,7 +461,9 @@ static int schedule(struct service *s) {
 
 static int poll_once(struct service *s) {
   struct task *controller = s->tasks;
-  int64_t now = now_ms();
+  int64_t now;
+  if (!now_ms(&now))
+    return fail("clock");
   // Bound a missed signal between checking the flag and entering poll.
   int64_t next = now + 50;
   if (s->shutdown_deadline)
@@ -436,9 +471,12 @@ static int poll_once(struct service *s) {
   struct pollfd *workers = s->polls + s->concurrency + 1;
   for (unsigned i = 0; i < s->workers; ++i) {
     struct worker *w = &s->pool[i];
-    workers[i] = (struct pollfd){w->task ? w->done : -1, POLLIN, 0};
-    if (w->task)
+    workers[i] = (struct pollfd){w->task && !w->notified ? w->done : -1, POLLIN, 0};
+    if (w->task) {
       next = earlier(next, w->until);
+      if (w->notified)
+        next = earlier(next, now + 1);
+    }
   }
   int accepting = controller->phase == ACCEPTING && s->active < s->concurrency && !stopping &&
                   !at_limit(s);
@@ -457,9 +495,19 @@ static int poll_once(struct service *s) {
     s->polls[i] = (struct pollfd){io ? t->peer.fd : -1, t->wait, 0};
     // A previous record can contain more plaintext than the graph requested.
     // Do not wait for another network packet to read already buffered bytes.
-    if (t->phase == READING && t->wait == POLLIN && graphc_transport.pending(t->transport)) {
-      s->polls[i].events = 0;
-      next = now;
+    if (t->phase == READING && t->wait == POLLIN) {
+      int pending = graphc_transport.pending(t->transport);
+      if (pending < 0) {
+        transport_failure(s, GCTR_ERROR);
+        terminal(s, t, DISCONNECTED, 0);
+        s->polls[i].fd = -1;
+        next = now;
+        continue;
+      }
+      if (pending) {
+        s->polls[i].events = 0;
+        next = now;
+      }
     }
 #else
     s->polls[i] =
@@ -472,7 +520,9 @@ static int poll_once(struct service *s) {
   }
   if (poll(s->polls, s->concurrency + 1 + s->workers, next > now ? (int)(next - now) : 0) < 0)
     return errno == EINTR ? 0 : fail("poll");
-  if (stopping > 1 || (s->shutdown_deadline && now_ms() >= s->shutdown_deadline))
+  if (!now_ms(&now))
+    return fail("clock");
+  if (stopping > 1 || (s->shutdown_deadline && now >= s->shutdown_deadline))
     return 0;
 
   // Consume the socket snapshot before completing any worker. A worker can
@@ -481,9 +531,11 @@ static int poll_once(struct service *s) {
     struct task *t = &s->tasks[i];
     if (s->polls[i].fd < 0)
       continue;
-    if (now_ms() >= t->until) {
+    if (!now_ms(&now))
+      return fail("clock");
+    if (now >= t->until) {
       if (t->phase == DRAINING)
-        terminal(s, t, CLOSED, 0);
+        terminal(s, t, TIMEOUT, 0);
       else if (t->phase == NEGOTIATING) {
         ++s->timeouts;
         release_task(s, t);
@@ -494,7 +546,9 @@ static int poll_once(struct service *s) {
       transfer(s, t);
   }
   if (accepting && !stopping) {
-    if (now_ms() >= controller->until)
+    if (!now_ms(&now))
+      return fail("clock");
+    if (now >= controller->until)
       ready(controller, TIMEOUT, 0);
     else if (s->polls[0].revents && admit(s))
       return 3;
@@ -502,8 +556,10 @@ static int poll_once(struct service *s) {
   for (unsigned i = 0; i < s->workers && !s->finished; ++i) {
     struct worker *w = &s->pool[i];
     if (w->task) {
-      int expired = now_ms() >= w->until;
-      if ((expired || workers[i].revents) && complete(s, w, expired))
+      if (!now_ms(&now))
+        return fail("clock");
+      int expired = now >= w->until;
+      if ((expired || w->notified || workers[i].revents) && complete(s, w, expired))
         return 3;
     }
   }
@@ -536,24 +592,30 @@ static int serve(struct service *s) {
   struct task *controller = s->tasks;
   controller->state = s->initial;
   ready(controller, START, 0);
-  while (stopping < 2 && !s->finished) {
+  while (stopping < 2 && !s->finished && !s->cleanup_failed) {
+    int64_t now;
+    if (!now_ms(&now))
+      return fail("clock");
     if (controller->event != SHUTDOWN) {
       if (stopping) {
         if (!s->shutdown_deadline)
-          s->shutdown_deadline = now_ms() + s->shutdown_ms;
-        cancel_waits(s, now_ms() >= s->shutdown_deadline);
+          s->shutdown_deadline = now + s->shutdown_ms;
+        cancel_waits(s, now >= s->shutdown_deadline);
       }
       if ((stopping || at_limit(s)) && !s->active && !s->running) {
-        retire(&s->listener);
+        if (!retire(&s->listener))
+          return fail("listener_cleanup");
         s->shutdown_deadline = 0;
         ready(controller, SHUTDOWN, 0);
       }
     }
     for (unsigned i = 1; i <= s->concurrency; ++i) {
       struct task *t = &s->tasks[i];
-      if (t->phase == READY && t->peer.fd >= 0 && now_ms() >= t->deadline)
+      if (t->phase == READY && t->peer.fd >= 0 && now >= t->deadline)
         terminal(s, t, TIMEOUT, 0);
     }
+    if (s->cleanup_failed)
+      break;
     if (schedule(s) || poll_once(s))
       return 3;
   }
@@ -562,11 +624,16 @@ static int serve(struct service *s) {
 
 static int start_service(struct service *s) {
   struct sigaction action = {0};
-  sigemptyset(&action.sa_mask);
   action.sa_handler = cancel_service;
-  if (sigaction(SIGINT, &action, NULL) || sigaction(SIGTERM, &action, NULL) ||
-      signal(SIGPIPE, SIG_IGN) == SIG_ERR || signal(SIGCHLD, SIG_DFL) == SIG_ERR)
+  sigset_t signals;
+  if (sigemptyset(&action.sa_mask) || sigaction(SIGINT, &action, NULL) ||
+      sigaction(SIGTERM, &action, NULL) || signal(SIGCHLD, SIG_DFL) == SIG_ERR ||
+      sigemptyset(&signals) || sigaddset(&signals, SIGINT) || sigaddset(&signals, SIGTERM) ||
+      sigprocmask(SIG_UNBLOCK, &signals, NULL))
     return fail("signal");
+  // Never reuse a closed diagnostics/result descriptor as a socket.
+  if (fcntl(STDOUT_FILENO, F_GETFD) < 0 || fcntl(STDERR_FILENO, F_GETFD) < 0)
+    return gc_output_error();
   struct rlimit descriptors;
   unsigned reserve = s->workers + 5;
 #ifdef GRAPHC_LEASE_POOL
@@ -597,6 +664,8 @@ static int start_service(struct service *s) {
 }
 
 int main(int argc, char **argv) {
+  if (gc_output_setup())
+    return 3;
 #ifdef GRAPHC_OPTION_COUNT
   if (!authorize_options(&argc, argv))
     return 1;
@@ -607,15 +676,14 @@ int main(int argc, char **argv) {
 #endif
   struct service s = {.listener.fd = -1};
   if (!options(&s, argc, argv)) {
-    fputs("{\"error\":\"usage\",\"required\":\"--listen IPv4:PORT or [IPv6]:PORT\","
-          "\"optional\":\"--state JSON|- --step-ms N --connection-ms N --max-connections N "
+    return gc_report(
+        1, "{\"error\":\"usage\",\"required\":\"--listen IPv4:PORT or [IPv6]:PORT\","
+           "\"optional\":\"--state JSON|- --step-ms N --connection-ms N --max-connections N "
 #ifdef GRAPHC_TRANSPORT
-          "--handshake-ms N "
+           "--handshake-ms N "
 #endif
-          "--concurrency N --state-scope shared|peer --workers N --peer-bytes N "
-          "--buffer-bytes N --shutdown-ms N\"}\n",
-          stderr);
-    return 1;
+           "--concurrency N --state-scope shared|peer --workers N --peer-bytes N "
+           "--buffer-bytes N --shutdown-ms N\"}\n");
   }
   int status = start_service(&s);
   cancel_workers(&s);
@@ -627,34 +695,41 @@ int main(int argc, char **argv) {
     release_buffer(&s, &s.tasks[0].state.packed);
 #endif
   }
-  retire(&s.listener);
+  if (!retire(&s.listener))
+    s.cleanup_failed = 1;
 #ifdef GRAPHC_TRANSPORT
   if (s.configuration)
     graphc_transport.destroy(s.configuration);
 #endif
   for (unsigned i = 0; i < s.workers; ++i) {
 #ifdef GRAPHC_LEASE_POOL
-    discard_idle(&s.pool[i]);
+    if (!discard_idle(&s.pool[i]))
+      s.cleanup_failed = 1;
 #endif
     struct reply *r = s.pool[i].reply;
-    if (r && r != MAP_FAILED)
-      munmap(r, sizeof *r);
+    if (r && r != MAP_FAILED && munmap(r, sizeof *r))
+      s.cleanup_failed = 1;
   }
   free(s.polls);
   free(s.tasks);
+  if (!status && s.cleanup_failed)
+    return fail("service_cleanup");
   if (!status) {
-    printf("{\"event\":\"stopped\",\"connections\":%" PRIu64
-           ",\"peak_peers\":%u,\"peak_workers\":%u,\"peak_buffer_bytes\":%zu,"
-           "\"timeouts\":%" PRIu64 ",\"overloads\":%" PRIu64,
-           s.accepted, s.peak_peers, s.peak_workers, s.peak_bytes, s.timeouts, s.overloads);
+    if (printf("{\"event\":\"stopped\",\"connections\":%" PRIu64
+               ",\"peak_peers\":%u,\"peak_workers\":%u,\"peak_buffer_bytes\":%zu,"
+               "\"timeouts\":%" PRIu64 ",\"overloads\":%" PRIu64,
+               s.accepted, s.peak_peers, s.peak_workers, s.peak_bytes, s.timeouts,
+               s.overloads) < 0)
+      return gc_output_error();
 #ifdef GRAPHC_TRANSPORT
-    printf(",\"handshakes\":%" PRIu64 ",\"peak_established\":%u,\"transport_errors\":%" PRIu64
-           ",\"peer_aborts\":%" PRIu64,
-           s.handshakes, s.peak_established, s.transport_errors, s.peer_aborts);
+    if (printf(",\"handshakes\":%" PRIu64
+               ",\"peak_established\":%u,\"transport_errors\":%" PRIu64
+               ",\"peer_aborts\":%" PRIu64,
+               s.handshakes, s.peak_established, s.transport_errors, s.peer_aborts) < 0)
+      return gc_output_error();
 #endif
-    fputs("}\n", stdout);
-    if (fflush(stdout) == EOF || ferror(stdout))
-      return fail("output");
+    if (fputs("}\n", stdout) == EOF || !gc_flush(stdout))
+      return gc_output_error();
   }
   return status;
 }

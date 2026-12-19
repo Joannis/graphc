@@ -33,22 +33,20 @@ static int parse_scalar(const char *text, char type, int64_t *value) {
 int main(int argc, char **argv) {
   static const char types[] = GRAPHC_PARAMS;
   const int count = (int)sizeof(types) - 1;
-  if (argc != count + 1) {
-    fprintf(stderr, "{\"error\":\"arity\",\"expected\":%d}\n", count);
-    return 1;
-  }
+  if (gc_output_setup())
+    return 3;
+  if (argc != count + 1)
+    return gc_report(1, "{\"error\":\"arity\",\"expected\":%d}\n", count);
   int64_t a[8] = {0};
   for (int i = 0; i < count; ++i) {
-    if (!parse_scalar(argv[i + 1], types[i], &a[i])) {
-      fprintf(stderr, "{\"error\":\"argument\",\"index\":%d,\"expected\":\"%s\"}\n", i,
-              types[i] == 'i' ? "i64" : "bool");
-      return 1;
-    }
+    if (!parse_scalar(argv[i + 1], types[i], &a[i]))
+      return gc_report(1, "{\"error\":\"argument\",\"index\":%d,\"expected\":\"%s\"}\n", i,
+                       types[i] == 'i' ? "i64" : "bool");
   }
   int64_t value = GRAPHC_ENTRY(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-  if (GRAPHC_RETURNS_BOOL)
-    puts(value ? "true" : "false");
-  else
-    printf("%" PRId64 "\n", value);
-  return fflush(stdout) == EOF || ferror(stdout) ? 3 : 0;
+  if (GRAPHC_RETURNS_BOOL && (uint64_t)value > 1)
+    return gc_report(3, "{\"error\":\"result\"}\n");
+  int rc =
+      GRAPHC_RETURNS_BOOL ? puts(value ? "true" : "false") : printf("%" PRId64 "\n", value);
+  return rc < 0 || !gc_flush(stdout) ? gc_output_error() : 0;
 }
