@@ -9,14 +9,17 @@ Use these commands for the full suites and the additional device checks.
 
 ```sh
 cmake --preset dev
-cmake --build --preset dev
-ctest --preset dev --output-on-failure
+cmake --build --preset dev -j1
+ctest --preset dev -j1 --output-on-failure
 cmake --preset sanitize
-cmake --build --preset sanitize
-ctest --preset sanitize --output-on-failure
+cmake --build --preset sanitize -j1
+UBSAN_OPTIONS=halt_on_error=1 ctest --preset sanitize -j1 --output-on-failure
 python3 tests/Integration/wasm.py --bin build/dev --require-browser
 python3 tests/Integration/gpu.py --bin build/dev --require-gpu
 python3 tests/Integration/webgpu.py --bin build/dev --require-gpu
+python3 tests/Integration/tensor.py --bin build/dev --require-gpu
+python3 tests/Integration/device_validation.py --bin build/dev --browser --require-gpu
+python3 tests/Integration/tensor_browser.py --bin build/dev --require-gpu
 python3 tests/Integration/training.py --bin build/dev --require-gpu
 ```
 
@@ -61,7 +64,8 @@ uses at least two builds of the same revision and target. After building
 
 ```sh
 cmake --preset release
-cmake --build --preset release
+cmake --build --preset release -j1
+ctest --preset release -j1 --output-on-failure
 python3 tests/Integration/verification_interop.py --bin build/dev build/sanitize build/release
 ```
 
@@ -77,6 +81,296 @@ of the source stores the three checkers agreed on all nine producer
 and consumer combinations. All 18 wrong-pin and missing-rule checks
 failed as expected. The test compares artifacts and statuses and
 checks the zero-work and zero-reuse conditions separately.
+
+## Checked calls and native providers
+
+To check failure handling, wrapper dependencies and the application
+analysis budget in isolation, run these tests from the project root.
+
+```sh
+checks='^(Catalog\.(NativeWrappers|FailureAnnotation)|NativePackage\.|ObligationSummary\.)'
+checks=$checks'|^acceptance\.(runtime_errors|native_imports|wrappers|native_bindings|checked_composition|resource_lifetimes|obligations|transport|telemetry)$'
+checks=$checks'|^api\.(checked_errors|flow|tasks|conformance|values)$'
+ctest --preset dev -j1 -R "$checks"
+UBSAN_OPTIONS=halt_on_error=1 ctest --preset sanitize -j1 -R "$checks"
+```
+
+For the full runs, omit `-R "$checks"`. Use matching builds of `graphc`,
+`graph-mcp` and `graph-runner`. The builds used LLVM and MLIR 22.1.8 on
+ARM64 macOS and in an isolated ARM64 Ubuntu 24.04 container with one
+CPU and 5 GiB of memory. Each CTest invocation ran one case at a time.
+The tests above cover 32 cases in each preset.
+
+| Host | C++ compiler | Preset | CTest passed | Focused cases passed |
+| --- | --- | --- | ---: | ---: |
+| macOS 27.0.1 | Apple Clang 21 | dev | 592/592 | 32/32 |
+| macOS 27.0.1 | Apple Clang 21 | release | 592/592 | 32/32 |
+| macOS 27.0.1 | Apple Clang 21 | sanitize | 590/590 | 32/32 |
+| Ubuntu 24.04.5 | Clang 22.1.8 | dev | 595/595 | 32/32 |
+| Ubuntu 24.04.5 | Clang 22.1.8 | sanitize | 593/593 | 32/32 |
+
+We compared the passing cases with each build's `ctest -N` inventory.
+Each total includes the focused cases. Ubuntu adds three syscall-filter
+tests and runs the seven dialect fixtures through lit. macOS runs those
+fixtures through [FileCheck](../tests/Dialect/check.py) directly.
+Sanitizer builds enable ASan and UBSan and omit `sdk.install` and
+`sdk.certificates`. A CTest pass can include both executed and
+reused queries.
+
+The standard library installation fixtures use two parallel jobs. With
+four jobs on one CPU, the three-second proof deadline sometimes expired
+while verifying `std.math@3.0.0` minimum index. GraphC rejected the
+installation. The tests retain the solver limits and verification policy.
+On a constrained host, pass `--jobs 1` or `--jobs 2` to `graphc init`.
+Its default remains four jobs.
+
+During a loaded macOS sanitizer run the [service](../examples/service_load.py)
+returned all 1,000 correct echoes but logged two worker step timeouts.
+The test rejected the run. Three isolated repeats and the subsequent full
+run each verified 1,000 simultaneous connections with zero timeouts and
+overloads. The one-second step deadline and 60-second connection limit
+were unchanged.
+
+The [failure tests](../tests/Integration/checked_errors.py) require a
+check on each distinct call, including nested Results, loop backedges
+and cleanup. The [structured value tests](../tests/Integration/structures.py)
+reject a record containing an unchecked Result and compare its replacement
+across the worker, standalone executable and C and C++ interfaces. The
+[wrapper tests](../tests/Integration/wrappers.py) reject unchecked
+provider replies. The [native import tests](../tests/Integration/native_imports.py)
+alter both declarations and object files. Rechecking an unchanged
+GraphC function cannot authorize a different native object.
+
+The Ubuntu sanitizer run exposed two compiler-generated imports in
+the companion adapters. GCC 13.3 emitted `__poll_chk` for the TCP
+provider's declared `poll` call and `__asan_poison_stack_memory` in
+SQLite's `open_granted`. We inspected the undefined symbols of all nine
+providers, compiled with and without instrumentation. The regression
+test forces both spellings in isolated objects. It requires the source
+API declaration for the fortified alias and limits the implicit stack
+helper to sanitized ELF builds. Adding a suffix to either must fail.
+
+The [project restoration test](../tests/Integration/project.py) installed
+all 11 standard packages on the 3.0 line from a 44-release catalog.
+It also recovered earlier catalogs with 33, 27, 26 and 24 releases
+from their lock files. [RFC 0144](rfcs/0144-checked-standard-library.md)
+describes the compatibility boundary.
+
+The [catalog test](../tests/Integration/standard_library.py) compares
+release digests, the index and each verification report across a
+cache-enabled build and a serial cache-disabled build. The latter must
+execute tests and compilations for both the release and its dependencies.
+On an Apple M4 Max the isolated sanitizer command
+`graphc stdlib build DIR --no-cache` initially took 384 seconds,
+exceeding the old 300-second timeout. The 480-second limit applies to
+this subprocess only. With the final binaries, the standalone command
+took 251 seconds on macOS and 198 seconds on Ubuntu. These are elapsed
+times from individual runs under different loads.
+
+Run `ctest --preset sanitize -j1 -R '^acceptance\.standard_library'`
+to exercise both cases. `acceptance.standard_library_catalog` compares
+the catalogs. `acceptance.standard_library` builds an independent
+catalog, installs the 2.x packages and exercises the public CLI. Each
+case has a 600-second limit. Running the script without `--phase`
+exercises both paths in the same temporary directory. The separate
+[checked library test](../tests/Integration/stdlib_errors.py) exercises
+the 3.0 packages, including live file and clock calls and offline replay.
+
+| Cache-disabled verification | Reports | Queries executed | Compilations | Tests | Solver checks on macOS | Solver checks on Ubuntu | Replayed calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Releases | 44 | 25,636 | 4,999 | 3,069 | 772 | 780 | 31 |
+| Dependency graphs | 24 | 10,215 | 1,807 | 1,581 | 464 | 470 | 0 |
+
+All 68 reports had zero query reuse and zero live calls. The two hosts
+agreed on all 44 release digests and the contents of every verification
+report after removing counters. With caching disabled the `std.math@2.4.0`
+maximum-index proof recurs in seven reports, including the dependency
+checks for `std.collections`, `std.time` and `std.testing`. Each of those
+seven reports needed two additional solver checks on Ubuntu.
+
+All five builds reproduced the [extended JSON Lines](#streaming-json-lines)
+and [record grouping](#memory-and-scalable-collections) reports below.
+The 100 MiB stream produced 7,844,608 bytes across 512 groups. The
+1,048,576-row record test used exactly its 25,165,920-byte arena. The
+reports agreed on allocation counts, peak memory and output sizes.
+The stream test upgraded `std.encoding` from 2.0.0 to 2.2.0. The
+cache-disabled review reproduced the same 13 equivalence proofs.
+Applying the reviewed update used no further equivalence solver checks.
+Both the warm and cache-disabled runs linked and executed the program.
+Only the cache-disabled run of this pair repeated compilation.
+
+### Solver portability
+
+The [indexed proof and translation tests](rfcs/0150-solver-portability.md)
+exercise the same contracts on ARM64 macOS with Z3 4.16.0 and ARM64
+Ubuntu 24.04 with Z3 4.8.12.
+
+```sh
+cases='^(MemoryProof\.ConditionalIndex.*|Translation\.PreservesEnclosingOperations.*'
+cases=$cases'|SemanticLibrary\.GenericReview.*|runner\.protocol'
+cases=$cases'|api\.(backend|backend_matrix|gpu|pgo|wasm_validation))$'
+ctest --preset dev -j1 --output-on-failure -R "$cases"
+UBSAN_OPTIONS=halt_on_error=1 ctest --preset sanitize -j1 --output-on-failure -R "$cases"
+```
+
+In a separate MCP check, each of the 13 distinct invariant contracts
+in `std.math` and `std.collections` was verified in a draft, verified
+again and reconstructed with the cache disabled. All three verdicts
+and details matched for each contract. The warm repeats reused 26
+queries, with no solver calls. The initial and cache-disabled passes
+each made 30 solver checks on macOS and 32 on Ubuntu. The two extra
+checks on Ubuntu established both cases of the witness selection in
+`std.math@2.4.0` maximum index. No contract or solver limit changed.
+
+The [object matrix](../tests/Integration/backend_matrix.py) checks 178
+functions at two optimization levels on three target triples. The
+[backend tests](../tests/Integration/backend.py) change the result of
+one branch at a time. They require a concrete counterexample on the
+narrow unsigned divide, full-width signed divide and addition paths.
+These tests inspect the emitted objects. Cross-target proof checks do
+not execute the target instructions on another device.
+
+In 20 separate Ubuntu sanitizer stores, changing the upper limit of
+the [loop test](../tests/Integration/loop_validation.py) from 65,536 to
+65,537 invalidated the backend artifact. The original, changed and
+cache-disabled validations each ran 11 solver checks per store. The
+post-commit repeat reused seven queries and ran no solver checks. Its
+artifact matched the changed and cache-disabled validations.
+
+In the [profiling case](../tests/Integration/pgo.py), the Ubuntu
+sanitizer build rejected the same alternative with the canonical
+counterexample `[1, 0]` before and after the solver change.
+Checking blocks of zero bits reduced the first request from 59 solver
+checks to 23 in this workload. Each repeat reused 32 queries and ran
+zero solver checks. The worker still linked three times and took 21
+new timing samples.
+
+A separate diagnostic run used `--solver-ms 500` to exercise incomplete
+witness selection. The first request disproved the candidate with a
+noncanonical witness. The second reused 31 queries and executed one,
+establishing the canonical witness. Only the third reused all 32 queries.
+The point at which the deadline expires depends on the host load.
+
+The [finite-set oracle](#reproducible-counterexamples) checked 432
+contracts from 12 seeds in each of the five builds. Each initial,
+restarted and cache-disabled run agreed with the independently ordered
+tuples. All five builds produced identical evidence digests for every
+case, including mixtures of Boolean and signed arguments.
+
+On Ubuntu, the supervisor saw a broken pipe with the old worker in the
+[socket test](../tests/Integration/worker.py). The corrected worker
+read the request and returned distinct errors for an unavailable Metal
+backend and a mismatched worker fingerprint. The Linux GPU test checks
+this failure path. It makes no claim about Metal execution on Linux.
+
+### Companion workspace
+
+With the matching GraphPkg workspace and its native dependencies installed,
+run the two suites in sequence. Each uses a temporary catalog and private
+fixture databases. The live checks start standalone children and open
+loopback sockets. Set `BROWSER=1` with Playwright Core and Chromium
+configured to include the optional browser checks.
+
+```sh
+(cd ../graphpkg/packages && JOBS=1 WORKERS=1 ./test.sh)
+(cd ../graphpkg/packages && JOBS=1 WORKERS=1 SANITIZE=1 ./test.sh)
+```
+
+The local GraphPkg workspace supplied 170 public operations from 17
+packages. A clean consumer's `stdlib.coverage` report included all 327
+public operations across the workspace and the standard library.
+All 327 had unit tests. Of these, 87 had proved contracts and 14 of
+the proofs had restricted domains.
+
+The development and sanitizer runs on both hosts checked 438 functions
+and 1,677 obligations in the locked workspace. The initial build executed
+3,992 queries and reused 20,867. It compiled 503 times, ran 1,800 tests
+and replayed 499 calls. The audit reused all 24,859 queries. Every member
+reported zero executions on that audit. Neither step made live calls.
+
+The initial build made 164 solver checks on macOS and 166 on Ubuntu.
+To locate the difference, we built the 44-release catalog separately
+with `graphc stdlib build DIR --jobs 1` on each host. The two builds
+matched on the catalog index, release identities and all 68 verification
+reports after removing counters. Only `std.math@2.4.0` differed in work
+performed, with 12 solver checks on macOS and 14 on Ubuntu. The two
+additional checks match the maximum-index case above. The workspace
+build verifies the catalog before resolving the pinned packages, which
+include `std.math@3.0.0`. The workspace snapshots, locks and 17 member
+summaries agreed, including all 34 solver checks for those members.
+
+The [provider checks](rfcs/0147-native-import-coverage.md) covered 41
+inline GraphC wrappers and nine TLS host callbacks across nine providers.
+The Clang 22.1.8 source audit found 151 active provider and API pairs on
+ARM64 macOS and 150 on ARM64 Ubuntu 24.04. Each platform rejected missing
+declarations for `sqlite3_open_v2` and `SSL_accept`. Together the audits
+covered all three platform guards. macOS used `posix_spawnattr_setflags`
+and `setsockopt`. Linux used `posix_spawn_file_actions_addclosefrom_np`.
+
+Run these checks inside the companion workspace to isolate the C adapters.
+
+```sh
+python3 tests/native_coverage.py --self-test --verbose
+./tests/native_errors.sh
+./tests/native_errors.sh --sanitize
+```
+
+The standalone children exercised transfer errors, process cleanup and
+failed socket releases on both hosts. On Ubuntu each case also passed five
+optimized runs with GCC 13.3 and glibc 2.39. The audit depends on the
+target's active headers and reviewed C code. A passing replay supplies
+no evidence that a system call or cleanup hook ran.
+
+On the same locked Rally graph, a cached inspection and a cache-disabled
+walk returned identical snapshots, lock digests, behavior reports and
+per-operation grants. Each charged 163,641 expanded expression visits
+under an explicit 180,000-visit policy. The report covered 354 functions,
+1,298 obligations and 13 proved component properties. Eleven checks
+allow arbitrary typed provider replies. Induction established the
+score invariant. The competing-update check assumes atomic durable
+commit and covers two attempts per writer. These proofs leave the SQL
+engine, storage device and adapter implementation outside their scope.
+
+| Locked `graph.app_obligations` | Queries reused | Compilations executed | Tests executed | Solver checks | Calls replayed | Live calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Warm | 3,045 | 0 | 0 | 0 | 0 | 0 |
+| Cache disabled | 0 | 8,065 | 1,215 | 123 | 610 | 0 |
+
+The warm `graph.app_test` call also reused 3,045 queries, including 177
+obligation summaries. Compilation counts include repeated work on the
+same dependency when caching is disabled.
+
+The development and sanitizer builds agreed on the graph snapshot,
+operation pins, lock and semantic obligations. In each preset the initial
+build preview compiled 354 functions and ran 1,215 tests. The reviewed
+build then reused 5,636 queries. The native receipts and executables
+differed across presets because the adapters and host used different
+instrumentation.
+
+Three separate standalone SQLite commands exercised a snapshot, an
+accepted write and a stale revision. Their traces matched nine operations.
+The conformance policy rejected a requirement for `sqlite.prepare_bytes`,
+which these samples never called. Other unobserved operations included
+`sqlite.autocommit`, `sqlite.bind_bytes` and `sqlite.prepare_text`.
+The TLS fixture checked six local connections, including an intentional
+handshake timeout, a transport error and an aborted peer.
+
+In each preset, 1,000 simultaneous loopback HTTPS connections shared one
+worker. The client verified all responses and the server recorded zero
+timeouts, overloads or transport errors. On macOS, Chromium exercised
+scoring, refresh and JSON at 1280 × 860, 390 × 844 and 320 × 720, both
+after restart and near the score limit.
+
+A stylesheet edit changed one GraphC function while keeping its imports
+pinned. The warm and cache-disabled builds each linked a new executable.
+Within each preset they produced the same artifact, native receipt and
+served stylesheet. The separate loopback checks exercised the executables.
+
+| Rally stylesheet change | Queries reused | Compilations executed | Tests executed | Solver checks | Calls replayed | Live calls during verification |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Review edit | 2,692 | 1 | 13 | 0 | 28 | 0 |
+| Warm build | 3,043 | 0 | 0 | 0 | 0 | 0 |
+| Cache-disabled build | 0 | 8,206 | 1,215 | 123 | 610 | 0 |
 
 ## Milestones 23–25 — Checked composition, proof reuse and task groups
 
@@ -142,24 +436,37 @@ python3 examples/rally_query.py
 python3 examples/rally_query.py --live
 ```
 
-The [Rally query](../examples/rally_query.py) exercises seven paths
-through open, prepare, bind, step, read, finalize and close. Recordings
-cover failed cleanup and preservation of the first error. The live
-fixture returned scores 8 and 5 and status 101 for a missing row. After
-deleting the database, replay fed only the Results into the separate
-parallel command. Both execution hosts returned a margin of 3, error
-101 for a single missing score and error −4 for two failures.
+The [Rally query](../examples/rally_query.py) composes three steps from
+`db.sqlite@4.0.0`. It opens the database, queries one integer with a
+bound key and closes the handle. Ten recordings cover seven SQLite
+operations, including a second step to detect duplicate rows, failed
+cleanup and preservation of the first error.
 
-| SQLite query build | Compilations executed | Tests executed | Calls replayed | Summaries reused | Direct walks |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Warm | 0 | 0 | 0 | 8 | 0 |
-| Cache disabled | 663 | 198 | 317 | 0 | 3 |
+Four standalone queries returned `{"ok":8}`, `{"ok":5}`, `{"error":101}`
+for a missing key and `{"ok":0}` for a stored zero. Replay after deleting
+the database reproduced all four Results. A separate parallel command
+consumed only the returned values. The worker and the standalone program
+both returned a margin of 3, error 101 for a single missing score and
+error −4 for two failures.
+
+| SQLite query build | Queries reused | Compilations executed | Tests executed | Solver checks | Calls replayed | Summaries reused | Direct walks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Warm | 526 | 0 | 0 | 0 | 0 | 10 | 0 |
+| Cache disabled | 0 | 860 | 212 | 6 | 423 | 0 | 3 |
 
 Both builds agreed on the artifact, native receipt and application
 obligations. Repeated work in the cache-disabled run counts every
 execution. These are replay and local integration results. The margin
 proof makes no assertion about SQLite, host scheduling or transaction
 isolation.
+
+A separate `stdlib.compose` check compared the complete resolution
+before and after a warm repeat and a cache-disabled request. It was
+identical within each macOS preset. Development and release produced
+the same manifest. The sanitizer manifest differed in six unit-test
+evidence keys and the entry ID derived from those keys. The
+[test query](../lib/Verification/Tests.cpp) pins the worker identity,
+including instrumentation. All six evidence artifacts agreed.
 
 ### Host and package checks
 
@@ -974,9 +1281,11 @@ and [invalidation tests](../tests/Invalidation/SemanticLibrary.cpp).
 
 ## Milestones 6.5 and 7
 
-The following full suites passed using the standalone LLVM and MLIR
-22.1.8 packages. Both hosts were ARM64. The sanitizer builds enabled
-ASan and UBSan.
+These results describe the original milestone runs. See the
+[checked calls and native providers](#checked-calls-and-native-providers)
+section for the later runs on both hosts, including both extended workloads.
+Both ARM64 hosts used the standalone LLVM and MLIR 22.1.8 packages.
+The sanitizer builds enabled ASan and UBSan.
 
 | Host | C++ compiler | Preset | Tests passed |
 | --- | --- | --- | --- |
