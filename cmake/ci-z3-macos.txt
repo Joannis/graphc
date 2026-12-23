@@ -1,0 +1,3 @@
+# Official macOS 15 arm64 wheel. Z3 5.5 exhausts unchanged GraphC proof budgets
+# on standard library, backend matrix, PGO, and device reference checks.
+z3-solver==4.16.0.0 --hash=sha256:cc52843cfdd3d3f2cd24bedc62e71c18af8c8b7b23fb05e639ab60b01b5f8f2f

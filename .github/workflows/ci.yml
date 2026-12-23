@@ -19,7 +19,18 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo bash cmake/install-noble.sh
       - if: runner.os == 'macOS'
-        run: brew install llvm@22 ninja googletest z3 libsodium
+        run: brew install llvm@22 ninja googletest libsodium
+      - name: Install pinned macOS Z3 solver
+        if: runner.os == 'macOS'
+        run: |
+          python3 -m pip --isolated install --require-hashes --only-binary=:all: --no-deps \
+            --target "$RUNNER_TEMP/graphc-z3" -r cmake/ci-z3-macos.txt
+          # The wheel uses a bare Mach-O install name. Give the CI-local dylib
+          # an absolute identity so all test subprocesses load exactly this solver.
+          z3="$RUNNER_TEMP/graphc-z3/z3"
+          install_name_tool -id "$z3/lib/libz3.dylib" "$z3/lib/libz3.dylib"
+          codesign --force --sign - "$z3/lib/libz3.dylib"
+          codesign --verify "$z3/lib/libz3.dylib"
       - if: runner.os != 'macOS'
         run: cmake --preset ${{ matrix.preset }}
       - if: runner.os == 'macOS'
@@ -29,9 +40,16 @@ jobs:
           cmake --preset ${{ matrix.preset }} -DCMAKE_OSX_SYSROOT="$sdk" \
             -DCMAKE_C_COMPILER="$toolchain/clang" \
             -DCMAKE_CXX_COMPILER="$toolchain/clang++" \
-            -DCMAKE_OBJCXX_COMPILER="$toolchain/clang++"
+            -DCMAKE_OBJCXX_COMPILER="$toolchain/clang++" \
+            -DGRAPHC_Z3_INCLUDE="$RUNNER_TEMP/graphc-z3/z3/include" \
+            -DGRAPHC_Z3_LIBRARY="$RUNNER_TEMP/graphc-z3/z3/lib/libz3.dylib"
       - run: cmake --build --preset ${{ matrix.preset }} --parallel 2
       - run: build/${{ matrix.preset }}/graphc version
+      - name: Check pinned macOS solver version
+        if: runner.os == 'macOS'
+        run: |
+          build/${{ matrix.preset }}/graphc version |
+            python3 -c 'import json,sys; assert json.load(sys.stdin)["z3"] == "4.16.0.0"'
       - run: ctest --preset ${{ matrix.preset }}
         env:
           UBSAN_OPTIONS: halt_on_error=1
