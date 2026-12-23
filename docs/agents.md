@@ -779,7 +779,10 @@ Call `graph.repair` with a local function `id`, optionally `tx` and
 `request: {"path":"/1","edits":1,"candidates":96,"attempts":12}`.
 An `expression_id` can replace `path`. Inspect `witnesses`, `search` and,
 if blocked, `policy_rejection`. Only `verified` offers a revision-guarded edit.
-Preview its `changes` with `graph.batch`, then review and commit normally.
+Preview its `changes` with `graph.preview` using the same `tx`, inspect the
+returned diff and review, then use `graph.stage_review` with `tx` and `review`
+in the same session (or replay `graph.batch` with `if_review`). Call
+`graph.commit` separately.
 See [RFC 0115](rfcs/0115-counterexample-guided-repair.md).
 
 ### Infer a contract or extract a shared function
