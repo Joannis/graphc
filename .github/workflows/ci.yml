@@ -35,6 +35,11 @@ jobs:
       - run: ctest --preset ${{ matrix.preset }}
         env:
           UBSAN_OPTIONS: halt_on_error=1
+      - name: Diagnose public std.math proof on Ubuntu release failure
+        if: failure() && runner.os == 'Linux' && matrix.preset == 'release'
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/graphc-solver.XXXXXX")
+          build/release/graphc init "$work" --jobs 2
       - name: Check full-sized binary uploads and worker pipelines
         if: matrix.preset == 'release'
         run: |

@@ -3,6 +3,8 @@
 #include "SMTPrinter.h"
 #include "Symbolic.h"
 #include <chrono>
+#include <iostream>
+#include <sstream>
 
 namespace graphc::detail {
 namespace symbolic {
@@ -279,13 +281,38 @@ SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Functio
     Problem problem(fn, spec, callees);
     auto &z = problem.z;
     auto &translation = problem.translation;
+    // Temporary diagnostics for the public std.math max_index fixture only.
+    // These measurements do not affect the proof verdict or its evidence.
+    const bool trace = obligation &&
+                       obligation->str() == "1a971f29-3311-8794-9dd9-090d937e531e";
+    auto report = [&](const char *label, z3::solver &solver,
+                      z3::check_result status, unsigned limit,
+                      std::chrono::steady_clock::time_point started) {
+      if (!trace)
+        return;
+      std::ostringstream line;
+      line << "math.max_index solver-diagnostic " << label
+           << " status=" << status << " limit=" << limit
+           << " elapsed_ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - started).count();
+      if (status == z3::unknown)
+        line << " reason=" << solver.reason_unknown();
+      auto stats = solver.statistics();
+      for (unsigned i = 0; i < stats.size(); ++i)
+        if (stats.key(i) == "rlimit count" && stats.is_uint(i))
+          line << " context_rlimit_count=" << stats.uint_value(i);
+      line << '\n';
+      std::cerr << line.str();
+    };
     // Empty domains should not silently discharge arbitrary properties.
     if (spec.pre.op != Op::Boolean || !spec.pre.number) {
       z3::solver domain(z, problem.logic());
       configure(domain, options);
       domain.add(problem.domain);
       ctx.event("solver_check");
+      auto started = std::chrono::steady_clock::now();
       auto status = domain.check();
+      report("domain", domain, status, options.resourceLimit, started);
       if (status == z3::unknown)
         return inconclusive(domain);
       if (status == z3::unsat)
@@ -294,7 +321,7 @@ SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Functio
     }
     auto body = problem.evaluate(fn, spec);
     const auto violation = translation.violation();
-    auto check = [&](const std::optional<Term> &partition) -> SolverResult {
+    auto check = [&](const std::optional<Term> &partition, const char *label) -> SolverResult {
       z3::solver solver(z, problem.logic());
       configure(solver, options);
       // Let Z3 normalize associative, commutative bit-vector terms before
@@ -305,7 +332,9 @@ SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Functio
         solver.add(*partition);
       solver.add(violation);
       ctx.event("solver_check");
+      auto started = std::chrono::steady_clock::now();
       auto status = solver.check();
+      report(label, solver, status, options.resourceLimit, started);
       if (status == z3::unknown)
         return inconclusive(solver);
       if (status == z3::unsat)
@@ -346,20 +375,48 @@ SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Functio
     // The exported script checks their union in one query.
     auto same = translation.sameIndex();
     if (!same)
-      return check({});
-    auto split = [&](const Term &guard) {
-      auto current = check(guard);
+      return check({}, "whole");
+    auto split = [&](const Term &guard, const char *positive, const char *negative) {
+      auto current = check(guard, positive);
       if (current.status != Status::Proven)
         return current;
-      return check(!guard);
+      return check(!guard, negative);
     };
-    auto result = split(*same);
+    auto result = split(*same, "same-index", "different-index");
     // If the solver exhausted its resources, try one different partition
     // of the original formula. Never retry a satisfiable abstract checkpoint
     // or combine cases from different partitions to claim coverage.
     if (result.status == Status::Unknown && result.details.at("solver") == "unknown" &&
         translation.indexChoice())
-      return split(*translation.indexChoice());
+      result = split(*translation.indexChoice(), "choice", "not-choice");
+    // Run extra bounded probes only after the actual verdict is final.
+    // They never supply proof evidence or alter acceptance. The comparison
+    // distinguishes solver search/resource behavior from a changed formula.
+    if (trace && result.status == Status::Unknown &&
+        result.details.at("solver") == "unknown") {
+      try {
+        auto probe = [&](const char *label, const Term &guard, const Term &formula,
+                         unsigned budget) {
+          z3::solver solver(z, problem.logic());
+          configure(solver, {options.timeoutMs, budget});
+          solver.add(guard);
+          solver.add(formula);
+          auto started = std::chrono::steady_clock::now();
+          auto status = solver.check();
+          report(label, solver, status, budget, started);
+        };
+        probe("repeat-same", *same, violation, options.resourceLimit);
+        probe("repeat-different", !*same, violation, options.resourceLimit);
+        probe("simplified-same", *same, violation.simplify(), options.resourceLimit);
+        probe("simplified-different", !*same, violation.simplify(), options.resourceLimit);
+        if (options.resourceLimit == 5'000'000) {
+          probe("comparison-same", *same, violation, 10'000'000);
+          probe("comparison-different", !*same, violation, 10'000'000);
+        }
+      } catch (const z3::exception &) {
+        std::cerr << "math.max_index solver-diagnostic comparison unavailable\n";
+      }
+    }
     return result;
   } catch (const z3::exception &error) {
     return {Status::Unknown, {{"solver", "error"}, {"reason", error.msg()}}};
