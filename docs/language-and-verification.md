@@ -1,7 +1,7 @@
 # Language and verification guide
 
 Start with the [build](../README.md#build-from-a-clean-checkout) and
-[agent setup](../README.md#use-graphc-in-codex-or-claude-code). For a tool's
+[agent setup](../README.md#use-graphc-with-mcp). For a tool's
 schema use `build/dev/graphc tools graph.METHOD`. For an example payload
 ask `graph.describe` for the topic in the tables. The links in the first
 column give the authoring steps. Each last-column link opens an executable

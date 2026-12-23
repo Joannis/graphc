@@ -90,8 +90,13 @@ Rebuild `graph-mcp`, check the registered path and restart the session.
 
 ### Claude Code
 
-Use the [one-time registration](../README.md#use-graphc-in-codex-or-claude-code)
-and start a new session after rebuilding `graph-mcp`. The server asks
+With the development build on your path, register the stdio server once:
+
+```sh
+claude mcp add --transport stdio --scope user graphc -- "$(command -v graph-mcp)"
+```
+
+Then start a new session after rebuilding `graph-mcp`. The server asks
 Claude Code to [load two tools up front](https://code.claude.com/docs/en/mcp#mark-a-tool-to-load-upfront-or-stay-deferred)
 when the launcher exposes them. `graph.describe` explains GraphC syntax and
 provides examples. `graph.search` finds nodes by name or UUID. The other tools
@@ -111,7 +116,7 @@ An explicit `--db` selects that store even when the working directory changes.
 
 ### Project discovery
 
-Register [`graph-mcp` once](../README.md#use-graphc-in-codex-or-claude-code)
+Register [`graph-mcp` once](../README.md#use-graphc-with-mcp)
 and launch the client in a trusted working directory. `graph-mcp --show-project`
 prints the selected root, database path, existence flag and optional sources.
 Detection uses the server process's working directory when it starts.

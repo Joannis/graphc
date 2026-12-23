@@ -1,31 +1,44 @@
 # GraphC
 
-**A compiler for programs written as typed semantic graphs.**
+**Change software with evidence, not guesswork.**
+
+When you change a program, how much of what you already know about it can you
+still trust? GraphC keeps functions, types, tests and contracts together in a
+persistent program graph. Edit the graph, review the semantic change, and check
+its obligations before compiling the next executable.
 
 GraphC is experimental C++20 compiler infrastructure built on LLVM and MLIR.
-Instead of editing source text, a developer or coding agent edits a persistent
-program graph. Functions, types, tests and contracts have stable identities;
-GraphC verifies graph changes and compiles executable code. A local SQLite store
-holds immutable program revisions and the evidence behind reusable work.
+A local SQLite store holds immutable program revisions and the evidence behind
+reusable work. You can interact through a CLI or connect your coding tools over
+MCP. GraphC stores program and verification data locally.
 
-This tree builds the **0.2.0 development version**. Store and semantic formats
-are still evolving. Opening an older store upgrades it to schema 7;
-[back up the store first](docs/upgrade.md).
+[Try it](#try-it) · [Build](#build-from-a-clean-checkout) ·
+[Work with MCP](#use-graphc-with-mcp) ·
+[Application examples](docs/construction.md) · [Language reference](docs/language-and-verification.md)
 
-[Build](#build-from-a-clean-checkout) · [First program](#build-your-first-native-program) ·
-[Agent integration](#use-graphc-in-codex-or-claude-code) ·
-[Applications](docs/construction.md) · [Language reference](docs/language-and-verification.md)
+## What you can do
 
-## Why a program graph?
-
-- Change a function without depending on its location in a source file. Review
-  semantic diffs, [refactor a graph](#refactor-a-graph), or
+- **Change a function without losing its identity.** Review the semantic diff,
+  [refactor a graph](#refactor-a-graph), or
   [merge two edits to one function](#merge-two-edits-to-one-function).
-- Attach tests and contracts directly to program identities. GraphC checks
-  obligations under the selected policy and tracks which results can be reused.
-- Build native executables and libraries, or target supported WebAssembly and
-  device backends. GraphC exposes the same graph operations through a CLI and
-  an MCP server for coding agents.
+- **See what still checks out.** Attach tests and contracts directly to program
+  identities, inspect failed obligations, and
+  [prove a rewrite preserves behavior](#prove-a-rewrite-preserves-behavior)
+  where the proof is supported. GraphC tracks which results can be reused.
+- **Turn a checked program into software you can run.** Build native executables
+  and libraries, build a [standalone HTTP server](#build-a-standalone-http-server),
+  or explore supported WebAssembly and device targets.
+
+The [completion tracker](#verify-and-reload-a-completion-tracker) is an example of
+what this looks like in practice: one graph, checked behavior under retries and
+power loss, and a live code change. See the [validation record](docs/validation.md)
+for test coverage and the [benchmark results](benchmarks/RESULTS.md) for measured
+incremental work.
+
+GraphC builds the **0.2.0 development version**. Store and semantic formats are
+still evolving. Opening an older store upgrades it to schema 7;
+[back up the store first](docs/upgrade.md). GraphC is distributed under the
+[MIT License](LICENSE). Third-party dependencies retain their own licenses.
 
 The CLI and MCP exchange JSON. For example, this function body computes an
 increment once and uses the result twice:
@@ -62,7 +75,7 @@ for embedding, protected interfaces and release evidence.
 
 | If you want to… | Start here |
 | --- | --- |
-| Integrate a coding agent | [MCP guide](#use-graphc-in-codex-or-claude-code), [agent API](docs/agents.md) |
+| Integrate a coding agent | [MCP guide](#use-graphc-with-mcp), [agent API](docs/agents.md) |
 | Learn the language and standard library | [Language and verification](docs/language-and-verification.md), [stdlib](docs/stdlib.md) |
 | Build a checked application | [Construction guide](docs/construction.md), [examples below](#start-a-source-application) |
 | Understand correctness checks | [Proof of a rewrite](#prove-a-rewrite-preserves-behavior), [completion tracker](#verify-and-reload-a-completion-tracker) |
@@ -140,17 +153,16 @@ and Python's SQLite module with SQLite 3.37+. When the toolchain supplies
 [lit](https://llvm.org/docs/CommandGuide/lit.html), CTest uses it to run the dialect
 fixtures. Otherwise a Python driver runs the same inputs and FileCheck assertions.
 
-## Use GraphC in Codex or Claude Code
+## Use GraphC with MCP
 
 Put the development build on your shell path from the repository root.
-Register the server once in each client you use. Either command works
-without database or package arguments. See the [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
-and [Claude Code](https://code.claude.com/docs/en/mcp) registration guides.
+GraphC exposes the local `graph-mcp` stdio server to MCP clients. Register it
+once in [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli); no database
+or package arguments are needed.
 
 ```sh
 export PATH="$PWD/build/dev:$PATH"
 codex mcp add graphc -- "$(command -v graph-mcp)"
-claude mcp add --transport stdio --scope user graphc -- "$(command -v graph-mcp)"
 ```
 
 In a trusted project, run `graphc init` once for the verified standard
@@ -165,11 +177,9 @@ Show me how to find capabilities without using the shell.” See
 [Codex project instructions](docs/agents.md#codex) to make MCP the default
 for GraphC work.
 
-In Claude Code, check `/mcp` for `graphc`, then try “List up to five functions
-in this GraphC project.” Look for a `graph_search` tool call. The server
-asks Claude to prefer MCP for graph work and [load two discovery tools
-up front](docs/agents.md#claude-code). Keep using the CLI for setup and
-linking standalone executables.
+Other clients that support MCP over stdio can launch `graph-mcp` directly.
+See the [agent API](docs/agents.md#mcp-stdio) for project discovery, tools and
+transport details. Keep using the CLI for setup and linking standalone executables.
 
 The CLI can also create a project with `graphc init path/to/app`. Keep
 `.graphc/graphc.lock` and `.graphc/.gitignore` to restore the same packages
