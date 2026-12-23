@@ -38,6 +38,18 @@ def run(cmd, db, request=None, *, fail=False):
 
 def command_line(root):
     db = root / "example.sqlite"
+
+    # Assumptions are references to contract nodes, not predicate expressions.
+    cases = [(["arg", 0], 0, "identity"), ([fixed["increment_rule"], 0], 1, "type")]
+    for items, index, code in cases:
+        malformed = copy.deepcopy(direct)
+        obligation = malformed[-1]["args"]
+        obligation["payload"]["contract"]["assumptions"] = items
+        rejected = run("preview", db, {"changes": malformed}, fail=True)
+        assert rejected["error"] == code and rejected["node"] == obligation["id"], rejected
+        assert rejected["location"] == {"field": "contract.assumptions",
+                                         "path": f"/{index}", "operation": "reference"}, rejected
+        assert "must reference a contract UUID" in rejected["message"], rejected
     first = run("preview", db, {"changes": named})
     refs = first["refs"]
     assert set(refs) == fixed.keys() and "generated" not in first

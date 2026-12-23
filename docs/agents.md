@@ -1554,6 +1554,10 @@ specification access. A whole-snapshot policy still checks each contract.
 
 Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A contract
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
+Use Boolean graph expressions in `requires` and `ensures`. `assumptions` is a
+list of proved contract UUID references (or `$name` batch references, resolved
+before validation), not expressions or argument names. Use `[]` for a
+contract that depends on no other contract.
 The last field lists distinct callee contract UUIDs. Supply at least one per
 direct callee. Each must be proved, their preconditions must cover every
 reachable call, and overlapping cases contribute all their guarantees.
