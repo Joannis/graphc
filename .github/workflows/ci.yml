@@ -26,6 +26,33 @@ jobs:
       - run: ctest --preset ${{ matrix.preset }}
         env:
           UBSAN_OPTIONS: halt_on_error=1
+      - name: Diagnose macOS release runtime failure
+        if: failure() && runner.os == 'macOS' && matrix.preset == 'release'
+        timeout-minutes: 5
+        run: |
+          sw_vers
+          xcodebuild -version
+          clang++ --version
+          for binary in graphc graph-mcp graph-bench tests/graphc_tests; do
+            path="build/release/$binary"
+            if [ -x "$path" ]; then
+              echo "Linked libraries: $binary"
+              otool -L "$path" || true
+            fi
+          done
+          if [ -x build/release/tests/graphc_tests ]; then
+            lldb --no-lldbinit --batch -o run -k 'thread backtrace all' -- \
+              build/release/tests/graphc_tests \
+              --gtest_filter=Encoding.DeterministicRoundTripsAndCanonicalMutations || true
+          fi
+          if [ -x build/release/graph-bench ]; then
+            lldb --no-lldbinit --batch -o run -k 'thread backtrace all' -- \
+              build/release/graph-bench 10 chain 2 authoring || true
+          fi
+          if [ -x build/release/graphc ]; then
+            lldb --no-lldbinit --batch -o run -k 'thread backtrace all' -- \
+              build/release/graphc tools graph.describe || true
+          fi
       - name: Check full-sized binary uploads and worker pipelines
         if: matrix.preset == 'release'
         run: |
