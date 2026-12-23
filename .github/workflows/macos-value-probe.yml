@@ -1,0 +1,33 @@
+name: macOS Value diagnostic
+on:
+  push:
+    branches: [diagnose/macos-release-runtime]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: brew install llvm@22
+      - name: Compare compiler behavior without GraphC or solver libraries
+        run: |
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          apple="$(xcrun -f clang++)"
+          llvm="$(brew --prefix llvm@22)/bin/clang++"
+          set +e
+          for compiler in "$apple" "$llvm"; do
+            echo "=== $compiler ==="
+            "$compiler" --version
+            "$compiler" -std=c++20 -O3 -DNDEBUG -isysroot "$sdk" -I include tests/Diagnostic/nested_value.cpp -o "$RUNNER_TEMP/nested-value"
+            code=$?
+            echo "compile_exit=$code"
+            if [ "$code" -eq 0 ]; then
+              otool -L "$RUNNER_TEMP/nested-value"
+              "$RUNNER_TEMP/nested-value"
+              echo "probe_exit=$?"
+            fi
+          done
+          # Diagnostic-only job: the existing GraphC workflow still reports all failures.
