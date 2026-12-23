@@ -49,7 +49,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           build/${{ matrix.preset }}/graphc version |
-            python3 -c 'import json,sys; assert json.load(sys.stdin)["z3"] == "4.16.0.0"'
+            python3 -c 'import json,sys; assert json.load(sys.stdin)["z3"].removeprefix("Z3 ") == "4.16.0.0"'
       - run: ctest --preset ${{ matrix.preset }}
         env:
           UBSAN_OPTIONS: halt_on_error=1
