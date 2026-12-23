@@ -2,10 +2,22 @@
 
 **Change software with evidence, not guesswork.**
 
-When you change a program, how much of what you already know about it can you
-still trust? GraphC keeps functions, types, tests and contracts together in a
-persistent program graph. Edit the graph, review the semantic change, and check
-its obligations before compiling the next executable.
+Let agents make small changes while you review what changed and see what still
+works. GraphC keeps functions, types, tests and contracts together in a persistent
+program graph, so verification is part of the edit, not an afterthought.
+
+**Built by agents, for agents.** The feedback loop is simple:
+
+1. An agent inspects the graph and proposes a typed edit.
+2. GraphC previews the semantic change and returns a review digest.
+3. The agent stages that review and runs the applicable tests and proof obligations.
+4. Failed checks and available counterexamples guide the next edit.
+5. The agent commits under the chosen verification policy when its checks pass.
+   You can review the change and its evidence rather than trust the agent's account.
+
+A passed contract establishes the property it specifies, not every behavior a
+person might have intended. Unsupported or unresolved proofs are not proof of
+correctness. See the [agent workflow](docs/agents.md) for the concrete API.
 
 GraphC is experimental C++20 compiler infrastructure built on LLVM and MLIR.
 A local SQLite store holds immutable program revisions and the evidence behind
