@@ -317,7 +317,8 @@ SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Functio
       // one inconclusive partition per proof, under the same solver limits.
       // Both complementary cases must still be UNSAT; never retry SAT or
       // claim coverage from an inconclusive check.
-      if (status == z3::unknown && partition && !retriedPartition) {
+      if (status == z3::unknown && partition && !retriedPartition &&
+          inconclusive(solver).status == Status::Unknown) {
         retriedPartition = true;
         solver = prepare(true);
         ctx.event("solver_check");

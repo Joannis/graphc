@@ -22,6 +22,13 @@ must establish unsatisfiability, including when a previous partition
 proved one side. A satisfiable abstract checkpoint or timeout remains
 inconclusive. Each attempt counts against its own unchanged limits.
 
+Before trying the alternative partition, one resource-inconclusive partition
+may also be retried with Z3's equivalent simplified violation formula under
+the same guard, logic and limits. At most one such retry is allowed per whole
+proof. No SAT, UNSAT or explicit timeout is retried by this step; all required
+complementary cases must still prove UNSAT. The portable SMT formula is
+unchanged, and the solver identity records the retry procedure.
+
 This preserves the original array reads, slice base, bounds, guards and
 exported SMT query. Directly expanding a conditional array read made
 `std.math@2.4.0` minimum index and `std.collections@2.2.0` prefix search

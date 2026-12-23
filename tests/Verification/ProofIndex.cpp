@@ -161,8 +161,13 @@ TEST(ProofIndex, ComposeEcho) {
   configure(small, {3000, 1});
   auto exhausted = verifyTarget(small, C);
   EXPECT_FALSE(exhausted.ok());
-  EXPECT_NE(exhausted.evidence.at(0).status, Status::Proven);
+  EXPECT_TRUE(exhausted.evidence.at(0).status == Status::Unknown ||
+              exhausted.evidence.at(0).status == Status::Timeout);
+  EXPECT_EQ(exhausted.evidence.at(0).details.at("solver"), Value("unknown"));
   EXPECT_FALSE(exhausted.evidence.at(0).reusable);
+  // The scarce budget may trigger one simplified retry, never an unbounded search.
+  EXPECT_GT(small.events("solver_check"), 0u);
+  EXPECT_LE(small.events("solver_check"), 2u);
 }
 
 TEST(ProofIndex, BothCasesRequired) {
@@ -174,6 +179,7 @@ TEST(ProofIndex, BothCasesRequired) {
     configure(e);
     auto evidence = verify(e).evidence.at(0);
     EXPECT_EQ(evidence.status, Status::Unknown);
+    EXPECT_EQ(evidence.details.at("solver"), Value("sat"));
     EXPECT_FALSE(evidence.reusable);
     auto &point = evidence.details.at("counterexample");
     EXPECT_TRUE(point.at("abstract").boolean());
