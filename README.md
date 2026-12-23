@@ -126,12 +126,7 @@ CMake's SQLite header search on the same SDK.
 ```sh
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 toolchain="$(brew --prefix llvm@22)/bin"
-cmake -S . -B build/clang-shared -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_SHARED_LIBS=ON -DCMAKE_OSX_SYSROOT="$SDKROOT" \
-  -DCMAKE_C_COMPILER="$toolchain/clang" -DCMAKE_CXX_COMPILER="$toolchain/clang++" \
-  -DCMAKE_OBJCXX_COMPILER="$toolchain/clang++"
-cmake --build build/clang-shared --parallel 4
-ctest --test-dir build/clang-shared --output-on-failure
+export CC="$toolchain/clang" CXX="$toolchain/clang++" OBJCXX="$toolchain/clang++"
 ```
 
 On Ubuntu 24.04 x86-64, the following script adds the signed
@@ -142,7 +137,9 @@ Read the script before using it on a shared machine.
 sudo bash cmake/install-noble.sh
 ```
 
-Build and run the test suite from the repository root.
+Build and run the test suite from the repository root, using the macOS compiler
+environment above on macOS. If the build directory was previously configured with
+a different compiler, use a fresh build directory.
 
 ```sh
 cmake --preset dev
