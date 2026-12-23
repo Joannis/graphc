@@ -1,37 +1,77 @@
 # GraphC
 
-GraphC is an out-of-tree C++20 compiler infrastructure for persistent, typed semantic graphs.
-Agents can [refactor a graph](#refactor-a-graph) or
-[edit the same function on different branches](#merge-two-edits-to-one-function).
-LLVM and MLIR handle compilation. A local SQLite store holds immutable program
-revisions and the evidence behind reusable work.
+**A compiler for programs written as typed semantic graphs.**
 
-The [language and verification guide](docs/language-and-verification.md)
-maps language features to MCP operations and runnable examples.
-The [construction guide](docs/construction.md) follows application
-behavior, transaction checks, native conformance and proof coverage. Try the
-[completion tracker](#verify-and-reload-a-completion-tracker) to test
-one graph against retries, power loss and a live code change.
+GraphC is experimental C++20 compiler infrastructure built on LLVM and MLIR.
+Instead of editing source text, a developer or coding agent edits a persistent
+program graph. Functions, types, tests and contracts have stable identities;
+GraphC verifies graph changes and compiles executable code. A local SQLite store
+holds immutable program revisions and the evidence behind reusable work.
 
-The CLI and MCP use JSON to exchange graph data. For example, this function
-body computes an increment once and uses the result twice.
+This tree builds the **0.2.0 development version**. Store and semantic formats
+are still evolving. Opening an older store upgrades it to schema 7;
+[back up the store first](docs/upgrade.md).
+
+[Build](#build-from-a-clean-checkout) · [First program](#build-your-first-native-program) ·
+[Agent integration](#use-graphc-in-codex-or-claude-code) ·
+[Applications](docs/construction.md) · [Language reference](docs/language-and-verification.md)
+
+## Why a program graph?
+
+- Change a function without depending on its location in a source file. Review
+  semantic diffs, [refactor a graph](#refactor-a-graph), or
+  [merge two edits to one function](#merge-two-edits-to-one-function).
+- Attach tests and contracts directly to program identities. GraphC checks
+  obligations under the selected policy and tracks which results can be reused.
+- Build native executables and libraries, or target supported WebAssembly and
+  device backends. GraphC exposes the same graph operations through a CLI and
+  an MCP server for coding agents.
+
+The CLI and MCP exchange JSON. For example, this function body computes an
+increment once and uses the result twice:
 
 ```json
 ["let", ["add", ["arg", 0], 1], ["mul", ["local", 0], ["local", 0]]]
 ```
 
-`let` is a [graph operation](docs/rfcs/0015-local-values-and-folds.md).
-Its first operand supplies a value to its second operand. Both `local`
-expressions refer to the same value by scope depth. With argument `4`,
-the result is `25`. The graph needs no variable name or source file.
+With argument `4`, it returns `25`. Both `local` expressions read the same
+immutable value by scope depth. The graph needs no variable name or source file.
+See [local values](docs/rfcs/0015-local-values-and-folds.md) for the exact semantics.
 
-This tree builds the **0.2.0 development version**. Opening an older store
-upgrades it to schema 7. [Back up the store first](docs/upgrade.md).
-`graphc version` reports the pinned compiler, runtime libraries, targets,
+## Try it
+
+After [building GraphC](#build-from-a-clean-checkout), run this from the repository
+root. [`examples/release.json`](examples/release.json) declares two functions,
+two tests and two contracts. It builds a function that increments its input twice.
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/program.sqlite" --policy release < examples/release.json
+build/dev/graphc run "$work/program.sqlite" --entry twice -- 40
+build/dev/graphc build "$work/program.sqlite" --entry twice --policy release --exe "$work/twice"
+"$work/twice" 40
+```
+
+The isolated run reports `"result":42`; the native executable prints `42`.
+The release policy checks the attached obligations before building. The native
+executable runs under the caller's privileges, so use `graphc run` to evaluate
+untrusted graph edits. See [the first-program guide](#build-your-first-native-program)
+for embedding, protected interfaces and release evidence.
+
+## Explore further
+
+| If you want to… | Start here |
+| --- | --- |
+| Integrate a coding agent | [MCP guide](#use-graphc-in-codex-or-claude-code), [agent API](docs/agents.md) |
+| Learn the language and standard library | [Language and verification](docs/language-and-verification.md), [stdlib](docs/stdlib.md) |
+| Build a checked application | [Construction guide](docs/construction.md), [examples below](#start-a-source-application) |
+| Understand correctness checks | [Proof of a rewrite](#prove-a-rewrite-preserves-behavior), [completion tracker](#verify-and-reload-a-completion-tracker) |
+| Inspect the implementation | [Architecture](docs/architecture.md), [invariants](docs/invariants.md), [scope](#scope) |
+| See evidence behind performance and coverage claims | [Validation record](docs/validation.md), [incremental benchmarks](benchmarks/RESULTS.md) |
+| Propose a change | [Contributing](CONTRIBUTING.md) |
+
+`graphc version` reports the pinned compiler, runtime libraries, supported targets,
 semantic format and compatibility versions.
-
-See the [standard library](docs/stdlib.md), [acceptance demos and validation record](docs/validation.md), the
-[agent API](docs/agents.md) and [measured incremental costs](benchmarks/RESULTS.md).
 
 ## Build from a clean checkout
 
