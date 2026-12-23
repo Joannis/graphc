@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory() as tmp:
     edits = {"changes": [{"op": "graph.mutate", "args": {"id": fn, "body": 9}}]}
     report = command("apply", payload=json.dumps(edits), status=2)
     assert not report["ok"] and "committed" not in report
+    failure = next(row for row in report["results"] if row["kind"] == "test")
+    assert failure["subject"] == fn and failure["status"] == "failed"
+    details = failure["details"]
+    assert (details["args"], details["expected"], details["actual"]) == ([41], 42, 9)
     assert call("execute", id=fn, args=[0])["result"] == 1
     assert command("call", "graph.search", payload='{"limit":1,"limit":2}', status=1)["error"] == "json"
 

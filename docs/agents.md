@@ -228,6 +228,18 @@ Use `refs.inc` from the preview to call the new increment function by UUID. [Bat
 exist only within one request. Supply `refs` again to refer to existing
 nodes or to choose reproducible logical IDs.
 
+When `graph.commit` or CLI `graphc apply` returns `ok: false`, inspect both
+`results` and `diagnostics`. A well-typed implementation that fails a test can
+have no diagnostics. Each failed obligation in `results` names its `subject`,
+`obligation`, `kind`, `status` and `details`. Fixed-case tests include the
+arguments and, when execution returns a value, `expected` and `actual`; sampled
+properties can include a `counterexample`. Large values may be represented by
+identities rather than full data. Treat these as repair feedback for the body,
+not permission to modify a specification or weaken a gate. For a syntax or
+request error inspect the separate `error` and `location` when available.
+A rejected commit publishes nothing and keeps the MCP draft open. For a CLI
+rejection, correct the changes, preview again and apply with the new review.
+
 For a [shared type](rfcs/0036-shared-layouts.md), request
 `graph.describe` with topic `layout`. Its `change` creates a type
 definition. Use the returned `reference` in function signatures and
