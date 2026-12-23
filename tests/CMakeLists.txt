@@ -133,6 +133,10 @@ add_test(NAME api.references COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/refs.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
 set_tests_properties(api.preview api.references PROPERTIES TIMEOUT 120)
+add_test(NAME api.interface_diagnostics COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/interface_diagnostics.py $<TARGET_FILE:graphc>
+  $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
+set_tests_properties(api.interface_diagnostics PROPERTIES TIMEOUT 90)
 add_test(NAME api.concurrent COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/agents_race.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
