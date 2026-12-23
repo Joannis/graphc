@@ -36,7 +36,7 @@ namespace {
 using detail::Specification;
 static_assert(MaxCallDepth + 2 <= Engine::MaxActiveQueries);
 
-std::vector<NodeID> references(const Value &payload) {
+std::vector<NodeID> references(const Value &payload, NodeID contractId) {
   const auto &contract = payload.at("contract");
   if (payload.object().size() != 2u + size_t(payload.find("invariant") != nullptr) +
                                      size_t(payload.find("instance") != nullptr) +
@@ -49,8 +49,22 @@ std::vector<NodeID> references(const Value &payload) {
   contract.at("requires");
   contract.at("ensures");
   std::vector<NodeID> assumptions;
-  for (const auto &id : contract.at("assumptions").array())
-    assumptions.push_back(NodeID::parse(id.string()));
+  const auto &items = contract.at("assumptions").array();
+  for (size_t i = 0; i < items.size(); ++i) {
+    try {
+      assumptions.push_back(NodeID::parse(items[i].string()));
+    } catch (const Error &e) {
+      auto index = std::to_string(i);
+      Error error(e.code,
+                  "contract.assumptions[" + index +
+                      "] must reference a contract UUID; put predicates in requires "
+                      "or ensures: " +
+                      e.what(),
+                  contractId.str());
+      error.location = DiagnosticLocation{"contract.assumptions", "/" + index, "reference"};
+      throw error;
+    }
+  }
   if (auto *projection = payload.find("projection")) {
     if (*projection != "graphc.guarantee/1" || assumptions.empty() ||
         assumptions.size() > 16 || payload.object().size() != 3)
@@ -113,7 +127,7 @@ Function projectionCall(Context &ctx, NodeID id, NodeID subject) {
 
 Claim prepare(Context &ctx, NodeID id, const SemanticRead &node, NodeID subject,
               Purpose purpose) {
-  auto assumptions = references(node.payload);
+  auto assumptions = references(node.payload, id);
   if (edges(subject, assumptions, node.payload.find("instance")) != node.dependencies ||
       !std::is_sorted(assumptions.begin(), assumptions.end()) ||
       std::adjacent_find(assumptions.begin(), assumptions.end()) != assumptions.end())
@@ -322,9 +336,10 @@ Node contractNode(NodeID id, Value payload, Value metadata) {
   std::optional<Value> invariant;
   if (const auto *predicate = payload.find("invariant"))
     invariant = *predicate;
-  auto claim = makeContract(id, NodeID::parse(payload.at("subject").string()),
-                            contract.at("requires"), contract.at("ensures"),
-                            references(payload), std::move(metadata), std::move(invariant));
+  auto claim =
+      makeContract(id, NodeID::parse(payload.at("subject").string()), contract.at("requires"),
+                   contract.at("ensures"), references(payload, id), std::move(metadata),
+                   std::move(invariant));
   auto *instance = payload.find("instance");
   if (auto *projection = payload.find("projection")) {
     auto annotated = claim.payload.object();
@@ -341,8 +356,8 @@ Node contractNode(NodeID id, Value payload, Value metadata) {
   if (!instance)
     return claim;
   auto subject = NodeID::parse(payload.at("subject").string());
-  return Node(id, NodeKind::Contract, payload, edges(subject, references(payload), instance),
-              claim.metadata);
+  return Node(id, NodeKind::Contract, payload,
+              edges(subject, references(payload, id), instance), claim.metadata);
 }
 Node makeProof(NodeID id, NodeID contract, Value metadata) {
   return Node(id, NodeKind::Proof, Object{{"contract", contract.str()}},
