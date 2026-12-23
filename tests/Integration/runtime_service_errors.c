@@ -58,6 +58,8 @@ static int reject_close(void *peer) {
 }
 static int false_eof(void *peer, void *data, size_t size, size_t *count) {
   assert(peer && data && size);
+  // Report a real byte with a contradictory EOF status, not uninitialized data.
+  ((uint8_t *)data)[0] = 0xFF;
   *count = 1;
   return GCTR_EOF;
 }
