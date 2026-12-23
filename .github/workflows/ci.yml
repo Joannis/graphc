@@ -20,7 +20,16 @@ jobs:
         run: sudo bash cmake/install-noble.sh
       - if: runner.os == 'macOS'
         run: brew install llvm@22 ninja googletest z3 libsodium
-      - run: cmake --preset ${{ matrix.preset }}
+      - if: runner.os != 'macOS'
+        run: cmake --preset ${{ matrix.preset }}
+      - if: runner.os == 'macOS'
+        run: |
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          toolchain="$(brew --prefix llvm@22)/bin"
+          cmake --preset ${{ matrix.preset }} -DCMAKE_OSX_SYSROOT="$sdk" \
+            -DCMAKE_C_COMPILER="$toolchain/clang" \
+            -DCMAKE_CXX_COMPILER="$toolchain/clang++" \
+            -DCMAKE_OBJCXX_COMPILER="$toolchain/clang++"
       - run: cmake --build --preset ${{ matrix.preset }} --parallel 2
       - run: build/${{ matrix.preset }}/graphc version
       - run: ctest --preset ${{ matrix.preset }}

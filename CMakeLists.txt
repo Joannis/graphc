@@ -1,6 +1,18 @@
 cmake_minimum_required(VERSION 3.25)
 project(GraphC VERSION 0.2.0 LANGUAGES C CXX)
 
+# AppleClang 17 (Xcode 16.4) can miscompile recursive Value construction and
+# copying at -O3, even in a program linked only to the macOS system libc++.
+# Fail at configure time instead of producing a crashing Release executable.
+if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND
+    CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "17" AND
+    CMAKE_CXX_COMPILER_VERSION VERSION_LESS "18")
+  message(FATAL_ERROR
+    "AppleClang 17 is incompatible with GraphC recursive values. Use the Clang "
+    "compiler from the pinned LLVM 22.1.8 toolchain in a fresh build directory; "
+    "see README.md for macOS configure instructions.")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
