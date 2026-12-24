@@ -1,5 +1,24 @@
 name: GraphC
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '27 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: graphc-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CMAKE_C_COMPILER_LAUNCHER: ccache
+  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+  CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: 512M
+
 permissions:
   contents: read
 jobs:
@@ -7,23 +26,59 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-24.04, preset: release }
-          - { os: macos-15, preset: release }
-          - { os: ubuntu-24.04, preset: sanitize }
+        include: >-
+          ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+            && '[{"os":"ubuntu-24.04","preset":"sanitize"}]'
+            || '[{"os":"ubuntu-24.04","preset":"release"},{"os":"macos-15","preset":"release"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - if: runner.os == 'Linux'
-        run: sudo bash cmake/install-noble.sh
+        run: |
+          sudo bash cmake/install-noble.sh
+          sudo apt-get install -y --no-install-recommends ccache
       - if: runner.os == 'macOS'
-        run: brew install llvm@22 ninja googletest libsodium
+        run: brew install llvm@22 ninja googletest libsodium ccache
+      # Reconfigure and link from scratch. Only ccache may reuse translation units.
+      - name: Identify compiler and dependencies
+        id: tools
+        shell: bash
+        run: |
+          fingerprint() {
+            ccache --version
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              "$(brew --prefix llvm@22)/bin/clang++" --version
+              xcrun --show-sdk-version
+              brew list --formula --versions | grep -E '^(llvm(@22)?|googletest|libsodium) '
+            else
+              c++ --version
+              dpkg-query -W 'llvm-22*' 'libmlir-22*' 'lib*-dev'
+            fi
+          }
+          fingerprint > "$RUNNER_TEMP/toolchain.txt"
+          echo "id=$(shasum -a 256 "$RUNNER_TEMP/toolchain.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: cc-v1-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.preset }}-${{ steps.tools.outputs.id }}-${{ hashFiles('CMakePresets.json', 'cmake/**') }}-${{ github.sha }}
+          restore-keys: |
+            cc-v1-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.preset }}-${{ steps.tools.outputs.id }}-${{ hashFiles('CMakePresets.json', 'cmake/**') }}-
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: runner.os == 'macOS'
+        with:
+          path: ${{ runner.temp }}/z3-wheels
+          key: z3-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('cmake/ci-z3-macos.txt') }}
       - name: Install pinned macOS Z3 solver
         if: runner.os == 'macOS'
         run: |
-          python3 -m pip --isolated install --require-hashes --only-binary=:all: --no-deps \
+          wheels="$RUNNER_TEMP/z3-wheels"
+          if ! compgen -G "$wheels/*.whl" > /dev/null; then
+            python3 -m pip --isolated download --require-hashes --only-binary=:all: --no-deps \
+              --dest "$wheels" -r cmake/ci-z3-macos.txt
+          fi
+          python3 -m pip --isolated install --no-index --find-links "$wheels" --require-hashes --only-binary=:all: --no-deps \
             --target "$RUNNER_TEMP/graphc-z3" -r cmake/ci-z3-macos.txt
           # The wheel uses a bare Mach-O install name. Give the CI-local dylib
           # an absolute identity so all test subprocesses load exactly this solver.
@@ -43,7 +98,9 @@ jobs:
             -DCMAKE_OBJCXX_COMPILER="$toolchain/clang++" \
             -DGRAPHC_Z3_INCLUDE="$RUNNER_TEMP/graphc-z3/z3/include" \
             -DGRAPHC_Z3_LIBRARY="$RUNNER_TEMP/graphc-z3/z3/lib/libz3.dylib"
+      - run: ccache --zero-stats
       - run: cmake --build --preset ${{ matrix.preset }} --parallel 2
+      - run: ccache --show-stats
       - run: build/${{ matrix.preset }}/graphc version
       - name: Check pinned macOS solver version
         if: runner.os == 'macOS'
