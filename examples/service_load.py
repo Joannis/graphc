@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import errno
 import json
 import os
 import resource
@@ -63,7 +64,13 @@ def exercise(binary, peers=1000, workers=4):
             # application response must return to the client that sent its id.
             for i, client in enumerate(clients):
                 client.sendall(f"GET /echo?{i} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
-                client.shutdown(socket.SHUT_WR)
+                try:
+                    client.shutdown(socket.SHUT_WR)
+                except OSError as error:
+                    # A fast response can close the peer before Darwin's
+                    # half-close. Validate the response and server counters below.
+                    if error.errno != errno.ENOTCONN:
+                        raise
             for i, client in enumerate(clients):
                 with client.makefile("rb") as stream:
                     response = stream.read()
