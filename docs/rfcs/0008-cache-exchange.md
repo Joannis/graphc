@@ -46,6 +46,37 @@ The policy is a local signing prerequisite. The signed message still describes
 individual records and their source snapshot. It carries no authority to override
 the consumer's publication policy. Without the option, a partial cache is allowed.
 
+## Transfer only passing tests
+
+Append `--tests-only` to both commands to share deterministic test observations
+without accepting another machine's compiled code or formal results.
+
+```sh
+graphc cache export DB DIR --sign KEY --policy release --tests-only
+graphc cache import FRESH_DB DIR MANIFEST --trust WORKER --tests-only
+```
+
+Use a fresh transfer directory. Keep the signing key private and obtain the
+worker pin and manifest digest independently of the transfer. The producer
+still needs a committed local snapshot and a store free of imported results.
+An explicit policy must pass in lookup-only mode before filtering. The export
+selects only passing `run_test` rows without capability replay. If none qualify,
+the receipt reports zero records and bytes with no manifest. Skip the import
+and run verification normally.
+
+The format and signature are unchanged. Import checks each record and rejects
+the entire batch on any out-of-scope entry. The complete input trace remains
+attached to each test. The consumer checks the current test revision, including
+arguments, expected values, seeds and predicates, and resolves dependencies
+such as fixture bytes and compiled callees locally. Test details can contain
+input and output data. Share them only with authorized readers.
+
+Apply the current graph to the fresh store under its normal policy. A cache
+miss executes the test. A hit is empirical evidence only. Contract checks
+remain independent. Compare `stats.test_reused` (persistent `run_test` hits)
+with `stats.test_executions` (actual invocations of the test evaluator).
+Use `--no-cache` for an independent run.
+
 ## Format 1
 
 All references are lowercase 64-character digests. Files are immutable. Publish temporary

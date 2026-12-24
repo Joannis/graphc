@@ -51,6 +51,54 @@ with tempfile.TemporaryDirectory() as work:
     assert batch["snapshot"] == source["snapshot"]
     manifest = batch["manifest"]
     transfer = ("cache", "import", consumer, remote, manifest)
+
+    # Filtering roots alone would also export compiled objects and proof evidence.
+    # A consumer that opts into tests must reject the entire mixed batch.
+    scope = "--tests-only"
+    assert sum(scope in usage for usage in run("cache", "--help")["usage"]) == 2
+    run(*transfer, "--trust", pin, scope, error="cache_scope")
+    assert scalar(consumer, "SELECT count(*) FROM query_results") == 0
+    assert scalar(consumer, "SELECT count(*) FROM blobs") == 0
+    tests, fresh = root / "tests", root / "fresh.sqlite"
+    send = ("cache", "export", producer, tests, "--sign", key)
+    selected = run(*send, "--policy", "critical", scope)
+    assert selected["tests_only"] and selected["records"] == 1
+    assert selected["verified_policy"] == "critical" and selected["stats"]["query_executions"] == 0
+    assert len(list(tests.iterdir())) == 3  # One observation, a page and a manifest.
+    receive = ("cache", "import", fresh, tests, selected["manifest"], "--trust")
+    run(*receive, other, scope, error="untrusted")
+    run(*receive, pin, "--expect-snapshot", "0" * 64, scope, error="snapshot_mismatch")
+    assert scalar(fresh, "SELECT count(*) FROM query_results") == 0
+    receipt = run(*receive, pin, "--expect-snapshot", source["snapshot"], scope)
+    assert receipt["tests_only"] and receipt["inserted"] == 1
+    assert run(*receive, pin, scope)["inserted"] == 0
+    run("cache", "export", fresh, tests, "--sign", key, scope, error="cache_origin")
+    warm = run("apply", fresh, "--policy", "critical", payload=example)
+    assert warm["ok"] and warm["snapshot"] == source["snapshot"]
+    assert warm["stats"]["test_executions"] == 0 and warm["stats"]["test_reused"] == 1
+    assert warm["stats"]["solver_checks"] == warm["stats"]["compilation_executions"] == 1
+    run("cache", "export", fresh, tests, "--sign", key, scope, error="cache_origin")
+    audited = run("verify", fresh, "--no-cache")
+    assert audited["ok"] and audited["stats"]["test_executions"] == 1
+    assert audited["stats"]["test_reused"] == 0
+
+    # Capability recordings are valid local observations but excluded from CI reuse.
+    replay = root / "replay.sqlite"
+    sensor = Path(fixture).with_name("sensor.json").read_text()
+    recorded = run("apply", replay, "--allow-spec-changes", payload=sensor)
+    assert recorded["stats"]["external_replayed"] == 1
+    empty = root / "empty"
+    replay_export = ("cache", "export", replay, empty, "--sign", key)
+    skipped = run(*replay_export, scope)
+    assert skipped["records"] == skipped["bytes"] == 0 and "manifest" not in skipped
+    assert not list(empty.glob("*"))
+    run("cache", "clear", replay, "--all")
+    assert run(*replay_export, scope)["records"] == 0
+    denied = subprocess.run([cli, *replay_export, "--policy", "default", scope],
+                            capture_output=True, text=True, timeout=30)
+    assert denied.returncode == 2 and not json.loads(denied.stdout)["ok"]
+    assert not list(empty.glob("*"))
+
     run(*transfer, error="usage")
     run(*transfer, "--trust", other, error="untrusted")
     assert scalar(consumer, "SELECT count(*) FROM query_results") == 0

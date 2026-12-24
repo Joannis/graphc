@@ -117,8 +117,9 @@ Value help(std::string_view command = {}) {
       {"cache",
        Array{"graphc cache keygen NEW_KEY",
              "graphc cache export DB DIR --sign KEY [--target TRIPLE] [--module "
-             "UUID] [view] [options]",
-             "graphc cache import DB DIR MANIFEST --trust WORKER [--expect-snapshot DIGEST]",
+             "UUID] [view] [options] [--tests-only]",
+             "graphc cache import DB DIR MANIFEST --trust WORKER [--expect-snapshot DIGEST] "
+             "[--tests-only]",
              "graphc cache clear DB --all"}}};
   if (command.empty())
     return Object{{"commands", std::move(commands)},

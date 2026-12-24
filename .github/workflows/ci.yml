@@ -21,6 +21,7 @@ env:
 
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     strategy:
@@ -122,13 +123,95 @@ jobs:
           python3 tests/Integration/group_jsonl_test.py --bin build/release --extended
           python3 tests/Verification/memory_differential.py --bin build/release --programs 27 -O2
           python3 tests/Verification/memory_differential.py --bin build/release --tables --programs 4 -O2
+      # Only trust pins from a successful main push, never from a downloaded file.
+      - name: Identify the release test environment
+        id: test-env
+        if: runner.os == 'Linux' && matrix.preset == 'release'
+        env:
+          TOOLCHAIN: ${{ steps.tools.outputs.id }}
+        shell: bash
+        run: |
+          fingerprint() {
+            echo "$RUNNER_OS $RUNNER_ARCH release $TOOLCHAIN"
+            sha256sum build/release/graphc build/release/graph-runner
+            ldd build/release/graphc build/release/graph-runner |
+              awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' |
+              sort -u | xargs sha256sum
+          }
+          fingerprint > "$RUNNER_TEMP/test-environment"
+          echo "prefix=graphc-tests-v1-$(sha256sum "$RUNNER_TEMP/test-environment" | cut -d' ' -f1)-" >> "$GITHUB_OUTPUT"
+          echo "source=$(sha256sum examples/release.json | cut -c1-24)" >> "$GITHUB_OUTPUT"
+      - name: Find signed test evidence from main
+        id: pins
+        if: steps.test-env.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: ${{ steps.test-env.outputs.prefix }}
+          SOURCE: ${{ steps.test-env.outputs.source }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          runs=$(gh api "$api/workflows/ci.yml/runs?event=push&branch=main&status=success&per_page=5" |
+            jq -r '.workflow_runs[] | select(.repository.full_name == env.GITHUB_REPOSITORY and
+              .head_repository.full_name == env.GITHUB_REPOSITORY and .path == ".github/workflows/ci.yml" and
+              .event == "push" and .head_branch == "main" and .conclusion == "success") | .id')
+          for run in $runs; do
+            name=$(gh api "$api/runs/$run/artifacts" | jq -r 'first(.artifacts[] |
+              select(.expired == false and (.name | startswith(env.PREFIX)) and
+              (.digest // "" | test("^sha256:[0-9a-f]{64}$"))) | .name) // empty')
+            [[ $name =~ ^${PREFIX}([0-9a-f]{24})-([0-9a-f]{64})-([0-9a-f]{64})$ ]] || continue
+            # Fresh main producers may sign only locally evaluated tests. PRs can reuse subsets.
+            [[ $GITHUB_EVENT_NAME != push || ${BASH_REMATCH[1]} == "$SOURCE" ]] || continue
+            printf 'run=%s\nname=%s\nworker=%s\nmanifest=%s\n' "$run" "$name" \
+              "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" >> "$GITHUB_OUTPUT"
+            break
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        id: restore
+        if: steps.pins.outcome == 'success' && steps.pins.outputs.name != ''
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.pins.outputs.run }}
+          name: ${{ steps.pins.outputs.name }}
+          path: ${{ runner.temp }}/incoming-tests
+          digest-mismatch: error
       - name: Resolve release evidence for the example
+        id: example
         if: matrix.preset == 'release'
+        env:
+          RESTORED: ${{ steps.restore.outcome }}
+          WORKER: ${{ steps.pins.outputs.worker }}
+          MANIFEST: ${{ steps.pins.outputs.manifest }}
+        shell: bash
         run: |
           cli=build/release/graphc
           db="$RUNNER_TEMP/program.sqlite"
-          "$cli" apply "$db" --policy release --jobs 2 < examples/release.json
+          if [[ $RESTORED == success ]] && "$cli" cache import "$RUNNER_TEMP/warm.sqlite" \
+            "$RUNNER_TEMP/incoming-tests" "$MANIFEST" --trust "$WORKER" --tests-only; then
+            db="$RUNNER_TEMP/warm.sqlite"
+          fi
+          time "$cli" apply "$db" --policy release --jobs 2 < examples/release.json | tee "$RUNNER_TEMP/release.json"
           policy=examples/release-policy.json
           "$cli" apply "$db" --policy-file "$policy" --allow-spec-changes < examples/release-api.json
           "$cli" build "$db" --policy-file "$policy" --out "$RUNNER_TEMP/objects" |
             python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and r["verified_policy"] == "custom" and r["units"] == 2 and r["stats"]["query_executions"] == 0'
+          if [[ $RUNNER_OS == Linux && $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/main && $db == "$RUNNER_TEMP/program.sqlite" ]]; then
+            key="$RUNNER_TEMP/producer.gckey"
+            trap 'rm -f "$key"' EXIT
+            worker=$("$cli" cache keygen "$key" | jq -er .worker)
+            commit=$(jq -er .committed "$RUNNER_TEMP/release.json")
+            manifest=$("$cli" cache export "$db" "$RUNNER_TEMP/outgoing-tests" --sign "$key" \
+              --snapshot "$commit" --policy release --tests-only | jq -r '.manifest // empty')
+            if [[ -n $manifest ]]; then
+              echo "pins=$worker-$manifest" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.example.outputs.pins != ''
+        with:
+          name: ${{ steps.test-env.outputs.prefix }}${{ steps.test-env.outputs.source }}-${{ steps.example.outputs.pins }}
+          path: ${{ runner.temp }}/outgoing-tests
+          if-no-files-found: error
+          retention-days: 7

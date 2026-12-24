@@ -1222,6 +1222,47 @@ workers authorized to supply native code and evidence. The
 [manual CI handoff](.github/workflows/handoff.yml) uses separate Linux and macOS
 runners and transfers only synthetic graph examples and signed caches.
 
+### Reuse node tests across CI runners
+
+For a source project, start a trusted producer with a fresh store. The
+[tasks example](#run-a-parallel-command) works in an empty directory.
+`install` commits the snapshot needed for export. `test` alone leaves the
+source changes uncommitted.
+
+```sh
+graphc init --template tasks
+graphc install --policy critical
+work=$(mktemp -d)
+graphc cache keygen "$work/worker.gckey"
+graphc cache export .graphc/graph.sqlite "$work/tests" --sign "$work/worker.gckey" --policy critical --tests-only
+```
+
+Transfer only `$work/tests` as the cache. Keep the private key out of the
+artifact and discard it after signing. On another compatible runner, check
+out the sources and lockfile with no local store. Set `TESTS` to the restored
+directory and get `WORKER` and `MANIFEST` from the **trusted producer outputs**
+independently of the downloaded files.
+
+```sh
+mkdir -p .graphc
+graphc cache import .graphc/graph.sqlite "$TESTS" "$MANIFEST" --trust "$WORKER" --tests-only
+graphc test --locked --policy critical
+graphc test --locked --policy critical --no-cache
+```
+
+Compare `stats.test_reused` and `stats.test_executions`. The last command
+reruns all tests as a control. Only passing deterministic test observations
+can travel this way. GraphC checks their inputs and dependency traces again.
+Proof obligations and native builds still run locally. If evidence is absent,
+incompatible or rejected, run from a fresh store. Never sign an imported store.
+
+[GraphC CI](.github/workflows/ci.yml) applies this to the public Linux release
+example. It checks the last five successful `main` pushes for a compatible
+artifact using GitHub's authenticated workflow metadata. On a miss or a
+changed example, `main` publishes fresh evidence for seven days. Pull requests
+can reuse unchanged tests across edits. The compiler test suites still run
+in full.
+
 ## Measure incremental work
 
 Use `--jobs 4` with `graphc verify`, `graphc build`, `graphc call`, `graphc apply`, `graphc session`

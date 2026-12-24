@@ -3,8 +3,9 @@
 #include "graphc/Semantics/Module.h"
 
 namespace graphc {
+using CacheScope = CacheExchange::Scope;
 namespace {
-Value publish(int argc, char **argv) {
+Value publish(int argc, char **argv, CacheScope scope) {
   if (!std::filesystem::is_regular_file(argv[3]))
     throw Error("database", "cache export requires an existing store");
   ReadOptions read;
@@ -36,11 +37,15 @@ Value publish(int argc, char **argv) {
   };
   // Look up candidate data roots by UUID. This also covers unused
   // declarations without materializing opaque fixture chunks.
-  for (auto id : engine.view().select({NodeKind::Constant}))
-    collect(id, "constant_value");
-  for (auto id :
-       engine.view().select({NodeKind::Module, NodeKind::Function, NodeKind::Type,
-                             NodeKind::Test, NodeKind::Contract, NodeKind::Proof})) {
+  if (scope == CacheScope::All)
+    for (auto id : engine.view().select({NodeKind::Constant}))
+      collect(id, "constant_value");
+  auto roots =
+      scope == CacheScope::TestsOnly
+          ? engine.view().select({NodeKind::Test})
+          : engine.view().select({NodeKind::Module, NodeKind::Function, NodeKind::Type,
+                                  NodeKind::Test, NodeKind::Contract, NodeKind::Proof});
+  for (auto id : roots) {
     const auto &node = engine.view().at(id);
     auto include = [&](std::string_view name) { collect(id, name); };
     switch (node.kind) {
@@ -72,7 +77,9 @@ Value publish(int argc, char **argv) {
       break;
     }
   }
-  auto result = CacheExchange::publish(engine, argv[4], argv[6]).object();
+  auto result = CacheExchange::publish(engine, argv[4], argv[6], scope).object();
+  if (scope == CacheScope::TestsOnly)
+    result["tests_only"] = true;
   result["target"] = options.target.triple;
   read.view.describe(result, source);
   if (read.requirePolicy) {
@@ -87,6 +94,12 @@ Value publish(int argc, char **argv) {
 
 Value cacheCommand(int argc, char **argv) {
   std::string_view op = argv[2];
+  auto scope = CacheScope::All;
+  if ((op == "export" || op == "import") &&
+      std::string_view(argv[argc - 1]) == "--tests-only") {
+    scope = CacheScope::TestsOnly;
+    --argc;
+  }
   if (argc >= 4)
     pathArgument(argv[3]);
   if (argc >= 5 && (op == "export" || op == "import"))
@@ -96,7 +109,7 @@ Value cacheCommand(int argc, char **argv) {
   if (op == "keygen" && argc == 4)
     return Object{{"worker", CacheExchange::createWorker(argv[3]).hex()}};
   if (op == "export" && argc >= 7 && std::string_view(argv[5]) == "--sign")
-    return publish(argc, argv);
+    return publish(argc, argv, scope);
   if (op == "clear" && argc == 5 && std::string_view(argv[4]) == "--all") {
     if (!std::filesystem::is_regular_file(argv[3]))
       throw Error("database", "cache clearing requires an existing store");
@@ -111,11 +124,15 @@ Value cacheCommand(int argc, char **argv) {
     if (argc == 10)
       snapshot = Digest::parse(argv[9]);
     Store store(argv[3]);
-    return CacheExchange::ingest(store, argv[4], manifest, worker, snapshot);
+    auto result =
+        CacheExchange::ingest(store, argv[4], manifest, worker, snapshot, scope).object();
+    if (scope == CacheScope::TestsOnly)
+      result["tests_only"] = true;
+    return result;
   }
-  throw Error(
-      "usage",
-      "graphc cache keygen KEY | export DB DIR --sign KEY [options] | "
-      "import DB DIR MANIFEST --trust WORKER [--expect-snapshot DIGEST] | clear DB --all");
+  throw Error("usage",
+              "graphc cache keygen KEY | export DB DIR --sign KEY [options] [--tests-only] | "
+              "import DB DIR MANIFEST --trust WORKER [--expect-snapshot DIGEST] "
+              "[--tests-only] | clear DB --all");
 }
 } // namespace graphc

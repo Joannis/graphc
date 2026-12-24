@@ -103,12 +103,28 @@ int64_t checkRecord(const Value &identity, const Value &trace) {
   return version;
 }
 
+// checkRecord has already validated the identity and dependency shapes.
+// Require the run_test read of its own revision, including the predicate,
+// arguments and any declared inputs. Keep the complete trace for local replay.
+bool passingTest(const Value &identity, const Value &trace, std::string_view bytes) {
+  if (identity.array()[1].string() != "run_test")
+    return false;
+  const auto &root = trace.array().front().array();
+  if (root[0].string() != "facet" || root[1] != identity.array()[3] ||
+      root[2].string() != "implementation")
+    return false;
+  auto observation = decode(bytes);
+  return observation.at("status").string() == "passed" &&
+         !observation.at("details").object().contains("replay");
+}
+
 struct Publisher {
   Directory &directory;
   Array pages;
   Array records;
   size_t pageSize = 0;
   int64_t version = Legacy;
+  size_t count = 0;
 
   void flush() {
     if (records.empty())
@@ -119,7 +135,8 @@ struct Publisher {
     pageSize = 0;
   }
 
-  void append(detail::Database &db, const QueryResult &result, bool loaded) {
+  void append(detail::Database &db, const QueryResult &result, bool loaded,
+              CacheExchange::Scope scope) {
     Statement query(db, R"sql(
       SELECT identity,trace FROM query_results
       WHERE query_hash=? AND input_hash=? AND output_hash=? AND worker IS NULL
@@ -133,11 +150,7 @@ struct Publisher {
     expect(hash("query", identity) == result.identity &&
            hash("inputs", trace) == result.inputs);
     auto id = decode(identity), deps = decode(trace);
-    version = std::max(version, checkRecord(id, deps));
-    // Keep a page small enough for the canonical decoder even with long traces.
-    auto size = identity.size() + trace.size() + 80;
-    if (records.size() == MaxPageRecords || pageSize + size > PageBudget)
-      flush();
+    auto recordVersion = checkRecord(id, deps);
     // A validated lookup can exceed the payload memo budget. Reread
     // evicted bytes under the existing lock and reject corruption before
     // writing anything derived from those bytes to the remote directory.
@@ -147,16 +160,26 @@ struct Publisher {
       if (hash("blob", restored) != result.output)
         throw Error("corrupt", "blob digest mismatch");
     }
-    auto blob = directory.put("blob", loaded ? result.bytes : restored);
+    const auto &bytes = loaded ? result.bytes : restored;
+    if (scope == CacheExchange::Scope::TestsOnly && !passingTest(id, deps, bytes))
+      return;
+    version = std::max(version, recordVersion);
+    // Keep a page small enough for the canonical decoder even with long traces.
+    auto size = identity.size() + trace.size() + 80;
+    if (records.size() == MaxPageRecords || pageSize + size > PageBudget)
+      flush();
+    auto blob = directory.put("blob", bytes);
     expect(blob == result.output);
     records.emplace_back(Array{std::move(id), std::move(deps), blob.hex()});
     pageSize += size;
+    ++count;
   }
 };
 } // namespace
 
-Value CacheExchange::publish(const Engine &engine, const Path &path, const Path &key) {
-  if (engine.mode != CacheMode::LookupOnly || engine.memo.empty() ||
+Value CacheExchange::publish(const Engine &engine, const Path &path, const Path &key,
+                             Scope scope) {
+  if (engine.mode != CacheMode::LookupOnly || (engine.memo.empty() && scope == Scope::All) ||
       engine.memo.size() > static_cast<size_t>(MaxRecords))
     throw Error("cache_origin", "export requires 1..1000000 validated cache entries");
   auto &store = engine.store;
@@ -183,19 +206,22 @@ Value CacheExchange::publish(const Engine &engine, const Path &path, const Path 
   Directory directory(path);
   Publisher publisher{directory, {}, {}};
   for (const auto &[_, entry] : engine.memo)
-    publisher.append(*store.db, entry.result, entry.loaded);
+    publisher.append(*store.db, entry.result, entry.loaded, scope);
+  if (!publisher.count)
+    return Object{{"snapshot", view.digest().hex()}, {"records", 0}, {"bytes", 0}};
   publisher.flush();
   auto message =
       encode(Array{Protocol, publisher.version, signer.worker().hex(), view.digest().hex(),
-                   engine.memo.size(), std::move(publisher.pages)});
+                   publisher.count, std::move(publisher.pages)});
   auto id = directory.put("cache-attestation", signer.sign(message));
-  return Object{{"version", publisher.version},  {"worker", signer.worker().hex()},
-                {"manifest", id.hex()},          {"snapshot", view.digest().hex()},
-                {"records", engine.memo.size()}, {"bytes", directory.bytes()}};
+  return Object{{"version", publisher.version}, {"worker", signer.worker().hex()},
+                {"manifest", id.hex()},         {"snapshot", view.digest().hex()},
+                {"records", publisher.count},   {"bytes", directory.bytes()}};
 }
 
 Value CacheExchange::ingest(Store &store, const Path &path, Digest manifest,
-                            Digest trustedWorker, std::optional<Digest> expectedSnapshot) {
+                            Digest trustedWorker, std::optional<Digest> expectedSnapshot,
+                            Scope scope) {
   Directory directory(path);
   auto envelope = directory.read("cache-attestation", manifest);
   auto signedValue = exchange::authenticate(envelope, trustedWorker);
@@ -230,6 +256,8 @@ Value CacheExchange::ingest(Store &store, const Path &path, Digest manifest,
       auto output = Digest::parse(row[2].string());
       QueryResult result{key, hash("inputs", trace), output, directory.read("blob", output),
                          true};
+      if (scope == Scope::TestsOnly && !passingTest(row[0], row[1], result.bytes))
+        throw Error("cache_scope", "expected only passing tests without external replay");
       if (Cache::insert(*store.db, result, identity, trace, 0, trustedWorker.hex()))
         ++inserted;
     }
