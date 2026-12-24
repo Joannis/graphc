@@ -51,7 +51,7 @@ jobs:
             if [[ "$RUNNER_OS" == macOS ]]; then
               "$(brew --prefix llvm@22)/bin/clang++" --version
               xcrun --show-sdk-version
-              brew list --versions llvm@22 googletest libsodium
+              brew list --formula --versions | grep -E '^(llvm(@22)?|googletest|libsodium) '
             else
               c++ --version
               dpkg-query -W 'llvm-22*' 'libmlir-22*' 'lib*-dev'
