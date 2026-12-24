@@ -1,37 +1,102 @@
 # GraphC
 
-GraphC is an out-of-tree C++20 compiler infrastructure for persistent, typed semantic graphs.
-Agents can [refactor a graph](#refactor-a-graph) or
-[edit the same function on different branches](#merge-two-edits-to-one-function).
-LLVM and MLIR handle compilation. A local SQLite store holds immutable program
-revisions and the evidence behind reusable work.
+**Change software with evidence, not guesswork.**
 
-The [language and verification guide](docs/language-and-verification.md)
-maps language features to MCP operations and runnable examples.
-The [construction guide](docs/construction.md) follows application
-behavior, transaction checks, native conformance and proof coverage. Try the
-[completion tracker](#verify-and-reload-a-completion-tracker) to test
-one graph against retries, power loss and a live code change.
+Let agents make small changes while you review what changed and see what still
+works. GraphC keeps functions, types, tests and contracts together in a persistent
+program graph, so verification is part of the edit, not an afterthought.
 
-The CLI and MCP use JSON to exchange graph data. For example, this function
-body computes an increment once and uses the result twice.
+**Built by agents, for agents.** The feedback loop is simple:
+
+1. An agent inspects the graph and proposes a typed edit.
+2. GraphC previews the semantic change and returns a review digest.
+3. The agent stages that review and runs the applicable tests and proof obligations.
+4. Failed checks and available counterexamples guide the next edit.
+5. The agent commits under the chosen verification policy when its checks pass.
+   You can review the change and its evidence rather than trust the agent's account.
+
+A passed contract establishes the property it specifies, not every behavior a
+person might have intended. Unsupported or unresolved proofs are not proof of
+correctness. See the [agent workflow](docs/agents.md) for the concrete API.
+
+GraphC is experimental C++20 compiler infrastructure built on LLVM and MLIR.
+A local SQLite store holds immutable program revisions and the evidence behind
+reusable work. You can interact through a CLI or connect your coding tools over
+MCP. GraphC stores program and verification data locally.
+
+[Try it](#try-it) · [Build](#build-from-a-clean-checkout) ·
+[Work with MCP](#use-graphc-with-mcp) ·
+[Application examples](docs/construction.md) · [Language reference](docs/language-and-verification.md)
+
+## What you can do
+
+- **Change a function without losing its identity.** Review the semantic diff,
+  [refactor a graph](#refactor-a-graph), or
+  [merge two edits to one function](#merge-two-edits-to-one-function).
+- **See what still checks out.** Attach tests and contracts directly to program
+  identities, inspect failed obligations, and
+  [prove a rewrite preserves behavior](#prove-a-rewrite-preserves-behavior)
+  where the proof is supported. GraphC tracks which results can be reused.
+- **Turn a checked program into software you can run.** Build native executables
+  and libraries, build a [standalone HTTP server](#build-a-standalone-http-server),
+  or explore supported WebAssembly and device targets.
+
+The [completion tracker](#verify-and-reload-a-completion-tracker) is an example of
+what this looks like in practice: one graph, checked behavior under retries and
+power loss, and a live code change. See the [validation record](docs/validation.md)
+for test coverage and the [benchmark results](benchmarks/RESULTS.md) for measured
+incremental work.
+
+GraphC builds the **0.2.0 development version**. Store and semantic formats are
+still evolving. Opening an older store upgrades it to schema 7;
+[back up the store first](docs/upgrade.md). GraphC is distributed under the
+[MIT License](LICENSE). Third-party dependencies retain their own licenses.
+
+The CLI and MCP exchange JSON. For example, this function body computes an
+increment once and uses the result twice:
 
 ```json
 ["let", ["add", ["arg", 0], 1], ["mul", ["local", 0], ["local", 0]]]
 ```
 
-`let` is a [graph operation](docs/rfcs/0015-local-values-and-folds.md).
-Its first operand supplies a value to its second operand. Both `local`
-expressions refer to the same value by scope depth. With argument `4`,
-the result is `25`. The graph needs no variable name or source file.
+With argument `4`, it returns `25`. Both `local` expressions read the same
+immutable value by scope depth. The graph needs no variable name or source file.
+See [local values](docs/rfcs/0015-local-values-and-folds.md) for the exact semantics.
 
-This tree builds the **0.2.0 development version**. Opening an older store
-upgrades it to schema 7. [Back up the store first](docs/upgrade.md).
-`graphc version` reports the pinned compiler, runtime libraries, targets,
+## Try it
+
+After [building GraphC](#build-from-a-clean-checkout), run this from the repository
+root. [`examples/release.json`](examples/release.json) declares two functions,
+two tests and two contracts. It builds a function that increments its input twice.
+
+```sh
+work=$(mktemp -d)
+build/dev/graphc apply "$work/program.sqlite" --policy release < examples/release.json
+build/dev/graphc run "$work/program.sqlite" --entry twice -- 40
+build/dev/graphc build "$work/program.sqlite" --entry twice --policy release --exe "$work/twice"
+"$work/twice" 40
+```
+
+The isolated run reports `"result":42`; the native executable prints `42`.
+The release policy checks the attached obligations before building. The native
+executable runs under the caller's privileges, so use `graphc run` to evaluate
+untrusted graph edits. See [the first-program guide](#build-your-first-native-program)
+for embedding, protected interfaces and release evidence.
+
+## Explore further
+
+| If you want to… | Start here |
+| --- | --- |
+| Integrate a coding agent | [MCP guide](#use-graphc-with-mcp), [agent API](docs/agents.md) |
+| Learn the language and standard library | [Language and verification](docs/language-and-verification.md), [stdlib](docs/stdlib.md) |
+| Build a checked application | [Construction guide](docs/construction.md), [examples below](#start-a-source-application) |
+| Understand correctness checks | [Proof of a rewrite](#prove-a-rewrite-preserves-behavior), [completion tracker](#verify-and-reload-a-completion-tracker) |
+| Inspect the implementation | [Architecture](docs/architecture.md), [invariants](docs/invariants.md), [scope](#scope) |
+| See evidence behind performance and coverage claims | [Validation record](docs/validation.md), [incremental benchmarks](benchmarks/RESULTS.md) |
+| Propose a change | [Contributing](CONTRIBUTING.md) |
+
+`graphc version` reports the pinned compiler, runtime libraries, supported targets,
 semantic format and compatibility versions.
-
-See the [standard library](docs/stdlib.md), [acceptance demos and validation record](docs/validation.md), the
-[agent API](docs/agents.md) and [measured incremental costs](benchmarks/RESULTS.md).
 
 ## Build from a clean checkout
 
@@ -61,12 +126,7 @@ CMake's SQLite header search on the same SDK.
 ```sh
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 toolchain="$(brew --prefix llvm@22)/bin"
-cmake -S . -B build/clang-shared -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_SHARED_LIBS=ON -DCMAKE_OSX_SYSROOT="$SDKROOT" \
-  -DCMAKE_C_COMPILER="$toolchain/clang" -DCMAKE_CXX_COMPILER="$toolchain/clang++" \
-  -DCMAKE_OBJCXX_COMPILER="$toolchain/clang++"
-cmake --build build/clang-shared --parallel 4
-ctest --test-dir build/clang-shared --output-on-failure
+export CC="$toolchain/clang" CXX="$toolchain/clang++" OBJCXX="$toolchain/clang++"
 ```
 
 On Ubuntu 24.04 x86-64, the following script adds the signed
@@ -77,7 +137,9 @@ Read the script before using it on a shared machine.
 sudo bash cmake/install-noble.sh
 ```
 
-Build and run the test suite from the repository root.
+Build and run the test suite from the repository root, using the macOS compiler
+environment above on macOS. If the build directory was previously configured with
+a different compiler, use a fresh build directory.
 
 ```sh
 cmake --preset dev
@@ -102,17 +164,16 @@ and Python's SQLite module with SQLite 3.37+. When the toolchain supplies
 [lit](https://llvm.org/docs/CommandGuide/lit.html), CTest uses it to run the dialect
 fixtures. Otherwise a Python driver runs the same inputs and FileCheck assertions.
 
-## Use GraphC in Codex or Claude Code
+## Use GraphC with MCP
 
 Put the development build on your shell path from the repository root.
-Register the server once in each client you use. Either command works
-without database or package arguments. See the [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
-and [Claude Code](https://code.claude.com/docs/en/mcp) registration guides.
+GraphC exposes the local `graph-mcp` stdio server to MCP clients. Register it
+once in [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli); no database
+or package arguments are needed.
 
 ```sh
 export PATH="$PWD/build/dev:$PATH"
 codex mcp add graphc -- "$(command -v graph-mcp)"
-claude mcp add --transport stdio --scope user graphc -- "$(command -v graph-mcp)"
 ```
 
 In a trusted project, run `graphc init` once for the verified standard
@@ -127,11 +188,9 @@ Show me how to find capabilities without using the shell.” See
 [Codex project instructions](docs/agents.md#codex) to make MCP the default
 for GraphC work.
 
-In Claude Code, check `/mcp` for `graphc`, then try “List up to five functions
-in this GraphC project.” Look for a `graph_search` tool call. The server
-asks Claude to prefer MCP for graph work and [load two discovery tools
-up front](docs/agents.md#claude-code). Keep using the CLI for setup and
-linking standalone executables.
+Other clients that support MCP over stdio can launch `graph-mcp` directly.
+See the [agent API](docs/agents.md#mcp-stdio) for project discovery, tools and
+transport details. Keep using the CLI for setup and linking standalone executables.
 
 The CLI can also create a project with `graphc init path/to/app`. Keep
 `.graphc/graphc.lock` and `.graphc/.gitignore` to restore the same packages

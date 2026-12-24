@@ -90,8 +90,13 @@ Rebuild `graph-mcp`, check the registered path and restart the session.
 
 ### Claude Code
 
-Use the [one-time registration](../README.md#use-graphc-in-codex-or-claude-code)
-and start a new session after rebuilding `graph-mcp`. The server asks
+With the development build on your path, register the stdio server once:
+
+```sh
+claude mcp add --transport stdio --scope user graphc -- "$(command -v graph-mcp)"
+```
+
+Then start a new session after rebuilding `graph-mcp`. The server asks
 Claude Code to [load two tools up front](https://code.claude.com/docs/en/mcp#mark-a-tool-to-load-upfront-or-stay-deferred)
 when the launcher exposes them. `graph.describe` explains GraphC syntax and
 provides examples. `graph.search` finds nodes by name or UUID. The other tools
@@ -111,7 +116,7 @@ An explicit `--db` selects that store even when the working directory changes.
 
 ### Project discovery
 
-Register [`graph-mcp` once](../README.md#use-graphc-in-codex-or-claude-code)
+Register [`graph-mcp` once](../README.md#use-graphc-with-mcp)
 and launch the client in a trusted working directory. `graph-mcp --show-project`
 prints the selected root, database path, existence flag and optional sources.
 Detection uses the server process's working directory when it starts.
@@ -222,6 +227,18 @@ the impact and pass the returned `review` and a transaction handle to
 Use `refs.inc` from the preview to call the new increment function by UUID. [Batch names](rfcs/0034-batch-references.md)
 exist only within one request. Supply `refs` again to refer to existing
 nodes or to choose reproducible logical IDs.
+
+When `graph.commit` or CLI `graphc apply` returns `ok: false`, inspect both
+`results` and `diagnostics`. A well-typed implementation that fails a test can
+have no diagnostics. Each failed obligation in `results` names its `subject`,
+`obligation`, `kind`, `status` and `details`. Fixed-case tests include the
+arguments and, when execution returns a value, `expected` and `actual`; sampled
+properties can include a `counterexample`. Large values may be represented by
+identities rather than full data. Treat these as repair feedback for the body,
+not permission to modify a specification or weaken a gate. For a syntax or
+request error inspect the separate `error` and `location` when available.
+A rejected commit publishes nothing and keeps the MCP draft open. For a CLI
+rejection, correct the changes, preview again and apply with the new review.
 
 For a [shared type](rfcs/0036-shared-layouts.md), request
 `graph.describe` with topic `layout`. Its `change` creates a type
@@ -779,7 +796,10 @@ Call `graph.repair` with a local function `id`, optionally `tx` and
 `request: {"path":"/1","edits":1,"candidates":96,"attempts":12}`.
 An `expression_id` can replace `path`. Inspect `witnesses`, `search` and,
 if blocked, `policy_rejection`. Only `verified` offers a revision-guarded edit.
-Preview its `changes` with `graph.batch`, then review and commit normally.
+Preview its `changes` with `graph.preview` using the same `tx`, inspect the
+returned diff and review, then use `graph.stage_review` with `tx` and `review`
+in the same session (or replay `graph.batch` with `if_review`). Call
+`graph.commit` separately.
 See [RFC 0115](rfcs/0115-counterexample-guided-repair.md).
 
 ### Infer a contract or extract a shared function
@@ -1554,6 +1574,10 @@ specification access. A whole-snapshot policy still checks each contract.
 
 Use [the expression grammar](rfcs/0004-executable-semantics.md) for bodies. A contract
 payload has `subject` and `contract` with `requires`, `ensures` and `assumptions`.
+Use Boolean graph expressions in `requires` and `ensures`. `assumptions` is a
+list of proved contract UUID references (or `$name` batch references, resolved
+before validation), not expressions or argument names. Use `[]` for a
+contract that depends on no other contract.
 The last field lists distinct callee contract UUIDs. Supply at least one per
 direct callee. Each must be proved, their preconditions must cover every
 reachable call, and overlapping cases contribute all their guarantees.

@@ -810,7 +810,9 @@ const std::vector<Method> &methods() {
       {"graph.verify",
        "Resolve a policy on the whole view or on one module. Use id to check a single "
        "function, type, typed constant or obligation. "
-       "Use verbose to include successful results.",
+       "On ok:false, inspect results for failed or unproved obligations (details includes "
+       "test arguments and expected/actual or a counterexample where available). "
+       "Diagnostics are separate. Use verbose to include successful results.",
        {},
        view({"id", "module", "policy", "verbose"}, true)},
       {"graph.discover_invariants",
@@ -1062,7 +1064,9 @@ const std::vector<Method> &methods() {
        view({"from", "id"}, true)},
       {"graph.commit",
        "Verify and publish the draft if the branch head is unchanged. Failed checks keep the "
-       "draft open.",
+       "draft open. On ok:false, inspect results for failed or unproved obligations and "
+       "diagnostics for separate errors; an empty diagnostics array does not imply success. "
+       "Repair the implementation and retry without weakening the obligations.",
        {"tx"},
        {}},
       {"graph.branch",

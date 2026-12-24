@@ -376,10 +376,13 @@ Value describe(const SessionOptions &options, const Value &args) {
          "graph.generalize request.subjects. Request replace only for proven rewrites."},
         {"repair",
          Object{{"path", "/1"}, {"edits", 1}, {"candidates", 96}, {"attempts", 12}}},
-        {"workflow", "Call graph.repair on a local pure function with a failing contract. "
-                     "Optional request.path or expression_id focuses search on a subtree. "
-                     "Inspect witness keys and proposed edits. Preview changes with "
-                     "graph.batch before committing."},
+        {"workflow",
+         "Call graph.repair on a local pure function with a failing contract. "
+         "Optional request.path or expression_id focuses search on a subtree. "
+         "Inspect witness keys and proposed edits. Use graph.preview with the "
+         "same tx and changes, inspect its diff and review, then graph.stage_review "
+         "with tx and review in the same session (or replay graph.batch with "
+         "if_review). Call graph.commit separately."},
         {"scope", "Concrete witnesses prune only. The reviewed contracts, tests, protected "
                   "assertions and launch policy must hold for the proposal."}};
   if (topic == "pgo")
@@ -1471,9 +1474,11 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"projection", "Set projection to graphc.guarantee/1 beside contract. List 1..16 "
                        "proved assumptions for the same pure inline subject. Only the "
                        "requested domain and postcondition flow to downstream proofs."},
-        {"assumptions", "One or more proved contract UUIDs per direct callee. The "
-                        "preconditions must cover each reachable call. All applicable "
-                        "guarantees hold together."},
+        {"assumptions",
+         "Proved contract UUID references, not predicates. Use [] if none; "
+         "put predicates in requires or ensures. Use one or more proved contracts "
+         "per direct callee; preconditions must cover each reachable call. All applicable "
+         "guarantees hold together."},
         {"structural_induction",
          "Omit self assumptions. Pure self-calls must meet the precondition and decrease "
          "[node_count,tree] on the first recursive variant parameter. Use the same measure "

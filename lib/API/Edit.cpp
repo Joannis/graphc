@@ -80,10 +80,20 @@ Node buildNode(NodeID uuid, NodeKind kind, Value payload, Value meta, const Valu
     return testNode(uuid, std::move(payload), std::move(meta));
   case NodeKind::Contract:
     return contractNode(uuid, std::move(payload), std::move(meta));
-  case NodeKind::Proof:
+  case NodeKind::Proof: {
     if (payload.object().size() != 1)
       throw Error("proof", "expected a contract reference", uuid.str());
-    return makeProof(uuid, id(payload, "contract"), std::move(meta));
+    NodeID contractId;
+    try {
+      contractId = id(payload, "contract");
+    } catch (const Error &e) {
+      if (e.code == "identity")
+        throw Error("identity", "payload.contract: expected a contract UUID or $name",
+                    uuid.str());
+      throw;
+    }
+    return makeProof(uuid, std::move(contractId), std::move(meta));
+  }
   default:
     break;
   }

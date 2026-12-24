@@ -165,7 +165,9 @@ Value help(std::string_view command = {}) {
   if (command == "preview" || command == "apply")
     result["input"] = "Read a graph.preview changes batch or a graph.refactor steps plan. "
                       "Set equivalence to true on a plan to require a proof. "
-                      "Pin the preview digest with if_review when applying.";
+                      "Pin the preview digest with if_review when applying. "
+                      "On verification rejection inspect results[].details (test arguments, "
+                      "expected/actual or counterexamples where available), not only diagnostics.";
   if (command == "run")
     result["stream"] =
         "Use --stream --stdin with one initial state argument. A (mut<State>, i64, bool) -> "

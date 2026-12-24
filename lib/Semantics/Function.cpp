@@ -367,8 +367,16 @@ Signature Signature::fromPayload(const Value &v, const Type::Resolver &resolve) 
   return sig;
 }
 Signature Signature::parse(const Value &v, const Type::Resolver &resolve) {
-  auto sig = CallInterface::parse(v, resolve);
-  return {std::move(sig.parameters), std::move(sig.result)};
+  try {
+    auto sig = CallInterface::parse(v, resolve);
+    return {std::move(sig.parameters), std::move(sig.result)};
+  } catch (const Error &e) {
+    auto error = e;
+    if (error.location &&
+        (error.location->field == "result" || error.location->field == "params"))
+      error.location->field = "interface." + error.location->field;
+    throw error;
+  }
 }
 Value CallInterface::value() const {
   Array params;
@@ -385,9 +393,21 @@ Value CallInterface::value() const {
 CallInterface CallInterface::parse(const Value &v, const Type::Resolver &resolve) {
   if (v.object().size() != 2 || v.at("params").array().size() > MaxParameters)
     throw Error("signature", "expected params (up to 8) and result");
-  CallInterface sig{{}, Type::parse(v.at("result"), resolve)};
-  for (const auto &p : v.at("params").array())
-    sig.parameters.push_back(Type::parse(p, resolve));
+  auto resultType = [&]() {
+    try {
+      return Type::parse(v.at("result"), resolve);
+    } catch (const Error &e) {
+      throw detail::located(e, "result", v.at("result"), v.at("result"));
+    }
+  }();
+  CallInterface sig{{}, std::move(resultType)};
+  for (const auto &p : v.at("params").array()) {
+    try {
+      sig.parameters.push_back(Type::parse(p, resolve));
+    } catch (const Error &e) {
+      throw detail::located(e, "params", v.at("params"), p);
+    }
+  }
   if (sig.inputWidth() > MaxSlots)
     throw Error("signature", "parameter list exceeds 64 scalar slots");
   if (sig.result.borrowed())

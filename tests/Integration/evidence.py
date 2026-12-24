@@ -65,6 +65,14 @@ with tempfile.TemporaryDirectory() as work:
         no_work(failures)
         blocked = call("commit", tx=tx, error=True)
         assert blocked["stats"]["test_executions"] == 1 and "committed" not in blocked
+        # A valid body with a wrong value needs behavioral feedback, not a syntax diagnostic.
+        assert blocked["ok"] is False and blocked["diagnostics"] == [], blocked
+        assert len(blocked["results"]) == 1, blocked
+        failed = blocked["results"][0]
+        assert (failed["obligation"], failed["subject"], failed["kind"], failed["status"]) == (
+            bad, other, "test", "failed")
+        details = failed["details"]
+        assert (details["args"], details["expected"], details["actual"]) == ([42], 42, 3)
         assert call("evidence", tx=tx, id=bad)["items"][0]["status"] == "failed"
         call("mutate", id=other, body=ARG, tx=tx)
         commit = call("commit", tx=tx)["committed"]

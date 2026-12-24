@@ -212,7 +212,47 @@ def assertion_review(db):
         assert call("execute", id=ids["guarded"], args=[15], error=True)["error"] == "assertion"
 
 
+def proof_reference(db):
+    seed = json.loads((examples / "increment.json").read_text())
+    proof_id = "10000000-0000-4000-8000-000000000004"
+    contract_id = seed["changes"][2]["args"]["id"]
+
+    def proof(reference):
+        return {"op": "graph.create", "args": {
+            "id": proof_id, "kind": "proof", "payload": {"contract": reference}}}
+
+    def proposal(reference):
+        return {"changes": [*seed["changes"], proof(reference)]}
+
+    rejected = run("preview", db, proposal("increment"), code=1)
+    assert rejected["error"] == "identity" and rejected["node"] == proof_id, rejected
+    assert "payload.contract" in rejected["message"]
+    assert "contract UUID or $name" in rejected["message"]
+    rejected_apply = run("apply", db, proposal("increment"), code=1)
+    assert rejected_apply["error"] == "identity" and rejected_apply["node"] == proof_id
+    assert "committed" not in rejected_apply
+    unknown = run("preview", db, proposal("$missing"), code=1)
+    assert unknown["error"] == "reference"
+    with Client(mcp, db, "--structured-only") as client:
+        bad = client.call("preview", error=True, **proposal("increment"))
+        assert bad["error"] == "identity" and bad["node"] == proof_id
+        assert "payload.contract" in bad["message"]
+        assert "contract UUID or $name" in bad["message"]
+
+    # The same proof works with both supported reference representations.
+    valid = preview(db, proposal(contract_id))
+    named = json.loads(json.dumps(seed))
+    named["changes"][2]["args"]["id"] = "$rule"
+    named["changes"].append(proof("$rule"))
+    named["refs"] = {"rule": contract_id}
+    resolved = preview(db, named)
+    assert valid["snapshot"] == resolved["snapshot"]
+    applied = run("apply", db, {**proposal(contract_id), "if_review": valid["review"]})
+    assert applied["ok"] and applied["snapshot"] == valid["snapshot"]
+
+
 with tempfile.TemporaryDirectory() as work:
+    proof_reference(Path(work) / "proof-reference.sqlite")
     assertion_review(Path(work) / "guard.sqlite")
     database = Path(work) / "preview.sqlite"
     interactive(database, command_line(database))

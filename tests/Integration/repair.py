@@ -79,7 +79,11 @@ def negative(call):
 def run(binary, db):
     with Client(binary, db, *FLAGS) as agent:
         call = agent.call
-        assert call("describe", topic="construction")["repair"]["edits"] == 1
+        description = call("describe", topic="construction")
+        assert description["repair"]["edits"] == 1
+        workflow = description["workflow"]
+        assert "graph.preview" in workflow and "graph.stage_review" in workflow
+        assert "graph.commit" in workflow and "Preview changes with graph.batch" not in workflow
         tx = fixture(call)
         first = positive(call, tx)
         focus = call("expressions", id=ROOT, tx=tx)["items"][1]["expression_id"]
@@ -98,7 +102,13 @@ def run(binary, db):
         for key in ("changes", "candidate", "search", "witnesses", "evidence"):
             assert fresh[key] == first[key], key
         assert fresh["stats"]["test_executions"] and fresh["stats"]["solver_checks"]
-        cold.call("batch", tx=tx, changes=first["changes"])
+        rev_before = cold.call("query", tx=tx, id=ROOT)["revision"]
+        plan = cold.call("preview", tx=tx, changes=first["changes"])
+        assert not plan["staged"]
+        assert cold.call("query", tx=tx, id=ROOT)["revision"] == rev_before
+        assert cold.call("verify", tx=tx, id=ROOT, error=True)["ok"] is not True
+        staged = cold.call("stage_review", tx=tx, review=plan["review"])
+        assert staged["staged"]
         assert search(cold.call, tx)["status"] == "already_proven"
         assert cold.call("commit", tx=tx)["ok"]
         assert cold.call("execute", id=ROOT, args=[0])["result"] == 5
