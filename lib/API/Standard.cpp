@@ -3,6 +3,9 @@
 #include "graphc/Verification/Library.h"
 #include <initializer_list>
 #include <string_view>
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+#include "../../tests/Diagnostics/CatalogProfile.h"
+#endif
 
 namespace graphc::api::standard {
 namespace {
@@ -129,6 +132,15 @@ Value build(Store &store, const SessionOptions &options, std::vector<Artifact> &
   Array reports;
   std::vector<Release> catalog;
   std::set<std::string, std::less<>> needed;
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+  // Public full-catalog fixture only: never profile project-specific callers.
+  auto profile = [&](size_t release, std::string_view phase, std::string_view event,
+                     const Value *report = nullptr) {
+    if (!project && !bootstrap)
+      diagnostic::catalogEvent(release, options.cache == CacheMode::Disabled, phase, event, report);
+  };
+  profile(0, "build", "begin");
+#endif
   // An init lock records the newest bundled release per package at
   // creation. A later recipe must not change the old index or add proofs
   // and dependencies to the work needed for a repair.
@@ -163,38 +175,68 @@ Value build(Store &store, const SessionOptions &options, std::vector<Artifact> &
       continue;
     if (bootstrap && !available(Manifest::parse(source.at("manifest"))))
       continue;
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+    auto release = reports.size() + 1;
+    profile(release, "release", "begin");
+#endif
     LibrarySource library(source);
     // A project may already contain an application and earlier versions.
     // Recipes always start with an empty graph, sharing only query storage.
     auto draft = std::make_unique<Transaction>(store.scratch(store.head().subset({})));
     Object entry{{"manifest", library.manifest.value()}};
     if (!library.manifest.dependencies.empty()) {
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+      profile(release, "dependencies", "begin");
+#endif
       auto lock = resolve(library.manifest, catalog);
       auto linked = plan(store, *draft, lock, read,
                          {options.runner, options.target, options.cache, Policy::Tested,
                           Access::Specification, options.solver, options.jobs});
-      if (!linked.transaction)
+      if (!linked.transaction) {
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+        profile(release, "dependencies", "failed");
+#endif
         return linked.result;
+      }
       entry["dependencies"] = linked.result.at("verification");
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+      profile(release, "dependencies", "end", &entry.at("dependencies"));
+#endif
       draft = std::move(linked.transaction);
     }
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+    profile(release, "verification", "begin");
+#endif
     for (const auto &node : library.nodes)
       draft->putExact(node);
     Engine engine(store, draft->preview(), options.cache);
     registerVerification(engine, options.target, options.runner, options.solver);
     auto report = verify(engine, Policy::Tested, options.jobs);
     entry["verification"] = report.value(engine);
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+    profile(release, "verification", "end", &entry.at("verification"));
+#endif
     if (!report.ok()) {
       entry["ok"] = false;
       return entry;
     }
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+    profile(release, "pack", "begin");
+#endif
     auto artifact = pack(engine.view(), library.manifest);
     entry["digest"] = artifact.release.digest.hex();
     entry["bytes"] = artifact.bytes.size();
     catalog.push_back(artifact.release);
     artifacts.push_back(std::move(artifact));
     reports.emplace_back(std::move(entry));
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+    profile(release, "pack", "end");
+    profile(release, "release", "end");
+#endif
   }
+#ifdef GRAPHC_CATALOG_DIAGNOSTIC
+  profile(0, "build", "end");
+#endif
   return Object{{"ok", true}, {"releases", std::move(reports)}};
 }
 

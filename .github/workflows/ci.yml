@@ -15,25 +15,21 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo bash cmake/install-noble.sh
-      - run: cmake --preset sanitize -DCMAKE_CXX_FLAGS=-DGRAPHC_PRUNE_DIAGNOSTIC
+      - run: cmake --preset sanitize -DCMAKE_CXX_FLAGS=-DGRAPHC_CATALOG_DIAGNOSTIC
       - run: cmake --build --preset sanitize --parallel 2
-      - run: build/sanitize/graphc version
-      - name: Build offline comparison helper (same sanitizer flags and solver)
-        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/Diagnostics/prune_compare.cpp -lz3 -o "$RUNNER_TEMP/prune_compare"
-      - name: Capture actual timeout queries, then compare offline (public synthetic fixtures only)
+      - name: Confirm exact prior LLVM, MLIR and Z3 versions
+        run: |
+          build/sanitize/graphc version | python3 -c 'import json,sys; v=json.load(sys.stdin); print({k:v[k] for k in ("llvm","mlir","z3")}); assert (v["llvm"],v["mlir"],v["z3"]) == ("22.1.8","22.1.8","4.8.12.0")'
+      - name: Profile complete public catalog only (unchanged 150/480/600-second caps)
         shell: bash
         run: |
           set -uo pipefail
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/graphc-prune.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/graphc-catalog.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           status=0
-          for fixture in loop io; do
-            mkdir "$scratch/$fixture"
-            GRAPHC_SYNTHETIC_PRUNE_DIR="$scratch/$fixture" ctest --preset sanitize --output-on-failure --verbose -R "^api\.${fixture}_validation$" || status=1
-            echo "Offline comparison: $fixture"
-            timeout 30s "$RUNNER_TEMP/prune_compare" "$scratch/$fixture" || status=1
-          done
+          GRAPHC_SYNTHETIC_CATALOG_METRICS="$scratch/metrics.txt" ctest --preset sanitize --output-on-failure --verbose -R '^acceptance\.standard_library_catalog$' || status=1
+          python3 tests/Diagnostics/catalog_summary.py "$scratch/metrics.txt" || status=1
           exit "$status"
         env:
           UBSAN_OPTIONS: halt_on_error=1

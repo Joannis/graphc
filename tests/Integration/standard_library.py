@@ -5,6 +5,9 @@ import base64
 import bisect
 import json
 import math
+import os
+import resource
+import time
 import random
 import statistics
 import string
@@ -124,15 +127,40 @@ class Client:
         if not isinstance(data, bytes):
             data = json.dumps(data).encode()
         uncached_build = args[:2] == ("stdlib", "build") and "--no-cache" in args
-        proc = subprocess.run(
-            [self.cli, *args],
-            input=data,
-            capture_output=True,
-            check=False,
-            # The serial rebuild verifies all 44 releases and their dependency
-            # graphs without reuse. Leave time for the configured build in CTest.
-            timeout=480 if uncached_build else 150,
-        )
+        # Diagnostic-only process measurement. No test assertions or timeouts change.
+        metrics = os.environ.get("GRAPHC_SYNTHETIC_CATALOG_METRICS") if args[:2] == ("stdlib", "build") and error is None else None
+        if metrics:
+            started = time.monotonic_ns()
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
+            status = "interrupted"
+        try:
+            proc = subprocess.run(
+                [self.cli, *args],
+                input=data,
+                capture_output=True,
+                check=False,
+                # The serial rebuild verifies all 44 releases and their dependency
+                # graphs without reuse. Leave time for the configured build in CTest.
+                timeout=480 if uncached_build else 150,
+            )
+            if metrics:
+                status = "completed" if proc.returncode == 0 else "failed"
+        except subprocess.TimeoutExpired:
+            if metrics:
+                status = "timeout"
+            raise
+        finally:
+            if metrics:
+                try:
+                    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+                    with open(metrics, "a") as record:
+                        mode = "uncached" if uncached_build else "cached"
+                        wall = (time.monotonic_ns() - started) // 1000
+                        user = round((after.ru_utime - before.ru_utime) * 1000000)
+                        system = round((after.ru_stime - before.ru_stime) * 1000000)
+                        record.write(f"process {mode} {status} wall_us={wall} end_wall_us={time.monotonic_ns() // 1000} user_us={user} sys_us={system} children_hwm_kib={after.ru_maxrss}\n")
+                except OSError:
+                    pass
         assert proc.returncode == int(bool(error)), (args, proc.stderr[:1500], proc.stdout[:900])
         if error:
             assert not proc.stdout, (args, proc.stdout[:500])
@@ -167,6 +195,14 @@ class Client:
 
     def build_catalog(self, *, compare):
         releases = self.command("stdlib", "list")["releases"]
+        if metrics := os.environ.get("GRAPHC_SYNTHETIC_CATALOG_METRICS"):
+            try:
+                with open(metrics, "a") as record:
+                    for i, release in enumerate(releases[:44], 1):
+                        manifest = release["manifest"]
+                        record.write(f"label {i} {manifest['name']}@{manifest['version']}\n")
+            except OSError:
+                pass
         assert {lib["manifest"]["name"] for lib in releases} == NAMES
         encodings = self.command("stdlib", "list", "std.encoding")["releases"]
         assert [x["manifest"]["version"] for x in encodings] == [
