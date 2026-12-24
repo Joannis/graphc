@@ -14,6 +14,9 @@
 #include <llvm/ADT/APInt.h>
 #include <unordered_map>
 #include <unordered_set>
+#ifdef GRAPHC_PRUNE_DIAGNOSTIC
+#include "../../tests/Diagnostics/PruneCapture.h"
+#endif
 
 namespace graphc::detail {
 namespace {
@@ -525,9 +528,13 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
                                       : "translation_prune_unknown_llvm_ir";
           ctx.event(prefix);
           const auto reason = solver.reason_unknown();
-          if (reason.find("timeout") != std::string::npos)
+          if (reason.find("timeout") != std::string::npos) {
             ctx.event(prefix + "_timeout");
-          else if (reason.find("resource") != std::string::npos ||
+#ifdef GRAPHC_PRUNE_DIAGNOSTIC
+            diagnostic::capturePrune(solver, object, std::min(options.timeoutMs, 25u),
+                                     std::min(options.resourceLimit, 50000u));
+#endif
+          } else if (reason.find("resource") != std::string::npos ||
                    reason.find("rlimit") != std::string::npos)
             ctx.event(prefix + "_resource");
           else if (reason.find("cancel") != std::string::npos)

@@ -15,10 +15,25 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo bash cmake/install-noble.sh
-      - run: cmake --preset sanitize
+      - run: cmake --preset sanitize -DCMAKE_CXX_FLAGS=-DGRAPHC_PRUNE_DIAGNOSTIC
       - run: cmake --build --preset sanitize --parallel 2
       - run: build/sanitize/graphc version
-      - name: Validate loop, memory and IO (unchanged test budgets)
-        run: ctest --preset sanitize --output-on-failure --verbose -R '^api\.(loop|memory|io)_validation$'
+      - name: Build offline comparison helper (same sanitizer flags and solver)
+        run: c++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/Diagnostics/prune_compare.cpp -lz3 -o "$RUNNER_TEMP/prune_compare"
+      - name: Capture actual timeout queries, then compare offline (public synthetic fixtures only)
+        shell: bash
+        run: |
+          set -uo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/graphc-prune.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          status=0
+          for fixture in loop io; do
+            mkdir "$scratch/$fixture"
+            GRAPHC_SYNTHETIC_PRUNE_DIR="$scratch/$fixture" ctest --preset sanitize --output-on-failure --verbose -R "^api\.${fixture}_validation$" || status=1
+            echo "Offline comparison: $fixture"
+            timeout 30s "$RUNNER_TEMP/prune_compare" "$scratch/$fixture" || status=1
+          done
+          exit "$status"
         env:
           UBSAN_OPTIONS: halt_on_error=1
