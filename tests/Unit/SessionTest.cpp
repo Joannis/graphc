@@ -77,6 +77,19 @@ TEST(Wire, StrictNumericJSONAndBoundedFrames) {
   EXPECT_FALSE(readFrame(input, line));
 }
 
+TEST(Wire, Binary64ConversionRoundsOnceAndRejectsOutOfRange) {
+  EXPECT_EQ(parseJSON("1.00000000000000011102230246251565404236316680908203125"),
+            Value(1.0)); // exact midpoint, ties to even
+  EXPECT_EQ(parseJSON("1.00000000000000011102230246251565404236316680908203126"),
+            Value(1.0000000000000002));
+  EXPECT_EQ(parseJSON("2.4703282292062328e-324"),
+            Value(std::numeric_limits<double>::denorm_min()));
+  EXPECT_EQ(parseJSON("-5e-324"), Value(-std::numeric_limits<double>::denorm_min()));
+  EXPECT_EQ(parseJSON("0.0e-9999"), Value(0.0));
+  for (auto number : {"2.4703282292062327e-324", "-1e-400", "1.7976931348623159e308"})
+    EXPECT_THROW(parseJSON(number), Error) << number;
+}
+
 TEST(Wire, EscapedSurrogatePairsRoundTripAcrossAllUnicodePlanes) {
   EXPECT_EQ(parseJSON(R"("\"\\\/\b\f\n\r\t\u0000")").string(),
             std::string("\"\\/\b\f\n\r\t\0", 9));

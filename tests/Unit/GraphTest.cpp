@@ -10,6 +10,15 @@ namespace graphc {
 namespace {
 using enum DependencyKind;
 
+TEST(Encoding, NestedValueCopiesPreserveMapsAndArrays) {
+  Value nested =
+      Object{{"outer", Array{Object{{"inner", Array{Object{{"text", "hello"}}, 7}}}}}};
+  Value copy = nested;
+  EXPECT_EQ(copy, nested);
+  EXPECT_EQ(encode(copy), encode(nested));
+  EXPECT_EQ(decode(encode(copy)), nested);
+}
+
 TEST(Encoding, GoldenDigest) {
   Value value = Object{{"b", Array{true, Value{}}}, {"a", -2}};
   auto bytes = encode(value);
