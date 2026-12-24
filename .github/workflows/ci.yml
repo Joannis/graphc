@@ -15,21 +15,24 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo bash cmake/install-noble.sh
-      - run: cmake --preset sanitize -DCMAKE_CXX_FLAGS=-DGRAPHC_CATALOG_DIAGNOSTIC
+      - run: cmake --preset sanitize -DCMAKE_CXX_FLAGS=-DGRAPHC_PRUNE_REPEAT_DIAGNOSTIC
       - run: cmake --build --preset sanitize --parallel 2
       - name: Confirm exact prior LLVM, MLIR and Z3 versions
         run: |
           build/sanitize/graphc version | python3 -c 'import json,sys; v=json.load(sys.stdin); print({k:v[k] for k in ("llvm","mlir","z3")}); assert (v["llvm"],v["mlir"],v["z3"]) == ("22.1.8","22.1.8","4.8.12.0")'
-      - name: Profile complete public catalog only (unchanged 150/480/600-second caps)
+      - name: Observe actual exact repeat queries in public loop and IO fixtures only
         shell: bash
         run: |
           set -uo pipefail
           umask 077
-          scratch=$(mktemp -d "$RUNNER_TEMP/graphc-catalog.XXXXXXXX")
+          scratch=$(mktemp -d "$RUNNER_TEMP/graphc-repeat.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           status=0
-          GRAPHC_SYNTHETIC_CATALOG_METRICS="$scratch/metrics.txt" ctest --preset sanitize --output-on-failure --verbose -R '^acceptance\.standard_library_catalog$' || status=1
-          python3 tests/Diagnostics/catalog_summary.py "$scratch/metrics.txt" || status=1
+          for fixture in loop io; do
+            echo "Repeat profile: $fixture"
+            GRAPHC_SYNTHETIC_REPEAT_METRICS="$scratch/$fixture.txt" ctest --preset sanitize --output-on-failure --verbose -R "^api\.${fixture}_validation$" || status=1
+            python3 tests/Diagnostics/prune_repeat_summary.py "$scratch/$fixture.txt" || status=1
+          done
           exit "$status"
         env:
           UBSAN_OPTIONS: halt_on_error=1

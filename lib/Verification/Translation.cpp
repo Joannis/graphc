@@ -17,6 +17,9 @@
 #ifdef GRAPHC_PRUNE_DIAGNOSTIC
 #include "../../tests/Diagnostics/PruneCapture.h"
 #endif
+#ifdef GRAPHC_PRUNE_REPEAT_DIAGNOSTIC
+#include "../../tests/Diagnostics/PruneRepeat.h"
+#endif
 
 namespace graphc::detail {
 namespace {
@@ -505,6 +508,9 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       // An inconclusive solver leaves the ordinary expansion limits in force.
       unsigned allowance =
           (sig.effects.input || sig.effects.output || interactions || loop) ? 256 : 0;
+#ifdef GRAPHC_PRUNE_REPEAT_DIAGNOSTIC
+      diagnostic::PruneRepeat repeats(object);
+#endif
       auto unreachable = [&](const Term &path) {
         if (!allowance)
           return false;
@@ -517,9 +523,22 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         z3::solver solver(z);
         configure(solver, {std::min(options.timeoutMs, 25u),
                            std::min(options.resourceLimit, 50000u)});
+#ifdef GRAPHC_PRUNE_REPEAT_DIAGNOSTIC
+        auto formula = domain && simplified;
+        solver.add(formula);
+#else
         solver.add(domain && simplified);
+#endif
         ctx.event("solver_check");
+#ifdef GRAPHC_PRUNE_REPEAT_DIAGNOSTIC
+        auto started = std::chrono::steady_clock::now();
+#endif
         auto status = solver.check();
+#ifdef GRAPHC_PRUNE_REPEAT_DIAGNOSTIC
+        auto solveNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - started).count();
+        bool timedOut = false;
+#endif
         if (status == z3::unknown) {
           ctx.nonReusable();
           // Diagnostic events are not part of the proof artifact or its acceptance.
@@ -530,6 +549,9 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
           const auto reason = solver.reason_unknown();
           if (reason.find("timeout") != std::string::npos) {
             ctx.event(prefix + "_timeout");
+#ifdef GRAPHC_PRUNE_REPEAT_DIAGNOSTIC
+            timedOut = true;
+#endif
 #ifdef GRAPHC_PRUNE_DIAGNOSTIC
             diagnostic::capturePrune(solver, object, std::min(options.timeoutMs, 25u),
                                      std::min(options.resourceLimit, 50000u));
@@ -542,6 +564,9 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
           else
             ctx.event(prefix + "_other");
         }
+#ifdef GRAPHC_PRUNE_REPEAT_DIAGNOSTIC
+        repeats.record(formula, status, timedOut, solveNs);
+#endif
         return status == z3::unsat;
       };
       auto ir =
