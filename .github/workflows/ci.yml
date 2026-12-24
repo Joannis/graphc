@@ -1,5 +1,5 @@
-name: GraphC
-on: [push, pull_request]
+name: Diagnostic-only macOS service load
+on: [push]
 permissions:
   contents: read
 jobs:
@@ -8,9 +8,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, preset: release }
           - { os: macos-15, preset: release }
-          - { os: ubuntu-24.04, preset: sanitize }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -50,28 +48,7 @@ jobs:
         run: |
           build/${{ matrix.preset }}/graphc version |
             python3 -c 'import json,sys; assert json.load(sys.stdin)["z3"].removeprefix("Z3 ") == "4.16.0.0"'
-      - run: ctest --preset ${{ matrix.preset }}
+      # This branch is diagnostic only; the baseline PR retains the full matrix.
+      - run: ctest --preset release -V -R '^acceptance.service$'
         env:
           UBSAN_OPTIONS: halt_on_error=1
-      - name: Check full-sized binary uploads and worker pipelines
-        if: matrix.preset == 'release'
-        run: |
-          python3 tests/Integration/upload.py --bin build/release --extended
-          python3 tests/Integration/fixtures.py --bin build/release --extended
-          python3 tests/Integration/crc32_test.py --bin build/release --extended
-          python3 tests/Integration/base64_test.py --bin build/release --extended
-          python3 tests/Integration/components_test.py --bin build/release --extended
-          python3 tests/Integration/group_records_test.py --bin build/release --extended
-          python3 tests/Integration/group_jsonl_test.py --bin build/release --extended
-          python3 tests/Verification/memory_differential.py --bin build/release --programs 27 -O2
-          python3 tests/Verification/memory_differential.py --bin build/release --tables --programs 4 -O2
-      - name: Resolve release evidence for the example
-        if: matrix.preset == 'release'
-        run: |
-          cli=build/release/graphc
-          db="$RUNNER_TEMP/program.sqlite"
-          "$cli" apply "$db" --policy release --jobs 2 < examples/release.json
-          policy=examples/release-policy.json
-          "$cli" apply "$db" --policy-file "$policy" --allow-spec-changes < examples/release-api.json
-          "$cli" build "$db" --policy-file "$policy" --out "$RUNNER_TEMP/objects" |
-            python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and r["verified_policy"] == "custom" and r["units"] == 2 and r["stats"]["query_executions"] == 0'
