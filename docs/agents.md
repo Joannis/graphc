@@ -456,6 +456,20 @@ Set `influence:true` to test for ignored arguments and a constant implementation
 Inspect `checks` for witnesses and unresolved probes. Use `graph.verify`
 separately to check the body. See [RFC 0091](rfcs/0091-adequacy.md).
 
+In the [adequacy example](../tests/Integration/adequacy.py), a pure
+`(i64, i64) -> i64` function that always returns `0` passes `graph.verify`
+with `requires: true` and `ensures: true`. The contract is total because
+every input admits some result. Suppose the function should return its
+first argument. On `[7,2]` the constant body returns `0` when you expect `7`.
+
+Challenge the contract ID with
+`request: {"intent":["eq",["result"],["arg",0]],"influence":true}`.
+`graph.adequacy` reports `violates_intent` and shows `0` in
+`checks.constant_possible.witness.result`. The solver's example in
+`checks.implies_intent.counterexample` pairs inputs with a result the
+contract permits despite violating the intent. This pair can differ
+from the execution above.
+
 ### Discover inductive or intermediate facts
 
 Use `graph.discover_invariants` with a function or contract ID. For a function,
@@ -802,6 +816,18 @@ in the same session (or replay `graph.batch` with `if_review`). Call
 `graph.commit` separately.
 See [RFC 0115](rfcs/0115-counterexample-guided-repair.md).
 
+If the search runs out of budget, inspect the witnesses before retrying.
+In the [repair examples](../tests/Integration/repair.py), a reversed
+comparison with `request: {"path":"/1","attempts":1}` returns
+`status: "unresolved"`, `search.limit_reached: true`, two witnesses and
+`changes: []`. A separate case has the right comparison but returns
+`2` and `10` where the contract requires `5` and `7`. Searching without a
+path at the default attempt limit with `request: {"edits":2,"candidates":256}`
+returns exactly two edits in `changes[0].args.edits`. Here
+`search.refuted_by_witness` counts over 50 rejected candidates. Count
+`witnesses` separately. Verification gives no guarantee of a globally
+minimal repair.
+
 ### Infer a contract or extract a shared function
 
 Use `graph.synthesize_spec` with a local function ID and optional
@@ -920,11 +946,20 @@ the following `obligations` value to `graphc.app.json`.
 
 Run `graphc obligations` or `graph.app_obligations` in the project. This detached check reports
 the first violation and outstanding tickets, including the required
-finish actions. At an inconsistent join, inspect the `then` and `else`
-alternatives separately. Follow `waiting_for` before attempting a
-discharge. A pending `transition` requires a branch on its outcome.
-[Failed examples](rfcs/0076-obligation-diagnostics.md) can accompany a
-semantic diagnostic. On success check `semantic_obligations.enabled`,
+finish actions. At an inconsistent join, group `outstanding` by `branch`.
+Never sum the `then` and `else` counts. The paths are mutually exclusive
+and can share a ticket. Follow `waiting_for` before attempting a discharge.
+A pending `transition` requires a branch on its outcome.
+
+In the [stale test example](../tests/Integration/obligations.py), the
+[failed test evidence](#read-and-write-operations) in `results` shows
+`details.expected: 2` and `details.actual: 1`. The same report gives
+`diagnostic.error: "obligation_join"` because one branch drops a Result.
+Inspect `outstanding` and the verification counters in `stats`. Both `ok`
+and `written` remain `false`. Structural errors stop semantic inspection.
+See [RFC 0076](rfcs/0076-obligation-diagnostics.md).
+
+On success check `semantic_obligations.enabled`,
 `peak_live`, `reserved_ms` and `max_calls`. Use `graph.app_test` and
 `graph.app_build` for the full verification and native-link gates.
 
