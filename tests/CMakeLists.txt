@@ -157,6 +157,10 @@ add_test(NAME cache.exchange COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/exchange.py $<TARGET_FILE:graphc>
   ${PROJECT_SOURCE_DIR}/examples/increment.json)
 set_tests_properties(cache.exchange PROPERTIES TIMEOUT 120)
+add_test(NAME cache.node_tests COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/node_cache.py $<TARGET_FILE:graphc>
+  ${PROJECT_SOURCE_DIR}/examples/release.json)
+set_tests_properties(cache.node_tests PROPERTIES TIMEOUT 120)
 add_test(NAME policy.release COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/release.py $<TARGET_FILE:graphc>
   ${PROJECT_SOURCE_DIR}/examples/release.json ${CMAKE_C_COMPILER})
