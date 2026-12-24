@@ -198,6 +198,14 @@ void detail::checkAnalysis(Engine &engine, Report &report, const AnalysisRule &r
       if (auto *detail = observation.find(name))
         item[name] = *detail;
     if (status != required || !result.reusable) {
+      // An observed object-stage result is not accepted reusable evidence.
+      // Keep that distinction explicit on a rejected rule.
+      if (rule.operation == "graph.validate_translation") {
+        if (auto *checked = observation.find("machine_code_checked"))
+          item["observed_machine_code_checked"] = *checked;
+        if (auto *checks = observation.find("checks"))
+          item["observed_checks"] = *checks;
+      }
       // Detached app checks may be the only way to inspect an edit that
       // cannot be admitted. Return a bounded witness with the rejected rule.
       if (auto *witness = observation.find("counterexample")) {

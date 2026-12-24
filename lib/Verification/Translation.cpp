@@ -517,8 +517,24 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
         solver.add(domain && simplified);
         ctx.event("solver_check");
         auto status = solver.check();
-        if (status == z3::unknown)
+        if (status == z3::unknown) {
           ctx.nonReusable();
+          // Diagnostic events are not part of the proof artifact or its acceptance.
+          // Keep the unresolved path and all existing proof limits unchanged.
+          std::string prefix = object ? "translation_prune_unknown_object"
+                                      : "translation_prune_unknown_llvm_ir";
+          ctx.event(prefix);
+          const auto reason = solver.reason_unknown();
+          if (reason.find("timeout") != std::string::npos)
+            ctx.event(prefix + "_timeout");
+          else if (reason.find("resource") != std::string::npos ||
+                   reason.find("rlimit") != std::string::npos)
+            ctx.event(prefix + "_resource");
+          else if (reason.find("cancel") != std::string::npos)
+            ctx.event(prefix + "_canceled");
+          else
+            ctx.event(prefix + "_other");
+        }
         return status == z3::unsat;
       };
       auto ir =

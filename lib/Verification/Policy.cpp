@@ -241,6 +241,19 @@ Value statistics(const Engine &engine, bool verbose) {
       result[name] = engine.events(name);
   if (engine.events("obligation_walk"))
     result["obligation_walks"] = engine.events("obligation_walk");
+  // Optional-pruning failures are operational diagnostics, not proof artifacts.
+  for (auto event : {"translation_prune_unknown_llvm_ir",
+                     "translation_prune_unknown_llvm_ir_timeout",
+                     "translation_prune_unknown_llvm_ir_resource",
+                     "translation_prune_unknown_llvm_ir_canceled",
+                     "translation_prune_unknown_llvm_ir_other",
+                     "translation_prune_unknown_object",
+                     "translation_prune_unknown_object_timeout",
+                     "translation_prune_unknown_object_resource",
+                     "translation_prune_unknown_object_canceled",
+                     "translation_prune_unknown_object_other"})
+    if (engine.events(event))
+      result[event] = engine.events(event);
   if (verbose)
     result["queries"] = std::move(queries);
   if (verbose && engine.events("cache_reader"))

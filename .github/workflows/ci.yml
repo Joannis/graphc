@@ -1,77 +1,24 @@
-name: GraphC
-on: [push, pull_request]
+# DO NOT MERGE: diagnostic branch only, intentionally not the normal CI matrix.
+name: GraphC targeted sanitizer diagnostic
+on:
+  push:
+    branches:
+      - 'diagnostic/sanitize-prune-b91cea1'
 permissions:
   contents: read
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-24.04, preset: release }
-          - { os: macos-15, preset: release }
-          - { os: ubuntu-24.04, preset: sanitize }
-    runs-on: ${{ matrix.os }}
+  sanitize-diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - if: runner.os == 'Linux'
-        run: sudo bash cmake/install-noble.sh
-      - if: runner.os == 'macOS'
-        run: brew install llvm@22 ninja googletest libsodium
-      - name: Install pinned macOS Z3 solver
-        if: runner.os == 'macOS'
-        run: |
-          python3 -m pip --isolated install --require-hashes --only-binary=:all: --no-deps \
-            --target "$RUNNER_TEMP/graphc-z3" -r cmake/ci-z3-macos.txt
-          # The wheel uses a bare Mach-O install name. Give the CI-local dylib
-          # an absolute identity so all test subprocesses load exactly this solver.
-          z3="$RUNNER_TEMP/graphc-z3/z3"
-          install_name_tool -id "$z3/lib/libz3.dylib" "$z3/lib/libz3.dylib"
-          codesign --force --sign - "$z3/lib/libz3.dylib"
-          codesign --verify "$z3/lib/libz3.dylib"
-      - if: runner.os != 'macOS'
-        run: cmake --preset ${{ matrix.preset }}
-      - if: runner.os == 'macOS'
-        run: |
-          sdk="$(xcrun --sdk macosx --show-sdk-path)"
-          toolchain="$(brew --prefix llvm@22)/bin"
-          cmake --preset ${{ matrix.preset }} -DCMAKE_OSX_SYSROOT="$sdk" \
-            -DCMAKE_C_COMPILER="$toolchain/clang" \
-            -DCMAKE_CXX_COMPILER="$toolchain/clang++" \
-            -DCMAKE_OBJCXX_COMPILER="$toolchain/clang++" \
-            -DGRAPHC_Z3_INCLUDE="$RUNNER_TEMP/graphc-z3/z3/include" \
-            -DGRAPHC_Z3_LIBRARY="$RUNNER_TEMP/graphc-z3/z3/lib/libz3.dylib"
-      - run: cmake --build --preset ${{ matrix.preset }} --parallel 2
-      - run: build/${{ matrix.preset }}/graphc version
-      - name: Check pinned macOS solver version
-        if: runner.os == 'macOS'
-        run: |
-          build/${{ matrix.preset }}/graphc version |
-            python3 -c 'import json,sys; assert json.load(sys.stdin)["z3"].removeprefix("Z3 ") == "4.16.0.0"'
-      - run: ctest --preset ${{ matrix.preset }}
+      - run: sudo bash cmake/install-noble.sh
+      - run: cmake --preset sanitize
+      - run: cmake --build --preset sanitize --parallel 2
+      - run: build/sanitize/graphc version
+      - name: Validate loop, memory and IO (unchanged test budgets)
+        run: ctest --preset sanitize --output-on-failure --verbose -R '^api\.(loop|memory|io)_validation$'
         env:
           UBSAN_OPTIONS: halt_on_error=1
-      - name: Check full-sized binary uploads and worker pipelines
-        if: matrix.preset == 'release'
-        run: |
-          python3 tests/Integration/upload.py --bin build/release --extended
-          python3 tests/Integration/fixtures.py --bin build/release --extended
-          python3 tests/Integration/crc32_test.py --bin build/release --extended
-          python3 tests/Integration/base64_test.py --bin build/release --extended
-          python3 tests/Integration/components_test.py --bin build/release --extended
-          python3 tests/Integration/group_records_test.py --bin build/release --extended
-          python3 tests/Integration/group_jsonl_test.py --bin build/release --extended
-          python3 tests/Verification/memory_differential.py --bin build/release --programs 27 -O2
-          python3 tests/Verification/memory_differential.py --bin build/release --tables --programs 4 -O2
-      - name: Resolve release evidence for the example
-        if: matrix.preset == 'release'
-        run: |
-          cli=build/release/graphc
-          db="$RUNNER_TEMP/program.sqlite"
-          "$cli" apply "$db" --policy release --jobs 2 < examples/release.json
-          policy=examples/release-policy.json
-          "$cli" apply "$db" --policy-file "$policy" --allow-spec-changes < examples/release-api.json
-          "$cli" build "$db" --policy-file "$policy" --out "$RUNNER_TEMP/objects" |
-            python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and r["verified_policy"] == "custom" and r["units"] == 2 and r["stats"]["query_executions"] == 0'
