@@ -53,6 +53,8 @@ def exercise(binary, peers=1000, workers=4):
             endpoint = listening["host"], listening["port"]
             started = time.monotonic()
             clients = []
+            opened = []
+            disconnected = []
             for i in range(peers):
                 # Exercise simultaneous live sockets, independently of burst
                 # admission through net.advance's 64-entry kernel backlog.
@@ -60,9 +62,12 @@ def exercise(binary, peers=1000, workers=4):
                     time.sleep(0.008)
                 client = stack.enter_context(socket.create_connection(endpoint, timeout=60))
                 clients.append(client)
+                opened.append(time.monotonic() - started)
             # All connections are open before the first complete request. Each
             # application response must return to the client that sent its id.
+            sends = []
             for i, client in enumerate(clients):
+                sends.append(time.monotonic() - started)
                 client.sendall(f"GET /echo?{i} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
                 try:
                     client.shutdown(socket.SHUT_WR)
@@ -71,15 +76,26 @@ def exercise(binary, peers=1000, workers=4):
                     # half-close. Validate the response and server counters below.
                     if error.errno != errno.ENOTCONN:
                         raise
+                    disconnected.append(i)
+            failures = []
             for i, client in enumerate(clients):
                 with client.makefile("rb") as stream:
                     response = stream.read()
                 headers, _, body = response.partition(b"\r\n\r\n")
                 if not headers.startswith(b"HTTP/1.1 200 OK\r\n") or body != str(i).encode():
-                    raise RuntimeError(f"Client {i} received {response[:180]!r}")
+                    failures.append({"client": i, "response_bytes": len(response),
+                                     "opened_s": round(opened[i], 3),
+                                     "sent_s": round(sends[i], 3)})
             summary = json.loads(server.stdout.readline())
             if server.wait(timeout=10) or summary["event"] != "stopped":
                 raise RuntimeError(f"Unexpected exit: {summary}")
+            print(json.dumps({"service_diagnostic": {"admission_seconds": round(opened[-1], 3),
+                  "first_send_seconds": round(sends[0], 3), "last_send_seconds": round(sends[-1], 3),
+                  "disconnected_count": len(disconnected), "disconnected_first": disconnected[:10],
+                  "response_failures": len(failures), "first_failures": failures[:10],
+                  "summary": summary}}), flush=True)
+            if failures:
+                raise RuntimeError(f"Missing or incorrect responses: {len(failures)}")
             if (
                 summary["connections"] != peers
                 or summary["peak_peers"] != peers
