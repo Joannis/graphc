@@ -266,6 +266,7 @@ Value solverIdentity(SolverOptions options) {
                 {"rlimit", options.resourceLimit},
                 {"seed", 0},
                 {"witness_order", "unsigned-lex-v3"},
+                {"partition_retry", "simplify-once-v1"},
                 {"semantics", SemanticsVersion},
                 {"induction", 1},
                 {"max_loop", MaxProofIterations},
@@ -294,18 +295,35 @@ SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Functio
     }
     auto body = problem.evaluate(fn, spec);
     const auto violation = translation.violation();
+    bool retriedPartition = false;
     auto check = [&](const std::optional<Term> &partition) -> SolverResult {
-      z3::solver solver(z, problem.logic());
-      configure(solver, options);
-      // Let Z3 normalize associative, commutative bit-vector terms before
-      // bit-blasting. Target-specific reductions may reorder integer lanes.
-      if (problem.logic() == SortedViolationLogic)
-        solver.set("bv_sort_ac", true);
-      if (partition)
-        solver.add(*partition);
-      solver.add(violation);
+      auto prepare = [&](bool simplify) {
+        z3::solver solver(z, problem.logic());
+        configure(solver, options);
+        // Let Z3 normalize associative, commutative bit-vector terms before
+        // bit-blasting. Target-specific reductions may reorder integer lanes.
+        if (problem.logic() == SortedViolationLogic)
+          solver.set("bv_sort_ac", true);
+        if (partition)
+          solver.add(*partition);
+        solver.add(simplify ? violation.simplify() : violation);
+        return solver;
+      };
+      auto solver = prepare(false);
       ctx.event("solver_check");
       auto status = solver.check();
+      // Solver search can exhaust its resources on the original syntax even
+      // when the equivalent simplified formula is tractable. Retry at most
+      // one inconclusive partition per proof, under the same solver limits.
+      // Both complementary cases must still be UNSAT; never retry SAT or
+      // claim coverage from an inconclusive check.
+      if (status == z3::unknown && partition && !retriedPartition &&
+          inconclusive(solver).status == Status::Unknown) {
+        retriedPartition = true;
+        solver = prepare(true);
+        ctx.event("solver_check");
+        status = solver.check();
+      }
       if (status == z3::unknown)
         return inconclusive(solver);
       if (status == z3::unsat)

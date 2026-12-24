@@ -502,21 +502,32 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
       // An inconclusive solver leaves the ordinary expansion limits in force.
       unsigned allowance =
           (sig.effects.input || sig.effects.output || interactions || loop) ? 256 : 0;
+      // The input domain is fixed for this evaluation. Assumptions make each
+      // optional check exactly domain && simplified without retaining a path.
+      // Solver limits apply to each check; an UNKNOWN remains non-reusable.
+      std::optional<z3::solver> pruningSolver;
       auto unreachable = [&](const Term &path) {
         if (!allowance)
           return false;
-        auto simplified = (sig.effects.memory ? smallConjuncts(path) : path).simplify();
+        // Long byte histories also accumulate unrelated path constraints.
+        // Screen only for impossibility using the same conservative bounded
+        // conjunct subset as storage paths. The original state/path remains
+        // intact for exhaustive translation evidence whenever it is retained.
+        auto byteOrMemory = sig.effects.memory || sig.effects.input || sig.effects.output;
+        auto simplified = (byteOrMemory ? smallConjuncts(path) : path).simplify();
         if (simplified.is_false())
           return true;
         if (simplified.is_true())
           return false;
         --allowance;
-        z3::solver solver(z);
-        configure(solver, {std::min(options.timeoutMs, 25u),
-                           std::min(options.resourceLimit, 50000u)});
-        solver.add(domain && simplified);
+        if (!pruningSolver) {
+          pruningSolver.emplace(z);
+          configure(*pruningSolver, {std::min(options.timeoutMs, 25u),
+                                     std::min(options.resourceLimit, 50000u)});
+          pruningSolver->add(domain);
+        }
         ctx.event("solver_check");
-        auto status = solver.check();
+        auto status = pruningSolver->check(1, &simplified);
         if (status == z3::unknown)
           ctx.nonReusable();
         return status == z3::unsat;

@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import errno
 import json
 import os
 import resource
@@ -13,7 +14,7 @@ import time
 from pathlib import Path
 
 
-def exercise(binary, peers=1000, workers=4):
+def exercise(binary, peers=1000, workers=4, *, admission_delay=0.008):
     # Raise only this test process's soft limit, inherited by the child.
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     needed = peers + workers + 32
@@ -53,17 +54,24 @@ def exercise(binary, peers=1000, workers=4):
             started = time.monotonic()
             clients = []
             for i in range(peers):
-                # Exercise simultaneous live sockets, independently of burst
-                # admission through net.advance's 64-entry kernel backlog.
-                if i and i % 8 == 0:
-                    time.sleep(0.008)
+                # Pace at the scheduler's 32-peer accept burst, below the
+                # 64-entry backlog. Avoid unnecessary delays that consume
+                # the application's five-second receive timeout.
+                if i and i % 32 == 0:
+                    time.sleep(admission_delay)
                 client = stack.enter_context(socket.create_connection(endpoint, timeout=60))
                 clients.append(client)
             # All connections are open before the first complete request. Each
             # application response must return to the client that sent its id.
             for i, client in enumerate(clients):
                 client.sendall(f"GET /echo?{i} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
-                client.shutdown(socket.SHUT_WR)
+                try:
+                    client.shutdown(socket.SHUT_WR)
+                except OSError as error:
+                    # A fast response can close the peer before Darwin's
+                    # half-close. Validate the response and server counters below.
+                    if error.errno != errno.ENOTCONN:
+                        raise
             for i, client in enumerate(clients):
                 with client.makefile("rb") as stream:
                     response = stream.read()

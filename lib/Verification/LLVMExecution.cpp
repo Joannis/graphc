@@ -669,7 +669,11 @@ struct Interpreter {
           return;
         auto dest = position.at(to);
         size_t pass = round + (dest <= rank);
-        if (dest <= rank && unreachable(next.path))
+        // The recognized induction backedge is terminal: its full path and
+        // each phi update are checked by the final induction obligations,
+        // rather than adding another pending state. Only screen ordinary
+        // backward edges where pruning reduces actual symbolic expansion.
+        if (dest <= rank && to != header && unreachable(next.path))
           return;
         if (pass > MaxProofIterations) {
           cutoff = cutoff || next.path;

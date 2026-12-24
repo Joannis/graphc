@@ -1,5 +1,7 @@
 #include "graphc/API/JSON.h"
 #include <charconv>
+#include <llvm/ADT/APFloat.h>
+#include <llvm/Support/Error.h>
 #include <llvm/Support/ConvertUTF.h>
 #include <llvm/Support/JSON.h>
 
@@ -136,8 +138,24 @@ private:
         fail(real ? "number outside binary64 range" : "integer outside 64-bit range");
       return n;
     };
-    if (real)
-      return parse(0.0);
+    if (real) {
+      // Floating-point from_chars is not implemented by every libc++.
+      // APFloat implements locale-independent IEEE binary64 rounding.
+      auto token = text.substr(start, pos - start);
+      llvm::APFloat n(0.0);
+      auto converted = n.convertFromString(token, llvm::APFloat::rmNearestTiesToEven);
+      if (!converted) {
+        llvm::consumeError(converted.takeError());
+        fail("number outside binary64 range");
+      }
+      // An inexact subnormal is valid, but a nonzero significand rounded
+      // all the way to zero is outside the range, just as from_chars was.
+      auto mantissa = token.substr(0, token.find_first_of("eE"));
+      if (!n.isFinite() || (*converted & (llvm::APFloat::opInvalidOp | llvm::APFloat::opOverflow)) ||
+          (n.isZero() && mantissa.find_first_of("123456789") != std::string_view::npos))
+        fail("number outside binary64 range");
+      return n.convertToDouble();
+    }
     return text[start] == '-' ? parse(int64_t{}) : parse(uint64_t{});
   }
   Value value(size_t depth) {
