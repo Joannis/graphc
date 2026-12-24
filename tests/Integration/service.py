@@ -754,7 +754,9 @@ def main():
             pinned_budget(root, tools, db)
         # Serve the original page after removing the entire project.
         web(standalone)
-        result = exercise(standalone)
+        # Simulate the longer scheduling delays seen on CI runners without
+        # reducing the simultaneous-peer or response requirements.
+        result = exercise(standalone, admission_delay=0.045)
         assert 1 < result["peak_workers"] <= 4
         print(json.dumps(result))
         print("GraphC service ready, HTTP/1.1 round trips and shutdown passed")

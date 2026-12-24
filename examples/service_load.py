@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 
-def exercise(binary, peers=1000, workers=4):
+def exercise(binary, peers=1000, workers=4, *, admission_delay=0.008):
     # Raise only this test process's soft limit, inherited by the child.
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     needed = peers + workers + 32
@@ -54,10 +54,11 @@ def exercise(binary, peers=1000, workers=4):
             started = time.monotonic()
             clients = []
             for i in range(peers):
-                # Exercise simultaneous live sockets, independently of burst
-                # admission through net.advance's 64-entry kernel backlog.
-                if i and i % 8 == 0:
-                    time.sleep(0.008)
+                # Pace at the scheduler's 32-peer accept burst, below the
+                # 64-entry backlog. Avoid unnecessary delays that consume
+                # the application's five-second receive timeout.
+                if i and i % 32 == 0:
+                    time.sleep(admission_delay)
                 client = stack.enter_context(socket.create_connection(endpoint, timeout=60))
                 clients.append(client)
             # All connections are open before the first complete request. Each
