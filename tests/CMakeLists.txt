@@ -459,7 +459,8 @@ if(NOT GRAPHC_SANITIZE)
   add_test(NAME sdk.install COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/install.py ${CMAKE_COMMAND}
     ${PROJECT_BINARY_DIR} ${PROJECT_SOURCE_DIR}/examples/native "$<CONFIG>"
-    ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
+    ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER}
+    "${GRAPHC_Z3_INCLUDE}" "${GRAPHC_Z3_LIBRARY}")
   add_test(NAME sdk.certificates COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/certificate_install.py ${CMAKE_COMMAND}
     ${PROJECT_BINARY_DIR} $<TARGET_FILE_DIR:graphc> "$<CONFIG>"

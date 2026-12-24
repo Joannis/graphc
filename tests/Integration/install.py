@@ -7,7 +7,7 @@ from pathlib import Path
 
 from native_program import native
 
-cmake, build, source, config, compiler, cxx = sys.argv[1:]
+cmake, build, source, config, compiler, cxx, z3_include, z3_library = sys.argv[1:]
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     first, sdk = root / "initial prefix", root / "relocated GraphC"
@@ -21,7 +21,10 @@ with tempfile.TemporaryDirectory() as tmp:
     consumer = root / "consumer"
     subprocess.run([cmake, "-G", "Ninja", "-S", source, "-B", consumer,
                     f"-DCMAKE_PREFIX_PATH={sdk}", f"-DCMAKE_C_COMPILER={compiler}",
-                    f"-DCMAKE_CXX_COMPILER={cxx}"], check=True)
+                    f"-DCMAKE_CXX_COMPILER={cxx}",
+                    # Dependencies are supplied by the consumer, not baked into the SDK.
+                    f"-DGRAPHC_Z3_INCLUDE={z3_include}",
+                    f"-DGRAPHC_Z3_LIBRARY={z3_library}"], check=True)
     subprocess.run([cmake, "--build", consumer], check=True)
     def run(*cmd):
         return json.loads(subprocess.check_output(cmd))
