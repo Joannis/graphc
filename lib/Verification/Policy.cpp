@@ -173,12 +173,15 @@ void BrowserReview::check(const BrowserModule &module) const {
 
 Value statistics(const Engine &engine, bool verbose) {
   uint64_t validations = 0, executed = 0, reused = 0, hits = 0, checks = 0, compilations = 0;
+  uint64_t testsReused = 0;
   Object queries;
   for (const auto &[name, s] : engine.statistics()) {
     validations += s.validations;
     executed += s.executions;
     reused += s.reused;
     hits += s.memoryHits;
+    if (name == "run_test")
+      testsReused = s.reused;
     if (name == "compile" || name == "wasm_object" || name == "wasm_bridge" ||
         name == "metal" || name == "wgsl")
       compilations += s.executions;
@@ -224,6 +227,7 @@ Value statistics(const Engine &engine, bool verbose) {
       {"external_replayed", engine.events("external_replayed")},
       {"compilation_executions", compilations + engine.events("reproduction_compile")},
       {"test_executions", engine.events("test_execution")},
+      {"test_reused", testsReused},
       {"test_cases", engine.events("test_case")},
       {"verification_executions", checks + engine.events("obligation_walk")},
       {"query_executions", executed},

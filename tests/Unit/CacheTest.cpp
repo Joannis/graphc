@@ -2,6 +2,7 @@
 #include "graphc/Cache/Exchange.h"
 #include "graphc/Runtime/Fixture.h"
 #include "graphc/Semantics/Function.h"
+#include "graphc/Verification/Verification.h"
 #include <fstream>
 #include <gtest/gtest.h>
 #include <sqlite3.h>
@@ -150,6 +151,51 @@ TEST(CacheExchange, RejectsUnlistedOperationsAndParametersEvenInChildTraces) {
     auto expected = producer.run("verify_behavior", id, params);
     EXPECT_EQ(checked.run("verify_behavior", id, params).output, expected.output);
     EXPECT_THROW(CacheExchange::publish(checked, tmp.dir / "transfer", path), Error);
+  }
+}
+
+TEST(CacheExchange, TestsOnlyRejectsIneligibleSignedObservationsAtomically) {
+  TemporaryStore tmp;
+  auto key = tmp.dir / "worker.gckey", remote = tmp.dir / "cas";
+  auto pin = CacheExchange::createWorker(key);
+  constexpr auto scope = CacheExchange::Scope::TestsOnly;
+  auto fn = NodeID::named("subject"), a = NodeID::named("a"), b = NodeID::named("b");
+  for (std::string_view status : {"failed", "unknown", "proven", "passed"}) {
+    Store source(":memory:"), destination(":memory:");
+    auto tx = source.begin();
+    tx.put(makeFunction(fn, Signature{{}, Type::I64}, 42));
+    for (auto id : {a, b})
+      tx.put(makeTest(id, fn, {}, 42));
+    auto graph = tx.commit();
+    Engine producer(source, graph), checked(source, graph, CacheMode::LookupOnly);
+
+    // Isolate the exchange filter from the actual evaluator. Otherwise a mixed
+    // batch could fail on a compiler row before reaching the ineligible test.
+    auto rejected = b;
+    for (auto *engine : {&producer, &checked})
+      engine->define("run_test", "scope-test", Object{},
+                     [&](Context &ctx, NodeID id, const Value &) {
+                       ctx.read(id);
+                       Object details;
+                       if (id == rejected && status == "passed")
+                         details["replay"] = "recording";
+                       return encode(Object{{"subject", fn.str()},
+                                            {"status", id == rejected ? status : "passed"},
+                                            {"details", std::move(details)}});
+                     });
+    // The batch is ordered by query digest. Force a valid insertion first.
+    if (checked.explain("run_test", a).identity > checked.explain("run_test", b).identity)
+      rejected = a;
+    for (auto id : {a, b}) {
+      producer.run("run_test", id);
+      checked.run("run_test", id);
+    }
+    auto full = CacheExchange::publish(checked, remote, key);
+    auto manifest = Digest::parse(full.at("manifest").string());
+    EXPECT_THROW(CacheExchange::ingest(destination, remote, manifest, pin, {}, scope), Error);
+    EXPECT_EQ(CacheExchange::clear(destination), 0);
+    auto filtered = CacheExchange::publish(checked, remote, key, scope);
+    EXPECT_EQ(filtered.at("records").integer(), 1);
   }
 }
 
