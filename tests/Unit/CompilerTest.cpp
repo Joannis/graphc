@@ -404,5 +404,85 @@ TEST(Compiler, RejectUnsupportedTargetOptionsBeforeLLVM) {
   }
   EXPECT_TRUE(engine.statistics().empty());
 }
+TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
+  Store store(":memory:");
+  auto tx = store.begin();
+
+  // Test 1: Binary comparison type mismatch shows both types
+  tx.put(makeFunction(A, unary, Array{"eq", x, 1}));
+  Engine e(store, tx.preview());
+  registerSemantics(e);
+  try {
+    e.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_NE(msg.find("mismatched operand types for eq"), std::string::npos);
+    EXPECT_NE(msg.find("i32"), std::string::npos);
+    EXPECT_NE(msg.find("i64"), std::string::npos);
+  }
+
+  // Test 2: Split if-branch diagnostics show condition type and branch types
+  tx.put(makeFunction(A, unary, Array{"if", x, 1, 2}));
+  Engine e2(store, tx.preview());
+  registerSemantics(e2);
+  try {
+    e2.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_NE(msg.find("if requires a bool condition"), std::string::npos);
+    EXPECT_NE(msg.find("i32"), std::string::npos);
+  }
+
+  tx.put(makeFunction(A, unary, Array{"if", true, 1, 2}));
+  Engine e3(store, tx.preview());
+  registerSemantics(e3);
+  try {
+    e3.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_NE(msg.find("if branches must match"), std::string::npos);
+    EXPECT_NE(msg.find("i64"), std::string::npos);
+  }
+
+  // Test 3: Literal hint appears only for bare int64_t operands
+  tx.put(makeFunction(A, unary, Array{"eq", x, 1}));
+  Engine e4(store, tx.preview());
+  registerSemantics(e4);
+  try {
+    e4.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_NE(msg.find("use [\"literal\", \"i32\","), std::string::npos);
+  }
+
+  tx.put(makeFunction(A, unary, Array{"eq", 1, x}));
+  Engine e5(store, tx.preview());
+  registerSemantics(e5);
+  try {
+    e5.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_NE(msg.find("use [\"literal\", \"i32\","), std::string::npos);
+  }
+
+  // Test 4: No literal hint when both operands are typed (not bare int64_t)
+  tx.put(makeFunction(A, unary, Array{"eq", Array{"literal", "i32", 1}, Array{"literal", "i64", 1}}));
+  Engine e6(store, tx.preview());
+  registerSemantics(e6);
+  try {
+    e6.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_NE(msg.find("mismatched operand types for eq"), std::string::npos);
+    EXPECT_EQ(msg.find("use [\"literal\","), std::string::npos);
+  }
+}
+
 } // namespace
 } // namespace graphc::test
