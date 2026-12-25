@@ -499,10 +499,25 @@ struct Checker {
       if (lhs.type != rhs.type) {
         std::string msg = "mismatched operand types for " + op + ": " +
                           std::string(name(lhs.type)) + " vs " + std::string(name(rhs.type));
-        if (std::holds_alternative<int64_t>(a[1].data))
-          msg += "; use [\"literal\", \"" + std::string(name(rhs.type)) + "\", ...]";
-        else if (std::holds_alternative<int64_t>(a[2].data))
-          msg += "; use [\"literal\", \"" + std::string(name(lhs.type)) + "\", ...]";
+        auto canRetypeLiteral = [](const Value &value, const Type &target) {
+          if (!target.numeric() ||
+              !(std::holds_alternative<int64_t>(value.data) ||
+                std::holds_alternative<uint64_t>(value.data) ||
+                std::holds_alternative<double>(value.data)))
+            return false;
+          try {
+            target.validate(value);
+            return true;
+          } catch (const Error &) {
+            return false;
+          }
+        };
+        if (tag >= Op::Eq && tag <= Op::Ge) {
+          if (canRetypeLiteral(a[1], rhs.type))
+            msg += "; use [\"literal\", \"" + std::string(name(rhs.type)) + "\", ...]";
+          else if (canRetypeLiteral(a[2], lhs.type))
+            msg += "; use [\"literal\", \"" + std::string(name(lhs.type)) + "\", ...]";
+        }
         expect(false, msg);
       }
       expect(!lhs.type.indirect(), "opaque descriptors cannot be compared as values");
