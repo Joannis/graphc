@@ -251,9 +251,53 @@ def proof_reference(db):
     assert applied["ok"] and applied["snapshot"] == valid["snapshot"]
 
 
+def typed_literal_diagnostics(db):
+    argument = ["arg", 0]
+    typed_one = ["literal", "i32", 1]
+
+    def changes(body, result="bool", expected=True):
+        return [
+            {"op": "graph.create", "args": {
+                "id": "$is_one", "kind": "function", "name": "is_one", "payload": {
+                    "interface": {"params": ["i32"], "result": result},
+                    "body": body, "effects": [],
+                },
+            }},
+            {"op": "graph.add_test", "args": {
+                "subject": "$is_one", "args": [1], "expected": expected,
+            }},
+        ]
+
+    with Client(mcp, db, "--allow-spec-changes", "--structured-only") as agent:
+        call = agent.call
+        tx = call("begin")["tx"]
+        for lhs, rhs, types in [(argument, 1, "i32 vs i64"), (1, argument, "i64 vs i32")]:
+            bad = call("preview", tx=tx, changes=changes(["eq", lhs, rhs]), error=True)
+            assert bad["error"] == "type" and bad["location"]["field"] == "body", bad
+            assert "mismatched operand types for eq" in bad["message"] and types in bad["message"], bad
+            assert '["literal", "i32", ...]' in bad["message"], bad
+
+        for body, result, expected, message in [
+            (["eq", True, 1], "bool", True, "bool vs i64"),
+            (["if", argument, typed_one, 2], "i32", 1, "if requires a bool condition"),
+            (["if", True, typed_one, 2], "i32", 1, "if branches must match: i32 vs i64"),
+        ]:
+            bad = call("preview", tx=tx, changes=changes(body, result, expected), error=True)
+            assert bad["error"] == "type" and message in bad["message"], bad
+            assert '["literal",' not in bad["message"], bad
+
+        assert call("diff", tx=tx)["total"] == 0
+        plan = call("preview", tx=tx, changes=changes(["eq", argument, typed_one]))
+        assert call("stage_review", tx=tx, review=plan["review"])["staged"]
+        result = call("execute", tx=tx, id=plan["refs"]["is_one"], inputs=[[1], [2]])
+        assert result["results"] == [True, False], result
+        assert call("commit", tx=tx)["stats"]["test_executions"] == 1
+
+
 with tempfile.TemporaryDirectory() as work:
     proof_reference(Path(work) / "proof-reference.sqlite")
     assertion_review(Path(work) / "guard.sqlite")
+    typed_literal_diagnostics(Path(work) / "typed-literal.sqlite")
     database = Path(work) / "preview.sqlite"
     interactive(database, command_line(database))
     print(json.dumps({"preview": True, "review_bound": True, "red_green": True}))

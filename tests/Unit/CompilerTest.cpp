@@ -63,6 +63,55 @@ TEST(Semantics, RejectIllTypedOrUnsupportedGraphBeforeLowering) {
   EXPECT_THROW(checkPredicate(Array{"call", F.str(), x}, unary, true), Error);
 }
 
+TEST(Semantics, OperandDiagnosticsDescribeTypesAndValidLiteralRepairs) {
+  const Signature comparison{{Type::I32}, B};
+  const Signature branch{{Type::I32}, Type::I32};
+  const Value typedOne = Array{"literal", "i32", 1};
+  const Value typedI64 = Array{"literal", "i64", 1};
+  auto expectError = [&](const Signature &signature, const Value &body,
+                         std::string_view message, std::string_view operation) {
+    Store store(":memory:");
+    auto tx = store.begin();
+    tx.put(makeFunction(A, signature, body));
+    Engine engine(store, tx.preview());
+    registerSemantics(engine);
+    try {
+      engine.run("type_check", A);
+      FAIL() << "expected " << message;
+    } catch (const Error &error) {
+      EXPECT_EQ(error.code, "type");
+      EXPECT_EQ(error.node, A.str());
+      EXPECT_EQ(std::string_view(error.what()), message);
+      ASSERT_TRUE(error.location);
+      EXPECT_EQ(error.location->field, "body");
+      EXPECT_EQ(error.location->path, "");
+      EXPECT_EQ(error.location->operation, operation);
+    }
+  };
+
+  expectError(comparison, Array{"eq", x, 1},
+              "mismatched operand types for eq: i32 vs i64; use [\"literal\", \"i32\", ...]", "eq");
+  expectError(comparison, Array{"eq", 1, x},
+              "mismatched operand types for eq: i64 vs i32; use [\"literal\", \"i32\", ...]", "eq");
+  expectError(comparison, Array{"eq", x, typedI64},
+              "mismatched operand types for eq: i32 vs i64", "eq");
+  expectError(comparison, Array{"eq", x, int64_t{1} << 31},
+              "mismatched operand types for eq: i32 vs i64", "eq");
+  expectError(comparison, Array{"eq", true, 1},
+              "mismatched operand types for eq: bool vs i64", "eq");
+  expectError(comparison, Array{"and", x, 1},
+              "mismatched operand types for and: i32 vs i64", "and");
+  expectError(branch, Array{"if", x, typedOne, 2}, "if requires a bool condition, got i32", "if");
+  expectError(branch, Array{"if", true, typedOne, 2}, "if branches must match: i32 vs i64", "if");
+
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(A, comparison, Array{"eq", x, typedOne}));
+  Engine engine(store, tx.preview());
+  registerSemantics(engine);
+  EXPECT_NO_THROW(engine.run("type_check", A));
+}
+
 TEST(Semantics, CountPredicateOperationsIncludingLeavesAndRoot) {
   Value tree = true;
   for (int i = 0; i < 11; ++i)
