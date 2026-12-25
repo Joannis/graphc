@@ -712,7 +712,7 @@ TEST(Session, UnexpectedArgumentErrorListsValidNames) {
   Store store(":memory:");
   Session api(store, {runner});
   auto tx = api.call("graph.begin", Object{});
-  auto token = tx.at("token").string();
+  auto token = tx.at("tx").string();
   try {
     api.call("graph.query", Object{{"tx", token}, {"id", a}, {"bogus_field", 42}});
     FAIL() << "Expected Error for unexpected argument";
