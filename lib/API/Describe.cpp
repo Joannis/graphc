@@ -1285,7 +1285,16 @@ Value describe(const SessionOptions &options, const Value &args) {
                   "Index bytes from zero, result 0..255."},
         {"expression",
          "Bare numbers infer i64, u64 above INT64_MAX, or f64 for decimal and exponent "
-         "forms. Use literal for other types. Booleans are bare. Index arguments from zero."},
+         "forms. Use literal for other types. Booleans are bare. Index arguments from zero. "
+         "Example i32 comparison: [\"eq\",[\"arg\",0],[\"literal\",\"i32\",1]]. "
+         "In graph.add_test and graph.execute bare numbers are inputs, not expressions; "
+         "wrap them in [\"literal\",\"i32\",...] to use in comparisons."},
+        {"typed_comparison",
+         "Binary numeric operands require matching types. Bare 1 is i64, so comparing "
+         "with an i32 value fails. Use [\"literal\",\"i32\",1] to match: "
+         "[\"eq\",[\"arg\",0],[\"literal\",\"i32\",1]]. In graph.add_test and "
+         "graph.execute bare numbers are inputs, not expressions; wrap them in "
+         "[\"literal\",\"i32\",...] to use in comparisons."},
         {"forms",
          Array{Array{"arg", 0}, Array{"input_length"}, Array{"byte", "index"},
                Array{"emit", "byte"}, Array{"emit_text", "static UTF-8 string"},
