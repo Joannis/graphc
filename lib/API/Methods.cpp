@@ -1100,9 +1100,9 @@ static void checkFields(const Method &entry, const Value &args, bool step) {
         std::ranges::find(entry.optional, key) == entry.optional.end()) {
       std::string valid;
       for (const auto &r : entry.required)
-        valid += (valid.empty() ? "" : ", ") + r;
+        valid += std::string(valid.empty() ? "" : ", ") + std::string(r);
       for (const auto &o : entry.optional)
-        valid += (valid.empty() ? "" : ", ") + o;
+        valid += std::string(valid.empty() ? "" : ", ") + std::string(o);
       throw Error("field", "unexpected argument '" + key + "'. Valid arguments: " + valid);
     }
     if (!matches(value, fieldType(key)))
