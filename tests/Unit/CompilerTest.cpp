@@ -482,6 +482,44 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
     EXPECT_NE(msg.find("mismatched operand types for eq"), std::string::npos);
     EXPECT_EQ(msg.find("use [\"literal\","), std::string::npos);
   }
+
+  // Test 5: Explicit i64 literal hint for i32 target
+  tx.put(makeFunction(A, unary, Array{"eq", x, Array{"literal", "i64", 1}}));
+  Engine e7(store, tx.preview());
+  registerSemantics(e7);
+  try {
+    e7.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_NE(msg.find("mismatched operand types for eq"), std::string::npos);
+    EXPECT_NE(msg.find("use [\"literal\", \"i32\","), std::string::npos);
+  }
+
+  // Test 6: No hint for out-of-range bare literal (2147483648 vs i32)
+  tx.put(makeFunction(A, unary, Array{"eq", x, 2147483648LL}));
+  Engine e8(store, tx.preview());
+  registerSemantics(e8);
+  try {
+    e8.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_NE(msg.find("mismatched operand types for eq"), std::string::npos);
+    EXPECT_EQ(msg.find("use [\"literal\","), std::string::npos);
+  }
+
+  // Test 7: No hint for non-comparison ops (and with i32 and bare 1)
+  tx.put(makeFunction(A, unary, Array{"and", x, 1}));
+  Engine e9(store, tx.preview());
+  registerSemantics(e9);
+  try {
+    e9.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_EQ(msg.find("use [\"literal\","), std::string::npos);
+  }
 }
 
 } // namespace
