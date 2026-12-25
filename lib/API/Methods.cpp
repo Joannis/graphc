@@ -1097,8 +1097,14 @@ static void checkFields(const Method &entry, const Value &args, bool step) {
     if (step && key == "action")
       continue;
     if (std::ranges::find(entry.required, key) == entry.required.end() &&
-        std::ranges::find(entry.optional, key) == entry.optional.end())
-      throw Error("field", "unexpected argument '" + key + "'");
+        std::ranges::find(entry.optional, key) == entry.optional.end()) {
+      std::string valid;
+      for (const auto &r : entry.required)
+        valid += (valid.empty() ? "" : ", ") + r;
+      for (const auto &o : entry.optional)
+        valid += (valid.empty() ? "" : ", ") + o;
+      throw Error("field", "unexpected argument '" + key + "'. Valid arguments: " + valid);
+    }
     if (!matches(value, fieldType(key)))
       throw Error("type", "invalid argument '" + key + "'");
   }

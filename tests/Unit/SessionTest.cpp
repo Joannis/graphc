@@ -708,5 +708,22 @@ TEST(Session, ReadOnlyProbeAndPermissionBoundary) {
   EXPECT_EQ(failed.at("stats").at("test_executions").integer(), 1);
   EXPECT_EQ(store.head().at(NodeID::parse(a)).payload.at("body"), x);
 }
+TEST(Session, UnexpectedArgumentErrorListsValidNames) {
+  Store store(":memory:");
+  Session api(store, {runner});
+  auto tx = api.call("graph.begin", Object{});
+  auto token = tx.at("token").string();
+  try {
+    api.call("graph.query", Object{{"tx", token}, {"id", a}, {"bogus_field", 42}});
+    FAIL() << "Expected Error for unexpected argument";
+  } catch (const Error &e) {
+    std::string msg = e.what();
+    EXPECT_NE(msg.find("unexpected argument"), std::string::npos);
+    EXPECT_NE(msg.find("Valid arguments:"), std::string::npos);
+    EXPECT_NE(msg.find("id"), std::string::npos);
+  }
+  api.call("graph.abort", Object{{"tx", token}});
+}
+
 } // namespace
 } // namespace graphc::test
