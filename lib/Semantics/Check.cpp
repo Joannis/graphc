@@ -470,8 +470,10 @@ struct Checker {
       arity(3);
       auto condition = check(a[1], depth + 1), yes = check(a[2], depth + 1),
            no = check(a[3], depth + 1);
-      expect(condition.type == Bool && yes.type == no.type,
-             "if requires a bool and matching branches");
+      expect(condition.type == Bool,
+             "if requires a bool condition, got " + std::string(name(condition.type)));
+      expect(yes.type == no.type,
+             "if branches must match: " + std::string(name(yes.type)) + " vs " + std::string(name(no.type)));
       return {Op::If, yes.type, 0, {}, {std::move(condition), std::move(yes), std::move(no)}};
     }
     if (op == "assert") {
