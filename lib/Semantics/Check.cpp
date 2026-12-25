@@ -496,7 +496,15 @@ struct Checker {
         continue;
       arity(2);
       auto lhs = check(a[1], depth + 1), rhs = check(a[2], depth + 1);
-      expect(lhs.type == rhs.type, "mismatched operand types for " + op);
+      if (lhs.type != rhs.type) {
+        std::string msg = "mismatched operand types for " + op + ": " +
+                          std::string(name(lhs.type)) + " vs " + std::string(name(rhs.type));
+        if (std::holds_alternative<int64_t>(a[1].data))
+          msg += "; use [\"literal\", \"" + std::string(name(rhs.type)) + "\", ...]";
+        else if (std::holds_alternative<int64_t>(a[2].data))
+          msg += "; use [\"literal\", \"" + std::string(name(lhs.type)) + "\", ...]";
+        expect(false, msg);
+      }
       expect(!lhs.type.indirect(), "opaque descriptors cannot be compared as values");
       if (tag == Op::And || tag == Op::Or)
         expect(lhs.type == Bool, op + " requires bool");
