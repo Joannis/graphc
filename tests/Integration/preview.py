@@ -305,7 +305,7 @@ def literal_diagnostics(db):
                 "payload": {
                     "interface": {"params": ["i32"], "result": "bool"},
                     "effects": [],
-                    "body": ["eq", true, 1]
+                    "body": ["eq", True, 1]
                 }
             }
         }]
@@ -342,7 +342,7 @@ def literal_diagnostics(db):
                 "payload": {
                     "interface": {"params": ["i32"], "result": "i32"},
                     "effects": [],
-                    "body": ["if", true, ["literal", "i32", 1], 2]
+                    "body": ["if", True, ["literal", "i32", 1], 2]
                 }
             }
         }]

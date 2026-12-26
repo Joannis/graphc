@@ -435,7 +435,7 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
     EXPECT_NE(msg.find("i32"), std::string::npos);
   }
 
-  tx.put(makeFunction(A, unary, Array{"if", true, 1, 2}));
+  tx.put(makeFunction(A, unary, Array{"if", true, Array{"literal", "i32", 1}, 2}));
   Engine e3(store, tx.preview());
   registerSemantics(e3);
   try {
