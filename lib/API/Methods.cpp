@@ -1090,6 +1090,15 @@ const std::vector<Method> &methods() {
   return methods;
 }
 
+static std::string joinFields(const std::vector<std::string_view> &fields, const std::string &sep) {
+  std::string result;
+  for (size_t i = 0; i < fields.size(); ++i) {
+    if (i > 0) result += sep;
+    result += fields[i];
+  }
+  return result;
+}
+
 static void checkFields(const Method &entry, const Value &args, bool step) {
   for (auto key : entry.required)
     args.at(key);
@@ -1098,7 +1107,9 @@ static void checkFields(const Method &entry, const Value &args, bool step) {
       continue;
     if (std::ranges::find(entry.required, key) == entry.required.end() &&
         std::ranges::find(entry.optional, key) == entry.optional.end())
-      throw Error("field", "unexpected argument '" + key + "'");
+      throw Error("field", "unexpected argument '" + key + "'; valid fields: " +
+                   joinFields(entry.required, ", ") + ", " + joinFields(entry.optional, ", "));
+
     if (!matches(value, fieldType(key)))
       throw Error("type", "invalid argument '" + key + "'");
   }

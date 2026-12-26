@@ -307,5 +307,26 @@ TEST(Refactor, RecursionAndDepthExhaustionRemainObservable) {
   extend.commit();
   EXPECT_THROW(session.call("graph.refactor", inlineTarget), Error);
 }
+
+// Regression test for E11455 / E11500: agents repeatedly guessed "query" as a
+// field name for graph.find. The error message should list valid fields.
+TEST(FindError, UnexpectedArgumentListsValidFields) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  tx.put(makeFunction(a, unary, Array{"add", local, local}));
+  tx.commit();
+  Session session(store, {runner});
+  // Pass an invalid field "query" instead of the valid "pattern".
+  try {
+    session.call("graph.find", Object{{"query", Array{"add", local, local}}});
+    FAIL() << "Expected an error for invalid field 'query'";
+  } catch (const Error &e) {
+    std::string msg = e.what();
+    EXPECT_NE(msg.find("unexpected argument"), std::string::npos)
+        << "Error should mention 'unexpected argument': " << msg;
+    EXPECT_NE(msg.find("pattern"), std::string::npos)
+        << "Error should list valid field 'pattern': " << msg;
+  }
+}
 } // namespace
 } // namespace graphc::test
