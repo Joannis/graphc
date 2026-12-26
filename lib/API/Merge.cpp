@@ -4,6 +4,7 @@
 #include "graphc/Semantics/Function.h"
 #include <algorithm>
 #include <set>
+#include <unordered_map>
 
 namespace graphc::api {
 namespace {
@@ -39,17 +40,38 @@ bool assemble(Expression &expr, const std::string &path, ExpressionIDs &ids,
 // operand slot. Mixing a partial permutation with replacements is ambiguous.
 using Order = std::vector<size_t>;
 std::optional<Order> permutation(const Expression &base, const Expression &branch) {
+  if (base.operands.size() < 128) {
+    Order order;
+    bool moved = false, missing = false;
+    for (const auto &operand : branch.operands) {
+      auto it = std::ranges::find(base.operands, operand.id, &Expression::id);
+      if (it == base.operands.end()) {
+        missing = true;
+        order.push_back(order.size());
+      } else {
+        auto index = static_cast<size_t>(it - base.operands.begin());
+        moved |= index != order.size();
+        order.push_back(index);
+      }
+    }
+    if (moved && missing)
+      return std::nullopt;
+    return order;
+  }
+  std::unordered_map<NodeID, size_t> index;
+  index.reserve(base.operands.size() * 2);
+  for (size_t i = 0; i < base.operands.size(); ++i)
+    index[base.operands[i].id] = i;
   Order order;
   bool moved = false, missing = false;
   for (const auto &operand : branch.operands) {
-    auto it = std::ranges::find(base.operands, operand.id, &Expression::id);
-    if (it == base.operands.end()) {
+    auto it = index.find(operand.id);
+    if (it == index.end()) {
       missing = true;
       order.push_back(order.size());
     } else {
-      auto index = static_cast<size_t>(it - base.operands.begin());
-      moved |= index != order.size();
-      order.push_back(index);
+      moved |= it->second != order.size();
+      order.push_back(it->second);
     }
   }
   if (moved && missing)

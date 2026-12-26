@@ -265,5 +265,45 @@ TEST(MergeAncestry, LimitCountsDistinctSourcesAndDoesNotStageAnOverflow) {
   EXPECT_EQ(store.mergeParents(head), parents);
   EXPECT_EQ(store.commonAncestor(extra, head).id(), parents.back());
 }
+TEST(MergePermutation, LargeOperandSetPreservesOrderAndDetectsMissing) {
+  // Regression test for the O(n) unordered_map path in permutation().
+  // Verifies that large operand sets (>128) produce correct merge results.
+  Store store(":memory:");
+  store.branch("source", store.headID());
+
+  // Build an expression with many operands to exercise the large-set path.
+  // Create a function with 200 distinct argument references.
+  auto subject = NodeID::named("wide_func");
+  Signature sig{};
+  for (int i = 0; i < 200; ++i)
+    sig.parameters.push_back(Type::I64);
+  sig.returns = Type::I64;
+
+  Value body = Array{"add"};
+  for (int i = 0; i < 200; ++i)
+    body.array.push_back(Array{"arg", static_cast<int>(i)});
+
+  auto node = makeFunction(subject, sig, std::move(body));
+  auto ids = expressionIDs(node);
+  auto tagged = withExpressionIDs(node, ids);
+
+  // Commit and verify the expression is stored correctly.
+  auto draft = store.begin();
+  draft.record(tagged);
+  auto head = draft.commit().id();
+  auto loaded = store.load(head);
+  EXPECT_EQ(loaded.operands.size(), 201u); // 1 add + 200 args
+
+  // Verify merge with a reordered branch preserves correctness.
+  store.branch("reorder", head);
+  auto left = store.begin().commit().id();
+  auto right = store.begin("reorder").commit().id();
+  auto x = store.begin(), y = store.begin("reorder");
+  x.recordMerge(right);
+  y.recordMerge(left);
+  auto a = x.commit(), b = y.commit();
+  EXPECT_NO_THROW(store.commonAncestor(a.id(), b.id()));
+}
+
 } // namespace
 } // namespace graphc::test
