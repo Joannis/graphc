@@ -76,6 +76,11 @@ private:
   std::mutex mutex;
 };
 
+bool isRequestID(const Value &value) {
+  return std::holds_alternative<std::string>(value.data) ||
+         std::holds_alternative<int64_t>(value.data);
+}
+
 enum class CallLane { Ordered, Snapshot, ExpressionDiff };
 
 class SessionQueue {
@@ -93,20 +98,20 @@ public:
     diffWorker.request_stop();
   }
 
-  bool push(Call call, CallLane lane) {
+  bool push(Value id, Call call, CallLane lane) {
     {
       std::lock_guard lock(mutex);
       if (pending.size() + snapshots.size() + diffs.size() >= MaxQueuedCalls)
         return false;
       switch (lane) {
       case CallLane::Ordered:
-        pending.push_back(std::move(call));
+        pending.push_back({std::move(id), std::move(call)});
         break;
       case CallLane::Snapshot:
-        snapshots.push_back(std::move(call));
+        snapshots.push_back({std::move(id), std::move(call)});
         break;
       case CallLane::ExpressionDiff:
-        diffs.push_back(std::move(call));
+        diffs.push_back({std::move(id), std::move(call)});
         break;
       }
     }
@@ -114,15 +119,28 @@ public:
     return true;
   }
 
+  void cancel(const Value &id) {
+    std::lock_guard lock(mutex);
+    auto matches = [&](const Entry &entry) { return entry.id == id; };
+    std::erase_if(pending, matches);
+    std::erase_if(snapshots, matches);
+    std::erase_if(diffs, matches);
+  }
+
 private:
-  void drain(std::stop_token stop, std::deque<Call> &lane) {
+  struct Entry {
+    Value id;
+    Call call;
+  };
+
+  void drain(std::stop_token stop, std::deque<Entry> &lane) {
     while (true) {
       Call call;
       {
         std::unique_lock lock(mutex);
         if (!ready.wait(lock, stop, [&] { return !lane.empty(); }))
           return;
-        call = std::move(lane.front());
+        call = std::move(lane.front().call);
         lane.pop_front();
       }
       writer.write(call());
@@ -132,7 +150,7 @@ private:
   ReplyWriter &writer;
   std::mutex mutex;
   std::condition_variable_any ready;
-  std::deque<Call> pending, snapshots, diffs;
+  std::deque<Entry> pending, snapshots, diffs;
   std::jthread worker, snapshotWorker, diffWorker;
 };
 
@@ -186,14 +204,20 @@ public:
         request.at("jsonrpc") != Value("2.0") || !request.find("method") ||
         !std::holds_alternative<std::string>(request.at("method").data))
       return error({}, -32600, "Invalid request");
+    auto &method = request.at("method").string();
     auto *requestID = request.find("id");
-    if (!requestID)
+    if (!requestID) {
+      if (method == "notifications/cancelled") {
+        const auto *params = request.find("params");
+        const auto *cancelled = params ? params->find("requestId") : nullptr;
+        if (cancelled && isRequestID(*cancelled))
+          queue.cancel(*cancelled);
+      }
       return std::nullopt;
-    if (!std::holds_alternative<std::string>(requestID->data) &&
-        !std::holds_alternative<int64_t>(requestID->data))
+    }
+    if (!isRequestID(*requestID))
       return error({}, -32600, "Invalid request ID");
     auto &id = *requestID;
-    auto &method = request.at("method").string();
     try {
       Value empty = Object{};
       const Value &params = request.find("params") ? request.at("params") : empty;
@@ -253,7 +277,7 @@ public:
       // Only a committed pin already present at arrival can pass a pending write.
       // All draft, branch, live and output requests retain their original ordering.
       const CallLane lane = dispatchLane(name, args);
-      if (!queue.push([this, id, name, args, compact, modern, lane] {
+      if (!queue.push(id, [this, id, name, args, compact, modern, lane] {
             return invokeTool(id, name, args, compact, modern, lane);
           }, lane))
         return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
