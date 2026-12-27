@@ -23,7 +23,9 @@ with tempfile.TemporaryDirectory() as work:
         assert spec["policy"]["worker_isolation"] == info["worker_isolation"]
         assert spec["policy"]["publication"] == "critical"
         assert spec["policy"]["access"] == "implementation"
-        assert call("describe", topic="private_key", error=True)["error"] == "topic"
+        err = call("describe", topic="private_key", error=True)
+        assert err["error"] == "topic"
+        assert "overview" in err["message"]
         assert call("search")["total"] == 0
         changes = spec["example"]["changes"]
         payloads = {edit["args"]["kind"]: edit["args"]["payload"] for edit in changes}
