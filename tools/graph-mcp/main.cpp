@@ -76,25 +76,39 @@ private:
   std::mutex mutex;
 };
 
+enum class CallLane { Ordered, Snapshot, ExpressionDiff };
+
 class SessionQueue {
 public:
   using Call = std::function<Value()>;
 
   explicit SessionQueue(ReplyWriter &writer) : writer(writer),
       worker([this](std::stop_token stop) { drain(stop, pending); }),
-      snapshotWorker([this](std::stop_token stop) { drain(stop, snapshots); }) {}
+      snapshotWorker([this](std::stop_token stop) { drain(stop, snapshots); }),
+      diffWorker([this](std::stop_token stop) { drain(stop, diffs); }) {}
 
   ~SessionQueue() {
     worker.request_stop();
     snapshotWorker.request_stop();
+    diffWorker.request_stop();
   }
 
-  bool push(Call call, bool pinnedRead) {
+  bool push(Call call, CallLane lane) {
     {
       std::lock_guard lock(mutex);
-      if (pending.size() + snapshots.size() >= MaxQueuedCalls)
+      if (pending.size() + snapshots.size() + diffs.size() >= MaxQueuedCalls)
         return false;
-      (pinnedRead ? snapshots : pending).push_back(std::move(call));
+      switch (lane) {
+      case CallLane::Ordered:
+        pending.push_back(std::move(call));
+        break;
+      case CallLane::Snapshot:
+        snapshots.push_back(std::move(call));
+        break;
+      case CallLane::ExpressionDiff:
+        diffs.push_back(std::move(call));
+        break;
+      }
     }
     ready.notify_all();
     return true;
@@ -118,8 +132,8 @@ private:
   ReplyWriter &writer;
   std::mutex mutex;
   std::condition_variable_any ready;
-  std::deque<Call> pending, snapshots;
-  std::jthread worker, snapshotWorker;
+  std::deque<Call> pending, snapshots, diffs;
+  std::jthread worker, snapshotWorker, diffWorker;
 };
 
 class ServerLoop {
@@ -133,6 +147,7 @@ public:
       (void)session();
       try {
         snapshotReader = store->openReadOnlyPeer();
+        expressionReader = store->openReadOnlyPeer();
       } catch (const Error &) {
         // The authoritative connection can still serve the serialized path.
       }
@@ -237,10 +252,10 @@ public:
       bool compact = structuredOnly && (modern || legacyHasStructuredResults);
       // Only a committed pin already present at arrival can pass a pending write.
       // All draft, branch, live and output requests retain their original ordering.
-      const bool pinnedRead = canReadIndependently(name, args);
-      if (!queue.push([this, id, name, args, compact, modern, pinnedRead] {
-            return invokeTool(id, name, args, compact, modern, pinnedRead);
-          }, pinnedRead))
+      const CallLane lane = dispatchLane(name, args);
+      if (!queue.push([this, id, name, args, compact, modern, lane] {
+            return invokeTool(id, name, args, compact, modern, lane);
+          }, lane))
         return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
                          modern);
       return std::nullopt;
@@ -256,19 +271,23 @@ private:
     return success(id, toolResult(diagnostic(failure), true, compact), modern);
   }
 
-  bool canReadIndependently(std::string_view name, const Value &args) const {
-    if (!snapshotReader)
-      return false;
-    auto snapshot = Session::pinnedRead(name, args);
+  CallLane dispatchLane(std::string_view name, const Value &args) const {
+    auto pins = Session::pinnedSnapshots(name, args);
+    if (!pins || !snapshotReader || (pins->from && !expressionReader))
+      return CallLane::Ordered;
     try {
-      return snapshot && snapshotReader->containsSnapshot(*snapshot);
+      // Do not wait on a connection currently serving an expression traversal.
+      if (snapshotReader->containsSnapshot(pins->snapshot) &&
+          (!pins->from || snapshotReader->containsSnapshot(*pins->from)))
+        return pins->from ? CallLane::ExpressionDiff : CallLane::Snapshot;
     } catch (const Error &) {
-      return false;
+      // Let the authoritative lane resolve an unreadable or unpublished pin.
     }
+    return CallLane::Ordered;
   }
 
   Value invokeTool(const Value &id, std::string_view name, const Value &args, bool compact,
-                   bool modern, bool pinnedRead) {
+                   bool modern, CallLane lane) {
     try {
       {
         std::lock_guard lock(rateMutex);
@@ -280,7 +299,12 @@ private:
         if (++calls > MaxCallsPerSecond)
           throw Error("rate_limit", "retry after one second");
       }
-      auto result = pinnedRead ? Session(*snapshotReader, options).call(name, args) : invoke(name, args);
+      Store *reader = nullptr;
+      if (lane == CallLane::Snapshot)
+        reader = snapshotReader.get();
+      if (lane == CallLane::ExpressionDiff)
+        reader = expressionReader.get();
+      auto result = reader ? Session(*reader, options).call(name, args) : invoke(name, args);
       bool failed = result.find("ok") && !result.at("ok").boolean();
       return success(id, toolResult(std::move(result), failed, compact), modern);
     } catch (const Error &failure) {
@@ -310,7 +334,7 @@ private:
   }
   Project project;
   SessionOptions options;
-  std::unique_ptr<Store> store, snapshotReader;
+  std::unique_ptr<Store> store, snapshotReader, expressionReader;
   std::unique_ptr<Session> active;
   bool structuredOnly;
   bool legacy = false;
