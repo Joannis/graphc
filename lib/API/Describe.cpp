@@ -1529,6 +1529,24 @@ Value describe(const SessionOptions &options, const Value &args) {
                                     create(makeContract(claim, fn, true, post), "successor"),
                                     create(makeProof(proof, claim), "prove_successor")}}};
   }
-  throw Error("topic", "unknown graph.describe topic");
+  {
+    static const std::vector<std::string> kTopics = {
+        "adapter_conformance", "adequacy", "async", "batch", "behavior",
+        "callbacks", "capabilities", "certificates", "constant", "construction",
+        "contract", "crash_consistency", "differentiation", "distributed",
+        "equivalence", "example", "expressions", "flow", "function", "generics",
+        "gpu", "information_flow", "input", "invariants", "layout", "live",
+        "memory", "module", "native", "overview", "packages", "pgo", "policy",
+        "refactor", "release", "service", "stdlib", "tasks", "temporal",
+        "tensor", "test", "transactions", "translation", "types", "wasm"
+    };
+    std::string topicList;
+    for (size_t i = 0; i < kTopics.size(); ++i) {
+      if (i > 0) topicList += ", ";
+      topicList += kTopics[i];
+    }
+    throw Error("topic",
+        "unknown graph.describe topic '" + topic + "'; valid topics: " + topicList);
+  }
 }
 } // namespace graphc::api
