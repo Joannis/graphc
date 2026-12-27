@@ -2,7 +2,12 @@
 #include "graphc/API/JSON.h"
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <iostream>
+#include <mutex>
+#include <thread>
 
 namespace {
 using namespace graphc;
@@ -10,6 +15,8 @@ constexpr std::string_view Modern = "2026-07-28";
 const Array Legacy{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
 const Object Server{{"name", "graph-mcp"}, {"version", GRAPHC_VERSION}};
 const Object Capabilities{{"tools", Object{}}};
+constexpr unsigned MaxCallsPerSecond = 256;
+constexpr auto MaxQueuedCalls = MaxCallsPerSecond;
 
 Array mcpTools(const ToolSelection &selection) {
   // Give Claude Code two small entry points even when it defers tool schemas.
@@ -35,6 +42,12 @@ Value error(Value id, int code, std::string message, Value data = {}) {
   return Object{{"jsonrpc", "2.0"}, {"id", std::move(id)}, {"error", std::move(body)}};
 }
 
+Value success(Value id, Object result, bool modern) {
+  if (modern)
+    result["resultType"] = "complete";
+  return Object{{"jsonrpc", "2.0"}, {"id", std::move(id)}, {"result", std::move(result)}};
+}
+
 Object toolResult(Value result, bool failed, bool structuredOnly) {
   auto text = json(result);
   if (text.size() > 1024 * 1024) {
@@ -50,6 +63,68 @@ Object toolResult(Value result, bool failed, bool structuredOnly) {
                 {"structuredContent", std::move(result)},
                 {"isError", failed}};
 }
+
+class ReplyWriter {
+public:
+  void write(Value reply) {
+    auto encoded = json(reply);
+    std::lock_guard lock(mutex);
+    std::cout << encoded << std::endl;
+  }
+
+private:
+  std::mutex mutex;
+};
+
+class SessionQueue {
+public:
+  using Call = std::function<Value()>;
+
+  explicit SessionQueue(ReplyWriter &writer) : writer(writer), worker([this] { drain(); }) {}
+
+  ~SessionQueue() {
+    {
+      std::lock_guard lock(mutex);
+      closed = true;
+    }
+    ready.notify_one();
+    worker.join();
+  }
+
+  bool push(Call call) {
+    {
+      std::lock_guard lock(mutex);
+      if (pending.size() >= MaxQueuedCalls)
+        return false;
+      pending.push_back(std::move(call));
+    }
+    ready.notify_one();
+    return true;
+  }
+
+private:
+  void drain() {
+    while (true) {
+      Call call;
+      {
+        std::unique_lock lock(mutex);
+        ready.wait(lock, [&] { return closed || !pending.empty(); });
+        if (pending.empty())
+          return;
+        call = std::move(pending.front());
+        pending.pop_front();
+      }
+      writer.write(call());
+    }
+  }
+
+  ReplyWriter &writer;
+  std::mutex mutex;
+  std::condition_variable ready;
+  std::deque<Call> pending;
+  bool closed = false;
+  std::thread worker;
+};
 
 class ServerLoop {
 public:
@@ -89,7 +164,7 @@ public:
                   "when registered as graphc.";
     return guidance;
   }
-  std::optional<Value> handle(const Value &request) {
+  std::optional<Value> handle(const Value &request, SessionQueue &queue) {
     if (!std::holds_alternative<Object>(request.data) || !request.find("jsonrpc") ||
         request.at("jsonrpc") != Value("2.0") || !request.find("method") ||
         !std::holds_alternative<std::string>(request.at("method").data))
@@ -102,11 +177,6 @@ public:
       return error({}, -32600, "Invalid request ID");
     auto &id = *requestID;
     auto &method = request.at("method").string();
-    auto success = [&](Object result, bool modern) {
-      if (modern)
-        result["resultType"] = "complete";
-      return Value(Object{{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}});
-    };
     try {
       Value empty = Object{};
       const Value &params = request.find("params") ? request.at("params") : empty;
@@ -116,7 +186,8 @@ public:
           version = Legacy.front().string();
         legacy = true;
         legacyHasStructuredResults = version == "2025-11-25" || version == "2025-06-18";
-        return success({{"protocolVersion", version},
+        return success(id,
+                       {{"protocolVersion", version},
                         {"capabilities", Capabilities},
                         {"serverInfo", Server},
                         {"instructions", instructions()}},
@@ -139,7 +210,7 @@ public:
           result["cacheScope"] = "private";
           result["ttlMs"] = options.tools.all() ? 60000 : 0;
         }
-        return success(std::move(result), modern);
+        return success(id, std::move(result), modern);
       };
       if (method == "server/discover")
         return catalogResult(
@@ -148,7 +219,7 @@ public:
              {"_meta", Object{{"io.modelcontextprotocol/serverInfo", Server}}},
              {"instructions", instructions()}});
       if (method == "ping")
-        return success({}, modern);
+        return success(id, {}, modern);
       if (method == "tools/list") {
         if (params.find("cursor"))
           return error(id, -32602, "Unknown cursor");
@@ -162,20 +233,14 @@ public:
       const Value &args = params.find("arguments") ? params.at("arguments") : empty;
       args.object();
       bool compact = structuredOnly && (modern || legacyHasStructuredResults);
-      try {
-        auto now = std::chrono::steady_clock::now();
-        if (now - window >= std::chrono::seconds(1)) {
-          window = now;
-          calls = 0;
-        }
-        if (++calls > 256)
-          throw Error("rate_limit", "retry after one second");
-        auto result = invoke(name, args);
-        bool failed = result.find("ok") && !result.at("ok").boolean();
-        return success(toolResult(std::move(result), failed, compact), modern);
-      } catch (const Error &e) {
-        return success(toolResult(diagnostic(e), true, compact), modern);
-      }
+      // Capture the wire format before reading another frame. Only the Session worker
+      // invokes tools, so transactions and the active store keep their arrival order.
+      if (!queue.push([this, id, name, args, compact, modern] {
+            return invokeTool(id, name, args, compact, modern);
+          }))
+        return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
+                         modern);
+      return std::nullopt;
     } catch (const Error &e) {
       return error(id, -32602, e.what());
     } catch (const std::exception &) {
@@ -184,6 +249,30 @@ public:
   }
 
 private:
+  static Value toolError(const Value &id, const Error &failure, bool compact, bool modern) {
+    return success(id, toolResult(diagnostic(failure), true, compact), modern);
+  }
+
+  Value invokeTool(const Value &id, std::string_view name, const Value &args, bool compact,
+                   bool modern) {
+    try {
+      auto now = std::chrono::steady_clock::now();
+      if (now - window >= std::chrono::seconds(1)) {
+        window = now;
+        calls = 0;
+      }
+      if (++calls > MaxCallsPerSecond)
+        throw Error("rate_limit", "retry after one second");
+      auto result = invoke(name, args);
+      bool failed = result.find("ok") && !result.at("ok").boolean();
+      return success(id, toolResult(std::move(result), failed, compact), modern);
+    } catch (const Error &failure) {
+      return toolError(id, failure, compact, modern);
+    } catch (const std::exception &) {
+      return error(id, -32603, "Internal error");
+    }
+  }
+
   Value invoke(std::string_view name, const Value &args) {
     // Executions retain one capture for graph.output on the agent session.
     if (Session::workspaceOperation(name) && name != "graph.app_run") {
@@ -269,16 +358,18 @@ int main(int argc, char **argv) {
       return 0;
     }
     ServerLoop server(std::move(project), std::move(options), settings.structuredOnly);
+    ReplyWriter writer;
+    SessionQueue queue(writer);
     std::string line;
     while (true) {
       try {
         if (!readFrame(std::cin, line))
           break;
-        auto reply = server.handle(parseJSON(line));
+        auto reply = server.handle(parseJSON(line), queue);
         if (reply)
-          std::cout << json(*reply) << std::endl;
+          writer.write(std::move(*reply));
       } catch (const Error &e) {
-        std::cout << json(error({}, -32700, e.what())) << std::endl;
+        writer.write(error({}, -32700, e.what()));
       }
     }
     return 0;
