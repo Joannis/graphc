@@ -50,6 +50,7 @@ Value help(std::string_view command = {}) {
       {"obligations", "graphc obligations [--locked] [--packages FILE] [--project DIR] "
                       "[--verbose] [options]"},
       {"tools", "graphc tools [graph.METHOD|stdlib.METHOD]"},
+      {"describe", "graphc describe TOPIC|graph.METHOD|stdlib.METHOD"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build [DB] [--target TRIPLE] [--root UUID | --entry NAME] [--out "
                 "NEW_DIR | --library NEW_DIR | --wasm NEW_DIR | --webgpu NEW_DIR | "
@@ -300,6 +301,13 @@ Value verifyStore(int argc, char **argv) {
   return report;
 }
 
+Value toolDescription(std::string_view name) {
+  for (auto &tool : Session::tools())
+    if (tool.at("name").string() == name)
+      return std::move(tool);
+  throw Error("operation", "unknown graph operation");
+}
+
 Value command(int argc, char **argv, std::optional<std::string> &raw) {
   if (argc == 2 &&
       (std::string_view(argv[1]) == "version" || std::string_view(argv[1]) == "--version")) {
@@ -381,11 +389,14 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
     return verifyStore(argc, argv);
   if (argc == 2 && std::string_view(argv[1]) == "tools")
     return Object{{"tools", Session::tools()}};
-  if (argc == 3 && std::string_view(argv[1]) == "tools") {
-    for (auto &tool : Session::tools())
-      if (tool.at("name").string() == argv[2])
-        return std::move(tool);
-    throw Error("operation", "unknown graph operation");
+  if (argc == 3 && std::string_view(argv[1]) == "tools")
+    return toolDescription(argv[2]);
+  if (argc == 3 && std::string_view(argv[1]) == "describe") {
+    std::string_view target = argv[2];
+    if (target.starts_with("graph.") || target.starts_with("stdlib."))
+      return toolDescription(target);
+    Store memory(":memory:");
+    return Session(memory, {}).call("graph.describe", Object{{"topic", target}});
   }
   if (argc >= 3 &&
       (std::string_view(argv[1]) == "call" || std::string_view(argv[1]) == "apply" ||
@@ -393,7 +404,8 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
     return oneShot(argc, argv);
   throw Error(
       "usage",
-      "graphc version | tools | init [DIR] | demo DB | run DB | build DB | verify DB | "
+      "graphc version | tools | describe TOPIC|METHOD | init [DIR] | demo DB | run DB | "
+      "build DB | verify DB | "
       "session DB | live DB | async DB | call DB "
       "METHOD | preview DB | apply DB | smt | snapshot | cache | release | deploy | package "
       "| stdlib");
@@ -412,8 +424,8 @@ int main(int argc, char **argv) {
       return 0;
     }
     bool app = graphc::applicationCommand(argc, argv);
-    if (!app && argc >= 3 && op != "tools" && op != "init" && op != "cache" &&
-        op != "snapshot") {
+    if (!app && argc >= 3 && op != "tools" && op != "describe" && op != "init" &&
+        op != "cache" && op != "snapshot") {
       if (op != "build")
         graphc::pathArgument(argv[2]);
       if (op == "session")
