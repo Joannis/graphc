@@ -80,39 +80,36 @@ class SessionQueue {
 public:
   using Call = std::function<Value()>;
 
-  explicit SessionQueue(ReplyWriter &writer) : writer(writer), worker([this] { drain(); }) {}
+  explicit SessionQueue(ReplyWriter &writer) : writer(writer),
+      worker([this](std::stop_token stop) { drain(stop, pending); }),
+      snapshotWorker([this](std::stop_token stop) { drain(stop, snapshots); }) {}
 
   ~SessionQueue() {
-    {
-      std::lock_guard lock(mutex);
-      closed = true;
-    }
-    ready.notify_one();
-    worker.join();
+    worker.request_stop();
+    snapshotWorker.request_stop();
   }
 
-  bool push(Call call) {
+  bool push(Call call, bool pinnedRead) {
     {
       std::lock_guard lock(mutex);
-      if (pending.size() >= MaxQueuedCalls)
+      if (pending.size() + snapshots.size() >= MaxQueuedCalls)
         return false;
-      pending.push_back(std::move(call));
+      (pinnedRead ? snapshots : pending).push_back(std::move(call));
     }
-    ready.notify_one();
+    ready.notify_all();
     return true;
   }
 
 private:
-  void drain() {
+  void drain(std::stop_token stop, std::deque<Call> &lane) {
     while (true) {
       Call call;
       {
         std::unique_lock lock(mutex);
-        ready.wait(lock, [&] { return closed || !pending.empty(); });
-        if (pending.empty())
+        if (!ready.wait(lock, stop, [&] { return !lane.empty(); }))
           return;
-        call = std::move(pending.front());
-        pending.pop_front();
+        call = std::move(lane.front());
+        lane.pop_front();
       }
       writer.write(call());
     }
@@ -120,10 +117,9 @@ private:
 
   ReplyWriter &writer;
   std::mutex mutex;
-  std::condition_variable ready;
-  std::deque<Call> pending;
-  bool closed = false;
-  std::thread worker;
+  std::condition_variable_any ready;
+  std::deque<Call> pending, snapshots;
+  std::jthread worker, snapshotWorker;
 };
 
 class ServerLoop {
@@ -133,8 +129,14 @@ public:
         structuredOnly(structuredOnly) {
     // Opening a store can create files or run a migration. A handshake
     // alone must leave a discovered workspace untouched.
-    if (!this->project.inferred)
+    if (!this->project.inferred) {
       (void)session();
+      try {
+        snapshotReader = store->openReadOnlyPeer();
+      } catch (const Error &) {
+        // The authoritative connection can still serve the serialized path.
+      }
+    }
   }
   std::string instructions() const {
     std::string guidance =
@@ -233,11 +235,12 @@ public:
       const Value &args = params.find("arguments") ? params.at("arguments") : empty;
       args.object();
       bool compact = structuredOnly && (modern || legacyHasStructuredResults);
-      // Capture the wire format before reading another frame. Only the Session worker
-      // invokes tools, so transactions and the active store keep their arrival order.
-      if (!queue.push([this, id, name, args, compact, modern] {
-            return invokeTool(id, name, args, compact, modern);
-          }))
+      // Only a committed pin already present at arrival can pass a pending write.
+      // All draft, branch, live and output requests retain their original ordering.
+      const bool pinnedRead = canReadIndependently(name, args);
+      if (!queue.push([this, id, name, args, compact, modern, pinnedRead] {
+            return invokeTool(id, name, args, compact, modern, pinnedRead);
+          }, pinnedRead))
         return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
                          modern);
       return std::nullopt;
@@ -253,17 +256,31 @@ private:
     return success(id, toolResult(diagnostic(failure), true, compact), modern);
   }
 
-  Value invokeTool(const Value &id, std::string_view name, const Value &args, bool compact,
-                   bool modern) {
+  bool canReadIndependently(std::string_view name, const Value &args) const {
+    if (!snapshotReader)
+      return false;
+    auto snapshot = Session::pinnedRead(name, args);
     try {
-      auto now = std::chrono::steady_clock::now();
-      if (now - window >= std::chrono::seconds(1)) {
-        window = now;
-        calls = 0;
+      return snapshot && snapshotReader->containsSnapshot(*snapshot);
+    } catch (const Error &) {
+      return false;
+    }
+  }
+
+  Value invokeTool(const Value &id, std::string_view name, const Value &args, bool compact,
+                   bool modern, bool pinnedRead) {
+    try {
+      {
+        std::lock_guard lock(rateMutex);
+        auto now = std::chrono::steady_clock::now();
+        if (now - window >= std::chrono::seconds(1)) {
+          window = now;
+          calls = 0;
+        }
+        if (++calls > MaxCallsPerSecond)
+          throw Error("rate_limit", "retry after one second");
       }
-      if (++calls > MaxCallsPerSecond)
-        throw Error("rate_limit", "retry after one second");
-      auto result = invoke(name, args);
+      auto result = pinnedRead ? Session(*snapshotReader, options).call(name, args) : invoke(name, args);
       bool failed = result.find("ok") && !result.at("ok").boolean();
       return success(id, toolResult(std::move(result), failed, compact), modern);
     } catch (const Error &failure) {
@@ -293,11 +310,12 @@ private:
   }
   Project project;
   SessionOptions options;
-  std::unique_ptr<Store> store;
+  std::unique_ptr<Store> store, snapshotReader;
   std::unique_ptr<Session> active;
   bool structuredOnly;
   bool legacy = false;
   bool legacyHasStructuredResults = false;
+  std::mutex rateMutex;
   unsigned calls = 0;
   std::chrono::steady_clock::time_point window{};
 };

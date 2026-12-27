@@ -10,6 +10,7 @@ inline constexpr size_t MaxChunkBytes = 256 * 1024;
 struct Method {
   std::string_view name, description;
   std::vector<std::string_view> required, optional;
+  bool snapshotRead = false;
 };
 const std::vector<Method> &methods();
 Array topics();

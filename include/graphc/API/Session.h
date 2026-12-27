@@ -83,6 +83,7 @@ public:
   const ToolSelection &selection() const { return options.tools; }
   static Array tools();
   static bool supports(std::string_view operation);
+  static std::optional<SnapshotID> pinnedRead(std::string_view operation, const Value &args);
   static bool workspaceOperation(std::string_view operation);
 
 private:
