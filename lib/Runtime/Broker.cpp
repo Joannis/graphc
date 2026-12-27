@@ -53,7 +53,7 @@ bool matches(const CallInterface &sig, const Array &expected, const Array &actua
 // executable, environment, flags, files or descriptors. Never forward a
 // provider's stdout/stderr or process diagnostics on an error path.
 Value invoke(const CapabilityGrants::Grant &grant, const std::string &name, const Array &args,
-             Deadline deadline) {
+             Deadline deadline, const std::atomic<bool> *cancel) {
   auto request = json(Object{{"name", name}, {"args", args}}) + "\n";
   auto limit = grant.interface.buffers ? MaxReplayBytes : MaxProviderBytes;
   if (request.size() > limit)
@@ -62,8 +62,10 @@ Value invoke(const CapabilityGrants::Grant &grant, const std::string &name, cons
   try {
     std::string_view packet[]{request};
     reply = supervise(ProcessKind::Provider, grant.command, packet,
-                      std::min(deadline, steady_clock::now() + grant.timeout), limit);
+                      std::min(deadline, steady_clock::now() + grant.timeout), limit, {}, cancel);
   } catch (const Error &e) {
+    if (e.code == "cancelled")
+      throw;
     if (e.code == "timeout")
       throw Error("capability_timeout", "provider timed out for " + name);
     if (e.code == "capability_response")
@@ -117,7 +119,8 @@ Broker::Broker(const Capabilities &caps, ExternalCalls calls, size_t cases, Reso
     throw Error("capability_limit", "capability table exceeds recording budget");
 }
 
-std::optional<std::string> Broker::accept(std::string_view packet, Deadline deadline) {
+std::optional<std::string> Broker::accept(std::string_view packet, Deadline deadline,
+                                          const std::atomic<bool> *cancel) {
   auto frame = protocol::parseCall(packet, GRAPHC_WORKER_VERSION, cases);
   if (!frame)
     return std::nullopt;
@@ -150,7 +153,7 @@ std::optional<std::string> Broker::accept(std::string_view packet, Deadline dead
       if (!endpoint.remaining)
         throw Error("capability_limit", "call budget exhausted for " + name);
       --endpoint.remaining;
-      result = invoke(*endpoint.grant, name, args, deadline);
+      result = invoke(*endpoint.grant, name, args, deadline, cancel);
       event("external_call");
       Value row = Object{{"case", call.index},
                          {"name", name},
@@ -162,7 +165,7 @@ std::optional<std::string> Broker::accept(std::string_view packet, Deadline dead
       rows.push_back(std::move(row));
     }
   } catch (const Error &error) {
-    if (error.code == "worker")
+    if (error.code == "worker" || error.code == "cancelled")
       throw;
     throw GuardFailure(error.code, error.what(), call.origin.str(), call.index, call.site);
   }

@@ -256,7 +256,7 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
     else if (stream)
       onCall = [&](std::string_view bytes) { return stream->accept(bytes, deadline); };
     else if (!sig.capabilities.empty())
-      onCall = [&](std::string_view bytes) { return broker.accept(bytes, deadline); };
+      onCall = [&](std::string_view bytes) { return broker.accept(bytes, deadline, cancel); };
     std::vector<std::string> command{runner.binary.string()};
     if (profile)
       command.emplace_back("--profile");
