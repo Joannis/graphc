@@ -98,6 +98,18 @@ with tempfile.TemporaryDirectory() as tmp:
             tool["_meta"] = {"anthropic/alwaysLoad": True}
     assert tools == expected
     assert all(t["inputSchema"]["additionalProperties"] is False for t in tools)
+    describe = next(tool for tool in tools if tool["name"] == "graph.describe")
+    advertised = describe["inputSchema"]["properties"]["topic"]["enum"]
+    assert advertised and len(advertised) == len(set(advertised))
+    bad_topic = "unknown-test-topic"
+    unknown = command("call", "graph.describe", payload=json.dumps({"topic": bad_topic}), status=1)
+    assert unknown["error"] == "topic"
+    prefix = f"unknown graph.describe topic '{bad_topic}'; valid topics: "
+    assert unknown["message"].startswith(prefix), unknown
+    assert sorted(unknown["message"][len(prefix):].split(", ")) == sorted(advertised), unknown
+    for topic in advertised:
+        documented = rpc("tools/call", {"name": "graph.describe", "arguments": {"topic": topic}})["result"]
+        assert not documented["isError"], (topic, documented)
     assert rpc("tools/call", {"name": "graph.inject"})["error"]["code"] == -32602
     bad = rpc("tools/call", {"name": "graph.begin", "arguments": {"allow_spec_changes": True}})
     assert bad["result"]["isError"]
