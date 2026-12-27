@@ -81,6 +81,35 @@ def main(tools, root):
         assert partial["total"]["counterexample"]["args"][0] == 0
         bad = classify("invalid_precondition", equals, ["ge", ["div", a, b], 0])
         assert bad["precondition_defined"]["counterexample"]["args"][1] == 0
+
+        # Clause-attribution adequacy fixture
+        c1 = ["or", ["not", a], out]
+        c2 = ["or", a, ["not", out]]
+        conjunction = ["and", c1, c2]
+
+        # Determinate with both clauses
+        det = classify("determinate", conjunction, fn="boolfn")
+        assert det["total"]["status"] == "proven"
+        assert det["unique"]["status"] == "proven"
+
+        # Dropping C1 gives uniqueness counterexample with args=[true]
+        drop_c1 = classify("ambiguous", c2, fn="boolfn")
+        assert drop_c1["unique"]["counterexample"]["args"][0] is True
+
+        # Dropping C2 gives uniqueness counterexample with args=[false]
+        drop_c2 = classify("ambiguous", c1, fn="boolfn")
+        assert drop_c2["unique"]["counterexample"]["args"][0] is False
+
+        # Adding a redundant duplicate keeps determinacy
+        with_dup = classify("determinate", ["and", conjunction, c1], fn="boolfn")
+        assert with_dup["total"]["status"] == "proven"
+        assert with_dup["unique"]["status"] == "proven"
+
+        # Removing the duplicate (back to conjunction) keeps determinacy
+        without_dup = classify("determinate", conjunction, fn="boolfn")
+        assert without_dup["total"]["status"] == "proven"
+        assert without_dup["unique"]["status"] == "proven"
+
         assert call("adequacy", id=ids["emit"], request={"ensures": equals})["status"] == "unsupported"
         call("adequacy", id=node, request={"ensures": True}, error=True)
         call("adequacy", id=ids["choose"], request={"ensures": ["add", out, 1]}, error=True)
