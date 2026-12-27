@@ -101,7 +101,10 @@ public:
   bool push(Value id, Call call, CallLane lane) {
     {
       std::lock_guard lock(mutex);
-      if (pending.size() + snapshots.size() + diffs.size() >= MaxQueuedCalls)
+      const auto queued = pending.size() + snapshots.size() + diffs.size();
+      // Keep one admission available for explicitly pinned search and query.
+      const auto limit = MaxQueuedCalls - (lane != CallLane::Snapshot && snapshots.empty() ? 1 : 0);
+      if (queued >= limit)
         return false;
       switch (lane) {
       case CallLane::Ordered:
