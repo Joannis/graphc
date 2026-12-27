@@ -385,11 +385,11 @@ def literal_diagnostics(db):
         committed = call("commit", tx=tx)
         assert committed["stats"]["test_executions"] == 1
 
-        # Execute the function with test inputs
-        results = call("execute", tx=tx, id=committed["refs"]["typed_eq"], inputs=[[1], [2]])
-        assert results["results"] == [True, False]
-
-        call("abort", tx=tx)
+        # Execute the function with test inputs (no tx - commit closes the transaction)
+        r1 = call("execute", id=typed_preview["refs"]["typed_eq"], args=[1])
+        assert r1["result"] is True
+        r2 = call("execute", id=typed_preview["refs"]["typed_eq"], args=[2])
+        assert r2["result"] is False
 
 
 with tempfile.TemporaryDirectory() as work:
