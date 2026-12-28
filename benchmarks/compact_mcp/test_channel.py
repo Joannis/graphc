@@ -20,6 +20,12 @@ class Controls(unittest.TestCase):
                 agent = Channel(client.call, NAMES)
                 query = '[["q","increment"]]'
                 h, _, original = agent.send(query)[0]
+                self.assertEqual(original, ["add", "x", 1])
+                self.assertEqual(agent.expression(original), ["add", ["arg", 0], 1])
+                evidence = agent.send('[["e",0]]')[0]
+                self.assertEqual(evidence["body"], ["add", ["arg", 0], 1])
+                nested = agent.send('[["q","twice"]]')[0][2]
+                self.assertEqual(nested, ["call", INC, ["call", INC, "x"]])
                 before = client.sequence
                 for bad in ("[", "{}", chr(0xd800), " " * 8193, "[]", '[["commit"]]',
                             '[["v"]]' * 2, encode([["v"]] * 9),
