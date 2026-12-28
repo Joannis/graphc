@@ -62,6 +62,30 @@ def exercise(server, db, count):
         assert hits["items"][0]["id"] == uuid(count - 1) and "next" not in hits
         assert call("find", group=group["group"])["total"] == 1
         assert call("find", group=group["group"], snapshot=base)["total"] == count
+
+        # Stage a diamond with call paths of different lengths and page the callers.
+        tx = call("begin")["tx"]
+        root, direct, relay, shortcut, deep, unrelated = [uuid(count + n) for n in range(6)]
+        bodies = {
+            root: ARG,
+            direct: ["call", root, ARG],
+            relay: ["call", direct, ARG],
+            shortcut: ["add", ["call", relay, ARG], ["call", root, ARG]],
+            deep: ["call", relay, ARG],
+            unrelated: ARG,
+        }
+        for subject, body in bodies.items():
+            call("create", tx=tx, id=subject, kind="function", payload=function(body))
+        first = call("find", tx=tx, mode="callers", target=root, limit=2)
+        assert first["total"] == 4 and first["next"] == 2
+        second = call("find", tx=tx, mode="callers", target=root, offset=first["next"], limit=2)
+        assert second["total"] == 4 and "next" not in second
+        callers = first["items"] + second["items"]
+        assert [(hit["id"], hit["distance"]) for hit in callers] == [
+            (direct, 1), (relay, 2), (shortcut, 1), (deep, 3),
+        ]
+        call("abort", tx=tx)
+
     with Client(server, db, "--no-cache") as other:
         assert other.call("verify")["stats"]["test_executions"] == 2
         assert other.call("execute", id=uuid(count // 2), args=[9])["result"] == 18 + count // 2
