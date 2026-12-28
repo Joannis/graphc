@@ -81,21 +81,31 @@ Term SymbolicArena::growText(Block &block, const Term &live, const Term &minimum
   auto &z = limit.ctx();
   auto one = z.bv_val(1, 64);
   auto wide = z.bv_val(4, 64);
-  auto stride = z3::ite(promote, wide, block.stride);
   auto capacity = block.capacity;
+  // Changing width within an existing reservation needs exactly three
+  // extra bytes per scalar. Keep this common case division-free and avoid
+  // modeling a capacity change when the requested size is already equal.
+  if (z3::eq(minimum.simplify(), capacity.simplify())) {
+    auto widening = (block.stride == one && promote).simplify();
+    auto extra = capacity * z.bv_val(3, 64);
+    auto fits = !widening || z3::ule(extra, limit - used);
+    auto active = live && widening && fits;
+    charge(active, extra);
+    block.stride = z3::ite(active, wide, block.stride);
+    return fits;
+  }
+  auto stride = z3::ite(promote, wide, block.stride);
   auto oldBytes = z3::ite(block.stride == one, capacity, z3::shl(capacity, 2));
   auto available = limit - used + oldBytes;
   auto maximum = z3::ite(stride == one, available, z3::lshr(available, 2));
   auto fits = z3::ule(capacity, maximum) && z3::ule(minimum, maximum);
-  bool sameCapacity = z3::eq(minimum.simplify(), capacity.simplify());
   auto target = minimum;
-  if (!exact && !sameCapacity) {
+  if (!exact) {
     auto extra = maximum - capacity;
     auto growth = z3::ite(z3::ule(capacity, extra), capacity, z3::lshr(extra + 1, 1));
     target = z3::ite(z3::ult(minimum, capacity + growth), capacity + growth, minimum);
   }
-  if (!sameCapacity)
-    target = z3::ite(z3::ugt(minimum, capacity), target, capacity);
+  target = z3::ite(z3::ugt(minimum, capacity), target, capacity);
   auto active = live && fits;
   charge(active, z3::ite(stride == one, target, z3::shl(target, 2)) - oldBytes);
   block.capacity = z3::ite(active, target, capacity);

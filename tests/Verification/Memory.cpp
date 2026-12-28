@@ -513,7 +513,8 @@ TEST(MemoryProof, InvalidTextIsRejectedEvenOnAnExhaustedArena) {
                      Array{"mut", local, Array{"try_push", local, x}}, false};
   Value valid = Array{"and", Array{"ge", x, 0}, Array{"lt", x, 0xd800}};
   tx.put(makeFunction(F, {{Type::I64}, Type::Bool, memory}, body));
-  tx.put(makeContract(C, F, valid, Array{"eq", result, Array{"ge", limit, 52}}));
+  Value minimum = Array{"if", Array{"lt", x, 128}, 49, 52};
+  tx.put(makeContract(C, F, valid, Array{"eq", result, Array{"ge", limit, minimum}}));
   tx.put(makeContract(D, F, true, true));
   Engine engine(store, tx.commit());
   registerVerification(engine, Target::native(), runner);
