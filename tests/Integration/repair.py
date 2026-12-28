@@ -76,6 +76,37 @@ def negative(call):
     call("abort", tx=tx)
 
 
+def repeated_literals(call):
+    tx = call("begin")["tx"]
+    # Repeated zeros in the postcondition collide with the first neighboring
+    # literal. A tight budget must count each offered value only once.
+    desired = ["add", ["sub", 0, 0], 6]
+    call("batch", tx=tx, changes=[
+        function("sign", 1), claim("sign", True, ["eq", OUT, desired]), unit("sign", 1, 6),
+    ])
+    short = search(call, tx, candidates=2)
+    assert short["status"] == "unresolved" and not short["changes"], short
+    assert short["search"]["inspected"] == 2 and short["search"]["limit_reached"], short
+    exact = search(call, tx, candidates=3)
+    assert exact["status"] == "verified", exact
+    assert exact["search"]["inspected"] == 3 and exact["search"]["refuted_by_witness"] == 2, exact
+    change, = exact["changes"]
+    assert change["args"]["edits"] == [{"path": "", "body": 6}], exact
+    call("abort", tx=tx)
+
+    # At either I64 boundary, the in-range neighboring literal comes first.
+    for original, expected in ((-(1 << 63), -(1 << 63) + 1), ((1 << 63) - 1, (1 << 63) - 2)):
+        tx = call("begin")["tx"]
+        call("batch", tx=tx, changes=[
+            function("sign", original), claim("sign", True, ["eq", OUT, expected]), unit("sign", 1, expected),
+        ])
+        result = search(call, tx, candidates=1)
+        assert result["status"] == "verified" and result["search"]["inspected"] == 1, result
+        change, = result["changes"]
+        assert change["args"]["edits"] == [{"path": "", "body": expected}], result
+        call("abort", tx=tx)
+
+
 def run(binary, db):
     with Client(binary, db, *FLAGS) as agent:
         call = agent.call
@@ -96,6 +127,7 @@ def run(binary, db):
         assert call("batch", tx=tx, changes=first["changes"], error=True)["error"] == "conflict"
         call("abort", tx=tx)
         negative(call)
+        repeated_literals(call)
     with Client(binary, db, *FLAGS, "--no-cache") as cold:
         tx = fixture(cold.call)
         fresh = positive(cold.call, tx)

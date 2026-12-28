@@ -3,6 +3,8 @@
 #include "Mutation.h"
 #include <algorithm>
 #include <limits>
+#include <ranges>
+#include <vector>
 
 namespace graphc::api::mutation {
 bool contains(std::string_view root, std::string_view path) {
@@ -35,10 +37,13 @@ std::vector<Edit> grammar(const Node &subject, const Function &fn, const Value &
           !std::holds_alternative<int64_t>(number.data))
         return;
       auto x = number.integer();
-      std::set<int64_t> seen;
+      std::vector<int64_t> seen;
+      seen.reserve(constants.size() + 5);
       auto literal = [&](int64_t n) {
-        if (seen.insert(n).second)
-          add(typed ? Value(Array{"literal", source.array().at(1), n}) : Value(n));
+        if (std::ranges::find(seen, n) != seen.end())
+          return;
+        seen.push_back(n);
+        add(typed ? Value(Array{"literal", source.array().at(1), n}) : Value(n));
       };
       if (x != std::numeric_limits<int64_t>::min())
         literal(x - 1);

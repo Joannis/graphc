@@ -1,11 +1,19 @@
 #include "graphc/Lowering/Compiler.h"
-#include <algorithm>
 
 namespace graphc {
+namespace {
+constexpr std::string_view Hex = "0123456789abcdef";
+constexpr std::string_view SymbolPrefix = "graphc_fn_";
+} // namespace
+
 std::string symbol(NodeID id) {
-  auto s = id.str();
-  std::erase(s, '-');
-  return "graphc_fn_" + s;
+  std::string s(SymbolPrefix);
+  s.reserve(SymbolPrefix.size() + 2 * id.bytes.size());
+  for (uint8_t b : id.bytes) {
+    s.push_back(Hex[b >> 4]);
+    s.push_back(Hex[b & 15]);
+  }
+  return s;
 }
 std::string entrySymbol(NodeID id) { return "entry_" + symbol(id); }
 

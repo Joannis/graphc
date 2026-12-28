@@ -20,11 +20,12 @@ Distances dependents(const Snapshot &snapshot, std::vector<NodeID> work, bool ca
     distances.emplace(root, 0);
   for (size_t i = 0; i < work.size(); ++i) {
     auto subject = work[i];
+    const auto distance = distances.at(subject) + 1;
     for (auto edge : snapshot.incoming(subject)) {
       if (callsOnly && (edge.kind != DependencyKind::Implementation ||
                         snapshot.at(edge.target).kind != NodeKind::Function))
         continue;
-      if (distances.emplace(edge.target, distances.at(subject) + 1).second)
+      if (distances.emplace(edge.target, distance).second)
         work.push_back(edge.target);
     }
   }

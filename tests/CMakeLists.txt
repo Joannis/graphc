@@ -390,6 +390,14 @@ add_test(NAME api.dispatch COMMAND ${Python3_EXECUTABLE} -B
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/dispatch_probe.py
   --bin $<TARGET_FILE_DIR:graphc> --expect concurrent)
 set_tests_properties(api.dispatch PROPERTIES TIMEOUT 45)
+add_test(NAME api.mcp_tasks COMMAND ${Python3_EXECUTABLE} -B
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/mcp_tasks_wire.py
+  --bin $<TARGET_FILE_DIR:graphc> --expect tasks)
+add_test(NAME api.verification_cohorts COMMAND ${Python3_EXECUTABLE} -B
+  ${PROJECT_SOURCE_DIR}/benchmarks/verification_cohorts.py
+  --bin $<TARGET_FILE_DIR:graphc> --expect cohort)
+set_tests_properties(api.mcp_tasks PROPERTIES TIMEOUT 90)
+set_tests_properties(api.verification_cohorts PROPERTIES TIMEOUT 240)
 add_test(NAME api.tasks COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/tasks.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.tasks PROPERTIES TIMEOUT 180)

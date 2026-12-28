@@ -62,6 +62,12 @@ perform real I/O even if the request eventually fails.
 
 ## MCP stdio
 
+Clients using the 2026-07-28 protocol can negotiate [MCP Tasks](rfcs/0156-mcp-tasks-stdio.md)
+to poll eligible execution and verification calls. A client may also receive
+[shared verification evidence](rfcs/0157-mcp-verification-cohorts.md) for overlapping
+requests on a pinned snapshot. Use `stats.coalesced_verification` to identify a
+reply that reused an in-flight report.
+
 ### Codex
 
 With `graph-mcp` on your shell path, run
