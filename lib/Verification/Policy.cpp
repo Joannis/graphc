@@ -231,6 +231,8 @@ Value statistics(const Engine &engine, bool verbose) {
       {"test_reused", testsReused},
       {"test_cases", engine.events("test_case")},
       {"test_template_hits", engine.events("test_template_hits")},
+      {"test_template_fallbacks", engine.events("test_template_fallbacks")},
+      {"test_template_startup_failures", engine.events("test_template_startup_failures")},
       {"test_worker_processes", engine.events("test_worker_processes")},
       {"test_activations", engine.events("test_activations")},
       {"test_worker_start_nanos", engine.events("test_worker_start_nanos")},

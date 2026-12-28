@@ -16,6 +16,7 @@ using OnCall = std::function<std::optional<std::string>(std::string_view)>;
 // needed for the input snapshot, large arguments and linked object bytes.
 struct WorkerTimings {
   uint64_t startup = 0, transfer = 0, link = 0, links = 0, processes = 0;
+  uint64_t templateFallbacks = 0, templateStartupFailures = 0;
   bool transferred = false, activated = false;
 };
 
@@ -30,11 +31,12 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
 // one child. A failed operation requires destroying the template.
 class WorkerTemplate {
 public:
-  WorkerTemplate(const std::string &binary, std::span<const std::string_view> plan, Deadline,
-                 const std::atomic<bool> *, WorkerTimings &);
+  WorkerTemplate(const std::string &binary, std::string_view workerStamp,
+                 std::span<const std::string_view> plan, Deadline, const std::atomic<bool> *,
+                 WorkerTimings &);
   ~WorkerTemplate();
-  std::string run(std::span<const std::string_view> request, Deadline, size_t limit,
-                  const std::atomic<bool> *, WorkerTimings &);
+  std::optional<std::string> run(std::span<const std::string_view> request, Deadline,
+                                 size_t limit, const std::atomic<bool> *, WorkerTimings &);
 
 private:
   struct State;

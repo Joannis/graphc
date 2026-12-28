@@ -28,8 +28,9 @@ def case(number, argument, input_bytes, expected=None):
 
 
 def verify(cli, db, *flags):
-    result = subprocess.run([cli, "verify", db, "--no-mutation-testing", *flags], check=True,
+    result = subprocess.run([cli, "verify", db, "--no-mutation-testing", *flags],
                             capture_output=True, timeout=30)
+    assert result.returncode == 0, (result.stdout, result.stderr)
     return json.loads(result.stdout)
 
 
@@ -51,9 +52,11 @@ def test(cli, mcp, root):
         commit = call("commit", tx=tx)
         stats = commit["stats"]
         assert stats["test_executions"] == stats["test_cases"] == len(rows), stats
-        assert stats["jit_links"] == 1, stats
-        assert stats["test_template_hits"] == len(rows) - 1, stats
-        assert stats["test_worker_processes"] == stats["test_activations"] == len(rows), stats
+        fallback = stats["test_template_startup_failures"]
+        assert 1 <= stats["jit_links"] <= 1 + 2 * fallback, stats
+        assert stats["test_template_hits"] >= len(rows) - 1 - 2 * fallback, stats
+        assert stats["test_activations"] == len(rows), stats
+        assert stats["test_worker_processes"] == len(rows) + fallback, stats
         assert stats["test_fixture_bytes"] == sum(map(len, rows)), stats
         warm = call("verify")
         assert warm["ok"] and warm["stats"]["test_reused"] == len(rows)
@@ -64,12 +67,14 @@ def test(cli, mcp, root):
         tx = call("begin")["tx"]
         call("batch", tx=tx, changes=[case(150, 100, b"new")])
         one = call("commit", tx=tx)["stats"]
-        assert one["test_executions"] == one["jit_links"] == 1, one
+        assert one["test_executions"] == one["test_activations"] == 1, one
+        assert one["jit_links"] == 1 + one["test_template_startup_failures"], one
         assert one["test_reused"] == len(rows), one
         tx = call("begin")["tx"]
         call("mutate", tx=tx, id=id_for(1), payload={**helper, "body": ["add", ["arg", 0], 0]})
         edited = call("commit", tx=tx)["stats"]
-        assert edited["test_executions"] == len(rows) + 1 and edited["jit_links"] == 1, edited
+        assert edited["test_executions"] == edited["test_activations"] == len(rows) + 1, edited
+        assert 1 <= edited["jit_links"] <= 1 + 2 * edited["test_template_startup_failures"], edited
         tx = call("begin")["tx"]
         call("batch", tx=tx, changes=[case(151, 101, b"actual", b"wrong"), case(152, -1, b"guard"),
                                          case(153, 102, b"ok")])
@@ -79,7 +84,9 @@ def test(cli, mcp, root):
         assert failure["status"] == "failed" and failure["details"]["output_mismatch"]["offset"] == 0
         assert observations[id_for(152)]["details"]["diagnostic"]["error"] == "assertion", rejected
         assert id_for(153) not in observations and rejected["stats"]["test_cases"] == 3, rejected
-        assert rejected["stats"]["test_executions"] == 3 and rejected["stats"]["jit_links"] == 1
+        stats = rejected["stats"]
+        assert stats["test_executions"] == stats["test_activations"] == 3, stats
+        assert 1 <= stats["jit_links"] <= 1 + 2 * stats["test_template_startup_failures"], stats
     warm = verify(cli, db)
     assert warm["stats"]["test_executions"] == 0
     with concurrent.futures.ThreadPoolExecutor(2) as workers:
@@ -88,7 +95,9 @@ def test(cli, mcp, root):
             fresh = future.result()
             assert fresh["ok"] and fresh["results"] == warm["results"], fresh
             assert fresh["stats"]["test_executions"] == len(rows) + 1, fresh["stats"]
-            assert 0 < fresh["stats"]["jit_links"] <= 2, fresh["stats"]
+            stats = fresh["stats"]
+            assert stats["test_activations"] == len(rows) + 1, stats
+            assert 0 < stats["jit_links"] <= 2 + 2 * stats["test_template_startup_failures"], stats
 
 
 def main():

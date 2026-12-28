@@ -32,7 +32,9 @@ def check(label, report, hits, started):
     stats = report["stats"]
     executed = len(tests) - hits
     assert stats["test_reused"] == hits, report
-    assert stats["test_executions"] == stats["jit_links"] == executed, report
+    assert stats["test_executions"] == stats["test_activations"] == executed, report
+    actual = stats["jit_links"] + stats["test_template_hits"]
+    assert executed <= actual <= executed + stats["test_template_startup_failures"], report
     assert stats["solver_checks"] > 0, report
     print(json.dumps({"case": label, "eligible": len(tests), "hits": hits, "misses": executed,
                       "test_executions": stats["test_executions"], "solver_checks": stats["solver_checks"],

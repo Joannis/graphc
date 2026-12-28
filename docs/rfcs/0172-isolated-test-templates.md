@@ -19,7 +19,10 @@ output, mutable arena, replay state or handles from an activation. The superviso
 uses the separately announced child PID for the existing macOS footprint check.
 Timeout, cancellation, bad transport or a crash retire the template and clean up
 its process group. Tests with external capabilities, replay or nested task
-groups use the existing single-use worker. Other native execution, verification
+groups use the existing single-use worker. When a socket closes during input,
+only a completely drained socket and a reaped child with no activation receipt
+can use the ordinary worker. Activation receipts precede generated code. A
+signalled child still reports its failure. Other native execution, verification
 queries, mutation rules and request coalescing retain their existing paths.
 
 An optional worker dialogue uses versioned startup and descriptor handoff. The

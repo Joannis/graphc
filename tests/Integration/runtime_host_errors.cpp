@@ -158,7 +158,63 @@ pid_t injectCollect(pid_t pid, int *status, int flags) {
 #undef waitpid
 #undef kill
 
-int main() {
+namespace {
+constexpr std::string_view FaultWorker = "fault-test-worker";
+
+void reportWord(uint64_t value) {
+  char bytes[8];
+  for (size_t i = 0; i < sizeof(bytes); ++i)
+    bytes[i] = static_cast<char>(value >> (56 - 8 * i));
+  assert(::write(STDOUT_FILENO, bytes, sizeof(bytes)) == sizeof(bytes));
+}
+
+// Model a child closing its private socket before it reads any input. The
+// activation is a real separate process, but this test never enters graph code.
+int brokenTemplate() {
+  using namespace graphc::protocol;
+  char activation;
+  iovec payload{&activation, 1};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
+  msghdr message{};
+  message.msg_iov = &payload;
+  message.msg_iovlen = 1;
+  message.msg_control = control;
+  message.msg_controllen = sizeof(control);
+  char plan;
+  assert(::read(STDIN_FILENO, &plan, 1) == 1 && plan == 'P');
+  std::string prefix(TestLinkMagic);
+  prefix += FaultWorker;
+  assert(::write(STDOUT_FILENO, prefix.data(), prefix.size()) ==
+         static_cast<ssize_t>(prefix.size()));
+  reportWord(17);
+  assert(::recvmsg(STDIN_FILENO, &message, 0) == 1 && activation == TemplateActivation);
+  const auto *descriptor = CMSG_FIRSTHDR(&message);
+  assert(descriptor && descriptor->cmsg_len == CMSG_LEN(sizeof(int)) &&
+         descriptor->cmsg_type == SCM_RIGHTS);
+  int socket;
+  std::memcpy(&socket, CMSG_DATA(descriptor), sizeof(socket));
+  auto pid = ::fork();
+  assert(pid >= 0);
+  if (!pid) {
+    assert(!::close(socket));
+    std::_Exit(2);
+  }
+  assert(!::close(socket));
+  siginfo_t info{};
+  assert(!::waitid(P_PID, pid, &info, WEXITED | WNOWAIT) && info.si_pid == pid);
+  reportWord(pid);
+  char complete;
+  assert(::read(STDIN_FILENO, &complete, 1) == 1 && complete == TemplateComplete);
+  int status;
+  assert(::waitpid(pid, &status, 0) == pid);
+  reportWord(status);
+  return 0;
+}
+} // namespace
+
+int main(int argc, char **argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--test-template")
+    return brokenTemplate();
   using namespace graphc::detail;
   using namespace std::chrono;
   for (auto mode :
@@ -199,8 +255,19 @@ int main() {
     assert(error.code == "worker" &&
            std::string_view(error.what()) == "execution worker failed");
   }
+  fault = None;
+  {
+    WorkerTimings timings;
+    std::string_view plan[] = {"P"}, request[] = {"bounded input"};
+    WorkerTemplate worker(argv[0], FaultWorker, plan, steady_clock::now() + seconds(3),
+                          nullptr, timings);
+    assert(!worker.run(request, steady_clock::now() + seconds(3), 64, nullptr, timings));
+    assert(timings.links == 1 && timings.processes == 1 && !timings.activated &&
+           !timings.transferred && timings.templateStartupFailures == 1);
+  }
   int status;
   fault = WaitLost;
+  signals = waits = 0;
   {
     posix::Child child(simulated, true, true);
     assert(child.pollExit(status) == ECHILD);

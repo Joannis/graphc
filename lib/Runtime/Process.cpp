@@ -165,6 +165,10 @@ uint64_t number(std::string_view bytes) {
   return value;
 }
 
+struct BrokenPipe : Error {
+  BrokenPipe() : Error("worker", "cannot send to closed worker socket") {}
+};
+
 void sendAll(int fd, std::string_view bytes, Deadline deadline, pid_t pid,
              const std::atomic<bool> *cancel) {
   while (!bytes.empty()) {
@@ -173,7 +177,9 @@ void sendAll(int fd, std::string_view bytes, Deadline deadline, pid_t pid,
     if (n < 0) {
       if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
         continue;
-      throw Error("worker", "send: " + std::string(std::strerror(errno)));
+      if (errno == EPIPE)
+        throw BrokenPipe();
+      check(errno);
     }
     if (!n || static_cast<size_t>(n) > bytes.size())
       throw Error("worker", "invalid supervisor socket write count");
@@ -231,12 +237,19 @@ std::string exchange(ProcessKind kind, int fd, pid_t pid,
                      const OnCall &onCall, const std::atomic<bool> *cancel,
                      WorkerTimings *timings, bool templated = false) {
   auto beforeTransfer = Clock::now();
-  for (auto part : input)
-    sendAll(fd, part, deadline, pid, cancel);
-  if (timings) {
-    timings->transfer += elapsed(beforeTransfer);
-    timings->transferred = true;
+  try {
+    for (auto part : input)
+      sendAll(fd, part, deadline, pid, cancel);
+    if (timings)
+      timings->transferred = true;
+  } catch (const BrokenPipe &) {
+    if (!templated)
+      throw;
+    // Drain the private socket for the activation receipt, and collect the
+    // exact child exit separately. Sending failed before the complete input.
   }
+  if (timings)
+    timings->transfer += elapsed(beforeTransfer);
   // Template activations have exact lengths and no intermediate calls.
   // Darwin can return EPIPE when a fast activation closes before half-close.
   if (!onCall && !templated) {
@@ -254,13 +267,14 @@ std::string exchange(ProcessKind kind, int fd, pid_t pid,
           rc = errno;
       }
       if (rc != EINTR)
-        throw Error("worker", "half-close: " + std::string(std::strerror(rc)));
+        check(rc);
       checkCancellation(cancel);
       if (Clock::now() >= deadline)
         throw Error("timeout", "could not finish the worker request before its deadline");
     }
   }
   std::string response;
+  bool linkSeen = false;
   while (true) {
     waitFor(fd, POLLIN, deadline, pid, cancel);
     char buffer[4096];
@@ -273,9 +287,10 @@ std::string exchange(ProcessKind kind, int fd, pid_t pid,
       check(errno);
     }
     response.append(buffer, static_cast<size_t>(n));
-    if (!templated && timings && !timings->links && response.starts_with(TestLinkMagic) &&
+    if (!templated && timings && !linkSeen && response.starts_with(TestLinkMagic) &&
         response.size() >= TestLinkMagic.size() + 8) {
-      timings->links = 1;
+      linkSeen = true;
+      ++timings->links;
       timings->link += number(std::string_view(response).substr(TestLinkMagic.size(), 8));
       response.erase(0, TestLinkMagic.size() + 8);
     }
@@ -332,7 +347,7 @@ struct WorkerTemplate::State {
   std::unique_ptr<posix::Child> child;
 };
 
-WorkerTemplate::WorkerTemplate(const std::string &binary,
+WorkerTemplate::WorkerTemplate(const std::string &binary, std::string_view workerStamp,
                                std::span<const std::string_view> plan, Deadline deadline,
                                const std::atomic<bool> *cancel, WorkerTimings &timings)
     : state(std::make_unique<State>()) {
@@ -345,7 +360,8 @@ WorkerTemplate::WorkerTemplate(const std::string &binary,
   auto pid = state->child->pid;
   for (auto part : plan)
     sendAll(fd, part, deadline, pid, cancel);
-  auto stamp = std::string(TestLinkMagic) + GRAPHC_WORKER_VERSION;
+  auto stamp = std::string(TestLinkMagic);
+  stamp += workerStamp;
   auto reply = receiveExact(fd, stamp.size() + 8, deadline, pid, cancel);
   if (!reply.starts_with(stamp))
     throw Error("worker", "test template implementation mismatch");
@@ -355,16 +371,17 @@ WorkerTemplate::WorkerTemplate(const std::string &binary,
 
 WorkerTemplate::~WorkerTemplate() = default;
 
-std::string WorkerTemplate::run(std::span<const std::string_view> input, Deadline deadline,
-                                size_t limit, const std::atomic<bool> *cancel,
-                                WorkerTimings &timings) {
+std::optional<std::string> WorkerTemplate::run(std::span<const std::string_view> input,
+                                               Deadline deadline, size_t limit,
+                                               const std::atomic<bool> *cancel,
+                                               WorkerTimings &timings) {
   auto start = Clock::now();
   auto pair = sockets();
   auto control = state->control.local.fd;
   auto pid = state->child->pid;
   sendDescriptor(control, pair.remote.fd, deadline, pid, cancel);
-  check(pair.remote.finish());
   auto child = number(receiveExact(control, 8, deadline, pid, cancel));
+  check(pair.remote.finish());
   if (child <= 1 || child > std::numeric_limits<pid_t>::max() || child == uint64_t(pid))
     throw Error("worker", "invalid isolated test PID");
   timings.startup += elapsed(start);
@@ -377,8 +394,20 @@ std::string WorkerTemplate::run(std::span<const std::string_view> input, Deadlin
   auto status = number(receiveExact(control, 8, deadline, pid, cancel));
   if (status > std::numeric_limits<int>::max())
     throw Error("worker", "invalid isolated test exit status");
-  checkExit(static_cast<int>(status));
   check(pair.local.finish());
+  if (!timings.transferred && !timings.activated) {
+    // TestRunMagic is sent synchronously before entering generated code.
+    // We drained to EOF and observed exit without it. Only this case can
+    // proceed on the standalone path after a template socket fails.
+    if (WIFSIGNALED(status))
+      checkExit(static_cast<int>(status));
+    ++timings.templateFallbacks;
+    ++timings.templateStartupFailures;
+    return std::nullopt;
+  }
+  checkExit(static_cast<int>(status));
+  if (!timings.transferred)
+    throw BrokenPipe();
   return response;
 }
 } // namespace graphc::detail

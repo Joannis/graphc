@@ -183,8 +183,8 @@ std::string prefix(std::string_view header) {
 template <class Parse>
 std::optional<Array>
 runTemplate(Runner::TestTemplates &templates, const Runner &runner, const Signature &sig,
-            Object &fields, std::span<const std::string> objects,
-            std::vector<std::string_view> &packet, steady_clock::time_point deadline,
+            const Object &fields, std::span<const std::string> objects,
+            std::span<const std::string_view> packet, steady_clock::time_point deadline,
             size_t limit, const std::atomic<bool> *cancel, detail::WorkerTimings &timings,
             bool &reused, Parse parse) {
   Object plan{{"version", Version},           {"worker", GRAPHC_WORKER_VERSION},
@@ -209,26 +209,30 @@ runTemplate(Runner::TestTemplates &templates, const Runner &runner, const Signat
     link.insert(link.end(), objects.begin(), objects.end());
     try {
       lease.entry->worker = std::make_unique<detail::WorkerTemplate>(
-          runner.binary.string(), link, deadline, cancel, timings);
+          runner.binary.string(), GRAPHC_WORKER_VERSION, link, deadline, cancel, timings);
     } catch (const Error &error) {
       if (error.code == "timeout" || error.code == "cancelled")
         throw;
+      ++timings.templateFallbacks;
       return std::nullopt;
     }
     lease.entry->activations = 0;
   } else
     reused = true;
-  fields["sizes"] = Array{};
-  header = encode(fields);
+  auto activationFields = fields;
+  activationFields["sizes"] = Array{};
+  header = encode(activationFields);
   auto frame = prefix(header);
-  packet[0] = frame;
-  packet[1] = header;
-  auto response =
-      lease.entry->worker->run(std::span(packet).first(packet.size() - objects.size()),
-                               deadline, limit, cancel, timings);
+  auto parts = packet.first(packet.size() - objects.size());
+  std::vector<std::string_view> activation(parts.begin(), parts.end());
+  activation[0] = frame;
+  activation[1] = header;
+  auto response = lease.entry->worker->run(activation, deadline, limit, cancel, timings);
+  if (!response)
+    return std::nullopt;
   auto keep = ++lease.entry->activations < Runner::TestTemplates::MaxActivations;
   try {
-    auto result = parse(response);
+    auto result = parse(*response);
     lease.reusable = keep;
     return result;
   } catch (const GuardFailure &) {
@@ -377,6 +381,20 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      sig.result.owner() ? &sig.result : nullptr,
                      {},
                      std::move(arguments.imported)};
+  auto locateGuard = [&](GuardFailure &failure) {
+    auto origin = NodeID::parse(failure.node);
+    auto unit = linked.find(origin);
+    if (unit == linked.end() || !unit->second)
+      throw Error("worker", "guard refers to a function outside the linked program");
+    if (failure.site) {
+      try {
+        failure.location =
+            detail::sourceLocation("body", unit->second->at("body"), failure.site);
+      } catch (const Error &) {
+        throw Error("worker", "guard refers to an invalid expression", failure.node);
+      }
+    }
+  };
   auto parse = [&](std::string_view response) {
     Array parsed;
     try {
@@ -385,18 +403,7 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                           sig.effects.memory ? &memory : nullptr,
                           tasks.jobs ? &tasks : nullptr, grid);
     } catch (GuardFailure &failure) {
-      auto origin = NodeID::parse(failure.node);
-      auto unit = linked.find(origin);
-      if (unit == linked.end() || !unit->second)
-        throw Error("worker", "guard refers to a function outside the linked program");
-      if (failure.site) {
-        try {
-          failure.location =
-              detail::sourceLocation("body", unit->second->at("body"), failure.site);
-        } catch (const Error &) {
-          throw Error("worker", "guard refers to an invalid expression", failure.node);
-        }
-      }
+      locateGuard(failure);
       throw;
     }
     if (!memory.collection)
@@ -439,12 +446,21 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
         compiled <= MaxTemplateObjects)
       templated = runTemplate(*test->pool, runner, sig, fields, objects, packet, deadline,
                               limit, cancel, test->timings, test->reused, parse);
-    results = templated
-                  ? std::move(*templated)
-                  : parse(detail::supervise(tasks.jobs ? detail::ProcessKind::TaskWorker
-                                                       : detail::ProcessKind::Worker,
-                                            std::move(command), packet, deadline, limit,
-                                            onCall, cancel, test ? &test->timings : nullptr));
+    if (templated)
+      results = std::move(*templated);
+    else {
+      std::string response;
+      try {
+        response = detail::supervise(tasks.jobs ? detail::ProcessKind::TaskWorker
+                                                : detail::ProcessKind::Worker,
+                                     std::move(command), packet, deadline, limit, onCall,
+                                     cancel, test ? &test->timings : nullptr);
+      } catch (GuardFailure &failure) {
+        locateGuard(failure);
+        throw;
+      }
+      results = parse(response);
+    }
   }
   if (tasks.jobs) {
     auto count = [&](std::string_view name, size_t n) {
@@ -715,7 +731,10 @@ Array Runner::verifyCases(Context &ctx, NodeID id, std::span<const Array> cases,
     ctx.event("test_transfer_nanos", timings.transfer);
     ctx.event("test_worker_processes", timings.processes);
     ctx.event("test_activations", timings.activated);
-    ctx.event("test_template_hits", test.reused && timings.processes);
+    ctx.event("test_template_hits",
+              test.reused && timings.processes && !timings.templateStartupFailures);
+    ctx.event("test_template_fallbacks", timings.templateFallbacks);
+    ctx.event("test_template_startup_failures", timings.templateStartupFailures);
     if (input && timings.transferred)
       ctx.event("test_fixture_bytes", input->bytes().size());
   };
