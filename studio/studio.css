@@ -400,3 +400,49 @@ textarea {
     display: none;
   }
 }
+#detail p,
+#detail label {
+  line-height: 1.55;
+  color: #c7c9dc;
+  overflow-wrap: anywhere;
+  margin: 7px 0;
+}
+#detail h3 {
+  margin: 20px 0 7px;
+  color: #edebfa;
+}
+#detail label {
+  display: block;
+  font-size: 12px;
+}
+#detail label input {
+  margin-top: 5px;
+  font-size: 14px;
+}
+#detail .row {
+  white-space: normal;
+  line-height: 1.4;
+  border-bottom: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 9px 4px;
+  overflow-wrap: anywhere;
+}
+#detail .row small {
+  margin-left: auto;
+  color: var(--accent);
+}
+#detail dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin: 5px 0;
+}
+#detail dt,
+#detail dd {
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+#detail dd {
+  text-align: right;
+  color: var(--green);
+}

@@ -10,8 +10,9 @@ python3 studio/studio.py --demo
 ```
 
 The demo creates a disposable retry policy in memory. Select Retry delay, run
-with `[3]`, then edit the function body, preview, stage and verify. Replace the entire body with
-`0` to see a failed contract. Inspect counterexamples or discard.
+with a failure count of 3 and inspect the expected wait. The sidebar hides
+implementation details. To test a change, open Review → Advanced batch editor,
+replace the value of `body` with `0`, then preview, stage and verify. Inspect counterexamples or discard.
 For an existing store pass `--db /absolute/path/to/store.db` instead of
 `--demo`. Use the same `--policy` or `--policy-file` as your normal launch.
 Studio works on main. Refresh to see commits by other clients. Stop with Ctrl-C.

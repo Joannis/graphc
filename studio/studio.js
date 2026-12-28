@@ -101,7 +101,9 @@ function log(title, result) {
 }
 function timeline() {
   $("events").replaceChildren(
-    ...historyLog.map(([t, r]) => btn(t, () => show(t, raw(r)))),
+    ...historyLog.map(([t, r]) =>
+      btn(t, () => show(t, fold("Advanced details", r))),
+    ),
     ...data.history.items.map((n) =>
       btn("Revision " + n, async () => {
         change = await rpc("diff", { from: n });
@@ -212,80 +214,276 @@ function inspect() {
     d.append(el("h3", "No matching nodes"));
     return;
   }
-  const n = info;
+  const n = info,
+    p = n.payload || {},
+    records = n.evidence.items;
+  const demo = data.demo?.[n.id] || data.demo?.[p.subject];
+  const label = (key) =>
+    nodes.find((k) => k.id === key)?.name ||
+    n.obligations?.find((k) => k.id === key)?.name ||
+    "Related item";
+  const title = { contract: "Rule", test: "Example", function: "Function" };
+  const linked = (key, text, detail) => {
+    const b = btn("", () => select(key), "row");
+    b.append(el("span", text), el("small", detail || "Open"), el("em", "›"));
+    d.append(b);
+  };
+  const heading = (text) => d.append(el("h3", text));
+  const line = (text) => d.append(el("p", text));
+  const statusText = (e) =>
+    ({
+      proven: "Proven",
+      passed: "Passed",
+      failed: "Failed",
+      disproven: "Disproven",
+      unsupported: "Unsupported",
+    })[e?.status] || "Unconfirmed";
   d.append(
-    el("h2", name(n)),
-    el("small", n.kind + "   ·   " + n.revision.slice(0, 10)),
+    el("h2", n.name || "Unnamed " + n.kind),
+    el("small", title[n.kind] || n.kind),
   );
   if (tab === "Evidence") {
-    d.append(el("h3", n.evidence.total + " evidence records"));
-    for (const e of n.evidence.items) {
-      const target = nodes.find((k) => k.id === e.obligation);
-      d.append(
-        btn(
-          (target ? name(target) : e.kind) + " · " + e.status,
-          () => select(e.obligation),
-          "row",
-        ),
-        fold("Evidence details", e),
+    const proven = records.filter((e) => e.status === "proven").length;
+    const passed = records.filter((e) => e.status === "passed").length;
+    heading("What GraphC checked");
+    if (!records.length)
+      line(
+        "No recorded checks for this item. Choose Verify to check the current graph.",
       );
+    if (proven)
+      line(
+        proven +
+          " " +
+          (proven === 1 ? "rule holds" : "rules hold") +
+          " under the stated assumptions.",
+      );
+    if (passed)
+      line(
+        passed +
+          " " +
+          (passed === 1 ? "example matched" : "examples matched") +
+          " the expected result.",
+      );
+    for (const e of records) {
+      const isSelf = e.obligation === n.id;
+      linked(
+        isSelf ? e.subject : e.obligation,
+        isSelf ? "View " + label(e.subject) : label(e.obligation),
+        statusText(e),
+      );
+      if (e.status === "failed" || e.status === "disproven")
+        line("GraphC found an input that violates this check.");
+      else if (!["proven", "passed"].includes(e.status))
+        line("This check did not establish the expected behavior.");
     }
-    d.append(btn("Counterexamples", () => report("counterexamples")));
-  } else if (tab === "Impact") {
-    d.append(el("h3", n.impact.total + " transitive dependents"));
-    for (const k of n.impact.items)
-      d.append(btn(name(k), () => select(k.id), "row"));
-    d.append(fold("Dependency report", n.impact));
-  } else {
-    const p = n.payload;
-    if (Array.isArray(p?.interface?.params)) {
-      d.append(
-        el("h3", "Signature"),
-        el(
-          "pre",
-          "(" +
-            p.interface.params
-              .map((v) => (typeof v === "string" ? v : json(v)))
-              .join(", ") +
-            ") → " +
-            JSON.stringify(p.interface.result).replaceAll('"', ""),
-        ),
+    if (n.evidence.total > records.length)
+      line(
+        "Showing " + records.length + " of " + n.evidence.total + " checks.",
       );
-      const input = el("input");
-      input.value = p.interface.params.length === 1 ? "[3]" : "[]";
-      input.ariaLabel = "Arguments as JSON";
-      d.append(
-        group(
-          input,
-          btn("▷ Run", () => run(input.value), "primary"),
-          btn("Profile", () => run(input.value, "profile")),
-        ),
-      );
-    }
-    if (n.obligations?.length) {
-      d.append(el("h3", "Obligations   ·   " + n.obligations.length));
-      for (const k of n.obligations) {
-        const b = btn(name(k), () => select(k.id), "row");
-        const found = nodes.find((v) => v.id === k.id);
-        if (found) b.append(dot(found));
-        d.append(b);
-      }
-    }
-    if (p?.subject)
-      d.append(group(btn("Open subject", () => select(p.subject))));
-    d.append(
-      el("h3", p?.body ? "Implementation" : "Definition"),
-      raw(p?.body ?? p),
-    );
-    if (n.edit)
-      d.append(
-        group(
-          btn("Edit body", () => editor(n.edit)),
-          btn("Flow", () => report("information_flow")),
-        ),
-      );
-    d.append(fold("Node details", n));
+    if (records.some((e) => ["failed", "disproven"].includes(e.status)))
+      d.append(btn("See failing inputs", () => report("counterexamples")));
+    return;
   }
+  if (tab === "Impact") {
+    heading("What could change?");
+    if (!n.impact.total)
+      line("Nothing else in this graph depends on this item.");
+    else
+      line(
+        n.impact.total +
+          " " +
+          (n.impact.total === 1 ? "item may" : "items may") +
+          " need checking after a change.",
+      );
+    for (const k of n.impact.items)
+      linked(
+        k.id,
+        k.name || title[k.kind] || k.kind,
+        k.depth === 1 ? "Direct" : "Indirect",
+      );
+    if (n.impact.total > n.impact.items.length)
+      line("Showing the first " + n.impact.items.length + " items.");
+    return;
+  }
+  if (p.subject) linked(p.subject, label(p.subject), "Checks");
+  if (p.contract) {
+    heading("When");
+    line(
+      p.contract.requires === true
+        ? "For every input"
+        : condition(p.contract.requires, demo ? "Failure count" : "Input"),
+    );
+    heading("Expected behavior");
+    const post = p.contract.ensures;
+    if (
+      Array.isArray(post) &&
+      post[0] === "eq" &&
+      post[1]?.[0] === "result" &&
+      !Array.isArray(post[2])
+    )
+      line(outcome(post[2], demo));
+    else line(condition(post, "Input"));
+    if (p.contract.assumptions?.length) {
+      heading("Depends on");
+      for (const id of p.contract.assumptions) linked(id, label(id), "Rule");
+    }
+  } else if (n.kind === "test") {
+    heading("Example");
+    line(
+      (demo ? "Failures" : "Input") +
+        " · " +
+        (p.args || []).map(readable).join(", "),
+    );
+    line("Expected · " + outcome(p.expected, demo));
+  }
+  if (p.subject && records.length)
+    line("Last check · " + statusText(records[0]));
+  const params = p.interface?.params;
+  if (Array.isArray(params)) {
+    heading("What it does");
+    if (demo === "retry")
+      line("Decides how long to wait before trying the connection again.");
+    else if (demo === "count")
+      line("Treats counts below one as the first failure.");
+    else if (demo === "delay")
+      line("Chooses a wait time from the failure count.");
+    else
+      line(
+        "Takes " +
+          (params.length ? params.map(typeLabel).join(", ") : "no inputs") +
+          " and returns " +
+          typeLabel(p.interface.result) +
+          ".",
+      );
+    if (demo === "retry" || demo === "delay") {
+      const rows =
+        demo === "retry"
+          ? [
+              ["1 or fewer", "5 seconds"],
+              ["2", "15 seconds"],
+              ["3", "1 minute"],
+              ["4 or more", "Stop retrying"],
+            ]
+          : [
+              ["1", "5 seconds"],
+              ["2", "15 seconds"],
+              ["Other counts", "1 minute"],
+            ];
+      heading("Expected wait");
+      const table = el("dl");
+      for (const [count, wait] of rows)
+        table.append(el("dt", count), el("dd", wait));
+      d.append(table);
+    }
+    heading("Try it");
+    const inputs = params.map((type, i) => {
+      const field = el("input"),
+        caption = el(
+          "label",
+          demo
+            ? "Consecutive failures"
+            : "Input " + (i + 1) + " · " + typeLabel(type),
+        );
+      field.value = demo ? "3" : type === "bool" ? "true" : "";
+      field.placeholder = typeLabel(type);
+      caption.append(field);
+      d.append(caption);
+      return field;
+    });
+    const args = () =>
+      "[" +
+      inputs
+        .map((field, i) => {
+          const v = field.value.trim();
+          if (params[i] === "string") return JSON.stringify(field.value);
+          if (
+            !/^(?:true|false|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/.test(
+              v,
+            )
+          )
+            throw Error("Enter a number or true or false for each input.");
+          return v;
+        })
+        .join(",") +
+      "]";
+    d.append(
+      group(
+        btn("▷ Run", () => run(args()), "primary"),
+        btn("Profile", () => run(args(), "profile")),
+      ),
+    );
+  }
+  if (n.obligations?.length) {
+    heading("Rules and examples");
+    for (const k of n.obligations)
+      linked(
+        k.id,
+        k.name || title[k.kind] || k.kind,
+        statusText(records.find((e) => e.obligation === k.id)),
+      );
+  }
+  if (!p.subject && !params && !n.obligations?.length)
+    line("Select Impact to see which items depend on this " + n.kind + ".");
+}
+function typeLabel(t) {
+  if (typeof t !== "string") return "a structured value";
+  if (/^[iu]\d+$/.test(t)) return "a whole number";
+  return (
+    {
+      bool: "true or false",
+      f32: "a decimal number",
+      f64: "a decimal number",
+      string: "text",
+    }[t] || t
+  );
+}
+function readable(v) {
+  if (v == null) return "No value";
+  if (typeof v === "object") return "A structured value";
+  return String(v);
+}
+function outcome(v, demo) {
+  if (demo === "retry" && v === -1) return "Stop retrying";
+  if ((demo === "retry" || demo === "delay") && typeof v === "number")
+    return (
+      (v === 60000 ? "1 minute" : v / 1000 + " seconds") + " (" + v + " ms)"
+    );
+  return readable(v);
+}
+function condition(expr, input) {
+  if (!Array.isArray(expr)) return readable(expr);
+  const [op, a, b, c] = expr;
+  if (op === "arg") return input + (a ? " " + (a + 1) : "");
+  if (op === "result") return "Result";
+  const symbol = {
+    eq: "=",
+    le: "≤",
+    lt: "<",
+    ge: "≥",
+    gt: ">",
+    ne: "≠",
+    and: "and",
+    or: "or",
+    add: "+",
+    sub: "−",
+    mul: "×",
+    div: "÷",
+  }[op];
+  if (op === "if")
+    return (
+      "if " +
+      condition(a, input) +
+      ", then " +
+      condition(b, input) +
+      ", otherwise " +
+      condition(c, input)
+    );
+  if (!symbol) return "A custom condition applies.";
+  const term = (x) =>
+    Array.isArray(x) && !["arg", "result"].includes(x[0])
+      ? "(" + condition(x, input) + ")"
+      : condition(x, input);
+  return term(a) + " " + symbol + " " + term(b);
 }
 function setView(next) {
   if (next === "Expressions" && !info?.expressions)
@@ -411,7 +609,10 @@ function draw(reset) {
       "",
       () =>
         n.detail
-          ? show("Typed expression", raw(n.detail))
+          ? show(
+              "Expression",
+              el("p", n.name + " · " + typeLabel(n.detail.type)),
+            )
           : nodes.some((r) => r.id === n.id)
             ? select(n.id)
             : show("Change", raw(n)),
@@ -510,16 +711,26 @@ async function report(op) {
       "Counterexamples",
       el("small", r.items.length + " of " + r.total),
       ...r.items.flatMap((row) => {
-        const contents = [raw(row.details)];
+        const values = row.details || {};
+        const contents = [
+          el("p", "Input · " + (values.args || []).map(readable).join(", ")),
+          el(
+            "p",
+            "Expected " +
+              readable(values.expected) +
+              " · Received " +
+              readable(values.actual),
+          ),
+        ];
         if (row.replayArgs)
           contents.push(
-            btn("Replay " + row.replayArgs, async () => {
+            btn("Replay input", async () => {
               const result = await rpc("execute", {
                 id: row.subject,
                 args: row.replayArgs,
               });
               log("Replay", result);
-              show("Replay", raw(row.details), raw(result));
+              show("Replay", el("p", "Result · " + readable(result.result)));
             }),
           );
         return contents;
@@ -537,7 +748,9 @@ async function report(op) {
       : op;
   show(
     title,
-    raw(
+    el("p", r.checked + " items checked · " + r.obligations + " requirements"),
+    fold(
+      "Advanced results",
       op === "verify"
         ? {
             checked: r.checked,
@@ -551,11 +764,25 @@ async function report(op) {
 }
 async function run(args, op = "execute") {
   const r = await rpc(op, { args });
-  const title = name(info) + " " + args;
+  const title = name(info) + " · " + (op === "execute" ? "Result" : "Profile");
   log(title, r);
   show(
     title,
-    raw(r),
+    op === "execute"
+      ? el("h2", outcome(r.result, data.demo?.[selected]))
+      : group(
+          el("p", r.timed_calls + " timed calls"),
+          ...r.profile.measurements.map((m) =>
+            el(
+              "p",
+              m.samples_ns.length +
+                " samples · " +
+                r.profile.repetitions +
+                " repetitions per sample",
+            ),
+          ),
+          fold("Advanced measurements", r),
+        ),
     btn("Replay", () => run(args, op)),
   );
 }
@@ -595,7 +822,12 @@ function editor(value) {
 }
 function review() {
   const r = data.review || data.staged;
-  if (!r) return editor(info?.edit);
+  if (!r)
+    return show(
+      "Review changes",
+      el("p", "No changes are waiting for review."),
+      btn("Advanced batch editor", () => editor(info?.edit)),
+    );
   const controls = group(btn("Discard", () => action("discard")));
   if (data.review)
     controls.append(btn("Stage draft", () => action("stage"), "primary"));
@@ -633,7 +865,22 @@ function review() {
 }
 $("review").onclick = () => task(review);
 $("verify").onclick = () => task(() => report("verify"));
-$("policy").onclick = () => show("Policy requirements", raw(data.policy));
+$("policy").onclick = () =>
+  show(
+    "Required checks",
+    el("p", "Policy · " + data.policy.policy),
+    ...(data.policy.require || []).map((check) =>
+      el(
+        "p",
+        {
+          type_checked: "Check input and output types",
+          effects_checked: "Check allowed side effects",
+        }[check] || readable(check).replaceAll("_", " "),
+      ),
+    ),
+    el("p", data.policy.total + " additional rules"),
+    fold("Advanced policy details", data.policy),
+  );
 $("refresh").onclick = () => task(() => load());
 $("find").onkeydown = (e) => {
   if (e.key === "Enter")
@@ -655,7 +902,10 @@ $("command").onsubmit = (e) => {
       s = input.value.trim();
     if (!s) return;
     if (s === "verify") await report("verify");
-    else if (s.startsWith("run ")) await run(s.slice(4));
+    else if (s.startsWith("run "))
+      await run(
+        s.slice(4).startsWith("[") ? s.slice(4) : "[" + s.slice(4) + "]",
+      );
     else if (s === "review") review();
     else if (s === "impact") {
       tab = "Impact";
@@ -670,7 +920,11 @@ $("command").onsubmit = (e) => {
         throw Error("Finish the current review first.");
       const r = await rpc("agent", { prompt: s });
       log("Agent proposal", r);
-      editor(r.proposal);
+      show(
+        "Agent proposal",
+        el("p", "Review the proposed batch before staging."),
+        btn("Advanced batch editor", () => editor(r.proposal)),
+      );
     }
     input.value = "";
   });
@@ -727,6 +981,6 @@ async function poll() {
 task(async () => {
   await load();
   if (!data.agent)
-    $("prompt").placeholder = "Find a node, run [3], verify, impact, review…";
+    $("prompt").placeholder = "Find a node, run 3, verify, impact, review…";
 });
 poll();

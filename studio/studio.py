@@ -14,6 +14,7 @@ from pathlib import Path
 class Studio:
     def __init__(self, binary, db, options=(), agent=None):
         self.agent = agent
+        self.demo_nodes = {}
         self.tx = self.review = self.staged = None
         self.seq = 0
         self.proc = subprocess.Popen(
@@ -84,7 +85,8 @@ class Studio:
                       payload={"subject": delay, "contract": spec})
         self.call("add_test", tx=tx, name="Retry limit", subject=delay,
                   args=[4], expected=-1)
-        self.call("commit", tx=tx)
+        self.demo_head = self.call("commit", tx=tx)["committed"]
+        self.demo_nodes = {delay: "retry", count: "count", schedule: "delay"}
 
     def dispatch(self, op, p):
         if op == "load":
@@ -98,7 +100,8 @@ class Studio:
                 ev = self.call("evidence", id=key, **view)
                 item["statuses"] = [e["status"] for e in ev["items"]]
                 item["evidenceTotal"] = max(ev["total"], len(item.pop("obligations", [])))
-            return dict(graph=found, history=head, review=self.review, staged=self.staged,
+            demo = self.demo_nodes if self.demo_nodes and not self.tx and head["head"] == self.demo_head else {}
+            return dict(demo=demo, graph=found, history=head, review=self.review, staged=self.staged,
                         agent=bool(self.agent), policy=self.call("requirements"),
                         version=self.version(head["head"]))
         version = p["version"]

@@ -78,13 +78,44 @@ const $ = (q) => d.querySelector(q),
   await wait(() => acked);
   assert.equal($("#note").textContent, "Agent · Here");
   assert.equal(d.querySelectorAll(".node").length, 10);
+  for (const node of [...d.querySelectorAll("#nodes button")].map(
+    (b) => b.textContent,
+  )) {
+    const row = () =>
+      [...d.querySelectorAll("#nodes button")].find(
+        (b) => b.textContent === node,
+      );
+    row().click();
+    await wait(() => $("#status").textContent.includes("Local"));
+    for (const tab of ["Inspector", "Evidence", "Impact"]) {
+      [...d.querySelectorAll("#tabs button")]
+        .find((b) => b.textContent === tab)
+        .click();
+      await Promise.resolve();
+      assert.equal($("#detail pre, #detail textarea, #detail details"), null);
+      assert.doesNotMatch(
+        $("#detail").textContent,
+        /[{}\[\]]|Implementation|[a-f0-9]{8}-[a-f0-9]{4}/,
+      );
+    }
+  }
+  [...d.querySelectorAll("#nodes button")]
+    .find((b) => b.textContent.includes("Retry delay"))
+    .click();
+  await wait(() => $("#status").textContent.includes("Local"));
+  button("Inspector").click();
+  await Promise.resolve();
+  assert($("#detail").textContent.includes("Stop retrying"));
+  assert.equal($("#detail input").value, "3");
   button("Expressions").click();
   await wait(() => $(".node").textContent.includes("if"));
   button("▷ Run").click();
   await wait(() => $("#modal").open);
   assert($("#sheet").textContent.includes("60000"));
   $("#close").click();
-  button("Edit body").click();
+  $("#review").click();
+  await Promise.resolve();
+  button("Advanced batch editor").click();
   await Promise.resolve();
   const field = $("textarea");
   const edit = JSON.parse(field.value);
