@@ -50,6 +50,13 @@ parallel workers, `--timeout-ms N` for the worker,
 editor. `graph.describe` with `topic: "policy"` reports the configured
 [worker isolation](rfcs/0020-worker-filter.md). Timeouts are positive and at most 60,000 ms. Select a single policy.
 Duplicate policy arguments fail before the database opens. Launch configuration is trusted.
+
+Launch `graph-mcp --proof-gated-edits` to require attached proofs before
+staging semantic changes. Failed stages leave the draft available for a
+smaller or corrected batch. Inspect `proof_gate.failure` for the obligation
+and its verifier result. Use `graph.preview` for a structural review, then
+stage with `graph.stage_review` or `graph.batch`. Publication still runs the
+full policy. See [proof-gated edits](rfcs/0158-proof-gated-edits.md).
 Do not grant an untrusted client the ability to replace binaries, edit the database,
 select its permissions or control the launcher.
 

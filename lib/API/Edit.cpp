@@ -278,7 +278,64 @@ std::vector<NodeID> api::stageSources(Transaction &source, const Value &batch) {
   return nodes;
 }
 
-Value Session::stageReview(const Value &args) {
+void Session::EditRequest::check() const {
+  if (cancel && cancel->load(std::memory_order_relaxed))
+    throw Error("cancelled", "staging request cancelled");
+  if (std::chrono::steady_clock::now() >= deadline)
+    throw Error("timeout", "staging request deadline elapsed");
+}
+
+Value Session::stageEdit(std::unique_ptr<Transaction> &current,
+                         std::unique_ptr<Transaction> next, Value result,
+                         const EditRequest &request, bool verified) {
+  if (options.proofGatedEdits) {
+    request.check();
+    if (!verified) {
+      auto before = current->preview().digest();
+      Engine engine(store, next->preview(), options.cache);
+      auto candidate = engine.view().digest();
+      Value failure;
+      size_t checked = 0;
+      if (before != candidate) {
+        registerVerification(engine, options.target, options.runner, options.solver);
+        // The ordinary proof queries validate all recorded reads, including
+        // transitive and dynamic ones. An edit list alone cannot select them.
+        for (auto id : engine.view().select({NodeKind::Contract, NodeKind::Proof})) {
+          request.check();
+          ++checked;
+          try {
+            auto evidence = checkObligation(engine, id);
+            if (evidence.status == Status::Proven)
+              continue;
+            failure = evidence.value();
+          } catch (const Error &error) {
+            failure = Object{{"obligation", id.str()},
+                             {"diagnostic", diagnostic(error.atNode(id.str()))}};
+          }
+          break;
+        }
+      }
+      Object gate{{"checked", checked}, {"stats", statistics(engine)}};
+      if (!failure.isNull()) {
+        request.check();
+        gate["failure"] = std::move(failure);
+        return Object{{"ok", false},
+                      {"staged", false},
+                      {"snapshot", before.hex()},
+                      {"candidate", candidate.hex()},
+                      {"proof_gate", std::move(gate)}};
+      }
+      std::get<Object>(result.data)["proof_gate"] = std::move(gate);
+      if (json(result).size() > 1024 * 1024)
+        throw Error("limit", "staging response exceeds 1 MiB, use a smaller batch");
+    }
+    request.check();
+  }
+  current = std::move(next);
+  return result;
+}
+
+Value Session::stageReview(const Value &args, const EditRequest &control) {
   auto &token = args.at("tx").string();
   auto pin = Digest::parse(args.at("review").string());
   if (!lastReview || lastReview->digest != pin ||
@@ -291,7 +348,8 @@ Value Session::stageReview(const Value &args) {
   request["if_review"] = pin.hex();
   if (lastReview->operation == "graph.batch" || lastReview->operation == "graph.refactor")
     request["summary_only"] = true;
-  auto result = call(lastReview->operation, std::move(request));
+  auto result =
+      call(lastReview->operation, std::move(request), control.cancel, control.deadline);
   if (auto *ok = result.find("ok"); ok && !ok->boolean())
     return result;
   lastReview.reset();
@@ -301,7 +359,7 @@ Value Session::stageReview(const Value &args) {
   return result;
 }
 
-Value Session::edit(std::string_view op, const Value &args) {
+Value Session::edit(std::string_view op, const Value &args, const EditRequest &request) {
   const bool previewBatch = op == "graph.preview";
   const bool summaryOnly = api::flag(args, "summary_only");
   const auto *expected = args.find("if_review");
@@ -455,11 +513,10 @@ Value Session::edit(std::string_view op, const Value &args) {
     info.emplace("caller", std::move(results.at(1)));
     info.emplace("snapshot", snapshot.digest().hex());
     info.emplace("staging_stats", std::move(stats));
-    if (!preview)
-      current = std::move(next);
-    return info;
+    if (preview)
+      return info;
+    return stageEdit(current, std::move(next), std::move(info), request);
   }
-  current = std::move(next);
   if (op == "graph.batch") {
     Object result{{"snapshot", snapshot.digest().hex()}, {"staging_stats", std::move(stats)}};
     if (summaryOnly) {
@@ -471,12 +528,12 @@ Value Session::edit(std::string_view op, const Value &args) {
     }
     if (!refs.empty())
       result["refs"] = std::move(refs);
-    return result;
+    return stageEdit(current, std::move(next), std::move(result), request);
   }
-  return std::move(results.front());
+  return stageEdit(current, std::move(next), std::move(results.front()), request);
 }
 
-Value Session::refactor(const Value &args) {
+Value Session::refactor(const Value &args, const EditRequest &request) {
   const bool preview = !args.find("preview") || flag(args, "preview");
   const bool check = !args.find("verify") || flag(args, "verify");
   const auto &steps = args.at("steps").array();
@@ -558,11 +615,11 @@ Value Session::refactor(const Value &args) {
         ReviewedEdit{review, text(args, "tx"), "graph.refactor", std::move(replay)});
   }
   if (ok && !preview)
-    current = std::move(next);
+    return stageEdit(current, std::move(next), std::move(response), request, check);
   return response;
 }
 
-Value Session::merge(const Value &args) {
+Value Session::merge(const Value &args, const EditRequest &request) {
   auto &current = draft(args);
   auto selected = store.headID(args.at("source").string());
   if (auto *expected = args.find("if_source"); expected && expected->integer() != selected)
@@ -659,13 +716,14 @@ Value Session::merge(const Value &args) {
     return rejected();
   if (source.id() != base.id())
     next->recordMerge(source.id());
-  current = std::move(next);
-  return Object{{"ok", true},
-                {"base", base.id()},
-                {"source_commit", selected},
-                {"source", source.id()},
-                {"staged", changed.size()},
-                {"staging_stats", std::move(stats)}};
+  return stageEdit(current, std::move(next),
+                   Object{{"ok", true},
+                          {"base", base.id()},
+                          {"source_commit", selected},
+                          {"source", source.id()},
+                          {"staged", changed.size()},
+                          {"staging_stats", std::move(stats)}},
+                   request);
 }
 
 Value Session::publish(const Value &args) {
