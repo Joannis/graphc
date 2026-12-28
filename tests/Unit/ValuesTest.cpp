@@ -211,5 +211,27 @@ TEST(ValueShapes, ConstructorAttributesAndLiteralDataDoNotBecomeExpressions) {
   EXPECT_EQ(expressionIDs(data).size(), 1u);
   EXPECT_TRUE(data.dependencies.empty());
 }
+TEST(ValueShapes, EightByteCollectionRoundTripPreservesWordOrder) {
+  // Exercises the 8-byte fast-path in read() via encodeCollection/decodeCollection.
+  // A U64 vector produces 8-byte words that hit the memcpy+bswap64 path.
+  auto u64vec = Type::vector(Type::U64, 4);
+  Array items{Array{int64_t{0x0102030405060708ULL}},
+              Array{int64_t{0xAABBCCDDEEFF0011ULL}},
+              Array{int64_t{0x00000000FFFFFFFFULL}},
+              Array{int64_t{0xFFFFFFFF00000000ULL}}};
+  auto encoded = u64vec.encodeCollection(items);
+  // Each U64 element is 8 bytes; 4 elements = 32 bytes total.
+  EXPECT_EQ(encoded.size(), 32u);
+  auto decoded = u64vec.decodeCollection(encoded);
+  EXPECT_EQ(decoded, Value(items));
+
+  // Single-element edge case (exactly one 8-byte word).
+  auto single = Type::vector(Type::U64, 1);
+  Array one{Array{int64_t{0xDEADBEEFCAFEBABEULL}}};
+  auto enc1 = single.encodeCollection(one);
+  EXPECT_EQ(enc1.size(), 8u);
+  EXPECT_EQ(single.decodeCollection(enc1), Value(one));
+}
+
 } // namespace
 } // namespace graphc

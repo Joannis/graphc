@@ -17,6 +17,11 @@ void appendWord(std::string &bytes, uint64_t word, size_t width) {
 }
 
 uint64_t read(std::string_view bytes) {
+  if (bytes.size() == 8) {
+    uint64_t val;
+    __builtin_memcpy(&val, bytes.data(), 8);
+    return __builtin_bswap64(val);
+  }
   uint64_t result = 0;
   for (unsigned char byte : bytes)
     result = (result << 8) | byte;
