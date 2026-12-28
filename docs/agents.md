@@ -23,6 +23,8 @@ pins for discovery, impact, verification and release planning.
 2. Choose `specify` to propose a contract. Use `implement` to attach known
    answers or preview an approved local package install. Use `implement`
    or `modify` with a batch of explicit GraphC edits when code is needed.
+   Use [`repair`](#move-routine-decisions-out-of-the-model-loop) to prepare
+   and check a contract-guided fix on a draft.
    Inspect impact, then use `graph.stage_review` and `graph.verify` on the draft.
    Commit separately after review.
 3. Choose `optimize` for a checked candidate or `release` for a review of a
@@ -296,6 +298,25 @@ compact replies. Staging a named batch by digest cut request tokens by about
 
 #### Move routine decisions out of the model loop
 
+Use `graph.workflow` with `intent: "repair"`, the open `tx`, the draft's
+current snapshot digest as `revision`, and the local function `id`. The
+workflow searches within existing contracts for pure, call-free functions
+and returns a compact `preview` status with the candidate snapshot and
+review digest. `request.expression_id` narrows the search.
+`request.attempts`, `candidates`, and `edits` use the existing
+`graph.repair` limits.
+
+If the search is unresolved, use the returned `expression_id`, typed
+`focus` and `witness` to choose a replacement. Read the witness's `contract`
+with `graph.query` when you need the exact precondition or postcondition.
+Submit `request` with
+`expression_id` and `body` on the same pinned draft. GraphC checks the
+replacement under the launch policy before offering a review. To inspect
+the proposed edits and evidence, call the workflow with the same draft pin
+and `request: {"review":"<digest>"}` in place of `id`. Then use
+`graph.stage_review` and `graph.commit` as separate calls. See
+[the repair workflow RFC](rfcs/0165-compact-repair-workflow.md).
+
 For a coding host, start with a pinned snapshot, the requested change and
 the required checks. Let the host resolve IDs, keep the draft, preview and
 stage edits, and run those checks through MCP. Give the model the relevant
@@ -313,6 +334,9 @@ in effect.
 
 When an existing contract or explicit intent determines the change, try
 bounded `graph.repair`, `graph.refactor` or `stdlib.plan` as appropriate.
+A mechanical refactor can use `graph.refactor` with `equivalence: true`
+and `summary_only: true`, then stage the review by digest. Request the
+ordinary preview to inspect the diff before staging.
 A deterministic workflow can produce a candidate without invoking a model.
 The [repair test](../tests/Integration/repair.py) exercises this for a
 reversed comparison, including stale revisions, a search budget, and a

@@ -87,7 +87,7 @@ std::vector<Edit> grammar(const Node &subject, const Function &fn, const Value &
 
 namespace graphc::api {
 Value repair(Store &store, const Snapshot &snapshot, const SessionOptions &options,
-             const Value &args) {
+             const Value &args, InvocationControl control) {
   auto subject = id(args);
   if (auto lock = packages::installed(snapshot); lock && lock->owners.contains(subject))
     throw Error("package", "repair a local implementation before publishing", subject.str());
@@ -102,7 +102,7 @@ Value repair(Store &store, const Snapshot &snapshot, const SessionOptions &optio
   if (request.find("path") && request.find("expression_id"))
     throw Error("field", "select a single repair focus");
   auto edits = construction::bound(request, "edits", 1, 2);
-  Engine engine(store, snapshot, options.cache);
+  Engine engine(store, snapshot, options.cache, control);
   registerVerification(engine, options.target, options.runner, options.solver);
   (void)library::checkResolutions(engine, options.policy, subject);
   auto fn = Function::deserialize(engine.run("type_check", subject).bytes);
@@ -140,6 +140,7 @@ Value repair(Store &store, const Snapshot &snapshot, const SessionOptions &optio
     visit(post, expr, "", 0, locals, collect);
   }
   auto finish = [&](std::string_view reason) {
+    control.check();
     auto result = search.response(reason);
     result["contracts"] = std::move(initial);
     result["authority"] = "implementation";

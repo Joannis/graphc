@@ -107,6 +107,91 @@ def repeated_literals(call):
         call("abort", tx=tx)
 
 
+def workflow(binary, db):
+    def prepare(call, **request):
+        tx = fixture(call)
+        revision = call("diff", tx=tx)["snapshot"]
+        pin = {"tx": tx, "revision": revision, "intent": "repair"}
+        focus = call("expressions", tx=tx, id=ROOT, path="/1", depth=0)["items"][0]
+        preview = call("workflow", **pin, id=ROOT, request={
+            "expression_id": focus["expression_id"], **request})
+        return pin, focus["expression_id"], preview
+
+    with Client(binary, db, *FLAGS, "--policy", "critical") as agent:
+        call = agent.call
+        pin, site, compact = prepare(call)
+        tx = pin["tx"]
+        assert compact["status"] == "preview" and compact["work"]["solver_checks"]
+        assert compact["work"]["test_executions"] > 0
+        assert "details" not in compact and "changes" not in compact
+        review = compact["review"]
+        assert call("diff", tx=tx)["snapshot"] == pin["revision"]
+        details = call("workflow", **pin, request={"review": review})["details"]
+        assert details["preview"]["snapshot"] == compact["candidate"]
+        assert details["changes"][0]["args"]["edits"] == [{"path": "/1", "body": CORRECT[1]}]
+        ordinary = call("preview", tx=tx, changes=details["changes"])
+        assert ordinary["review"] == review
+        warm = call("workflow", **pin, id=ROOT, request={"expression_id": site})
+        assert warm["review"] == review and warm["work"]["test_executions"] == 0
+        assert warm["work"]["query_reused"] > 0
+
+        unresolved = call("workflow", **pin, id=ROOT, request={"expression_id": site, "attempts": 1})
+        assert unresolved["status"] == "unresolved" and unresolved["limit_reached"]
+        assert unresolved["witness"]["args"] == [0] and unresolved["expression_id"] == site
+        assert unresolved["focus"]["body"] == BUG[1] and unresolved["focus"]["type"] == "bool"
+        assert "review" not in unresolved
+        wrong = call("workflow", **pin, id=ROOT, request={"expression_id": site, "body": ["gt", ARG, 0]})
+        assert wrong["status"] == "failed" and "review" not in wrong
+        assert "diagnostic" in wrong and call("diff", tx=tx)["snapshot"] == pin["revision"]
+        assert call("workflow", **pin, request={"review": review})["status"] == "details"
+
+        other = fixture(call)
+        assert call("workflow", **dict(pin, tx=other), request={"review": review},
+                    error=True)["error"] == "review"
+        call("abort", tx=other)
+        fixed = call("workflow", **pin, id=ROOT, request={"expression_id": site, "body": CORRECT[1]})
+        assert fixed["status"] == "preview" and fixed["candidate"] == compact["candidate"]
+        assert fixed["review"] != review
+        assert call("stage_review", tx=tx, review=review, error=True)["error"] == "review"
+        staged = call("stage_review", tx=tx, review=fixed["review"])
+        assert staged["staged"] and staged["snapshot"] == fixed["candidate"]
+        assert call("workflow", **pin, id=ROOT, error=True)["error"] == "conflict"
+        assert call("commit", tx=tx)["ok"]
+        assert call("execute", id=ROOT, args=[0])["result"] == 5
+
+        guard = call("begin")["tx"]
+        guarded = call("mutate", tx=guard, id=ROOT, body=["assert", ["lt", ARG, 0], CORRECT])
+        focus = call("expressions", tx=guard, id=ROOT, path="/1", depth=0)["items"][0]
+        denied = call("workflow", intent="repair", tx=guard, id=ROOT, error=True,
+                      revision=call("diff", tx=guard)["snapshot"],
+                      request={"expression_id": focus["expression_id"], "body": True})
+        assert denied["error"] == "protected"
+        assert call("query", tx=guard, id=ROOT)["revision"] == guarded["revision"]
+        call("abort", tx=guard)
+
+    with Client(binary, db.parent / "fresh.sqlite", *FLAGS, "--policy", "critical", "--no-cache") as agent:
+        pin, _, fresh = prepare(agent.call)
+        assert fresh["candidate"] == compact["candidate"] and fresh["review"] == review
+        assert fresh["work"]["solver_checks"] and fresh["work"]["test_executions"]
+        assert fresh["work"]["query_reused"] == 0
+        assert agent.call("stage_review", tx=pin["tx"], review=review)["staged"]
+        assert agent.call("commit", tx=pin["tx"])["ok"]
+
+    tools = ",".join("graph." + op for op in (
+        "begin", "create", "add_test", "batch", "diff", "expressions", "preview", "repair", "workflow"))
+    with Client(binary, db.parent / "restricted.sqlite", *FLAGS, "--tools", tools) as agent:
+        tx = fixture(agent.call)
+        revision = agent.call("diff", tx=tx)["snapshot"]
+        denied = agent.call("workflow", intent="repair", tx=tx, revision=revision, id=ROOT, error=True)
+        assert denied["error"] == "operation"
+        focus = agent.call("expressions", tx=tx, id=ROOT, path="/1", depth=0)["items"][0]
+        denied = agent.call("workflow", intent="repair", tx=tx, revision=revision, id=ROOT,
+                            request={"expression_id": focus["expression_id"], "body": CORRECT[1]},
+                            error=True)
+        assert denied["error"] == "operation"
+        assert agent.call("diff", tx=tx)["snapshot"] == revision
+
+
 def run(binary, db):
     with Client(binary, db, *FLAGS) as agent:
         call = agent.call
@@ -159,4 +244,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", required=True, type=Path)
     with tempfile.TemporaryDirectory() as work:
-        run(parser.parse_args().bin.resolve() / "graph-mcp", Path(work) / "repair.sqlite")
+        binary = parser.parse_args().bin.resolve() / "graph-mcp"
+        run(binary, Path(work) / "repair.sqlite")
+        workflow(binary, Path(work) / "workflow.sqlite")

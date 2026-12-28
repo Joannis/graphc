@@ -40,9 +40,10 @@ def run(binary, db):
         assert "graph.workflow" in tools and "graph.context" in tools
         overview = call("workflow", intent="overview")
         assert set(overview["intents"]) == {
-            "overview", "discover", "specify", "implement", "modify", "impact", "verify",
+            "overview", "discover", "specify", "implement", "modify", "repair", "impact", "verify",
             "optimize", "release"}
         assert call("workflow", intent="discover")["missing"] == ["snapshot or tx"]
+        assert call("workflow", intent="repair")["missing"] == ["tx", "revision"]
         assert call("workflow", intent="unknown", error=True)["error"] == "field"
         draft = call("begin")
         pin = {"tx": draft["tx"], "revision": draft["snapshot"]}

@@ -2,7 +2,8 @@
 
 `graph.workflow` provides version 1 of the agent response format. The
 workflow names are `overview`, `discover`, `specify`, `implement`, `modify`,
-`impact`, `verify`, `optimize` and `release`. Every operation except overview
+[`repair`](0165-compact-repair-workflow.md), `impact`, `verify`, `optimize`
+and `release`. Every operation except overview
 requires a committed snapshot number or a transaction and its current
 semantic revision. Inspect the returned launch requirements separately
 from proposed requirements. The operation cannot grant access, stage edits,

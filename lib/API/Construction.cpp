@@ -100,6 +100,7 @@ Array linkCalls(const Snapshot &before, const Array &changes, NodeID summary) {
 } // namespace
 
 bool Search::propose(const Array &changes, std::optional<NodeID> callSummary) {
+  base.invocation().check();
   if (exhausted() || !proposal.empty())
     return false;
   ++inspected;
@@ -117,7 +118,7 @@ bool Search::propose(const Array &changes, std::optional<NodeID> callSummary) {
       if (!links.empty())
         stageProposal(draft, links);
     }
-    Engine candidate(store, draft.preview(), options.cache);
+    Engine candidate(store, draft.preview(), options.cache, base.invocation());
     struct Accumulate {
       Engine &into, &from;
       ~Accumulate() { into.includeStatistics(from); }
@@ -177,6 +178,7 @@ bool Search::propose(const Array &changes, std::optional<NodeID> callSummary) {
     proposal.insert(proposal.end(), links.begin(), links.end());
     return true;
   } catch (const Error &e) {
+    base.invocation().check();
     failure = diagnostic(e);
     return false;
   }

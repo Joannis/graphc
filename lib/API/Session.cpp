@@ -535,7 +535,7 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
   if (op == "graph.synthesize_spec" || op == "graph.generalize")
     return api::inference(store, snapshot, options, args, op == "graph.generalize");
   if (op == "graph.repair")
-    return api::repair(store, snapshot, options, args);
+    return api::repair(store, snapshot, options, args, {cancel, deadline});
   if (op == "graph.mutation_test") {
     const bool stage = api::flag(args, "stage");
     if (stage && !args.find("tx"))

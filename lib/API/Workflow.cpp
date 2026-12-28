@@ -1,13 +1,14 @@
 #include "Internal.h"
 #include "Library.h"
+#include "graphc/API/JSON.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Input.h"
 #include <algorithm>
 
 namespace graphc {
 namespace {
-constexpr std::array Intents{"overview", "discover", "specify",  "implement", "modify",
-                             "impact",   "verify",   "optimize", "release"};
+constexpr std::array Intents{"overview", "discover", "specify", "implement", "modify",
+                             "repair",   "impact",   "verify",  "optimize",  "release"};
 constexpr size_t CandidateLimit = 12;
 constexpr size_t ExampleLimit = 8;
 
@@ -70,7 +71,135 @@ bool sameExample(const Node &node, const Object &test) {
   }
   return api::text(node.payload, "suite", "unit") == "unit";
 }
+Object repairWork(const Value &stats) {
+  Object work;
+  for (auto key : {"query_executions", "query_reused", "solver_checks", "test_executions",
+                   "test_reused"})
+    work[key] = stats.at(key);
+  return work;
+}
+
+void boundedDetail(Object &result, std::string key, Value detail) {
+  if (json(detail).size() <= 1536)
+    result[std::move(key)] = std::move(detail);
+  else
+    result[key + "_omitted"] = true;
+}
 } // namespace
+
+Value Session::repairWorkflow(const Snapshot &source, const Value &args, Object result,
+                              InvocationControl control) {
+  const auto &tx = args.at("tx");
+  const Value empty = Object{};
+  const auto &request = args.find("request") ? args.at("request") : empty;
+  fields(request, {"expression_id", "attempts", "candidates", "edits", "body", "review"});
+  control.check();
+  if (auto *pin = request.find("review")) {
+    if (request.object().size() != 1 || args.find("id"))
+      throw Error("field", "inspect a repair review separately from proposing an edit");
+    if (!lastReview || lastReview->digest != Digest::parse(pin->string()) ||
+        lastReview->sourceTransaction != tx.string() || lastReview->details.isNull())
+      throw Error("review", "no matching prepared repair on this draft");
+    if (lastReview->details.at("preview").at("before") != result.at("snapshot"))
+      throw Error("conflict", "prepared repair source changed");
+    result["status"] = "details";
+    result["details"] = lastReview->details;
+    return result;
+  }
+  if (!args.find("id")) {
+    result["status"] = "needs_input";
+    result["missing"] = Array{"id"};
+    return result;
+  }
+  auto subject = api::id(args);
+  const auto &node = source.at(subject);
+  if (node.kind != NodeKind::Function || !node.payload.find("body"))
+    throw Error("kind", "repair needs a function with an inline body", subject.str());
+  result["id"] = subject.str();
+  auto *expression = request.find("expression_id");
+  if (expression)
+    (void)api::expressionPath(node, request);
+
+  Value repair;
+  Array changes;
+  if (auto *body = request.find("body")) {
+    if (!expression || request.object().size() != 2)
+      throw Error("field", "a replacement requires only body and expression_id");
+    if (json(*body).size() > 32768)
+      throw Error("limit", "replacement exceeds 32 KiB", subject.str());
+    if (!options.tools.includes("graph.verify"))
+      throw Error("operation", "checking a replacement requires graph.verify");
+    Object replacement{{"expression_id", *expression}, {"body", *body}};
+    Object mutation{{"id", subject.str()},
+                    {"if_revision", node.revision.hex()},
+                    {"edits", Array{std::move(replacement)}}};
+    changes.emplace_back(Object{{"op", "graph.mutate"}, {"args", std::move(mutation)}});
+  } else {
+    repair =
+        call("graph.repair", Object{{"tx", tx}, {"id", subject.str()}, {"request", request}},
+             control.cancel, control.deadline);
+    if (repair.at("status") != "verified") {
+      result["status"] = repair.at("status");
+      result["work"] = repairWork(repair.at("stats"));
+      if (repair.at("search").at("limit_reached").boolean())
+        result["limit_reached"] = true;
+      if (auto *reason = repair.find("policy_rejection"))
+        boundedDetail(result, "diagnostic", *reason);
+      const auto &witnesses = repair.at("witnesses").array();
+      if (!witnesses.empty()) {
+        const auto &first = witnesses.front();
+        boundedDetail(result, "witness",
+                      Object{{"contract", first.at("contract")},
+                             {"args", first.at("args")},
+                             {"reason", first.at("reason")}});
+      }
+      if (repair.at("status") != "already_proven" &&
+          options.tools.includes("graph.expressions")) {
+        Object focus{{"tx", tx}, {"id", subject.str()}, {"depth", 0}, {"verbose", true}};
+        if (expression)
+          focus["expression_id"] = *expression;
+        control.check();
+        auto site = call("graph.expressions", focus, control.cancel, control.deadline);
+        const auto &entry = site.at("items").array().front();
+        result["expression_id"] = entry.at("expression_id");
+        boundedDetail(result, "focus",
+                      Object{{"body", site.at("body")},
+                             {"type", site.at("type")},
+                             {"scope", site.at("scope")}});
+      }
+      control.check();
+      return result;
+    }
+    changes = repair.at("changes").array();
+  }
+
+  if (!options.tools.includes("graph.preview"))
+    throw Error("operation", "preparing a repair requires graph.preview");
+  PreparedPreview prepared{control, repair.isNull() ? nullptr : &repair};
+  control.check();
+  auto preview = edit("graph.preview",
+                      Object{{"tx", tx},
+                             {"changes", std::move(changes)},
+                             {"limit", args.find("limit") ? args.at("limit") : 8}},
+                      &prepared);
+  const auto &verification = preview.at("verification");
+  result["work"] = repairWork(verification.at("stats"));
+  result["candidate"] = preview.at("snapshot");
+  if (auto *review = preview.find("review")) {
+    result["status"] = "preview";
+    result["review"] = *review;
+  } else {
+    result["status"] = "failed";
+    for (auto key : {"diagnostics", "results"}) {
+      const auto &rows = verification.at(key).array();
+      if (!rows.empty()) {
+        boundedDetail(result, "diagnostic", rows.front());
+        break;
+      }
+    }
+  }
+  return result;
+}
 
 Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
                         std::chrono::steady_clock::time_point deadline) {
@@ -99,6 +228,8 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
   }
   auto *tx = args.find("tx");
   auto *pin = args.find("snapshot");
+  if (intent == "repair" && !tx)
+    return finish("needs_input", missing({"tx", "revision"}));
   if (!tx && !pin)
     return finish("needs_input", missing({"snapshot or tx"}));
   if (tx && !args.find("revision"))
@@ -118,6 +249,11 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
 
   auto *selected = args.find("id");
   auto *request = args.find("request");
+  if (intent == "repair") {
+    if (args.find("changes") || args.find("refs") || args.find("examples"))
+      throw Error("field", "repair uses a contract or a single replacement body");
+    return repairWorkflow(snapshot, args, std::move(result), {cancel, deadline});
+  }
   if (intent == "impact" || intent == "verify" || intent == "optimize" ||
       intent == "release") {
     if (!selected && intent != "verify")

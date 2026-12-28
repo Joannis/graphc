@@ -122,6 +122,7 @@ private:
     std::string sourceTransaction;
     std::string operation;
     Object arguments;
+    Value details{};
   };
   std::optional<ReviewedEdit> lastReview;
   void closeDraft(const std::string &token);
@@ -145,12 +146,18 @@ private:
   Value package(std::string_view operation, const Value &args);
   std::unique_ptr<Transaction> &draft(const Value &args);
   Snapshot view(const Value &args);
-  Value edit(std::string_view operation, const Value &args);
+  struct PreparedPreview {
+    InvocationControl control;
+    const Value *repair;
+  };
+  Value edit(std::string_view operation, const Value &args,
+             const PreparedPreview *prepared = nullptr);
   Value refactor(const Value &args);
   Value merge(std::string_view operation, const Value &args);
   Value publish(const Value &args);
   Value workflow(const Value &, const std::atomic<bool> *,
                  std::chrono::steady_clock::time_point);
+  Value repairWorkflow(const Snapshot &, const Value &, Object, InvocationControl);
   Value context(const Value &);
   std::optional<NodeID> contextSalt;
 };

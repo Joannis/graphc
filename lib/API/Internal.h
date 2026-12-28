@@ -26,7 +26,8 @@ void validateStep(const Value &step);
 std::vector<NodeID> stageSources(Transaction &, const Value &batch);
 void stageProposal(Transaction &, const Array &changes);
 Value inference(Store &, const Snapshot &, const SessionOptions &, const Value &, bool);
-Value repair(Store &, const Snapshot &, const SessionOptions &, const Value &);
+Value repair(Store &, const Snapshot &, const SessionOptions &, const Value &,
+             InvocationControl);
 Value mutationTest(Store &, const Snapshot &, const SessionOptions &, const Value &);
 Value differentiation(Store &, const Snapshot &, const SessionOptions &, const Value &);
 Value verificationStage(Store &, const Snapshot &, const SessionOptions &, const Value &,

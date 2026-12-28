@@ -585,6 +585,31 @@ tool arguments if the model issues the calls. These scripted counts provide
 a baseline for a [model usage trial](../docs/agents.md#move-routine-decisions-out-of-the-model-loop)
 that includes reasoning, retries and review.
 
+### Contract-guided repair
+
+Five paired runs used the reversed-comparison fixture from
+[the repair integration test](../tests/Integration/repair.py), with
+structured replies, the `critical` policy and fresh stores. Each route
+produced the same candidate snapshot, passed the commit gate and returned
+5 on input 0. Both search routes also produced the same review digest.
+
+| Route | Request tokens | Response tokens | Total tokens |
+| --- | ---: | ---: | ---: |
+| Direct search, preview and stage | 358 | 2,060 | 2,418 |
+| Workflow search and stage | 239 | 398 | 637 |
+| Direct replacement preview, stage and verify | 322 | 819 | 1,141 |
+| Workflow replacement and stage | 252 | 395 | 647 |
+
+Each column is a median of `o200k_base` wire counts. Search used 74% fewer
+tokens and a supplied replacement used 43% fewer. The measurement starts
+with the draft and expression already located. Tool discovery, optional
+review detail retrieval, commit and execution are outside the measured
+exchange. The benchmark drives both routes without invoking a model.
+
+```sh
+build/bench-venv/bin/python benchmarks/repair_tokens.py --bin build/dev --runs 5
+```
+
 ## Previewing an edit after many compiled revisions
 
 The [history workload](history.py) compiled successive versions of a function

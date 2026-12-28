@@ -598,9 +598,9 @@ const std::vector<Method> &methods() {
        {},
        {"topic"}},
       {"graph.workflow",
-       "Choose a pinned workflow for discovery, specification, implementation, change "
-       "impact, "
-       "verification, optimization or release planning. Authoring returns a draft preview.",
+       "Choose a pinned workflow for discovery, specification, implementation, repair, "
+       "change impact, verification, optimization or release planning. Authoring returns "
+       "a draft preview.",
        {"intent"},
        {"tx", "snapshot", "revision", "id", "request", "examples", "changes", "refs",
         "limit"}},
@@ -1442,7 +1442,7 @@ Array toolList(const ToolSelection &selection) {
     else if (method.name == "graph.workflow") {
       fields["intent"] =
           Object{{"enum", Array{"overview", "discover", "specify", "implement", "modify",
-                                "impact", "verify", "optimize", "release"}}};
+                                "repair", "impact", "verify", "optimize", "release"}}};
       fields["request"] = Object{
           {"type", "object"},
           {"description",
@@ -1450,6 +1450,9 @@ Array toolList(const ToolSelection &selection) {
            "memory_bytes?} "
            "or {semantic: <stdlib.find request>}. Implement can preview {install:{lock or "
            "manifest}}. "
+           "Repair uses a draft, revision and function ID. Optional request selects "
+           "{expression_id, attempts, candidates, edits}, provides {expression_id, body}, "
+           "or retrieves prepared details with {review} in place of the function ID. "
            "Verification accepts {policy}. Specify and "
            "optimize accept the request for graph.synthesize_spec and graph.optimize."}};
       fields["examples"] =

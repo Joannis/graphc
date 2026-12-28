@@ -181,12 +181,14 @@ Digest reviewDigest(const Transaction &tx, const Snapshot &after,
 }
 
 void validateStaged(Store &store, const SessionOptions &options, const Snapshot &before,
-                    Engine &engine, const std::set<NodeID> &changed) {
+                    Engine &engine, const std::set<NodeID> &changed,
+                    bool implementationOnly = false) {
   const auto &candidate = engine.view();
   if (before.revisionOf(packages::lockID()) != candidate.revisionOf(packages::lockID()))
     throw Error("protected", "use a package transaction to change the dependency lock");
   (void)packages::installed(candidate);
-  detail::authorizeEdit(before, candidate, options.access,
+  detail::authorizeEdit(before, candidate,
+                        implementationOnly ? Access::Implementation : options.access,
                         options.cache == CacheMode::Persistent ? &store : nullptr);
   library::validate(candidate);
   registerSemantics(engine);
@@ -302,7 +304,7 @@ Value Session::stageReview(const Value &args) {
   return result;
 }
 
-Value Session::edit(std::string_view op, const Value &args) {
+Value Session::edit(std::string_view op, const Value &args, const PreparedPreview *prepared) {
   const bool previewBatch = op == "graph.preview";
   const bool summaryOnly = api::flag(args, "summary_only");
   const auto *expected = args.find("if_review");
@@ -404,8 +406,9 @@ Value Session::edit(std::string_view op, const Value &args) {
     next->checkClaims();
   Value stats;
   {
-    Engine staging(store, snapshot, options.cache);
-    validateStaged(store, options, current->preview(), staging, changed);
+    Engine staging(store, snapshot, options.cache,
+                   prepared ? prepared->control : InvocationControl{});
+    validateStaged(store, options, current->preview(), staging, changed, prepared != nullptr);
     stats = statistics(staging);
   }
   if (previewBatch || expected) {
@@ -442,11 +445,36 @@ Value Session::edit(std::string_view op, const Value &args) {
         report["inferred"] = std::move(declarations);
       }
       options.policy.identify(report);
+      Value details;
+      if (prepared) {
+        if (prepared->repair) {
+          if (prepared->repair->at("candidate") != report.at("snapshot"))
+            throw Error("conflict", "preview differs from the verified repair");
+          report["verification"] =
+              Object{{"ok", true}, {"stats", prepared->repair->at("stats")}};
+        } else {
+          Engine engine(store, snapshot, options.cache, prepared->control);
+          registerVerification(engine, options.target, options.runner, options.solver);
+          auto checked = verify(engine, options.policy, options.jobs);
+          auto evidence = checked.value(engine, checked.ok()).object();
+          api::boundReport(evidence, args);
+          report["verification"] = std::move(evidence);
+          prepared->control.check();
+          if (!checked.ok()) {
+            report.erase("review");
+            return report;
+          }
+        }
+        details = Object{{"preview", report}, {"changes", replay}};
+        if (prepared->repair)
+          std::get<Object>(details.data).emplace("repair", *prepared->repair);
+        prepared->control.check();
+      }
       Object request;
       request["changes"] = std::move(replay);
       request["refs"] = std::move(refs);
-      lastReview.emplace(
-          ReviewedEdit{review, text(args, "tx"), "graph.batch", std::move(request)});
+      lastReview.emplace(ReviewedEdit{review, text(args, "tx"), "graph.batch",
+                                      std::move(request), std::move(details)});
       return report;
     }
   }
