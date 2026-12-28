@@ -1,6 +1,7 @@
 #include "Mutation.h"
 #include "Construction.h"
 #include "Structural.h"
+#include "graphc/Packages/Package.h"
 #include "graphc/Verification/Equivalence.h"
 #include <algorithm>
 
@@ -84,9 +85,11 @@ Value mutationTest(Store &store, const Snapshot &snapshot, const SessionOptions 
       throw Error("field", "unknown mutation test field: " + key);
   if (request.find("path") && request.find("expression_id"))
     throw Error("field", "select a single mutation focus");
-  const auto offset = request.find("offset") ? request.at("offset").unsignedInteger() : 0;
-  if (offset >= MaxMutations)
+  const auto requestedOffset =
+      request.find("offset") ? request.at("offset").unsignedInteger() : 0;
+  if (requestedOffset >= MaxMutations)
     throw Error("range", "offset must be 0..511");
+  const auto offset = static_cast<size_t>(requestedOffset);
   const auto limit = construction::bound(request, "candidates", 16, 64);
   const auto maxTests = construction::bound(request, "max_tests", 4, 8);
   const bool generate = flag(request, "generate") || flag(args, "stage");
