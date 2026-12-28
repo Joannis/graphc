@@ -296,8 +296,8 @@ TEST(MergePermutation, LargeOperandSetPreservesOrderAndDetectsMissing) {
   reordered[1] = 2;
   reordered[3] = 901;
   reorderedIDs.at("/3") = NodeID::named("replacement operand");
-  ours = withExpressionIDs(fn(reordered), reorderedIDs);
-  EXPECT_FALSE(api::mergeFunction(base, ours, theirs, conflicts, arithmeticMoves));
+  auto replaced = withExpressionIDs(fn(reordered), reorderedIDs);
+  EXPECT_FALSE(api::mergeFunction(base, replaced, theirs, conflicts, arithmeticMoves));
   ASSERT_EQ(conflicts.size(), 1u);
   EXPECT_EQ(conflicts.front().at("reason").string(), "ambiguous_move");
 }
