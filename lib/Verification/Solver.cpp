@@ -257,7 +257,7 @@ static Object composition() {
 Value smtIdentity() {
   return Object{{"format", 1},
                 {"emitter", "graphc-smtlib2"},
-                {"floating_bounds", 1},
+                {"floating_bounds", 2},
                 {"composition", composition()},
                 {"version", Z3_get_full_version()},
                 {"semantics", SemanticsVersion},
@@ -293,7 +293,7 @@ Value solverIdentity(SolverOptions options) {
                 {"logic", "QF_BV"},
                 {"input_logic", "QF_AUFBV"},
                 {"floating_logic", "QF_BVFP"},
-                {"floating_bounds", 1},
+                {"floating_bounds", 2},
                 {"floating_post_projection", 1},
                 {"floating_io_logic", "ALL"},
                 {"max_input", MaxInputBytes},

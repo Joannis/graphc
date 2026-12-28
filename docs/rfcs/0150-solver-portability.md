@@ -35,6 +35,15 @@ exported SMT query. Directly expanding a conditional array read made
 exhaust the resource limit with Z3 4.16.0. No solver version selects a
 different contract or an assumed lemma.
 
+Preserve the two guarded paths at integer-only conditional joins. Collapsing
+both paths to the incoming predicate is logically equivalent when neither
+branch adds an obligation, but changes the solver's search on
+`std.math@3.0.0`'s Result-valued maximum-index proof. Z3 4.8.12 exhausts
+its default resource limit on the collapsed form. Elide these redundant
+predicates only once symbolic execution has encountered floating-point
+operations. The catalog acceptance test checks the original release pins and
+compares ordinary verification with a fresh cache-disabled build.
+
 ## Translation validation
 
 The [arithmetic check](../../lib/Verification/Translation.cpp) visits

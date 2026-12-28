@@ -418,9 +418,10 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     auto noPath = live && !condition;
     auto yes = eval(expr.inputs.at(1), args, result, yesPath, record);
     auto no = eval(expr.inputs.at(2), args, result, noPath, record);
-    // When neither branch added an obligation, their union is the incoming
-    // path. Avoid retaining dead floating-point predicates at the join.
-    if (!z3::eq(yesPath, live && condition) || !z3::eq(noPath, live && !condition))
+    // Drop redundant predicates from floating-point joins. Preserve the
+    // integer formula shape that the indexed proofs rely on for solver search.
+    if (!floating || !z3::eq(yesPath, live && condition) ||
+        !z3::eq(noPath, live && !condition))
       live = yesPath || noPath;
     return selectValue(expr.type, condition, yes, no);
   }
