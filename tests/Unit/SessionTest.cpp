@@ -708,5 +708,36 @@ TEST(Session, ReadOnlyProbeAndPermissionBoundary) {
   EXPECT_EQ(failed.at("stats").at("test_executions").integer(), 1);
   EXPECT_EQ(store.head().at(NodeID::parse(a)).payload.at("body"), x);
 }
+TEST(Session, UnexpectedArgumentErrorListsValidNames) {
+  Store store(":memory:");
+  Session api(store, {runner});
+  auto tx = api.call("graph.begin", Object{});
+  auto token = tx.at("tx").string();
+
+  // Test graph.query with unexpected argument
+  try {
+    api.call("graph.query", Object{{"tx", token}, {"id", a}, {"bogus_field", 42}});
+    FAIL() << "Expected Error for unexpected argument";
+  } catch (const Error &e) {
+    EXPECT_EQ(e.code, "field");
+    std::string msg = e.what();
+    EXPECT_NE(msg.find("unexpected argument 'bogus_field'"), std::string::npos);
+    EXPECT_NE(msg.find("valid fields: id, fields"), std::string::npos);
+  }
+
+  // Test graph.search with unexpected argument
+  try {
+    api.call("graph.search", Object{{"tx", token}, {"query", "test"}});
+    FAIL() << "Expected Error for unexpected argument";
+  } catch (const Error &e) {
+    EXPECT_EQ(e.code, "field");
+    std::string msg = e.what();
+    EXPECT_NE(msg.find("unexpected argument 'query'"), std::string::npos);
+    EXPECT_NE(msg.find("valid fields: text, kind, match"), std::string::npos);
+  }
+
+  api.call("graph.abort", Object{{"tx", token}});
+}
+
 } // namespace
 } // namespace graphc::test
