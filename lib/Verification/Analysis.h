@@ -2,6 +2,9 @@
 #include "graphc/Verification/Verification.h"
 
 namespace graphc::detail {
+// Coverage for an immutable release review, without changing the launch
+// policy used for library selection pins.
+Report verifyReleaseStage(Engine &, const EvidencePolicy &, unsigned jobs);
 void checkAnalyses(Engine &, Report &);
 void checkAnalysis(Engine &, Report &, const AnalysisRule &);
 void registerBehavior(Engine &, SolverOptions);

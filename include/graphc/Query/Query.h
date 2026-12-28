@@ -1,6 +1,8 @@
 #pragma once
 
 #include "graphc/Graph/Store.h"
+#include <atomic>
+#include <chrono>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -78,6 +80,15 @@ struct SemanticRead {
 
 class Engine;
 
+// Request-local control. Cancellation and elapsed deadlines can interrupt
+// evaluation without entering query identities or persisted evidence.
+struct InvocationControl {
+  using Clock = std::chrono::steady_clock;
+  const std::atomic<bool> *cancel = nullptr;
+  Clock::time_point deadline = Clock::time_point::max();
+  void check() const;
+};
+
 // Query bodies receive only tracked graph access. Inputs outside the graph
 // must be declared in parameters or the registration's environment.
 class Context {
@@ -91,6 +102,7 @@ public:
   std::string query(std::string_view name, NodeID id, const Value &parameters = {});
   void nonReusable() { reusable = false; }
   void event(std::string_view event, uint64_t count = 1);
+  const InvocationControl &invocation() const;
 
 private:
   friend class Engine;
@@ -114,8 +126,9 @@ using QueryBody = std::function<std::string(Context &, NodeID, const Value &)>;
 // Use separate engines for concurrent request evaluation.
 class Engine {
 public:
-  Engine(Store &store, Snapshot snapshot, CacheMode mode = CacheMode::Persistent)
-      : store(store), snapshot(std::move(snapshot)), mode(mode) {}
+  Engine(Store &store, Snapshot snapshot, CacheMode mode = CacheMode::Persistent,
+         InvocationControl control = {})
+      : store(store), snapshot(std::move(snapshot)), mode(mode), control(control) {}
   Engine(const Engine &) = delete;
   void define(std::string name, std::string version, Value environment, QueryBody body);
   QueryResult run(std::string_view name, NodeID id, const Value &parameters = {});
@@ -137,6 +150,7 @@ public:
   }
   const Snapshot &view() const { return snapshot; }
   CacheMode cacheMode() const { return mode; }
+  const InvocationControl &invocation() const { return control; }
   bool readOnly() const {
     return mode == CacheMode::LookupOnly || mode == CacheMode::Inspect;
   }
@@ -154,6 +168,7 @@ private:
   Store &store;
   Snapshot snapshot;
   CacheMode mode;
+  InvocationControl control;
   bool started = false;
   std::map<std::string, Definition, std::less<>> definitions;
   std::map<std::string, QueryStats, std::less<>> counters;

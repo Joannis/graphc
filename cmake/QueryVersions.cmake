@@ -143,6 +143,8 @@ set(fixtures include/graphc/Runtime/Fixture.h lib/Runtime/Fixture.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp)
 graphc_query_version(graphc_runtime WASM_LINK 1 ${abi} include/graphc/Runtime/WebAssembly.h
   lib/Runtime/Executable.cpp lib/Runtime/HostProcess.h)
+graphc_query_version(graphc NATIVE_ARCHIVE 1 tools/graphc/Build.cpp
+  include/graphc/Runtime/Library.h lib/Runtime/Library.cpp)
 graphc_query_version(graphc_runtime FIXTURE 1 ${graph} ${fixtures} include/graphc/Semantics/Function.h)
 graphc_query_version(graphc_verification TEST 14 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h

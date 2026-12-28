@@ -215,6 +215,26 @@ Database::Database(const std::string &path, Mode mode) {
       execute("PRAGMA user_version=7");
     write.commit();
   }
+  if (scalar(*this, "PRAGMA user_version") == 7) {
+    Write write(*this);
+    if (scalar(*this, "PRAGMA user_version") == 7)
+      execute(R"sql(
+        CREATE TABLE IF NOT EXISTS graph_claims(
+          branch TEXT REFERENCES roots(name), subject TEXT, owner TEXT NOT NULL,
+          token TEXT NOT NULL, base INTEGER NOT NULL REFERENCES snapshots(id),
+          revision TEXT NOT NULL, expires_ms INTEGER NOT NULL, keep_until_ms INTEGER NOT NULL,
+          PRIMARY KEY(branch,subject)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS graph_claim_requests(
+          owner TEXT, request TEXT, fingerprint TEXT NOT NULL, token TEXT NOT NULL,
+          base INTEGER NOT NULL REFERENCES snapshots(id), revision TEXT NOT NULL,
+          expires_ms INTEGER NOT NULL, keep_until_ms INTEGER NOT NULL,
+          PRIMARY KEY(owner,request)
+        ) STRICT, WITHOUT ROWID;
+        PRAGMA user_version=8;
+      )sql");
+    write.commit();
+  }
   if (scalar(*this, "PRAGMA user_version") != Store::SchemaVersion)
     throw Error("schema", "not a supported GraphC store");
   enableWAL(*this);

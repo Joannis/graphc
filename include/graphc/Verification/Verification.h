@@ -63,6 +63,7 @@ struct Report {
   Runner::ObjectPins translations{};
   std::map<NodeID, Digest> linked{};
   std::map<std::string, Runner::ObjectPins> shaders{};
+  Array budgets{};
   std::optional<Digest> reviewedShader(std::string_view stage, NodeID id) const;
   ObjectReview reviewedObjects() const;
   BrowserReview reviewedBrowser(bool webgpu) const;

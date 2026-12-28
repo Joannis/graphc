@@ -30,7 +30,7 @@ struct Trial {
   Engine &total;
 
   Trial(Store &store, Snapshot view, const SessionOptions &options, Engine &total)
-      : engine(store, std::move(view), options.cache), total(total) {
+      : engine(store, std::move(view), options.cache, total.invocation()), total(total) {
     registerVerification(engine, options.target, options.runner, options.solver);
   }
   ~Trial() { total.includeStatistics(engine); }
@@ -68,7 +68,7 @@ std::optional<Node> regression(NodeID subject, const Value &example) {
   return makeTest(test, subject, args, *expected, Object{{"name", "Mutation regression"}});
 }
 Value checkMutations(Store &store, const Snapshot &snapshot, const SessionOptions &options,
-                     const Value &args, size_t testLimit) {
+                     const Value &args, size_t testLimit, InvocationControl control = {}) {
   const auto subject = id(args);
   const auto &node = snapshot.at(subject);
   if (node.kind != NodeKind::Function)
@@ -96,7 +96,7 @@ Value checkMutations(Store &store, const Snapshot &snapshot, const SessionOption
   if (encode(domain).size() > MaxWitnessBytes)
     throw Error("limit", "mutation comparison domain exceeds 4 KiB");
 
-  Engine base(store, snapshot, options.cache);
+  Engine base(store, snapshot, options.cache, control);
   registerVerification(base, options.target, options.runner, options.solver);
   auto fn = Function::deserialize(base.run("type_check", subject).bytes);
   if (fn.sig.effects != Effects{} || !fn.sig.capabilities.empty() ||
@@ -122,6 +122,7 @@ Value checkMutations(Store &store, const Snapshot &snapshot, const SessionOption
   size_t generatedKills = 0;
   uint64_t solverChecks = 0, comparisonExecutions = 0, comparisonReuses = 0;
   auto finish = [&](std::string_view status) {
+    control.check();
     result["ok"] = status == "completed";
     result["status"] = status;
     result["changes"] = std::move(changes);
@@ -219,6 +220,7 @@ Value checkMutations(Store &store, const Snapshot &snapshot, const SessionOption
   if (end < available)
     result["next_offset"] = end;
   for (size_t index = offset; index < end; ++index) {
+    control.check();
     const auto &edit = edits[index];
     Object item{{"index", index}, {"path", edit.path}};
     if (encode(edit.body).size() <= 512)
@@ -227,6 +229,7 @@ Value checkMutations(Store &store, const Snapshot &snapshot, const SessionOption
     try {
       status = inspect(edit, item);
     } catch (const Error &error) {
+      control.check();
       status = "rejected";
       item["diagnostic"] = diagnostic(error);
     }
@@ -242,6 +245,18 @@ Value checkMutations(Store &store, const Snapshot &snapshot, const SessionOption
 Value mutationTest(Store &store, const Snapshot &snapshot, const SessionOptions &options,
                    const Value &args) {
   return checkMutations(store, snapshot, options, args, MaxTests);
+}
+
+Value adversarialVerification(Store &store, const Snapshot &snapshot,
+                              const SessionOptions &options, NodeID subject,
+                              InvocationControl control) {
+  auto bounded = options;
+  bounded.solver.timeoutMs = std::min(bounded.solver.timeoutMs, 250u);
+  return checkMutations(
+      store, snapshot, bounded,
+      Object{{"id", subject.str()},
+             {"request", Object{{"candidates", 4}, {"generate", true}, {"max_tests", 1}}}},
+      16, control);
 }
 } // namespace graphc::api
 

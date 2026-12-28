@@ -1,5 +1,9 @@
 #include "../Verification/Sampling.h"
 #include "Composition.h"
+#include "Coordination.h"
+#include "graphc/Packages/Package.h"
+#include <algorithm>
+#include <numeric>
 
 namespace graphc::api::stdlib {
 namespace {
@@ -145,3 +149,122 @@ Value partition(const Value &request) {
   return plan;
 }
 } // namespace graphc::api::stdlib
+
+namespace graphc::api {
+namespace {
+ClaimFence fence(const Value &args) {
+  return {NodeID::parse(args.at("id").string()), args.at("owner").string(),
+          NodeID::parse(args.at("claim").string())};
+}
+
+void requireLocalFunction(const Snapshot &snapshot,
+                          const std::optional<packages::Installation> &installed, NodeID id) {
+  if ((installed && installed->owners.contains(id)) ||
+      snapshot.at(id).kind != NodeKind::Function)
+    throw Error("claim_scope", "expected a local function", id.str());
+}
+
+Value work(Store &store, const Value &args) {
+  auto number = args.at("snapshot").integer();
+  auto branch = args.find("work_branch") ? args.at("work_branch").string() : "main";
+  const auto &selected = args.at("ids").array();
+  if (selected.empty() || selected.size() > 64)
+    throw Error("limit", "expected 1..64 function IDs");
+  auto snapshot = store.snapshot(number);
+  auto installation = packages::installed(snapshot);
+  std::map<NodeID, size_t> indexed;
+  for (const auto &id : selected) {
+    auto node = NodeID::parse(id.string());
+    requireLocalFunction(snapshot, installation, node);
+    if (!indexed.emplace(node, 0).second)
+      throw Error("field", "duplicate function in work request", node.str());
+  }
+  size_t position = 0;
+  for (auto &[id, index] : indexed)
+    index = position++;
+  std::vector<size_t> parent(indexed.size());
+  std::iota(parent.begin(), parent.end(), 0);
+  auto root = [&](size_t index) {
+    while (parent[index] != index)
+      index = parent[index];
+    return index;
+  };
+  std::map<NodeID, size_t> visited;
+  size_t edges = 0;
+  for (const auto &[id, index] : indexed) {
+    std::vector<NodeID> remaining{id};
+    while (!remaining.empty()) {
+      auto next = remaining.back();
+      remaining.pop_back();
+      auto [it, inserted] = visited.try_emplace(next, index);
+      if (!inserted) {
+        auto first = root(index), second = root(it->second);
+        parent[std::max(first, second)] = std::min(first, second);
+        continue;
+      }
+      if (visited.size() > 8192)
+        throw Error("limit", "work reachability exceeds 8192 bindings");
+      for (const auto &dependency : snapshot.at(next).dependencies) {
+        if (++edges > 32768)
+          throw Error("limit", "work reachability exceeds 32768 dependency edges");
+        remaining.push_back(dependency.target);
+      }
+    }
+  }
+  std::map<size_t, size_t> groups;
+  Array items, partition;
+  auto claims = store.workClaims(branch, number);
+  for (const auto &[id, index] : indexed) {
+    auto [groupNumber, inserted] = groups.try_emplace(root(index), partition.size());
+    if (inserted)
+      partition.emplace_back(Array{});
+    auto group = groupNumber->second;
+    std::get<Array>(partition[group].data).emplace_back(id.str());
+    Object item{
+        {"id", id.str()}, {"revision", snapshot.at(id).revision.hex()}, {"group", group}};
+    auto claim =
+        std::ranges::find(claims, id, [](const auto &entry) { return entry.fence.id; });
+    if (claim != claims.end()) {
+      item["owner"] = claim->fence.owner;
+      item["claim_base"] = claim->base;
+      item["expires_at_ms"] = claim->expiresAt;
+    }
+    items.emplace_back(std::move(item));
+  }
+  return Object{{"format", "graphc.work/1"},         {"snapshot", number},
+                {"digest", snapshot.digest().hex()}, {"branch", branch},
+                {"items", std::move(items)},         {"groups", std::move(partition)}};
+}
+} // namespace
+
+void attachClaims(Transaction &tx, const Value &args) {
+  if (const auto *claims = args.find("claims")) {
+    std::vector<ClaimFence> requested;
+    for (const auto &row : claims->array()) {
+      if (row.object().size() != 3)
+        throw Error("field", "each claim requires id, owner and claim");
+      requested.push_back(fence(row));
+    }
+    tx.attachClaims(std::move(requested));
+  }
+}
+
+Value coordinate(Store &store, std::string_view op, const Value &args) {
+  if (op == "graph.work")
+    return work(store, args);
+  const auto branch = args.find("branch") ? args.at("branch").string() : "main";
+  if (op == "graph.claim") {
+    const auto id = NodeID::parse(args.at("id").string());
+    const auto base = args.at("if_base").integer();
+    auto snapshot = store.snapshot(base);
+    requireLocalFunction(snapshot, packages::installed(snapshot), id);
+    return store.acquireClaim(branch, id, args.at("owner").string(), base,
+                              args.at("request_id").string(), args.at("ttl_ms").integer());
+  }
+  auto claim = fence(args);
+  if (op == "graph.claim_renew")
+    return store.renewClaim(branch, claim, args.at("request_id").string(),
+                            args.at("ttl_ms").integer());
+  return store.releaseClaim(branch, claim);
+}
+} // namespace graphc::api

@@ -8,6 +8,59 @@ Use a client that preserves integer precision and the distinction between `1`
 and `1.0`. Duplicate keys, unmatched surrogates, nonfinite numbers and trailing data fail.
 Requests are bounded to 1 MiB and nesting depth 96.
 
+## Start an agent workflow
+
+Call `graph.workflow` with `intent: "overview"` to see the entry points.
+Read `graph.branches` and `graph.requirements` to identify a committed view and
+the operator's policy. On a committed view pass its `snapshot` number. On a
+draft pass its `tx` and the current semantic `revision` digest. Use the same
+pins for discovery, impact, verification and release planning.
+
+1. Choose `discover` with a typed signature and examples, or with a semantic
+   `stdlib.find` request for checked guarantees and hard resource limits.
+   Inspect candidate IDs and reasons. A repeated request can reuse the same
+   function, and ambiguous requests require a choice.
+2. Choose `specify` to propose a contract. Use `implement` to attach known
+   answers or preview an approved local package install. Use `implement`
+   or `modify` with a batch of explicit GraphC edits when code is needed.
+   Inspect impact, then use `graph.stage_review` and `graph.verify` on the draft.
+   Commit separately after review.
+3. Choose `optimize` for a checked candidate or `release` for a review of a
+   committed program. Independent review, the launch policy and artifact
+   generation remain separate operations.
+
+`graph.context` takes `snapshot`, a short `task`, `budget` and `tokenizer`.
+Supply `ids` to pin the subjects. Read `required_remaining` before relying on
+a page and pass `next` as `cursor` to continue on the same connection. When a
+tokenizer is unavailable, the response accounts conservatively by UTF-8 bytes
+including the MCP result envelope. Request implementation bodies explicitly.
+
+Use `graph.verify_stage` with a revision pin and `run: true` to distinguish
+structural, affected, integration, adversarial and release verification.
+The output identifies fresh work and reuse. Use an immutable committed snapshot
+for release checks. Keep release evidence bound to its revision.
+
+For local coordination, `graph.work` groups independent functions and reports
+active owners on the pinned branch. Use `graph.claim` with an idempotency
+`request_id`. Pass the returned claim to `graph.begin` in the `claims` array
+and renew it while needed. A reviewer can replay `graph.merge_preview` using
+`graph.merge_reviewed` with the exact source, target and review digest. Configure
+preview and stage tools on distinct operator-selected allowlists.
+
+Use `graph.budget` to check a reviewed per-function budget. With
+`observe: false`, inspect its limits without starting timing work. A required
+budget with missing evidence blocks the ordinary verification gate. A launcher
+may enable `graph.experiment` with `--experiments` and a separate local journal.
+Each explicit advance is bounded and returns evidence and possible changes for
+independent review.
+
+See the protocol RFCs for
+[workflows and context](rfcs/0159-agent-workflows.md),
+[verification stages](rfcs/0160-progressive-verification.md),
+[coordination](rfcs/0161-agent-coordination.md),
+[engineering budgets](rfcs/0162-engineering-budgets.md) and
+[experiments](rfcs/0163-bounded-optimization-experiments.md).
+
 ## CLI
 
 Use `graphc --help` for a JSON command catalog, `graphc COMMAND --help` for

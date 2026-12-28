@@ -87,7 +87,12 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
     else if (flag == "--live-store" && (mcp || allowLive) && options.liveStore.empty() &&
              i + 1 < argc)
       options.liveStore = pathArgument(argv[++i]);
-    else if (flag == "--structured-only" && mcp)
+    else if (flag == "--experiments" && mcp && options.experimentStore.empty() &&
+             i + 1 < argc) {
+      options.experimentStore = pathArgument(argv[++i]);
+      if (!options.experimentStore.is_absolute())
+        throw Error("usage", "--experiments requires an absolute journal path");
+    } else if (flag == "--structured-only" && mcp)
       mcp->structuredOnly = true;
     else if (flag == "--discard-on-eof" && mcp)
       mcp->discardOnEOF = true;
@@ -155,6 +160,14 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
         options.solver.timeoutMs = value;
     } else
       throw Error("usage", "unknown or incomplete option: " + std::string(flag));
+  }
+  if (!options.liveStore.empty() && !options.experimentStore.empty()) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    if (fs::weakly_canonical(options.liveStore) ==
+            fs::weakly_canonical(options.experimentStore) ||
+        fs::equivalent(options.liveStore, options.experimentStore, error))
+      throw Error("usage", "live state and experiments require separate journals");
   }
   return options;
 }

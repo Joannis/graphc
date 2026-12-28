@@ -181,6 +181,13 @@ add_test(NAME acceptance.telemetry COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples)
 add_test(NAME acceptance.base64 COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/base64_test.py --bin $<TARGET_FILE_DIR:graphc>)
+add_test(NAME acceptance.agent_workflows COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/agent_workflows.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.agent_workflows PROPERTIES TIMEOUT 240)
+add_test(NAME api.verification_stages COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/verification_stages.py $<TARGET_FILE:graph-mcp> $<TARGET_FILE:graphc>)
+add_test(NAME api.engineering_budgets COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/engineering_budgets.py --bin $<TARGET_FILE_DIR:graphc>)
 add_test(NAME acceptance.group_jsonl COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/group_jsonl_test.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.group_jsonl PROPERTIES TIMEOUT 240)

@@ -4,7 +4,7 @@
 #include "Pages.h"
 #include "graphc/Graph/Expressions.h"
 #include <algorithm>
-#include <cctype>
+#include <chrono>
 
 namespace graphc {
 using detail::Statement;
@@ -86,6 +86,9 @@ Transaction Transaction::fork() const {
   copy.staged = staged;
   copy.validated = validated;
   copy.mergeParents = mergeParents;
+  copy.reviewedSources = reviewedSources;
+  copy.reviewedMerge = reviewedMerge;
+  copy.claims = claims;
   return copy;
 }
 
@@ -102,6 +105,50 @@ void Transaction::recordMerge(SnapshotID source) {
   if (mergeParents.size() == 256)
     throw Error("limit", "at most 256 source commits per transaction");
   mergeParents.push_back(source);
+}
+
+void Transaction::checkReviewedMerge() const {
+  if (reviewedMerge && !preview().changesFrom(*reviewedMerge).empty())
+    throw Error("review", "draft changed after reviewed integration");
+}
+
+void Transaction::recordReviewedMerge(std::string sourceBranch, SnapshotID source,
+                                      bool recordParent) {
+  if (reviewedSources.size() == 256 && !reviewedSources.contains(sourceBranch))
+    throw Error("limit", "at most 256 reviewed source branches per transaction");
+  auto [it, inserted] = reviewedSources.try_emplace(std::move(sourceBranch), source);
+  if (!inserted && it->second != source)
+    throw Error("conflict", "reviewed source already pinned in this draft");
+  if (recordParent)
+    recordMerge(source);
+  reviewedMerge = preview();
+}
+
+void Transaction::attachClaims(std::vector<ClaimFence> requested) {
+  if (branch.empty() || !claims.empty() || staged || !mergeParents.empty())
+    throw Error("claim_scope", "attach claims to a new branch draft");
+  if (requested.empty() || requested.size() > 16)
+    throw Error("limit", "expected 1..16 function claims");
+  std::set<NodeID> ids;
+  for (const auto &claim : requested) {
+    if (!ids.insert(claim.id).second)
+      throw Error("claim_scope", "duplicate function in draft claims", claim.id.str());
+  }
+  claims = std::move(requested);
+  try {
+    checkClaims();
+  } catch (...) {
+    claims.clear();
+    throw;
+  }
+}
+
+void Transaction::checkClaims() const {
+  if (branch.empty())
+    return;
+  const auto changes = store.claimChanges(*this);
+  std::lock_guard lock(store.mutex);
+  store.requireClaims(*this, changes);
 }
 
 Snapshot Transaction::preview() const {
@@ -234,6 +281,8 @@ Transaction Store::scratch(Snapshot base) { return Transaction(*this, {}, std::m
 Snapshot Store::commit(const Transaction &tx) {
   if (tx.branch.empty())
     throw Error("transaction", "cannot commit a detached preview");
+  tx.checkReviewedMerge();
+  const auto claims = claimChanges(tx);
   Snapshot result = tx.preview();
   result.draftBase.reset();
   auto pages = result.pages;
@@ -244,6 +293,10 @@ Snapshot Store::commit(const Transaction &tx) {
   auto base = tx.base().id();
   if (root(tx.branch) != base)
     throw Error("conflict", "branch advanced, retry against its new head");
+  for (const auto &[source, commit] : tx.reviewedSources)
+    if (root(source) != commit)
+      throw Error("conflict", "reviewed source branch advanced");
+  requireClaims(tx, claims);
 
   Statement(*db, "INSERT INTO snapshots(parent,digest) VALUES(?,?)")
       .integer(1, base)
@@ -293,8 +346,292 @@ Snapshot Store::commit(const Transaction &tx) {
       .run();
   if (sqlite3_changes(db->get()) != 1)
     throw Error("conflict", "failed to advance branch");
+  if (!tx.claims.empty())
+    requireClaims(tx, claims);
   write.commit();
   return result;
+}
+
+namespace {
+constexpr int64_t ClaimRetentionMs = 60 * 60 * 1000;
+constexpr int64_t MaxClaimLifetimeMs = 5 * 60 * 1000;
+
+int64_t claimTime() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+void checkClaimLabel(std::string_view text, std::string_view field) {
+  if (text.empty() || text.size() > 128 || !std::ranges::all_of(text, [](unsigned char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+               (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == ':' || ch == '-';
+      }))
+    throw Error("claim", "invalid " + std::string(field));
+}
+
+void checkClaimRequest(std::string_view owner, std::string_view request, int64_t ttlMs) {
+  checkClaimLabel(owner, "owner");
+  checkClaimLabel(request, "request_id");
+  if (ttlMs < 1 || ttlMs > MaxClaimLifetimeMs)
+    throw Error("range", "ttl_ms must be 1..300000");
+}
+
+WorkClaim readClaim(Statement &query) {
+  return {{NodeID::parse(query.string(0)), query.string(1), NodeID::parse(query.string(2))},
+          query.number(3),
+          Digest::parse(query.string(4)),
+          query.number(5)};
+}
+
+std::optional<WorkClaim> currentClaim(const detail::Database &db, std::string_view branch,
+                                      NodeID id) {
+  Statement query(db, "SELECT subject,owner,token,base,revision,expires_ms "
+                      "FROM graph_claims WHERE branch=? AND subject=?");
+  if (!query.text(1, branch).text(2, id.str()).step())
+    return {};
+  return readClaim(query);
+}
+
+bool matches(const WorkClaim &claim, const ClaimFence &fence) {
+  return claim.fence.token == fence.token && claim.fence.owner == fence.owner;
+}
+
+bool hasActiveClaims(const detail::Database &db, std::string_view branch) {
+  return Statement(db, "SELECT 1 FROM graph_claims WHERE branch=? AND expires_ms>? LIMIT 1")
+      .text(1, branch)
+      .integer(2, claimTime())
+      .step();
+}
+
+std::vector<WorkClaim> activeClaims(const detail::Database &db, std::string_view branch) {
+  Statement query(db, "SELECT subject,owner,token,base,revision,expires_ms "
+                      "FROM graph_claims WHERE branch=? AND expires_ms>? ORDER BY subject");
+  query.text(1, branch).integer(2, claimTime());
+  std::vector<WorkClaim> claims;
+  while (query.step())
+    claims.push_back(readClaim(query));
+  return claims;
+}
+
+Value claimValue(std::string_view branch, const WorkClaim &claim, std::string_view status) {
+  return Object{{"format", "graphc.claim/1"},
+                {"branch", branch},
+                {"base", claim.base},
+                {"revision", claim.revision.hex()},
+                {"id", claim.fence.id.str()},
+                {"owner", claim.fence.owner},
+                {"claim", claim.fence.token.str()},
+                {"expires_at_ms", claim.expiresAt},
+                {"status", status}};
+}
+
+std::optional<Value> replayClaim(const detail::Database &db, std::string_view branch,
+                                 NodeID id, std::string_view owner, std::string_view request,
+                                 const Digest &fingerprint, int64_t now) {
+  Statement old(db,
+                "SELECT fingerprint,token,base,revision,expires_ms FROM graph_claim_requests "
+                "WHERE owner=? AND request=? AND keep_until_ms>?");
+  if (!old.text(1, owner).text(2, request).integer(3, now).step())
+    return {};
+  if (old.string(0) != fingerprint.hex())
+    throw Error("claim_conflict", "request_id already used with different arguments",
+                id.str());
+  WorkClaim receipt{{id, std::string(owner), NodeID::parse(old.string(1))},
+                    old.number(2),
+                    Digest::parse(old.string(3)),
+                    old.number(4)};
+  auto held = currentClaim(db, branch, id);
+  auto status = !held || !matches(*held, receipt.fence) ? "superseded"
+                : held->expiresAt == 0                  ? "released"
+                : held->expiresAt <= now                ? "expired"
+                                                        : "active";
+  return claimValue(branch, receipt, status);
+}
+
+void saveClaimRequest(const detail::Database &db, const WorkClaim &created,
+                      std::string_view request, const Digest &fingerprint, int64_t now) {
+  Statement(db, "DELETE FROM graph_claim_requests WHERE keep_until_ms<=?")
+      .integer(1, now)
+      .run();
+  if (Statement(db, "SELECT 1 FROM graph_claim_requests LIMIT 1 OFFSET 16383").step())
+    throw Error("limit", "claim receipt capacity exhausted");
+  Statement(db,
+            "INSERT INTO graph_claim_requests(owner,request,fingerprint,token,base,revision,"
+            "expires_ms,keep_until_ms) VALUES(?,?,?,?,?,?,?,?)")
+      .text(1, created.fence.owner)
+      .text(2, request)
+      .text(3, fingerprint.hex())
+      .text(4, created.fence.token.str())
+      .integer(5, created.base)
+      .text(6, created.revision.hex())
+      .integer(7, created.expiresAt)
+      .integer(8, now + ClaimRetentionMs)
+      .run();
+}
+} // namespace
+
+Value Store::acquireClaim(std::string_view branch, NodeID id, std::string_view owner,
+                          SnapshotID base, std::string_view request, int64_t ttlMs) {
+  checkClaimRequest(owner, request, ttlMs);
+  const auto observed = snapshot(base);
+  const auto &subject = observed.at(id);
+  if (subject.kind != NodeKind::Function)
+    throw Error("claim_scope", "claims require a function", id.str());
+  auto fingerprint =
+      hash("graphc.claim-request/1", encode(Array{"acquire", branch, id.str(), base, ttlMs}));
+  std::lock_guard lock(mutex);
+  detail::Write write(*db);
+  const auto now = claimTime();
+  if (auto old = replayClaim(*db, branch, id, owner, request, fingerprint, now))
+    return std::move(*old);
+  if (root(branch) != base)
+    throw Error("conflict", "branch advanced, claim from the current head", id.str());
+  if (auto held = currentClaim(*db, branch, id); held && held->expiresAt > now)
+    throw Error("claim_conflict", "function already claimed by " + held->fence.owner,
+                id.str());
+  Statement(*db, "DELETE FROM graph_claims WHERE keep_until_ms<=?").integer(1, now).run();
+  if (Statement(*db, "SELECT 1 FROM graph_claims WHERE expires_ms>? LIMIT 1 OFFSET 4095")
+          .integer(1, now)
+          .step())
+    throw Error("limit", "active claim capacity exhausted");
+  WorkClaim created{
+      {id, std::string(owner), NodeID::random()}, base, subject.revision, now + ttlMs};
+  Statement(
+      *db, "INSERT INTO graph_claims(branch,subject,owner,token,base,revision,expires_ms,"
+           "keep_until_ms) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(branch,subject) DO UPDATE SET "
+           "owner=excluded.owner,token=excluded.token,base=excluded.base,revision=excluded."
+           "revision,"
+           "expires_ms=excluded.expires_ms,keep_until_ms=excluded.keep_until_ms")
+      .text(1, branch)
+      .text(2, id.str())
+      .text(3, owner)
+      .text(4, created.fence.token.str())
+      .integer(5, base)
+      .text(6, created.revision.hex())
+      .integer(7, created.expiresAt)
+      .integer(8, created.expiresAt + ClaimRetentionMs)
+      .run();
+  saveClaimRequest(*db, created, request, fingerprint, now);
+  write.commit();
+  return claimValue(branch, created, "active");
+}
+
+Value Store::renewClaim(std::string_view branch, const ClaimFence &fence,
+                        std::string_view request, int64_t ttlMs) {
+  checkClaimRequest(fence.owner, request, ttlMs);
+  auto fingerprint =
+      hash("graphc.claim-request/1",
+           encode(Array{"renew", branch, fence.id.str(), fence.token.str(), ttlMs}));
+  std::lock_guard lock(mutex);
+  detail::Write write(*db);
+  const auto now = claimTime();
+  if (auto old = replayClaim(*db, branch, fence.id, fence.owner, request, fingerprint, now))
+    return std::move(*old);
+  auto held = currentClaim(*db, branch, fence.id);
+  if (!held || !matches(*held, fence) || held->expiresAt <= now)
+    throw Error("claim_stale", "cannot renew an expired or superseded claim", fence.id.str());
+  held->expiresAt = now + ttlMs;
+  Statement(
+      *db,
+      "UPDATE graph_claims SET expires_ms=?,keep_until_ms=? WHERE branch=? AND subject=?")
+      .integer(1, held->expiresAt)
+      .integer(2, held->expiresAt + ClaimRetentionMs)
+      .text(3, branch)
+      .text(4, fence.id.str())
+      .run();
+  saveClaimRequest(*db, *held, request, fingerprint, now);
+  write.commit();
+  return claimValue(branch, *held, "active");
+}
+
+Value Store::releaseClaim(std::string_view branch, const ClaimFence &fence) {
+  checkClaimLabel(fence.owner, "owner");
+  std::lock_guard lock(mutex);
+  detail::Write write(*db);
+  auto held = currentClaim(*db, branch, fence.id);
+  if (!held || !matches(*held, fence))
+    throw Error("claim_stale", "cannot release a superseded claim", fence.id.str());
+  Statement(*db, "UPDATE graph_claims SET expires_ms=0 WHERE branch=? AND subject=?")
+      .text(1, branch)
+      .text(2, fence.id.str())
+      .run();
+  held->expiresAt = 0;
+  write.commit();
+  return claimValue(branch, *held, "released");
+}
+
+std::vector<WorkClaim> Store::workClaims(std::string_view branch, SnapshotID base) const {
+  std::lock_guard lock(mutex);
+  Statement query(*db,
+                  "SELECT subject,owner,token,base,revision,expires_ms FROM graph_claims "
+                  "WHERE branch=? AND expires_ms>? AND "
+                  "(SELECT snapshot FROM roots WHERE name=?)=? ORDER BY subject");
+  query.text(1, branch).integer(2, claimTime()).text(3, branch).integer(4, base);
+  std::vector<WorkClaim> claims;
+  while (query.step())
+    claims.push_back(readClaim(query));
+  return claims;
+}
+
+std::optional<Store::ClaimChanges> Store::claimChanges(const Transaction &tx) const {
+  if (tx.claims.empty()) {
+    std::lock_guard lock(mutex);
+    if (!hasActiveClaims(*db, tx.branch))
+      return {};
+  }
+  ClaimChanges changes;
+  for (const auto &fence : tx.claims)
+    changes.revisions.emplace(fence.id, tx.base().revisionOf(fence.id));
+  auto candidate = tx.preview();
+  auto collect = [&](const Snapshot &view, NodeID id) {
+    const auto *node = view.find(id);
+    if (!node)
+      return;
+    if (node->kind == NodeKind::Function) {
+      changes.subjects.insert(id);
+      return;
+    }
+    if (node->kind == NodeKind::Proof)
+      node = &view.at(NodeID::parse(node->payload.at("contract").string()));
+    if (node->kind == NodeKind::Test || node->kind == NodeKind::Contract)
+      changes.subjects.insert(NodeID::parse(node->payload.at("subject").string()));
+    else
+      changes.unscoped = true;
+  };
+  for (auto id : candidate.changesFrom(tx.base())) {
+    collect(tx.base(), id);
+    collect(candidate, id);
+  }
+  return changes;
+}
+
+void Store::requireClaims(const Transaction &tx,
+                          const std::optional<ClaimChanges> &changes) const {
+  if (!changes) {
+    if (hasActiveClaims(*db, tx.branch))
+      throw Error("claim_conflict",
+                  "claim acquired during update, retry against current claims");
+    return;
+  }
+  const auto active = activeClaims(*db, tx.branch);
+  std::set<NodeID> owned;
+  for (const auto &fence : tx.claims) {
+    auto held = std::ranges::find_if(active, [&](const auto &entry) {
+      return entry.fence.id == fence.id && matches(entry, fence);
+    });
+    if (held == active.end() || changes->revisions.at(fence.id) != held->revision)
+      throw Error("claim_stale",
+                  "claim expired, released, superseded or its function changed",
+                  fence.id.str());
+    owned.insert(fence.id);
+  }
+  if (!owned.empty() &&
+      (changes->unscoped || !std::ranges::includes(owned, changes->subjects)))
+    throw Error("claim_scope", "draft changes bindings outside its claimed functions");
+  for (const auto &held : active)
+    if (!owned.contains(held.fence.id) && changes->subjects.contains(held.fence.id))
+      throw Error("claim_conflict", "function claimed by " + held.fence.owner,
+                  held.fence.id.str());
 }
 
 void Store::branch(std::string_view name, SnapshotID from) {

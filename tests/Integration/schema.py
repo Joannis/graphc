@@ -22,7 +22,7 @@ formats = command("version")
 def bindings(db):
     with closing(sqlite3.connect(db)) as conn:
         assert conn.execute("PRAGMA application_id").fetchone()[0] == 0x47524331
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == formats["store_schema"] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == formats["store_schema"] == 8
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
         return conn.execute("SELECT snapshot, node, revision, metadata FROM bindings "
@@ -37,9 +37,19 @@ with tempfile.TemporaryDirectory() as work:
     saved = bindings(db)
     # The six-node release snapshot from the original schema-3 compiler.
     assert program["snapshot"] == "2b766e7ccec428d85c2e9598bb1ca94089b1f16ad4fe2675bb1986aa1b52650a"
+    # Schema 7 predates coordination. Migration keeps the graph intact.
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executescript("DROP TABLE graph_claims; DROP TABLE graph_claim_requests; "
+                           "PRAGMA user_version=7;")
+    assert command("call", db, "graph.history")["head"] == branch["commit"]
+    assert bindings(db) == saved
+    with closing(sqlite3.connect(db)) as conn:
+        for table in ("graph_claims", "graph_claim_requests"):
+            assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
     # Schema 1 predates the query table. Program and opaque blobs must survive.
     with closing(sqlite3.connect(db)) as conn:
-        conn.executescript("DROP TABLE merge_parents; DROP TABLE result_index; "
+        conn.executescript("DROP TABLE graph_claims; DROP TABLE graph_claim_requests; "
+                           "DROP TABLE merge_parents; DROP TABLE result_index; "
                            "DROP TABLE query_results; DROP TABLE origins; "
                            "DROP TABLE snapshot_pages; DROP TABLE binding_pages; "
                            "DROP TABLE page_notes; PRAGMA user_version=1;")

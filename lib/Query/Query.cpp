@@ -15,6 +15,14 @@ struct ActiveFrame {
 using Clock = std::chrono::steady_clock;
 } // namespace
 
+void InvocationControl::check() const {
+  if (cancel && cancel->load(std::memory_order_relaxed))
+    throw Error("cancelled", "verification request cancelled");
+  if (deadline != Clock::time_point::max() && Clock::now() >= deadline)
+    throw Error("timeout", "verification deadline elapsed");
+}
+
+const InvocationControl &Context::invocation() const { return engine.invocation(); }
 void Context::event(std::string_view event, uint64_t count) { engine.event(event, count); }
 uint64_t Engine::events(std::string_view event) const {
   auto it = eventsByName.find(event);
@@ -116,6 +124,7 @@ struct Engine::Validation {
 size_t Engine::matchingPrefix(const Array &trace, Context &context, Validation *validation) {
   size_t matched = 0;
   for (const auto &read : trace) {
+    control.check();
     const auto &fields = read.array();
     if (fields.size() < 3)
       throw Error("corrupt", "invalid query dependency");
@@ -166,6 +175,7 @@ size_t Engine::matchingPrefix(const Array &trace, Context &context, Validation *
         if (child.output.hex() != fields[4].string())
           return matched;
       } catch (const Error &error) {
+        control.check();
         // A body may recover from a child failure. Re-evaluate the parent to
         // observe its current control flow. Never hide a store integrity error.
         if (error.code == "corrupt" || error.code == "database" ||
@@ -217,6 +227,7 @@ QueryInspection Engine::explain(std::string_view name, NodeID id, const Value &p
 QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &parameters,
                              bool needBytes, QueryInspection *inspection,
                              Validation *validation) {
+  control.check();
   started = true;
   auto it = definitions.find(name);
   if (it == definitions.end())
@@ -307,6 +318,7 @@ QueryResult Engine::evaluate(std::string_view name, NodeID id, const Value &para
   auto start = Clock::now();
   try {
     auto bytes = definition.body(context, id, parameters);
+    control.check();
     auto nanos =
         std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
     stats.durationNanos += nanos;

@@ -166,6 +166,15 @@ def discovery(client):
     assert all(s["compatibility_scope"] == "checked_contract" for s in found["items"])
     assert all(s["resources"]["allocations"]["upper"] == 0 for s in found["items"])
     assert all(s["resources"]["latency"]["basis"] == "unknown" for s in found["items"])
+    source = client.call("history")["head"]
+    ambiguous = client.call("workflow", intent="discover", snapshot=source,
+                            request={"semantic": SORT})
+    assert ambiguous["status"] == "ambiguous", ambiguous
+    for implementation in found["items"]:
+        matched = client.call("workflow", intent="discover", snapshot=source,
+                              id=implementation["subject"], request={"semantic": SORT})
+        assert matched["status"] == "reused" and matched["id"] == implementation["subject"], matched
+        assert matched["evidence"] == "checked_contract", matched
     warm = request(client, "find", SORT, verbose=True)
     assert found["items"] == warm["items"]
     assert warm["stats"]["solver_checks"] == warm["stats"]["test_executions"] == 0

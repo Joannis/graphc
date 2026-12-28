@@ -230,7 +230,7 @@ std::vector<QueryOutcome> Engine::runMany(std::span<const QueryRequest> requests
     if (reader)
       event("cache_reader");
     auto &worker = workers.emplace_back(
-        std::make_unique<Engine>(reader ? *reader : store, snapshot, mode));
+        std::make_unique<Engine>(reader ? *reader : store, snapshot, mode, control));
     worker->definitions = definitions;
     for (const auto &[name, _] : definitions)
       worker->counters.try_emplace(name);

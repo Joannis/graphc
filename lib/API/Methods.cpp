@@ -54,18 +54,21 @@ std::string_view fieldType(std::string_view key) {
       key == "ids" || key == "roots" || key == "params" || key == "steps" ||
       key == "left_contracts" || key == "right_contracts" || key == "requests" ||
       key == "properties" || key == "evidence" || key == "objectives" || key == "features" ||
-      key == "required_effects")
+      key == "required_effects" || key == "examples" || key == "claims" ||
+      key == "candidates")
     return "array";
   if (key == "wait_ms" || key == "generation" || key == "sequence" || key == "limit" ||
       key == "offset" || key == "snapshot" || key == "from" || key == "seed" ||
       key == "cases" || key == "if_source" || key == "depth" || key == "site" ||
       key == "bytes" || key == "if_base" || key == "min_size" || key == "min_count" ||
-      key == "expect" || key == "memory_bytes")
+      key == "expect" || key == "memory_bytes" || key == "budget" || key == "ttl_ms" ||
+      key == "timeout_ms")
     return "integer";
   if (key == "rebind" || key == "webgpu" || key == "wasm" || key == "verbose" ||
       key == "preview" || key == "summary_only" || key == "live" || key == "verify" ||
-      key == "include_lock" || key == "trust_external" || key == "locked" || key == "checked" ||
-      key == "stage" || key == "mutation_testing")
+      key == "include_lock" || key == "trust_external" || key == "locked" ||
+      key == "checked" || key == "stage" || key == "mutation_testing" || key == "run" ||
+      key == "include_bodies" || key == "observe")
     return "boolean";
   if (key == "state" || key == "event" || key == "body" || key == "expected" ||
       key == "predicate" || key == "input" || key == "expected_output" || key == "data" ||
@@ -131,7 +134,8 @@ Object property(std::string_view key, const ToolSelection &selection) {
                             "graph.describe topic memory for the session ceiling.";
   }
   if (key == "digest" || key == "expect_digest" || key == "input_digest" ||
-      key == "output_digest" || key == "if_review" || key == "review" || key == "group")
+      key == "output_digest" || key == "if_review" || key == "review" || key == "group" ||
+      key == "revision" || key == "if_target")
     result["pattern"] = "^[a-f0-9]{64}$";
   if (key == "if_source" || key == "if_base")
     result["minimum"] = 1;
@@ -593,6 +597,17 @@ const std::vector<Method> &methods() {
        "Discover node payloads, expression grammar, policy or a ready-to-stage example.",
        {},
        {"topic"}},
+      {"graph.workflow",
+       "Choose a pinned workflow for discovery, specification, implementation, change "
+       "impact, "
+       "verification, optimization or release planning. Authoring returns a draft preview.",
+       {"intent"},
+       {"tx", "snapshot", "revision", "id", "request", "examples", "changes", "refs",
+        "limit"}},
+      {"graph.context",
+       "Page through a pinned task context under an inclusive MCP response budget.",
+       {"snapshot", "task", "budget", "tokenizer"},
+       {"ids", "include_bodies", "cursor", "attempt"}},
       {"graph.requirements",
        "Read the trusted publication policy and page through subject requirements, "
        "pinned obligations and analysis rules. Use id for the rules on a single UUID.",
@@ -601,7 +616,23 @@ const std::vector<Method> &methods() {
       {"graph.begin",
        "Open an isolated transaction. Use its tx until commit, abort or server exit.",
        {},
+       {"branch", "claims"}},
+      {"graph.claim",
+       "Claim a bounded function assignment on a pinned branch head.",
+       {"id", "owner", "if_base", "request_id", "ttl_ms"},
        {"branch"}},
+      {"graph.claim_renew",
+       "Renew an unexpired claim with its existing fence.",
+       {"id", "owner", "claim", "request_id", "ttl_ms"},
+       {"branch"}},
+      {"graph.claim_release",
+       "Release an assignment using its current fence.",
+       {"id", "owner", "claim"},
+       {"branch"}},
+      {"graph.work",
+       "Find independent work and current assignments for pinned function IDs.",
+       {"snapshot", "ids"},
+       {"work_branch"}},
       {"graph.abort", "Discard a draft.", {"tx"}, {}},
       {"graph.packages",
        "List installed packages and exported function UUIDs. Use verbose for interfaces "
@@ -715,7 +746,8 @@ const std::vector<Method> &methods() {
        "payload, "
        "dependencies, obligations, metadata and fingerprints.",
        {"id"},
-       view({"fields"}), SnapshotAccess::Single},
+       view({"fields"}),
+       SnapshotAccess::Single},
       {"graph.exports",
        "List protected public names and function IDs. Filter by module UUID or exact name. "
        "Use verbose for signatures, effects and contract pins.",
@@ -745,7 +777,8 @@ const std::vector<Method> &methods() {
        "Find a name substring or UUID prefix in text. Use match name for exact names, "
        "match id for UUID prefixes only. Optional kind filter.",
        {},
-       view({"text", "kind", "match"}, true), SnapshotAccess::Single},
+       view({"text", "kind", "match"}, true),
+       SnapshotAccess::Single},
       {"graph.dependencies", "List direct typed dependencies.", {"id"}, view({}, true)},
       {"graph.dependents",
        "List reverse dependencies and attached obligations.",
@@ -819,6 +852,18 @@ const std::vector<Method> &methods() {
        "mutation_testing=false to skip automatic mutation testing.",
        {},
        view({"id", "module", "policy", "verbose", "mutation_testing"}, true)},
+      {"graph.verify_stage",
+       "Check or inspect a stage of verification pinned to an exact revision.",
+       {"stage", "revision"},
+       {"tx", "snapshot", "id", "run", "verbose", "limit", "offset"}},
+      {"graph.budget",
+       "Inspect engineering budgets and their revision-bound observations.",
+       {"id"},
+       view({"request", "verbose", "observe"})},
+      {"graph.experiment",
+       "Advance or inspect an operator-enabled, bounded optimization experiment.",
+       {"action"},
+       {"id", "snapshot", "budget_id", "attempt", "candidate", "timeout_ms"}},
       {"graph.discover_invariants",
        "Discover and prove loop checkpoints or result facts for a function or contract. "
        "Inspect proposals before staging them. See topic invariants.",
@@ -1071,7 +1116,8 @@ const std::vector<Method> &methods() {
        "without executing work. Supply a function id for a page of changed expression "
        "occurrences instead of the graph summary.",
        {},
-       view({"from", "id"}, true), SnapshotAccess::ExpressionDiff},
+       view({"from", "id"}, true),
+       SnapshotAccess::ExpressionDiff},
       {"graph.commit",
        "Verify and publish the draft if the branch head is unchanged. Failed checks keep the "
        "draft open. On ok:false, inspect results for failed or unproved obligations and "
@@ -1097,7 +1143,15 @@ const std::vector<Method> &methods() {
        "Stage a three-way merge, combining independent expression edits within functions. "
        "Use if_source to pin a source commit. Conflicts leave the draft unchanged.",
        {"tx", "source"},
-       {"if_source"}}};
+       {"if_source"}},
+      {"graph.merge_preview",
+       "Compute the pinned reviewed merge without changing the target draft.",
+       {"tx", "source", "if_source", "if_base", "if_target"},
+       {}},
+      {"graph.merge_reviewed",
+       "Stage a reviewed, exactly pinned merge into a draft.",
+       {"tx", "source", "if_source", "if_base", "if_target", "if_review"},
+       {}}};
   return methods;
 }
 
@@ -1119,7 +1173,9 @@ static void checkFields(const Method &entry, const Value &args, bool step) {
       throw Error("field", "unexpected argument '" + key +
                                "'; valid fields: " + (fields.empty() ? "(none)" : fields));
     }
-    if (!matches(value, fieldType(key)))
+    if (!matches(value, entry.name == "graph.verify_stage" && key == "stage"
+                            ? "string"
+                            : fieldType(key)))
       throw Error("type", "invalid argument '" + key + "'");
   }
 }
@@ -1383,8 +1439,71 @@ Array toolList(const ToolSelection &selection) {
       fields.emplace(key, property(key, selection));
     if (method.name.starts_with("stdlib."))
       semanticFields(fields, method.name);
-    else if (!analysisQuery(method.name).empty() || method.name == "graph.information_flow" ||
-             method.name == "graph.explain")
+    else if (method.name == "graph.workflow") {
+      fields["intent"] =
+          Object{{"enum", Array{"overview", "discover", "specify", "implement", "modify",
+                                "impact", "verify", "optimize", "release"}}};
+      fields["request"] = Object{
+          {"type", "object"},
+          {"description",
+           "Discovery uses {name, interface:{params,result}, effects, target?, "
+           "memory_bytes?} "
+           "or {semantic: <stdlib.find request>}. Implement can preview {install:{lock or "
+           "manifest}}. "
+           "Verification accepts {policy}. Specify and "
+           "optimize accept the request for graph.synthesize_spec and graph.optimize."}};
+      fields["examples"] =
+          Object{{"type", "array"},
+                 {"minItems", 1},
+                 {"maxItems", 8},
+                 {"items", Object{{"type", "object"},
+                                  {"additionalProperties", false},
+                                  {"required", Array{"args", "expected"}},
+                                  {"properties", Object{{"args", Object{{"type", "array"}}},
+                                                        {"expected", Object{}},
+                                                        {"input", Object{}},
+                                                        {"expected_output", Object{}}}}}}};
+    } else if (method.name == "graph.context") {
+      fields["budget"] = Object{{"type", "integer"}, {"minimum", 768}, {"maximum", 12000}};
+      fields["tokenizer"] = Object{{"type", "string"}, {"maxLength", 48}};
+      fields["ids"] = Object{{"type", "array"},
+                             {"maxItems", 6},
+                             {"items", Object{{"type", "string"}, {"format", "uuid"}}}};
+    } else if (method.name == "graph.begin") {
+      Object uuid{{"type", "string"}, {"format", "uuid"}};
+      fields["claims"] = Object{
+          {"type", "array"},
+          {"minItems", 1},
+          {"maxItems", 16},
+          {"items", Object{{"type", "object"},
+                           {"additionalProperties", false},
+                           {"required", Array{"id", "owner", "claim"}},
+                           {"properties", Object{{"id", uuid},
+                                                 {"claim", uuid},
+                                                 {"owner", Object{{"type", "string"},
+                                                                  {"maxLength", 128}}}}}}}};
+    } else if (method.name == "graph.work") {
+      fields["ids"] = Object{{"type", "array"},
+                             {"minItems", 1},
+                             {"maxItems", 64},
+                             {"uniqueItems", true},
+                             {"items", Object{{"type", "string"}, {"format", "uuid"}}}};
+    } else if (method.name.starts_with("graph.claim")) {
+      if (fields.contains("ttl_ms"))
+        fields["ttl_ms"] = Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 300000}};
+      if (fields.contains("claim"))
+        fields["claim"] = Object{{"type", "string"}, {"format", "uuid"}};
+      fields["owner"] = Object{{"type", "string"}, {"pattern", "^[a-zA-Z0-9._:-]{1,128}$"}};
+    } else if (method.name == "graph.verify_stage") {
+      fields["stage"] = Object{
+          {"enum", Array{"structural", "affected", "integration", "adversarial", "release"}}};
+    } else if (method.name == "graph.experiment") {
+      fields["action"] =
+          Object{{"enum", Array{"start", "advance", "status", "pause", "resume", "cancel"}}};
+      fields["timeout_ms"] =
+          Object{{"type", "integer"}, {"minimum", 100}, {"maximum", 10000}};
+    } else if (!analysisQuery(method.name).empty() ||
+               method.name == "graph.information_flow" || method.name == "graph.explain")
       fields["request"] =
           Object{{"type", "object"},
                  {"description",
@@ -1481,15 +1600,18 @@ Array toolList(const ToolSelection &selection) {
           {"type", "object"},
           {"additionalProperties", false},
           {"properties",
-           Object{{"path", Object{{"type", "string"}}},
-                  {"expression_id", Object{{"type", "string"}, {"format", "uuid"}}},
-                  {"offset", Object{{"type", "integer"}, {"minimum", 0}, {"maximum", 511}}},
-                  {"candidates", Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 64},
-                                        {"default", 16}}},
-                  {"max_tests", Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 8},
-                                       {"default", 4}}},
-                  {"generate", Object{{"type", "boolean"}, {"default", false}}},
-                  {"requires", Object{{"description", "Typed domain for mutant comparison."}}}}}};
+           Object{
+               {"path", Object{{"type", "string"}}},
+               {"expression_id", Object{{"type", "string"}, {"format", "uuid"}}},
+               {"offset", Object{{"type", "integer"}, {"minimum", 0}, {"maximum", 511}}},
+               {"candidates",
+                Object{
+                    {"type", "integer"}, {"minimum", 1}, {"maximum", 64}, {"default", 16}}},
+               {"max_tests",
+                Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 8}, {"default", 4}}},
+               {"generate", Object{{"type", "boolean"}, {"default", false}}},
+               {"requires",
+                Object{{"description", "Typed domain for mutant comparison."}}}}}};
     else if (method.name == "graph.differentiate")
       fields["request"] =
           Object{{"type", "object"},
@@ -1571,11 +1693,12 @@ bool Session::supports(std::string_view op) {
   return std::ranges::find(api::methods(), op, &api::Method::name) != api::methods().end();
 }
 std::optional<Session::SnapshotPins> Session::pinnedSnapshots(std::string_view op,
-                                                             const Value &args) {
+                                                              const Value &args) {
   auto method = std::ranges::find(api::methods(), op, &api::Method::name);
   auto *snapshot = args.find("snapshot");
-  if (method == api::methods().end() || method->snapshotAccess == api::SnapshotAccess::Ordered ||
-      !snapshot || !std::holds_alternative<int64_t>(snapshot->data) || args.find("tx") ||
+  if (method == api::methods().end() ||
+      method->snapshotAccess == api::SnapshotAccess::Ordered || !snapshot ||
+      !std::holds_alternative<int64_t>(snapshot->data) || args.find("tx") ||
       args.find("branch"))
     return {};
   SnapshotPins pins{snapshot->integer(), {}};

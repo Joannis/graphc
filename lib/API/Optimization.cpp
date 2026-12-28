@@ -1,4 +1,6 @@
 #include "../Verification/Optimization.h"
+#include "../Verification/Engineering.h"
+#include "Experiment.h"
 #include "Library.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
@@ -153,7 +155,7 @@ Object observe(Store &store, Engine &engine, const SessionOptions &options, Node
       auto scratch = store.scratch(snapshot);
       Array discarded;
       add(scratch, proposal, discarded);
-      Engine candidate(store, scratch.preview(), options.cache);
+      Engine candidate(store, scratch.preview(), options.cache, engine.invocation());
       registerVerification(candidate, options.target, options.runner, options.solver);
       auto proof = candidate.run("profile_equivalence", subject, proposal.id.str());
       auto verdict = decode(proof.bytes);
@@ -239,7 +241,7 @@ Object apply(Store &store, Engine &engine, const SessionOptions &options, NodeID
   Array changes;
   add(scratch, function, changes);
   add(scratch, manifest, changes);
-  Engine checked(store, scratch.preview(), options.cache);
+  Engine checked(store, scratch.preview(), options.cache, engine.invocation());
   registerVerification(checked, options.target, options.runner, options.solver);
   (void)library::checkResolutions(checked, options.policy, function.id);
   auto proof = checked.run("check_optimization", manifest.id);
@@ -269,6 +271,47 @@ Value optimization(Store &store, const Snapshot &snapshot, const SessionOptions 
   result["snapshot"] = snapshot.digest().hex();
   return result;
 }
+Value engineeringBudget(Store &store, const Snapshot &snapshot, const SessionOptions &options,
+                        const Value &args, InvocationControl control) {
+  auto subject = id(args);
+  (void)packages::installed(snapshot);
+  (void)readSignature(snapshot, subject);
+  Engine engine(store, snapshot, options.cache, control);
+  registerVerification(engine, options.target, options.runner, options.solver);
+  Array checks;
+  bool measure = !args.find("observe") || flag(args, "observe");
+  auto inspect = [&](const EngineeringBudget &rule) -> Value {
+    if (measure)
+      return detail::engineering::check(engine, rule);
+    Object pending{{"id", rule.id.str()},
+                   {"mode", rule.document.at("mode")},
+                   {"rule", rule.digest().hex()},
+                   {"status", "pending"},
+                   {"snapshot", snapshot.digest().hex()},
+                   {"reusable", false}};
+    for (auto key : {"limits", "allowed_effects"})
+      if (auto *field = rule.document.find(key))
+        pending[key] = *field;
+    return pending;
+  };
+  if (const auto *request = args.find("request")) {
+    auto rule = EngineeringBudget::parse(*request);
+    if (rule.id != subject)
+      throw Error("budget", "budget subject differs", subject.str());
+    checks.push_back(inspect(rule));
+  } else {
+    for (const auto &rule : options.policy.budgets())
+      if (rule.id == subject)
+        checks.push_back(inspect(rule));
+  }
+  return Object{{"snapshot", snapshot.digest().hex()},
+                {"id", subject.str()},
+                {"environment", detail::engineering::environment(
+                                    options.target, options.runner, options.cache)},
+                {"checks", std::move(checks)},
+                {"stats", statistics(engine, flag(args, "verbose"))}};
+}
+
 namespace {
 // Re-establish direct claims and original regression tests on the stable
 // identity. Never relax or overwrite a check already attached to the entry.
@@ -505,6 +548,115 @@ Value tuning(Store &store, const Snapshot &snapshot, const SessionOptions &optio
     result["test_examples"] = examples;
   result["stats"] = statistics(engine, flag(args, "verbose"));
   result["snapshot"] = snapshot.digest().hex();
+  return result;
+}
+Value evaluateExperiment(Store &store, const Snapshot &snapshot,
+                         const SessionOptions &options, const EngineeringBudget &rule,
+                         std::optional<NodeID> alternative, InvocationControl control) {
+  auto subject = rule.id;
+  Engine engine(store, snapshot, options.cache, control);
+  registerVerification(engine, options.target, options.runner, options.solver);
+  auto baseline = verifyTarget(engine, subject, options.jobs, options.policy);
+  Object result{
+      {"status", "inconclusive"},
+      {"changes", Array{}},
+      {"required_review", "independent"},
+      {"assumptions", Array{"pure_inline_workload", "pinned_runtime", "observed_timing"}},
+      {"baseline", baseline.value(engine, true)}};
+  if (!baseline.ok() || std::ranges::none_of(baseline.evidence, [](const auto &record) {
+        return record.kind == NodeKind::Test && record.status == Status::Passed;
+      })) {
+    result["reason"] = "baseline_tests_required";
+    return result;
+  }
+  auto signature = readSignature(snapshot, subject);
+  if (!options.target.isNative() || signature.effects != Effects{} ||
+      !signature.capabilities.empty() || signature.hasCollections()) {
+    result["reason"] = "requires_pure_inline_workload";
+    return result;
+  }
+  const auto &rows = rule.document.at("workload").at("rows");
+  Object request{{"specialize", !alternative.has_value()}};
+  if (alternative)
+    request["candidates"] = Array{alternative->str()};
+  Object selection{{"objective", "latency"}, {"minimum_gain_percent", 10}};
+  auto first = observe(store, engine, options, subject, request, rows);
+  control.check();
+  auto second = observe(store, engine, options, subject, request, rows);
+  control.check();
+  const auto &before = first.at("profile");
+  const auto &confirm = second.at("profile");
+  const auto &winner = pgo::select(before, selection);
+  const auto &repeat = pgo::select(confirm, selection);
+  result["observations"] = Array{first, second};
+  result["selection"] = selection;
+  Array variability;
+  for (const auto *window : {&before, &confirm}) {
+    Array ranges;
+    for (const auto &row : window->at("measurements").array()) {
+      const auto &samples = row.at("samples_ns").array();
+      auto count = [](const Value &value) { return value.unsignedInteger(); };
+      auto [minimum, maximum] = std::ranges::minmax_element(samples, {}, count);
+      ranges.emplace_back(Object{{"id", row.at("id")},
+                                 {"min_ns", *minimum},
+                                 {"max_ns", *maximum},
+                                 {"spread_ns", count(*maximum) - count(*minimum)}});
+    }
+    variability.emplace_back(std::move(ranges));
+  }
+  result["variability"] = std::move(variability);
+  if (winner.at("id") != repeat.at("id")) {
+    result["reason"] = "independent_windows_disagree";
+    return result;
+  }
+  if (winner.at("id") == subject.str()) {
+    bool tried =
+        !first.at("excluded").array().empty() || !second.at("excluded").array().empty();
+    result["status"] = tried ? "inconclusive" : "declined";
+    result["reason"] = tried ? "candidate_excluded" : "minimum_gain_unmet";
+    return result;
+  }
+  auto lowerBaseline =
+      std::min(before.at("measurements").array().front().at("median_ns").unsignedInteger(),
+               confirm.at("measurements").array().front().at("median_ns").unsignedInteger());
+  auto upperCandidate = std::max(winner.at("median_ns").unsignedInteger(),
+                                 repeat.at("median_ns").unsignedInteger());
+  if (100 * upperCandidate > 90 * lowerBaseline) {
+    result["reason"] = "windows_overlap";
+    return result;
+  }
+  selection["profile"] = before;
+  selection["digest"] = first.at("digest");
+  auto selected = apply(store, engine, options, subject, selection);
+  auto entry = id(selected, "entry");
+  auto changes = selected.at("changes").array();
+  carryChecks(snapshot, subject, entry, changes);
+  auto draft = store.scratch(snapshot);
+  stageProposal(draft, changes);
+  Engine checked(store, draft.preview(), options.cache, control);
+  registerVerification(checked, options.target, options.runner, options.solver);
+  auto tests = verifyTarget(checked, entry, options.jobs, options.policy);
+  result["candidate"] = entry.str();
+  result["candidate_tests"] = tests.value(checked, true);
+  if (!tests.ok() || std::ranges::none_of(tests.evidence, [](const auto &record) {
+        return record.kind == NodeKind::Test && record.status == Status::Passed;
+      })) {
+    result["reason"] = "candidate_tests_required";
+    return result;
+  }
+  auto proposedRule = rule.document.object();
+  proposedRule["id"] = entry.str();
+  auto budget = detail::engineering::check(checked, EngineeringBudget::parse(proposedRule));
+  control.check();
+  result["candidate_budget"] = budget;
+  if (budget.at("status") != "passed") {
+    result["reason"] = "candidate_budget_unsatisfied";
+    return result;
+  }
+  result["status"] = "proposed";
+  result["reason"] = "checked_improvement";
+  result["proof"] = selected.at("proof");
+  result["changes"] = std::move(changes);
   return result;
 }
 } // namespace graphc::api

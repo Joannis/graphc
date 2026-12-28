@@ -24,6 +24,9 @@ Digest proofSet(const Report &report) {
     claims.push_back(hash("release-analysis/1", encode(analysis)));
   for (const auto &artifact : report.artifacts)
     claims.push_back(hash("release-reproduction/1", encode(artifact)));
+  for (const auto &budget : report.budgets)
+    if (budget.at("mode") == "required")
+      claims.push_back(hash("release-budget/1", budget.at("key").string()));
   std::sort(claims.begin(), claims.end());
   std::string bytes;
   for (const auto &digest : claims)
@@ -83,8 +86,8 @@ Plan plan(Engine &engine, const SessionOptions &options, NodeID entry) {
       {"policy", hash("release-policy/1", encode(options.policy.value())).hex()},
       {"evidence", proofSet(report).hex()},
       {"checked", report.checked},
-      {"obligations",
-       report.evidence.size() + report.analyses.size() + report.artifacts.size()},
+      {"obligations", report.evidence.size() + report.analyses.size() +
+                          report.artifacts.size() + report.budgets.size()},
       {"analyses", report.analyses.size()},
       {"resolutions", hash("release-resolutions/1", encode(selected)).hex()},
       {"artifact", artifact.hex()},

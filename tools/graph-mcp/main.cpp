@@ -11,6 +11,13 @@
 #include <iostream>
 #include <mutex>
 #include <thread>
+#if defined(__APPLE__) && defined(__clang__)
+#if __has_feature(address_sanitizer)
+#define GRAPHC_MCP_ASAN_STACK
+#include <pthread.h>
+#include <system_error>
+#endif
+#endif
 
 namespace {
 using namespace graphc;
@@ -90,6 +97,54 @@ bool isRequestID(const Value &value) {
 
 enum class CallLane { Ordered, Snapshot, ExpressionDiff };
 
+#ifdef GRAPHC_MCP_ASAN_STACK
+// ASan expands recursive checker's stack frames beyond the default macOS
+// pthread stack. Use the same stack budget as parallel verification queries.
+class OrderedWorker {
+public:
+  explicit OrderedWorker(std::function<void(std::stop_token)> run) : run(std::move(run)) {
+    pthread_attr_t attributes;
+    check(pthread_attr_init(&attributes));
+    auto error = pthread_attr_setstacksize(&attributes, 16 * 1024 * 1024);
+    if (!error)
+      error = pthread_create(&handle, &attributes, &OrderedWorker::start, this);
+    pthread_attr_destroy(&attributes);
+    check(error);
+  }
+  OrderedWorker(const OrderedWorker &) = delete;
+  OrderedWorker &operator=(const OrderedWorker &) = delete;
+  ~OrderedWorker() {
+    if (!joined) {
+      stop.request_stop();
+      join();
+    }
+  }
+
+  void join() {
+    if (pthread_join(handle, nullptr))
+      std::terminate();
+    joined = true;
+  }
+
+private:
+  static void check(int error) {
+    if (error)
+      throw Error("worker", "MCP thread: " + std::generic_category().message(error));
+  }
+  static void *start(void *argument) {
+    auto &thread = *static_cast<OrderedWorker *>(argument);
+    thread.run(thread.stop.get_token());
+    return nullptr;
+  }
+  std::function<void(std::stop_token)> run;
+  std::stop_source stop;
+  pthread_t handle{};
+  bool joined = false;
+};
+#else
+using OrderedWorker = std::jthread;
+#endif
+
 class SessionQueue {
 public:
   using Call = std::function<std::optional<Value>(const std::atomic<bool> &)>;
@@ -100,9 +155,9 @@ public:
 
   SessionQueue(ReplyWriter &writer, bool discardOnEOF)
       : writer(writer), discardOnEOF(discardOnEOF),
-      worker([this](std::stop_token stop) { drain(stop, pending); }),
-      snapshotWorker([this](std::stop_token stop) { drain(stop, snapshots); }),
-      diffWorker([this](std::stop_token stop) { drain(stop, diffs); }) {}
+        worker([this](std::stop_token stop) { drain(stop, pending); }),
+        snapshotWorker([this](std::stop_token stop) { drain(stop, snapshots); }),
+        diffWorker([this](std::stop_token stop) { drain(stop, diffs); }) {}
 
   ~SessionQueue() {
     {
@@ -116,21 +171,28 @@ public:
     diffWorker.join();
   }
 
-  bool push(Value id, Call call, CallLane lane, std::optional<Deadline> deadline) {
+  bool push(Value id, Call call, CallLane lane, std::optional<Deadline> deadline,
+            bool background = false) {
     const bool timed = deadline.has_value();
     {
       std::lock_guard lock(mutex);
-      const auto queued = pending.waiting.size() + snapshots.waiting.size() + diffs.waiting.size();
+      const auto queued =
+          pending.waiting.size() + snapshots.waiting.size() + diffs.waiting.size();
       // Keep one admission available for explicitly pinned search and query.
-      const auto limit = MaxQueuedCalls - (lane != CallLane::Snapshot && snapshots.waiting.empty() ? 1 : 0);
+      const auto limit =
+          MaxQueuedCalls - (lane != CallLane::Snapshot && snapshots.waiting.empty() ? 1 : 0);
       if (queued >= limit)
         return false;
       if (timed && !deadlineWorker.joinable())
         deadlineWorker = std::jthread([this] { expireQueued(); });
       switch (lane) {
-      case CallLane::Ordered:
-        pending.waiting.push_back({std::move(id), std::move(call), std::move(deadline)});
+      case CallLane::Ordered: {
+        auto slot = background ? pending.waiting.end()
+                               : std::ranges::find(pending.waiting, true, &Entry::background);
+        pending.waiting.insert(
+            slot, {std::move(id), std::move(call), std::move(deadline), background});
         break;
+      }
       case CallLane::Snapshot:
         snapshots.waiting.push_back({std::move(id), std::move(call), std::move(deadline)});
         break;
@@ -162,6 +224,7 @@ private:
     Value id;
     Call call;
     std::optional<Deadline> deadline;
+    bool background = false;
   };
 
   struct ActiveCall {
@@ -237,7 +300,8 @@ private:
   std::condition_variable deadlineChanged;
   bool closing = false;
   Lane pending, snapshots, diffs;
-  std::jthread worker, snapshotWorker, diffWorker, deadlineWorker;
+  OrderedWorker worker;
+  std::jthread snapshotWorker, diffWorker, deadlineWorker;
 };
 
 class ServerLoop {
@@ -264,6 +328,8 @@ public:
         "check. ";
     if (options.tools.all())
       guidance +=
+          "Use graph.workflow with intent overview for revision-pinned agent workflows. "
+          "Use graph.context for bounded context. "
           "Use graph.describe for syntax and examples, graph.search to find nodes, "
           "graph.query to inspect them and graph.find for typed patterns. "
           "Use stdlib.find for installed capabilities. Use graph.app_init, graph.app_add, "
@@ -350,7 +416,10 @@ public:
       };
       if (method == "server/discover") {
         auto capabilities = Capabilities;
-        if (options.tools.includes("graph.execute") || options.tools.includes("graph.verify"))
+        if (options.tools.includes("graph.execute") ||
+            options.tools.includes("graph.verify") ||
+            options.tools.includes("graph.verify_stage") ||
+            options.tools.includes("graph.experiment"))
           capabilities["extensions"] = Object{{TasksExtension, Object{}}};
         return catalogResult(
             {{"supportedVersions", supported()},
@@ -386,16 +455,21 @@ public:
           return error(id, -32602, "graphc/timeoutMs must be an integer from 1 to 60000");
         deadline = RequestClock::now() + std::chrono::milliseconds(ms);
         expiration = SessionQueue::Deadline{
-            deadline, toolError(id, Error("timeout", "MCP request deadline elapsed before dispatch"),
-                                compact, modern)};
+            deadline,
+            toolError(id, Error("timeout", "MCP request deadline elapsed before dispatch"),
+                      compact, modern)};
       }
       const CallLane lane = dispatchLane(name, args);
       // Task handles and any off-lane reads retain independent verification results.
       auto cohort = taskClient || lane != CallLane::Ordered
                         ? cohorts.join({})
                         : verificationCohort(name, args, deadline);
+      const bool experiment = !options.experimentStore.empty() &&
+                              name == "graph.experiment" && args.find("action") &&
+                              args.at("action") == "advance";
       if (taskClient && deadline == NoDeadline &&
-          (name == "graph.execute" || name == "graph.verify")) {
+          (name == "graph.execute" || name == "graph.verify" || experiment ||
+           (name == "graph.verify_stage" && args.find("run") && args.at("run") == true))) {
         if (auto task = tasks.create()) {
           auto taskId = task->id;
           if (!queue.push(
@@ -405,7 +479,7 @@ public:
                                                     cancel, NoDeadline, {}));
                     return std::nullopt;
                   },
-                  lane, std::nullopt)) {
+                  lane, std::nullopt, experiment)) {
             tasks.discard(taskId);
             return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
                              modern);
@@ -421,7 +495,7 @@ public:
                 return invokeTool(id, name, args, compact, modern, lane, cancel, deadline,
                                   cohort);
               },
-              lane, std::move(expiration)))
+              lane, std::move(expiration), experiment))
         return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
                          modern);
       return std::nullopt;
@@ -480,9 +554,10 @@ private:
     const auto *pin = args.find("snapshot");
     const auto *mutationTesting = args.find("mutation_testing");
     if (name == "graph.verify" && deadline == NoDeadline && snapshotReader &&
-        options.cache == CacheMode::Persistent && !options.grants && pin &&
-        std::holds_alternative<int64_t>(pin->data) && !args.find("tx") &&
-        !args.find("branch") && !args.find("id") && !args.find("module") &&
+        options.cache == CacheMode::Persistent && !options.grants &&
+        !options.policy.digest() && pin && std::holds_alternative<int64_t>(pin->data) &&
+        !args.find("tx") && !args.find("branch") && !args.find("id") &&
+        !args.find("module") &&
         (!options.mutationTesting || (mutationTesting && *mutationTesting == Value(false)))) {
       try {
         if (snapshotReader->containsSnapshot(pin->integer()))
@@ -534,7 +609,8 @@ private:
         return std::nullopt;
       if ((failure.code == "timeout" || failure.code == "capability_timeout") &&
           deadline <= RequestClock::now())
-        return toolError(id, Error("timeout", "MCP request deadline elapsed during execution"),
+        return toolError(id,
+                         Error("timeout", "MCP request deadline elapsed during execution"),
                          compact, modern);
       return toolError(id, failure, compact, modern);
     } catch (const std::exception &) {
@@ -591,6 +667,7 @@ int main(int argc, char **argv) {
       flags.emplace_back("--app-adapter-policy FILE (required live probe evidence)");
       flags.emplace_back(
           "--live-store DB (allow durable state in a separate runtime journal)");
+      flags.emplace_back("--experiments ABSOLUTE-DB (enable local optimization experiments)");
       flags.emplace_back("--structured-only");
       flags.emplace_back("--discard-on-eof (discard pending calls when stdin closes)");
       flags.emplace_back("--tools NAME[,NAME...] (graph.* or stdlib.* methods)");

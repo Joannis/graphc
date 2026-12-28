@@ -147,6 +147,7 @@ Value Session::package(std::string_view op, const Value &args) {
     lastReview.emplace(ReviewedEdit{proposed.review, api::text(args, "tx"), std::string(op),
                                     Object{{"lock", lock.value()}, {"preview", false}}});
   } else if (proposed.transaction) {
+    proposed.transaction->checkClaims();
     current = std::move(proposed.transaction);
     result["staged"] = true;
   }
