@@ -251,151 +251,53 @@ def proof_reference(db):
     assert applied["ok"] and applied["snapshot"] == valid["snapshot"]
 
 
-def literal_diagnostics(db):
-    """Test improved mismatched integer literal diagnostics and typed workflow."""
-    with Client(mcp, db, "--structured-only", "--allow-spec-changes") as session:
-        call = session.call
+def typed_literal_diagnostics(db):
+    argument = ["arg", 0]
+    typed_one = ["literal", "i32", 1]
+
+    def changes(body, result="bool", expected=True):
+        return [
+            {"op": "graph.create", "args": {
+                "id": "$is_one", "kind": "function", "name": "is_one", "payload": {
+                    "interface": {"params": ["i32"], "result": result},
+                    "body": body, "effects": [],
+                },
+            }},
+            {"op": "graph.add_test", "args": {
+                "subject": "$is_one", "args": [1], "expected": expected,
+            }},
+        ]
+
+    with Client(mcp, db, "--allow-spec-changes", "--structured-only") as agent:
+        call = agent.call
         tx = call("begin")["tx"]
+        for lhs, rhs, types in [(argument, 1, "i32 vs i64"), (1, argument, "i64 vs i32")]:
+            bad = call("preview", tx=tx, changes=changes(["eq", lhs, rhs]), error=True)
+            assert bad["error"] == "type" and bad["location"]["field"] == "body", bad
+            assert "mismatched operand types for eq" in bad["message"] and types in bad["message"], bad
+            assert '["literal", "i32", ...]' in bad["message"], bad
 
-        # Test i32->bool function with eq(arg0, 1) - bare literal mismatch
-        bare_changes = [{
-            "op": "graph.create",
-            "args": {
-                "kind": "function",
-                "id": "$bare_eq",
-                "payload": {
-                    "interface": {"params": ["i32"], "result": "bool"},
-                    "effects": [],
-                    "body": ["eq", ["arg", 0], 1]
-                }
-            }
-        }]
+        for body, result, expected, message in [
+            (["eq", True, 1], "bool", True, "bool vs i64"),
+            (["if", argument, typed_one, 2], "i32", 1, "if requires a bool condition"),
+            (["if", True, typed_one, 2], "i32", 1, "if branches must match: i32 vs i64"),
+        ]:
+            bad = call("preview", tx=tx, changes=changes(body, result, expected), error=True)
+            assert bad["error"] == "type" and message in bad["message"], bad
+            assert '["literal",' not in bad["message"], bad
 
-        bare_preview = call("preview", tx=tx, changes=bare_changes, error=True)
-        assert bare_preview["error"] == "type"
-        assert "mismatched operand types for eq" in bare_preview["message"]
-        assert "i32" in bare_preview["message"]
-        assert "i64" in bare_preview["message"]
-        assert 'use ["literal", "i32",' in bare_preview["message"]
-
-        # Test eq(1, arg0) - reversed operand order
-        reversed_changes = [{
-            "op": "graph.create",
-            "args": {
-                "kind": "function",
-                "id": "$reversed_eq",
-                "payload": {
-                    "interface": {"params": ["i32"], "result": "bool"},
-                    "effects": [],
-                    "body": ["eq", 1, ["arg", 0]]
-                }
-            }
-        }]
-
-        reversed_preview = call("preview", tx=tx, changes=reversed_changes, error=True)
-        assert reversed_preview["error"] == "type"
-        assert 'use ["literal", "i32",' in reversed_preview["message"]
-
-        # Test eq(true, 1) - bool vs bare int should NOT have literal hint
-        bool_changes = [{
-            "op": "graph.create",
-            "args": {
-                "kind": "function",
-                "id": "$bool_eq",
-                "payload": {
-                    "interface": {"params": ["i32"], "result": "bool"},
-                    "effects": [],
-                    "body": ["eq", True, 1]
-                }
-            }
-        }]
-
-        bool_preview = call("preview", tx=tx, changes=bool_changes, error=True)
-        assert bool_preview["error"] == "type"
-        assert 'use ["literal",' not in bool_preview["message"]
-
-        # Test if condition with i32 (not bool) - should not have literal hint
-        if_changes = [{
-            "op": "graph.create",
-            "args": {
-                "kind": "function",
-                "id": "$if_i32",
-                "payload": {
-                    "interface": {"params": ["i32"], "result": "i32"},
-                    "effects": [],
-                    "body": ["if", ["arg", 0], 1, 2]
-                }
-            }
-        }]
-
-        if_preview = call("preview", tx=tx, changes=if_changes, error=True)
-        assert if_preview["error"] == "type"
-        assert "if requires a bool condition" in if_preview["message"]
-        assert 'use ["literal",' not in if_preview["message"]
-
-        # Test if branches with i32 vs bare 2 - should not have literal hint
-        if_branch_changes = [{
-            "op": "graph.create",
-            "args": {
-                "kind": "function",
-                "id": "$if_branches",
-                "payload": {
-                    "interface": {"params": ["i32"], "result": "i32"},
-                    "effects": [],
-                    "body": ["if", True, ["literal", "i32", 1], 2]
-                }
-            }
-        }]
-
-        if_branch_preview = call("preview", tx=tx, changes=if_branch_changes, error=True)
-        assert if_branch_preview["error"] == "type"
-        assert "if branches must match" in if_branch_preview["message"]
-        assert 'use ["literal",' not in if_branch_preview["message"]
-
-        # Verify rejected previews leave empty diff
         assert call("diff", tx=tx)["total"] == 0
-
-        # Test typed literal workflow: preview -> stage_review -> execute
-        typed_changes = [{
-            "op": "graph.create",
-            "args": {
-                "kind": "function",
-                "id": "$typed_eq",
-                "payload": {
-                    "interface": {"params": ["i32"], "result": "bool"},
-                    "effects": [],
-                    "body": ["eq", ["arg", 0], ["literal", "i32", 1]]
-                }
-            }
-        }, {
-            "op": "graph.add_test",
-            "args": {
-                "subject": "$typed_eq",
-                "args": [1],
-                "expected": True
-            }
-        }]
-
-        typed_preview = call("preview", tx=tx, changes=typed_changes)
-        assert typed_preview["impact"]["compile_candidates"] >= 1
-
-        staged = call("stage_review", tx=tx, review=typed_preview["review"])
-        assert staged["staged"]
-
-        committed = call("commit", tx=tx)
-        assert committed["stats"]["test_executions"] == 1
-
-        # Execute the function with test inputs (no tx - commit closes the transaction)
-        r1 = call("execute", id=typed_preview["refs"]["typed_eq"], args=[1])
-        assert r1["result"] is True
-        r2 = call("execute", id=typed_preview["refs"]["typed_eq"], args=[2])
-        assert r2["result"] is False
+        plan = call("preview", tx=tx, changes=changes(["eq", argument, typed_one]))
+        assert call("stage_review", tx=tx, review=plan["review"])["staged"]
+        result = call("execute", tx=tx, id=plan["refs"]["is_one"], inputs=[[1], [2]])
+        assert result["results"] == [True, False], result
+        assert call("commit", tx=tx)["stats"]["test_executions"] == 1
 
 
 with tempfile.TemporaryDirectory() as work:
     proof_reference(Path(work) / "proof-reference.sqlite")
     assertion_review(Path(work) / "guard.sqlite")
-    literal_diagnostics(Path(work) / "literal.sqlite")
+    typed_literal_diagnostics(Path(work) / "typed-literal.sqlite")
     database = Path(work) / "preview.sqlite"
     interactive(database, command_line(database))
     print(json.dumps({"preview": True, "review_bound": True, "red_green": True}))
