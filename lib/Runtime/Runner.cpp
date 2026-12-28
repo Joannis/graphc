@@ -249,7 +249,10 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      {},
                      std::move(arguments.imported)};
   try {
-    auto deadline = std::min(outer, steady_clock::now() + runner.timeout);
+    const auto now = steady_clock::now();
+    if (outer <= now)
+      throw Error("timeout", "execution deadline elapsed before worker start", subject.str());
+    auto deadline = std::min(outer, now + runner.timeout);
     detail::OnCall onCall;
     if (profile)
       onCall = [&](std::string_view bytes) { return profile->accept(bytes); };
@@ -453,7 +456,8 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
                  const Runner::ObjectPins *verified, ExternalCalls calls,
                  std::vector<MemoryReport> *memory, detail::StreamExchange *stream,
                  Measurement *profile = nullptr, const Runner::Grid *grid = nullptr,
-                 const std::atomic<bool> *cancel = nullptr) {
+                 const std::atomic<bool> *cancel = nullptr,
+                 steady_clock::time_point deadline = steady_clock::time_point::max()) {
   return executeClosure(
       runner, id, readSignature(e.view(), id), cases, input, outputs, calls, memory,
       [&](std::string_view name) { e.event(name); },
@@ -471,7 +475,7 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
           *entryObject = object.bytes;
         return std::move(object.bytes);
       },
-      stream, profile, grid ? grid->deadline : steady_clock::time_point::max(), cancel,
+      stream, profile, grid ? grid->deadline : deadline, cancel,
       grid != nullptr);
 }
 } // namespace
@@ -486,9 +490,9 @@ Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,
                           std::string *entryObject, const Input *input,
                           std::vector<std::string> *outputs, const ObjectPins *verified,
                           ExternalCalls calls, std::vector<MemoryReport> *memory,
-                          const std::atomic<bool> *cancel) const {
+                          const std::atomic<bool> *cancel, steady_clock::time_point deadline) const {
   return runChecked(*this, e, id, cases, entryObject, input, outputs, verified, calls, memory,
-                    nullptr, nullptr, nullptr, cancel);
+                    nullptr, nullptr, nullptr, cancel, deadline);
 }
 
 Array Runner::profileRows(Engine &engine, NodeID subject, std::span<const Row> rows,

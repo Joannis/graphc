@@ -18,3 +18,24 @@ An in-flight operation may finish before the session closes. Other operations,
 including already dispatched publications and operations without a cancellable
 supervisor, retain their existing completion behavior. This change uses the
 existing MCP cancellation notification and result encoding.
+
+A tool caller can supply `_meta["graphc/timeoutMs"]` with an integer from
+1 through 60000. The server measures that interval from admission using its
+monotonic clock. For an expired queued request, the server releases the
+queue slot and returns a tool error with code `timeout`. An expired queued
+publication leaves its draft available for a later explicit request.
+
+CPU row execution uses the same deadline in the isolated worker and nested
+provider supervision. The response distinguishes expiry before dispatch
+from expiry during execution. Already completed external effects remain
+visible. A dispatched operation without cooperative deadline support can
+finish and return its actual result. Callers that omit the metadata use
+the launch configuration for worker and solver limits.
+
+The queue has a shared ceiling of 256 pending calls and three dispatch
+lanes with at most one active call each. A reserved admission allows an
+explicitly pinned snapshot read to enter a full ordinary queue. Pinned
+snapshot search/query and expression diff have their own lanes. Operations
+that use the launcher's `--jobs` pool dispatch on the ordered lane, so their
+in-flight verification and compilation share one launcher job ceiling.
+Protocol control messages are processed outside the tool queue.
