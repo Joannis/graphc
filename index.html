@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d3b2f">
+  <meta name="description" content="GraphC gives coding agents a program graph and checks their edits with tests, contracts and proofs.">
+  <title>GraphC · Change software with evidence</title>
+  <link rel="icon" href="./assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/site.css">
+  <script type="module" src="./assets/site.js"></script>
+</head>
+<body>
+  <svg class="symbols" width="0" height="0" aria-hidden="true">
+    <symbol id="mark-g" viewBox="4.5 7.38 55 49.24">
+      <path d="M42.75 13.38 21.25 13.38 10.5 32 21.25 50.62 42.75 50.62 53.5 32 32 32"
+        fill="none" stroke="currentColor" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="32" cy="32" r="6" fill="var(--edited)"/>
+    </symbol>
+    <symbol id="mark-c" viewBox="4.5 7.38 44.25 49.24">
+      <path d="M42.75 13.38 21.25 13.38 10.5 32 21.25 50.62 42.75 50.62"
+        fill="none" stroke="currentColor" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+
+  <a class="skip" href="#main">Skip to content</a>
+  <header id="top">
+    <a class="home" href="#top">
+      <span class="wordmark" role="img" aria-label="GraphC">
+        <svg class="mark-g" aria-hidden="true"><use href="#mark-g"/></svg><span aria-hidden="true">raph</span><svg class="mark-c" aria-hidden="true"><use href="#mark-c"/></svg>
+      </span>
+    </a>
+    <nav aria-label="Main">
+      <a href="https://github.com/Joannis/graphc/tree/main/docs">Docs</a>
+      <a href="#studio">Studio</a>
+      <a href="https://github.com/Joannis/graphc">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="hero">
+      <h1>Change software with evidence,<br class="hero-break"> not guesswork.</h1>
+      <div class="lede">
+        <p>GraphC keeps functions, types, tests and contracts in one program graph. Your coding agent edits the graph over MCP, and GraphC checks each edit against the selected policy before it can be committed.</p>
+        <div class="go">
+          <a class="button" href="#build">Build GraphC</a>
+          <a href="https://github.com/Joannis/graphc/blob/main/docs/agents.md">Read the agent guide</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="field" aria-label="Incremental build benchmark">
+      <div class="bar">
+        <p id="field-say" aria-live="polite">Edit one function and seven results are recomputed. The other 499,983 are reused.</p>
+        <div class="picker" role="group" aria-label="Choose what changed">
+          <button type="button" data-change="cold" aria-pressed="false" disabled>First build</button>
+          <button type="button" data-change="warm" aria-pressed="false" disabled>Build again</button>
+          <button type="button" data-change="edit" aria-pressed="true" disabled>Edit one function</button>
+          <button type="button" data-change="test" aria-pressed="false" disabled>Edit one test</button>
+        </div>
+      </div>
+      <div class="dots" aria-hidden="true">
+        <canvas id="field-dots"></canvas>
+        <svg id="field-reads" class="reads" width="1" height="1"></svg>
+        <div id="field-labels"></div>
+      </div>
+      <p class="key">Each dot represents <span class="desktop-key">one result</span><span class="phone-key">ten results</span> for a program of 100,000 nodes. Labeled dots show individual reruns. <a href="https://github.com/Joannis/graphc/blob/main/benchmarks/RESULTS.md">See the benchmark</a></p>
+    </section>
+
+    <section class="story" aria-labelledby="story-title">
+      <h2 id="story-title">Two passing tests missed this bug</h2>
+      <ol class="steps">
+        <li>
+          <button type="button" aria-controls="step-edit" disabled><span class="step-number">1</span>An agent edits page_count</button>
+          <p id="step-edit" hidden>It swaps the rounding formula for a shorter one. The checks that depend on the old version go stale.</p>
+        </li>
+        <li>
+          <button type="button" aria-controls="step-tests" disabled><span class="step-number">2</span>Both tests pass</button>
+          <p id="step-tests" hidden>The two examples still give the expected answers.</p>
+        </li>
+        <li>
+          <button type="button" aria-controls="step-failed" aria-current="step" disabled><span class="step-number">3</span>The contract fails</button>
+          <p id="step-failed">The solver finds a size where the addition overflows. GraphC refuses the commit and returns that size to the agent.</p>
+        </li>
+        <li>
+          <button type="button" aria-controls="step-proven" disabled><span class="step-number">4</span>The next edit is proven</button>
+          <p id="step-proven" hidden>Divide first, then add one page for any remainder on positive inputs. The contract now holds for every 64-bit input, and the edit is committed.</p>
+        </li>
+      </ol>
+      <div class="proof">
+        <div aria-live="polite" aria-atomic="true">
+          <p id="formula" class="code expr">(n + 4095) / 4096</p>
+          <p id="witness" class="cex">9,223,372,036,854,771,713 bytes gives −2,251,799,813,685,248 pages</p>
+        </div>
+        <svg id="proof-graph" class="lattice graph" role="img" aria-label="The rounding contract is disproven and both tests pass."></svg>
+        <a class="example-link" href="https://github.com/Joannis/graphc/blob/main/examples/capacity.py">See the capacity example</a>
+      </div>
+    </section>
+
+    <section class="checks" aria-labelledby="checks-title">
+      <h2 id="checks-title">Every edit gets more than a test run</h2>
+      <article class="merge">
+        <h3>Merge two edits to one function</h3>
+        <p>Every expression keeps its own identity, so edits to different parts of a function combine. Overlapping edits leave the draft as it was.</p>
+        <div class="trees">
+          <figure>
+            <svg id="merge-factor" class="lattice tree" role="img" aria-label="The expression changes to x times 4 plus 1."></svg>
+            <figcaption>One agent changes the factor</figcaption>
+          </figure>
+          <figure>
+            <svg id="merge-double" class="lattice tree" role="img" aria-label="The expression changes to 2 times the result of x times 2 plus 1."></svg>
+            <figcaption>Another doubles the result</figcaption>
+          </figure>
+          <figure>
+            <svg id="merge-both" class="lattice tree" role="img" aria-label="The merged expression doubles the result of x times 4 plus 1."></svg>
+            <figcaption>GraphC keeps both</figcaption>
+          </figure>
+        </div>
+      </article>
+      <article>
+        <h3>Prove a rewrite changes nothing</h3>
+        <p>Before a refactor lands, GraphC can require a proof that old and new agree on every input.</p>
+        <dl class="code">
+          <div><dt>(x * 2) / 2</dt><dd>Original</dd></div>
+          <div class="disproven"><dt>x</dt><dd>Differs at 4,611,686,018,427,387,904</dd></div>
+          <div class="proven"><dt>(x &lt;&lt; 1) &gt;&gt; 1</dt><dd>Agrees on every input</dd></div>
+        </dl>
+      </article>
+      <article>
+        <h3>Break it on purpose</h3>
+        <p>GraphC plants a fault in the function and checks that a test notices. Gaps come back as suggested tests.</p>
+        <dl class="code">
+          <div><dt>if n &lt;= 0</dt><dd>Original</dd></div>
+          <div class="passed"><dt>if n &gt; 0</dt><dd>Caught by a test</dd></div>
+          <div class="proven"><dt>if n &lt; 0</dt><dd>Proven to be the same function</dd></div>
+        </dl>
+      </article>
+    </section>
+
+    <section id="studio" aria-labelledby="studio-title">
+      <h2 id="studio-title">Watch the edit in Studio</h2>
+      <div>
+        <p>Studio runs on your machine and shows the graph your agent is working on. See what a change reaches, replay the input that broke it, and commit when the checks hold.</p>
+        <a class="example-link" href="https://github.com/Joannis/graphc/tree/main/studio#graphc-studio">Set up GraphC Studio</a>
+      </div>
+      <a class="shot" href="./assets/studio.webp" aria-label="View the full Studio screenshot">
+        <img src="./assets/studio.webp" width="2656" height="1660" loading="lazy"
+          alt="Studio showing a rejected draft of page_count, the failing input and the checks it affects">
+      </a>
+    </section>
+
+    <section class="ships" aria-labelledby="ships-title">
+      <h2 id="ships-title">You ship an ordinary program</h2>
+      <ul>
+        <li><b>Executables</b><span>for macOS and Linux that run without GraphC</span></li>
+        <li><b>Libraries</b><span>with typed calls from C, C++ and Swift</span></li>
+        <li><b>HTTP services</b><span>tested with 1,000 simultaneous connections</span></li>
+        <li><b>WebAssembly</b><span>that runs in the browser</span></li>
+        <li><b>GPU kernels</b><span>for Metal and WebGPU</span></li>
+      </ul>
+    </section>
+
+    <section id="build" class="build" aria-labelledby="build-title">
+      <div>
+        <h2 id="build-title">Build it, then connect your agent</h2>
+        <p>Run these steps from a clone of the repository on an Apple Silicon Mac with Xcode command line tools. <a href="https://github.com/Joannis/graphc#build-from-a-clean-checkout">See compiler setup and Ubuntu</a></p>
+        <p>GraphC 0.2.0 is experimental, and store formats still change. A proven contract covers the property it states.</p>
+      </div>
+      <pre class="code" tabindex="0" aria-label="Shell commands"><code>brew install cmake ninja llvm@22 \
+  googletest z3 libsodium
+
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+toolchain="$(brew --prefix llvm@22)/bin"
+export CC="$toolchain/clang"
+export CXX="$toolchain/clang++" OBJCXX="$toolchain/clang++"
+
+cmake --preset dev
+cmake --build --preset dev
+export PATH="$PWD/build/dev:$PATH"
+
+claude mcp add --transport stdio \
+  --scope user graphc -- \
+  "$(command -v graph-mcp)"</code></pre>
+    </section>
+  </main>
+
+  <footer>
+    <a class="home" href="#top">
+      <span class="wordmark" role="img" aria-label="GraphC">
+        <svg class="mark-g" aria-hidden="true"><use href="#mark-g"/></svg><span aria-hidden="true">raph</span><svg class="mark-c" aria-hidden="true"><use href="#mark-c"/></svg>
+      </span>
+    </a>
+    <nav aria-label="Footer">
+      <a href="https://github.com/Joannis/graphc/tree/main/docs">Documentation</a>
+      <a href="https://github.com/Joannis/graphc/blob/main/docs/validation.md">Validation record</a>
+      <a href="https://github.com/Joannis/graphc/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a href="https://github.com/Joannis/graphc/blob/main/LICENSE">MIT License</a>
+    </nav>
+  </footer>
+</body>
+</html>
