@@ -98,8 +98,8 @@ int main(int argc, char **argv) {
                        param->description);
     at += param->width;
   }
+  uint8_t *data = NULL;
 #ifdef GRAPHC_MAX_INPUT
-  uint8_t *data;
   uint64_t size;
   int error = read_snapshot(&data, &size);
   if (error)
@@ -112,6 +112,7 @@ int main(int argc, char **argv) {
   uint64_t written = 0;
   arena.written = &written;
 #ifdef GRAPHC_MAX_INPUT
+  arena.input_stable = 1;
   arena.input = data;
   arena.length = size;
 #endif
@@ -124,30 +125,29 @@ int main(int argc, char **argv) {
 #ifdef GRAPHC_NATIVE_COUNT
   native_finish();
 #endif
-#ifdef GRAPHC_MAX_INPUT
-  free(data);
-#endif
   at = 0;
   for (int i = 0; i < GRAPHC_COUNT; ++i) {
-    if (layouts[i].borrowed && graphc_release(&arena, (uint64_t)inputs[at]))
+    if (layouts[i].borrowed && graphc_release(&arena, (uint64_t)inputs[at])) {
+      free(data);
       return gc_report(3, "{\"error\":\"invalid_owner\"}\n");
+    }
     at += layouts[i].width;
   }
-  if (!layouts[GRAPHC_COUNT].format && arena.live)
+  if (!layouts[GRAPHC_COUNT].format && arena.live) {
+    free(data);
     return gc_report(3, "{\"error\":\"invalid_owner\"}\n");
+  }
 #else
 #ifdef GRAPHC_MAX_OUTPUT
   uint64_t written = 0;
 #ifdef GRAPHC_MAX_INPUT
   GRAPHC_ENTRY(inputs, outputs, data, size, sink, sizeof(sink), &written);
-  free(data);
 #else
   GRAPHC_ENTRY(inputs, outputs, sink, sizeof(sink), &written);
 #endif
 #else
 #ifdef GRAPHC_MAX_INPUT
   GRAPHC_ENTRY(inputs, outputs, data, size);
-  free(data);
 #else
   GRAPHC_ENTRY(inputs, outputs);
 #endif
@@ -157,11 +157,15 @@ int main(int argc, char **argv) {
 #endif
 #endif
   const struct spec *result = signature[GRAPHC_COUNT];
-  if (!valid_item(result, outputs))
+  if (!valid_item(result, outputs)) {
+    free(data);
     return gc_report(3, "{\"error\":\"result\"}\n");
+  }
 #ifdef GRAPHC_MAX_OUTPUT
-  if (written > sizeof sink)
+  if (written > sizeof sink) {
+    free(data);
     return gc_report(3, "{\"error\":\"output_limit\"}\n");
+  }
 #endif
 #ifdef GRAPHC_NATIVE_RECORD
   record_finish();
@@ -173,8 +177,11 @@ int main(int argc, char **argv) {
 #endif
 #ifdef GRAPHC_MEMORY_BYTES
   if (layouts[GRAPHC_COUNT].format &&
-      (graphc_release(&arena, (uint64_t)outputs[0]) || arena.live))
+      (graphc_release(&arena, (uint64_t)outputs[0]) || arena.live)) {
+    free(data);
     return gc_report(3, "{\"error\":\"invalid_owner\"}\n");
+  }
 #endif
+  free(data);
   return ok && gc_flush(stdout) ? 0 : gc_output_error();
 }

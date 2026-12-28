@@ -507,6 +507,7 @@ void profileBarrier(size_t phase) noexcept {
         address.toPtr<WithMemory>()(input.data(), output.data(), m.input, m.length, m.sink,
                                     m.capacity, m.written, &m);
       };
+      m.input_stable = !stream;
       if (stream) {
         size_t bytes = 0;
         for (size_t n = 0; page(Pull, n, m, data); ++n) {

@@ -282,22 +282,29 @@ Value Type::decodeCollection(std::string_view bytes, size_t *remaining,
   auto &available = remaining ? *remaining : local;
   if (nested())
     return decodeTree(storage(), bytes, available, charged);
-  account(charged, bytes.size() / stride, format);
+  if (gc_kind(format) != GC_TEXT)
+    account(charged, bytes.size() / stride, format);
   if (bytes.size() % stride)
     throw Error("type", "partial collection element");
   if (gc_kind(format) == GC_BYTES)
     return Object{{"hex", llvm::toHex(bytes, true)}};
   if (gc_kind(format) == GC_TEXT) {
     std::string text;
-    text.reserve(bytes.size() / 4);
+    auto count = bytes.size() / stride;
+    bool ascii = true;
+    text.reserve(count);
     for (; !bytes.empty(); bytes.remove_prefix(4)) {
       auto scalar = read(bytes.substr(0, 4));
+      ascii &= scalar < 128;
       char encoded[4], *end = encoded;
       if (scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff) ||
           !llvm::ConvertCodePointToUTF8(static_cast<unsigned>(scalar), end))
         throw Error("type", "invalid Unicode scalar in collection");
       text.append(encoded, end);
     }
+    // The returned value can be backed by the invocation's immutable
+    // input. Canonical transport bytes do not establish its arena charge.
+    account(charged, ascii ? 0 : count, format);
     return text;
   }
   auto item = element();

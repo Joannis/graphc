@@ -33,7 +33,11 @@ void SymbolicArena::charge(const Term &live, const Term &bytes) {
 
 void SymbolicArena::release(Block &block, const Term &live) {
   auto &z = limit.ctx();
-  auto size = z.bv_val(GC_DESCRIPTOR_BYTES, 64) + block.capacity * block.stride;
+  auto bytes = block.values.type.kind() == Kind::Text
+                   ? z3::ite(block.stride == z.bv_val(1, 64), block.capacity,
+                             z3::shl(block.capacity, 2))
+                   : block.capacity * block.stride;
+  auto size = z.bv_val(GC_DESCRIPTOR_BYTES, 64) + bytes;
   used = z3::ite(live && block.alive, used - size, used);
   block.alive = block.alive && !live;
 }
@@ -79,19 +83,21 @@ Term SymbolicArena::growText(Block &block, const Term &live, const Term &minimum
   auto wide = z.bv_val(4, 64);
   auto stride = z3::ite(promote, wide, block.stride);
   auto capacity = block.capacity;
-  auto oldBytes = capacity * block.stride;
+  auto oldBytes = z3::ite(block.stride == one, capacity, z3::shl(capacity, 2));
   auto available = limit - used + oldBytes;
   auto maximum = z3::ite(stride == one, available, z3::lshr(available, 2));
   auto fits = z3::ule(capacity, maximum) && z3::ule(minimum, maximum);
+  bool sameCapacity = z3::eq(minimum.simplify(), capacity.simplify());
   auto target = minimum;
-  if (!exact) {
+  if (!exact && !sameCapacity) {
     auto extra = maximum - capacity;
     auto growth = z3::ite(z3::ule(capacity, extra), capacity, z3::lshr(extra + 1, 1));
     target = z3::ite(z3::ult(minimum, capacity + growth), capacity + growth, minimum);
   }
-  target = z3::ite(z3::ugt(minimum, capacity), target, capacity);
+  if (!sameCapacity)
+    target = z3::ite(z3::ugt(minimum, capacity), target, capacity);
   auto active = live && fits;
-  charge(active, target * stride - oldBytes);
+  charge(active, z3::ite(stride == one, target, z3::shl(target, 2)) - oldBytes);
   block.capacity = z3::ite(active, target, capacity);
   block.stride = z3::ite(active, stride, block.stride);
   return fits;

@@ -1233,7 +1233,7 @@ int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS
   case GC_TRY_UTF8:
     if (kind != GC_BYTES)
       return GC_INVALID_OWNER;
-    result = gc_utf8(m, gc_data(m, view), view->count, frame, 1, view->input, view->start);
+    result = gc_utf8(m, gc_data(m, view), view->count, frame, 1, view->input && m->input_stable, view->start);
     return command == GC_TRY_UTF8 && result == GC_ALLOCATION ? 0 : result;
   case GC_EMIT:
     return gc_emit(m, view, kind, frame);

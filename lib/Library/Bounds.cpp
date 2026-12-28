@@ -171,7 +171,9 @@ Bound maxLength(const Type &type) {
   if (type.kind() == Kind::Array || type.sequence())
     return fixed(type.length());
   if (type.collection())
-    return variable(MaxMemoryBytes / gc_cost(type.storageFormat()));
+    return variable(type.storage().kind() == Kind::Text
+                        ? MaxMemoryBytes
+                        : MaxMemoryBytes / gc_cost(type.storageFormat()));
   return Infinity;
 }
 

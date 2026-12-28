@@ -119,6 +119,10 @@ def seed(call):
              ["let", ["utf8", ["input_view"]], ["emit_bytes", ["slice", m, 0, a]]]],
             io,
         ),
+        function(
+            "nested_input_text", [], {"record": {"label": "string"}},
+            ["record", {"label": ["utf8", ["input_view"]]}], ["input", "memory"],
+        ),
         function("replace", ["bytes", "i64", "i64"], "bytes", changed(["put", m, b, c])),
         function("range", ["i64", "i64"], "i64", ["each", ["range", a, b], 0, ["add", m, item]]),
         function("collect", ["i64"], "bytes", ["each", ["range", 0, a], allocation, append]),
@@ -579,6 +583,22 @@ def command(db, work):
         )
 
 
+def native_input_text(db, work):
+    for name, args, expected in (
+        ("utf8_input_slice", ["1", "3"], "abc"),
+        ("nested_input_text", [], {"label": "!abc!"}),
+    ):
+        binary = Path(work) / name
+        subprocess.run(
+            [tools / "graphc", "build", db, "-O2", "--entry", name, "--exe", binary],
+            capture_output=True, check=True, timeout=60,
+        )
+        child = subprocess.run(
+            [binary, *args], input=b"!abc!", capture_output=True, check=True, timeout=10,
+        )
+        assert json.loads(child.stdout) == expected, child
+
+
 def native(db, work, ids):
     # Multiple functions use the same descriptor type. A rejected argument
     # belongs to the invoked function, independent of declaration order.
@@ -680,4 +700,5 @@ with tempfile.TemporaryDirectory() as work:
         allocation_proof(agent.call, ids)
         structural(agent.call, ids)
     command(db, work)
+    native_input_text(db, work)
     native(db, work, ids)

@@ -24,6 +24,8 @@ typedef struct {
 typedef struct {
   uint8_t *region;
   uint64_t budget, payload, live, peak, allocations;
+  // Set only when the input backing survives every owner in this arena.
+  int input_stable;
   const uint8_t *input;
   uint64_t length;
   uint8_t *sink;
