@@ -32,6 +32,14 @@ function el(tag, text, cls = "") {
   if (text != null) e.textContent = text;
   return e;
 }
+function bufferText(value) {
+  const size = 160;
+  const text = typeof value === "string" ? value : value?.hex;
+  if (typeof text !== "string") return "Unavailable";
+  return (typeof value === "string" ? "" : "Hex · ") +
+    (text ? text.slice(0, size) + (text.length > size ? "…" : "") : "(empty)");
+}
+
 function group(...children) {
   const e = el("section");
   e.append(...children);
@@ -181,6 +189,7 @@ async function load(start = offset) {
   await select(target?.id, true);
 }
 async function select(id, reset = false) {
+  if (id && id === selected && info && !reset) return;
   if (id && !nodes.some((n) => n.id === id)) {
     query = id;
     $("find").value = id;
@@ -282,6 +291,43 @@ function inspect() {
       );
     if (records.some((e) => ["failed", "disproven"].includes(e.status)))
       d.append(btn("See failing inputs", () => report("counterexamples")));
+    if (n.budgets?.checks?.length) {
+      heading("Engineering budgets");
+      for (const check of n.budgets.checks) {
+        line((check.mode === "required" ? "Required" : "Advisory") + " · " +
+          ({pending: "Awaiting measurement", unknown: "Evidence unavailable",
+            passed: "Passed", failed: "Failed", stale: "Stale"})[check.status]);
+        if (check.reason || check.diagnostic?.message)
+          line(check.reason || check.diagnostic.message);
+        const metrics = {
+          peak_arena_bytes: "Peak arena memory", arena_allocations: "Arena allocations",
+          latency_ns: "Latency", throughput_bytes_per_s: "Throughput",
+          deterministic: "Determinism", effects: "Effects",
+        };
+        for (const [key, limit] of Object.entries(check.limits || {}))
+          line((metrics[key] || key.replaceAll("_", " ")) + " · " + readable(limit));
+        for (const [key, metric] of Object.entries(check.metrics || {})) {
+          const label = metrics[key] || key.replaceAll("_", " ");
+          const value = metric.value;
+          const threshold = metric.threshold;
+          const detail = value == null || threshold == null
+            ? statusText(metric)
+            : value + " " + metric.unit + " · limit " + threshold + " · " + statusText(metric);
+          line(label + " · " + detail);
+          if (metric.violations?.length) line(metric.violations.join(", "));
+        }
+      }
+      d.append(btn("Check budgets", async () => {
+        const measured = await rpc("measure_budgets", {id: n.id});
+        if (info?.id === n.id && measured.snapshot === n.budgets.snapshot) {
+          info.budgets = measured;
+          inspect();
+        }
+      }));
+    }
+    if (n.kind === "function" && !p.effects?.length &&
+        nodes.some((node) => node.kind === "function" && node.id !== n.id))
+      d.append(btn("Compare performance", () => comparePerformance(n)));
     return;
   }
   if (tab === "Impact") {
@@ -334,7 +380,10 @@ function inspect() {
         " · " +
         (p.args || []).map(readable).join(", "),
     );
+    if (p.input !== undefined) line("Input buffer · " + bufferText(p.input));
     line("Expected · " + outcome(p.expected, demo));
+    if (p.expected_output !== undefined)
+      line("Expected output · " + bufferText(p.expected_output));
   }
   if (p.subject && records.length)
     line("Last check · " + statusText(records[0]));
@@ -355,6 +404,8 @@ function inspect() {
           typeLabel(p.interface.result) +
           ".",
       );
+    if (p.effects?.includes("input")) line("Reads a byte buffer supplied with the call.");
+    if (p.effects?.includes("output")) line("Appends to the output buffer.");
     if (demo === "retry" || demo === "delay") {
       const rows =
         demo === "retry"
@@ -406,12 +457,16 @@ function inspect() {
         })
         .join(",") +
       "]";
-    d.append(
-      group(
-        btn("▷ Run", () => run(args()), "primary"),
-        btn("Profile", () => run(args(), "profile")),
-      ),
-    );
+    let inputBuffer;
+    if (p.effects?.includes("input")) {
+      inputBuffer = el("input");
+      const caption = el("label", "Input buffer");
+      caption.append(inputBuffer);
+      d.append(caption);
+    }
+    const actions = [btn("▷ Run", () => run(args(), "execute", inputBuffer?.value), "primary")];
+    if (!p.effects?.length) actions.push(btn("Profile", () => run(args(), "profile")));
+    d.append(group(...actions));
   }
   if (n.obligations?.length) {
     heading("Rules and examples");
@@ -762,14 +817,18 @@ async function report(op) {
     ),
   );
 }
-async function run(args, op = "execute") {
-  const r = await rpc(op, { args });
+async function run(args, op = "execute", input) {
+  const r = await rpc(op, { args, input });
   const title = name(info) + " · " + (op === "execute" ? "Result" : "Profile");
   log(title, r);
   show(
     title,
     op === "execute"
-      ? el("h2", outcome(r.result, data.demo?.[selected]))
+      ? group(
+          el("h2", outcome(r.result, data.demo?.[selected])),
+          ...(r.output ? [el("p", "Output buffer · " + bufferText(r.output.data)),
+                         el("small", r.output.bytes + " bytes")] : []),
+        )
       : group(
           el("p", r.timed_calls + " timed calls"),
           ...r.profile.measurements.map((m) =>
@@ -783,12 +842,54 @@ async function run(args, op = "execute") {
           ),
           fold("Advanced measurements", r),
         ),
-    btn("Replay", () => run(args, op)),
+    btn("Replay", () => run(args, op, input)),
   );
 }
+function comparePerformance(baseline) {
+  const selector = el("select");
+  for (const candidate of nodes.filter((n) => n.kind === "function" && n.id !== baseline.id)) {
+    const option = el("option", name(candidate));
+    option.value = candidate.id;
+    selector.append(option);
+  }
+  const input = el("input");
+  input.value = data.demo?.[baseline.id] ? "[3]" : "[]";
+  const variant = el("label", "Candidate");
+  const values = el("label", "Arguments");
+  values.append(input);
+  variant.append(selector);
+  show(
+    "Compare performance",
+    el("p", "Baseline · " + name(baseline)),
+    variant,
+    values,
+    btn("Measure", async () => {
+      const result = await rpc("compare", {id: baseline.id, candidate: selector.value,
+                                           args: input.value});
+      const candidate = nodes.find((n) => n.id === selector.value);
+      show("Performance comparison",
+        ...result.measurements.map((row, i) => el("p",
+          (i === 0 ? name(baseline) + " · baseline" : name(candidate) + " · candidate") +
+          " · median " + row.median_ns + " ns per sample · " + row.samples_ns.length + " samples",
+        )),
+        ...result.excluded.map((row) => el("p", row.reason === "equivalence"
+          ? "Candidate excluded because GraphC could not prove equivalence."
+          : "Candidate excluded · " + (row.message || row.reason))),
+      );
+    }, "primary"),
+  );
+}
+
 async function action(op, p = {}) {
   const result = await rpc(op, p);
   log(op, result);
+  if (op === "commit" && !result.ok) {
+    show("Commit blocked",
+      el("p", "The draft is still open. Inspect its evidence and resolve the failed checks."),
+      btn("Open draft", review, "primary"),
+    );
+    return;
+  }
   $("modal").close();
   await load(0);
   if (op === "preview" || op === "stage") {
@@ -929,6 +1030,9 @@ $("command").onsubmit = (e) => {
     input.value = "";
   });
 };
+const viewId = [...crypto.getRandomValues(new Uint8Array(16))]
+  .map((byte) => byte.toString(16).padStart(2, "0"))
+  .join("");
 function state() {
   return {
     nodes: nodes.map(({ name, id, kind }) => ({ name, id, kind })),
@@ -936,6 +1040,7 @@ function state() {
     view,
     tab,
     version: data.version,
+    view_id: viewId,
     highlight: marks,
   };
 }

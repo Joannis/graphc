@@ -23,6 +23,8 @@ class Studio:
         self.rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                 "clientInfo": {"name": "studio", "version": "1"}})
         self.rpc("notifications/initialized", {}, notify=True)
+        self.budgets = any(tool["name"] == "graph.budget"
+                           for tool in self.rpc("tools/list", {})["tools"])
 
     def close(self):
         self.proc.stdin.close()
@@ -46,7 +48,7 @@ class Studio:
     def call(self, operation, **args):
         reply = self.rpc("tools/call", {"name": "graph." + operation, "arguments": args})
         data = reply.get("structuredContent")
-        if data is None or (reply["isError"] and operation != "verify"):
+        if data is None or (reply["isError"] and operation not in {"verify", "commit"}):
             raise ValueError(json.dumps(data or reply["content"]))
         return data
 
@@ -115,6 +117,8 @@ class Studio:
             node["impact"] = self.call("impact", id=key, **view)
             if node["kind"] == "function":
                 node["expressions"] = self.call("expressions", id=key, **view)
+                if self.budgets:
+                    node["budgets"] = self.call("budget", id=key, observe=False, **view)
             if node["kind"] == "function" and "body" in node["payload"]:
                 node["edit"] = json.dumps({"changes": [{"op": "graph.mutate", "args": {
                     "id": key, "if_revision": node["revision"], "body": node["payload"]["body"]}}]},
@@ -139,7 +143,20 @@ class Studio:
         if op in ("execute", "profile"):
             args = json.loads(p["args"])
             inputs = {"args": args} if op == "execute" else {"inputs": [args]}
+            if op == "execute" and "input" in p:
+                inputs["input"] = p["input"]
             return self.call(op, id=key, **inputs, **view)
+        if op == "compare":
+            arguments = json.loads(p["args"])
+            if not isinstance(arguments, list):
+                raise ValueError("Enter one JSON array of function arguments")
+            observed = self.call("profile", id=key, inputs=[arguments], **view,
+                                 request={"candidates": [p["candidate"]], "specialize": False,
+                                          "repetitions": 128})
+            return {"measurements": observed["profile"]["measurements"],
+                    "excluded": observed.get("excluded", [])}
+        if op == "measure_budgets" and self.budgets:
+            return self.call("budget", id=key, observe=True, **view)
         if op == "verify":
             return self.call("verify", verbose=True, **view)
         if op == "preview" and not self.tx:
@@ -168,7 +185,8 @@ class Studio:
             return {"discarded": True}
         if op == "commit" and self.tx:
             result = self.call("commit", tx=self.tx)
-            self.tx = self.staged = None
+            if result.get("ok"):
+                self.tx = self.staged = None
             return result
         raise ValueError("Action unavailable in this view")
 
@@ -221,7 +239,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Expected a request of at most 1 MiB")
             p = json.loads(self.rfile.read(size))
             if p.get("op") == "poll":
-                reply = self.server.presenter.poll(p)
+                revision = None
+                validate = hasattr(self.server, "studio")
+                if validate and self.server.presenter.needs_revision(p):
+                    with self.server.lock:
+                        studio = self.server.studio
+                        revision = studio.version(studio.call("history")["head"])
+                reply = self.server.presenter.poll(p, revision, validate=validate)
                 return self.respond(json.dumps(reply).encode(), "application/json")
             with self.server.lock:
                 result = self.server.studio.dispatch(p.pop("op"), p)
@@ -239,6 +263,11 @@ def main():
     policy = parser.add_mutually_exclusive_group()
     policy.add_argument("--policy")
     policy.add_argument("--policy-file")
+    profile = parser.add_mutually_exclusive_group()
+    for flag in ("-O2", "-O3", "-Ohost"):
+        profile.add_argument(flag, dest="profile", action="store_const", const=flag)
+    parser.add_argument("--solver-ms", type=int)
+    parser.add_argument("--solver-rlimit", type=int)
     parser.add_argument("--agent", help="Trusted local JSON proposal executable")
     parser.add_argument("--mcp", default="graph-mcp")
     parser.add_argument("--stdio", action="store_true", help="Serve presentation MCP on stdin/stdout")
@@ -249,6 +278,11 @@ def main():
         options = ["--policy-file", args.policy_file]
     elif args.policy:
         options = ["--policy", args.policy]
+    if args.profile:
+        options.append(args.profile)
+    for flag, limit in (("--solver-ms", args.solver_ms), ("--solver-rlimit", args.solver_rlimit)):
+        if limit is not None:
+            options.extend((flag, str(limit)))
     if args.db and not args.db.is_file():
         parser.error("Select an existing database or use --demo")
     studio = Studio(args.mcp, str(args.db) if args.db else ":memory:", options, args.agent)

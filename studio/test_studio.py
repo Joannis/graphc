@@ -45,8 +45,8 @@ class GraphTest(unittest.TestCase):
         self.load()
         self.assertFalse(self.invoke("verify")["ok"])
         self.assertTrue(self.invoke("counterexamples")["items"])
-        with self.assertRaises(ValueError):
-            self.invoke("commit")
+        self.assertFalse(self.invoke("commit")["ok"])
+        self.assertTrue(self.s.tx)
         self.invoke("discard")
         self.load()
         self.assertEqual(self.invoke("execute", args="[4]")["result"], -1)
@@ -97,6 +97,41 @@ class PresentationTest(unittest.TestCase):
             Handler(conn, ("127.0.0.1", 1), server)
             self.assertIn(str(status).encode(), conn.response.splitlines()[0])
         self.assertEqual(browser_value([2**63 - 1]), ["9223372036854775807"])
+
+    def test_concurrent_views_and_stale_acknowledgement(self):
+        presenter = Presenter()
+        view = {"view_id": "left", "nodes": [{"id": "a"}], "version": [2, None, False]}
+        other = dict(view, view_id="right")
+        presenter.poll({"state": view})
+        presenter.poll({"state": other})
+        self.assertEqual(len(presenter.present("studio.state", {})["views"]), 2)
+        with self.assertRaisesRegex(ValueError, "Choose a view_id"):
+            presenter.present("studio.show", {"id": "a", "version": view["version"]})
+        with self.assertRaisesRegex(ValueError, "Graph changed"):
+            presenter.present("studio.show", {"view_id": "left", "id": "a",
+                                               "version": [1, None, False]})
+
+        errors = []
+
+        def send():
+            try:
+                presenter.present("studio.show", {"view_id": "left", "id": "a",
+                                                   "version": view["version"]})
+            except ValueError as error:
+                errors.append(str(error))
+
+        thread = threading.Thread(target=send)
+        thread.start()
+        for _ in range(100):
+            command = presenter.poll({"state": view})
+            if command:
+                break
+            time.sleep(.01)
+        self.assertEqual(presenter.poll({"state": other, "ack": command["seq"]}), {})
+        self.assertTrue(thread.is_alive())
+        presenter.poll({"state": dict(view, version=[3, None, False]), "ack": command["seq"]})
+        thread.join(2)
+        self.assertIn("Graph changed", errors[0])
 
     def test_show(self):
         server = Presenter()

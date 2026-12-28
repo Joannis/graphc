@@ -21,7 +21,7 @@ Studio works on main. Refresh to see commits by other clients. Stop with Ctrl-C.
 
 Register a second stdio MCP server alongside graph-mcp. Use absolute paths.
 The server starts one Studio window and exits when its client closes stdin.
-Keep a single browser tab open per process. For example, in Codex:
+Each browser tab has a separate presentation view. For example, in Codex:
 
 ```toml
 [mcp_servers.graphc_studio]
@@ -36,7 +36,8 @@ drafts. The agent can use these tools:
 1. Call `studio.state` with `{}` to get the current page of UUIDs, names,
    kinds, selection, view, highlights and version.
 2. Call `studio.show` with an optional `id`, `view`, `highlight` array of
-   loaded UUIDs and `note`. Choose Architecture, Dependencies, Expressions
+   loaded UUIDs and `note`. Include the `view_id` and `version` from
+   `studio.state`. Choose Architecture, Dependencies, Expressions
    (function only), Evidence or Changes. For example, ask the agent to
    select Retry delay in Evidence, highlight Third failure and explain why
    three failures return 60000 ms. Send an empty note and highlights to clear.
@@ -64,6 +65,9 @@ Use only trusted databases, matching binaries and a trusted local machine.
   evidence and assumptions before relying on a result. Verify checks the
   current snapshot or draft. Replay reruns concrete arguments in the current
   view. It is not a recorded instruction trace.
+- Open Evidence to inspect engineering budgets. Use Compare performance to measure
+  a baseline and candidate under the same argument array. GraphC reports any
+  candidate it cannot prove equivalent.
 - Click a revision to compare it to the current view. Timeline results are
   transient. Review accepts a graph.preview batch with changes and optional
   refs. Stage rechecks the digest in this session. Commit separately runs
@@ -84,3 +88,13 @@ With graph-mcp and graph-runner on PATH, run `python3 studio/test_studio.py`.
 The suite uses disposable stores. For the optional DOM integration test, run
 `node studio/test_ui.cjs` with jsdom available to Node. It exercises the real
 MCP backend through pipes and simulates browser presentation requests.
+
+For a real browser run, install Playwright locally and set `CHROME` to a
+compatible browser binary if Playwright's own Chromium is unavailable. Use
+a store from the offline workflow demonstration and a copy of its policy
+with a deliberately failing latency bound, then run:
+
+```sh
+node studio/test_browser.cjs /absolute/path/to/workflows.sqlite \
+  /absolute/path/to/failing-policy.json /absolute/path/to/screenshots
+```

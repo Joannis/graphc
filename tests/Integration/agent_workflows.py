@@ -38,6 +38,12 @@ def run(binary, db):
         call = client.call
         tools = {row["name"]: row for row in client.rpc("tools/list", {})["tools"]}
         assert "graph.workflow" in tools and "graph.context" in tools
+        overview = call("workflow", intent="overview")
+        assert set(overview["intents"]) == {
+            "overview", "discover", "specify", "implement", "modify", "impact", "verify",
+            "optimize", "release"}
+        assert call("workflow", intent="discover")["missing"] == ["snapshot or tx"]
+        assert call("workflow", intent="unknown", error=True)["error"] == "field"
         draft = call("begin")
         pin = {"tx": draft["tx"], "revision": draft["snapshot"]}
         proposal = call("workflow", intent="implement", changes=[*changes(), *threshold_changes()], **pin)
@@ -61,6 +67,17 @@ def run(binary, db):
                                   "effects": []},
                          examples=[{"args": [7, 7], "expected": True}])
         assert threshold["status"] == "reused" and threshold["id"] == THRESHOLD
+        impact = call("workflow", intent="impact", id=READING, **revision)
+        assert any(row["id"] == THRESHOLD for row in impact["report"]["items"])
+        assert "proposal" in call("workflow", intent="specify", id=READING, **revision)
+        variant = call("workflow", intent="modify", **revision, changes=[{
+            "op": "graph.mutate", "args": {"id": READING, "body": ["add", ["arg", 0], 0]}}])
+        assert variant["status"] == "preview"
+        profile = call("profile", snapshot=revision["snapshot"], id=READING, inputs=[[3], [9]],
+                       request={"specialize": False, "repetitions": 128})
+        optimized = call("workflow", intent="optimize", id=READING, **revision,
+                         request={"profile": profile["profile"], "digest": profile["digest"]})
+        assert optimized["report"]["status"] == "unchanged"
         claim = call("claim", id=THRESHOLD, owner="review-demo", request_id="threshold-1",
                      if_base=revision["snapshot"], ttl_ms=30_000)
         work = call("work", snapshot=revision["snapshot"], ids=[MAIN, THRESHOLD])
