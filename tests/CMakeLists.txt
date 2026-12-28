@@ -480,6 +480,9 @@ add_test(NAME api.memory COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/memory.py --bin $<TARGET_FILE_DIR:graphc>
   --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER})
 set_tests_properties(api.memory PROPERTIES TIMEOUT 240)
+add_test(NAME acceptance.default_base64 COMMAND ${Python3_EXECUTABLE}
+  ${PROJECT_SOURCE_DIR}/benchmarks/default_base64.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.default_base64 PROPERTIES TIMEOUT 120)
 add_test(NAME api.conformance COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/conformance.py --bin $<TARGET_FILE_DIR:graphc> --cc ${CMAKE_C_COMPILER})
 set_tests_properties(api.conformance PROPERTIES TIMEOUT 180)

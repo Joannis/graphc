@@ -11,6 +11,28 @@ _Static_assert(sizeof(GCBlock) == GC_DESCRIPTOR_BYTES,
 // Check the host-supplied spans before touching the context or the output
 // counter. Avoid adding byte counts to addresses or comparing unrelated
 // pointers directly. The host still owns and vouches for each backing span.
+// Private block representation bits. Wire formats and command frames use
+// the canonical layout tag even when the arena stores a compact payload.
+#define GC_ASCII (UINT64_C(1) << 26)
+
+static uint64_t gc_plain_format(uint64_t format) { return format & ~GC_ASCII; }
+
+static uint64_t gc_block_stride(uint64_t format) {
+  return format & GC_ASCII ? 1 : gc_stride(format);
+}
+
+static uint64_t gc_block_cost(uint64_t format) {
+  return format & GC_ASCII ? 1 : gc_cost(format);
+}
+
+static uint32_t gc_scalar(const uint8_t *data, uint64_t stride) {
+  if (stride == 1)
+    return *data;
+  uint32_t value;
+  memcpy(&value, data, sizeof value);
+  return value;
+}
+
 typedef struct {
   const void *base;
   uint64_t size;
@@ -98,11 +120,11 @@ static int gc_find(const GCMemory *m, uint64_t ticket, GCBlock *b, uint64_t *ind
 
 static int gc_alloc(GCMemory *m, uint64_t format, uint64_t capacity, uint64_t *ticket) {
   *ticket = 0;
-  if (!gc_valid_format(format))
+  if (!gc_valid_format(gc_plain_format(format)))
     return GC_INVALID_OWNER;
   uint64_t freeBytes = m->budget - graphc_used(m);
   if (freeBytes < sizeof(GCBlock) ||
-      capacity > (freeBytes - sizeof(GCBlock)) / gc_cost(format) ||
+      capacity > (freeBytes - sizeof(GCBlock)) / gc_block_cost(format) ||
       m->allocations >= INT64_MAX)
     return GC_ALLOCATION;
   GCBlock b = {++m->allocations, format, m->payload, 0, capacity, gc_owners(format)};
@@ -110,7 +132,7 @@ static int gc_alloc(GCMemory *m, uint64_t format, uint64_t capacity, uint64_t *t
     memset(m->region + b.offset + gc_stride(format) * capacity, 0,
            capacity * 2 * sizeof(uint32_t));
   gc_save(m, m->live++, &b);
-  m->payload += b.capacity * gc_cost(format);
+  m->payload += b.capacity * gc_block_cost(format);
   gc_account(m);
   *ticket = b.ticket;
   return 0;
@@ -162,7 +184,7 @@ static void gc_sweep(GCMemory *m, uint64_t first) {
     gc_load(m, i, &b);
     if (!b.format)
       continue;
-    uint64_t size = b.capacity * gc_cost(b.format);
+    uint64_t size = b.capacity * gc_block_cost(b.format);
     if (size && b.offset != offset)
       memmove(m->region + offset, m->region + b.offset, size);
     b.offset = offset;
@@ -208,39 +230,51 @@ static int gc_replace(GCMemory *m, uint8_t *dst, const void *src, const GCBlock 
 
 typedef struct {
   const uint8_t *data;
-  uint64_t size;
+  uint64_t size, stride;
 } GCKey;
 
 static GCKey gc_string_key(const GCMemory *m, uint64_t ticket) {
   GCBlock text;
   uint64_t index;
   if (!gc_find(m, ticket, &text, &index) || gc_kind(text.format) != GC_TEXT)
-    return (GCKey){NULL, 0};
-  return (GCKey){m->region + text.offset, text.count * 4};
+    return (GCKey){0};
+  return (GCKey){m->region + text.offset, text.count, gc_block_stride(text.format)};
 }
 
 static GCKey gc_key(const GCMemory *m, const GCBlock *b, const uint8_t *row) {
   if (b->format & GC_OWNS_KEY)
     return gc_string_key(m, gc_word(row));
-  return (GCKey){row, gc_keys(b->format) * 8};
+  return (GCKey){row, gc_keys(b->format) * 8, 0};
 }
 
-static uint64_t gc_hash(const uint8_t *data, uint64_t size) {
+static uint64_t gc_hash(GCKey key) {
   uint64_t hash = UINT64_C(0x9e3779b97f4a7c15);
-  for (uint64_t i = 0; i < size; i += 8) {
-    if (size - i >= 8)
-      hash ^= gc_word(data + i);
-    else {
-      // Only a string with an odd number of scalars has a partial word.
-      uint32_t last;
-      memcpy(&last, data + i, sizeof last);
-      hash ^= last;
+  uint64_t step = key.stride ? 2 : 8;
+  for (uint64_t i = 0; i < key.size; i += step) {
+    if (key.stride) {
+      hash ^= gc_scalar(key.data + i * key.stride, key.stride);
+      if (i + 1 < key.size)
+        hash ^= (uint64_t)gc_scalar(key.data + (i + 1) * key.stride, key.stride) << 32;
+    } else {
+      hash ^= gc_word(key.data + i);
     }
     hash = (hash ^ (hash >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
     hash = (hash ^ (hash >> 27)) * UINT64_C(0x94d049bb133111eb);
     hash ^= hash >> 31;
   }
-  return hash ^ size;
+  return hash ^ key.size;
+}
+
+static int gc_same_key(GCKey a, GCKey b) {
+  if (a.size != b.size)
+    return 0;
+  if (a.stride == b.stride)
+    return !a.size || !memcmp(a.data, b.data, a.size * (a.stride ? a.stride : 1));
+  for (uint64_t i = 0; i < a.size; ++i)
+    if (gc_scalar(a.data + i * a.stride, a.stride) !=
+        gc_scalar(b.data + i * b.stride, b.stride))
+      return 0;
+  return 1;
 }
 
 static uint8_t *gc_bucket(const GCMemory *m, const GCBlock *b, uint64_t slot) {
@@ -258,7 +292,7 @@ static void gc_index(GCMemory *m, const GCBlock *b, uint64_t slot, uint32_t entr
 }
 
 static uint8_t *gc_item(const GCMemory *m, const GCBlock *b, uint64_t i) {
-  return m->region + b->offset + gc_stride(b->format) * i;
+  return m->region + b->offset + gc_block_stride(b->format) * i;
 }
 
 // One-based dense index and the matching (or first vacant) slot.
@@ -266,18 +300,17 @@ typedef struct {
   uint32_t entry, slot;
 } GCProbe;
 
-static GCProbe gc_lookup(const GCMemory *m, const GCBlock *b, const uint8_t *data,
-                         uint64_t bytes) {
+static GCProbe gc_lookup(const GCMemory *m, const GCBlock *b, GCKey key) {
   uint64_t size = 2 * b->capacity;
   if (!size)
     return (GCProbe){0, 0};
-  uint64_t slot = gc_hash(data, bytes) % size;
+  uint64_t slot = gc_hash(key) % size;
   for (;;) {
     uint32_t entry = gc_entry(m, b, slot);
     if (!entry)
       return (GCProbe){0, (uint32_t)slot};
     GCKey other = gc_key(m, b, gc_item(m, b, entry - 1));
-    if (bytes == other.size && (!bytes || !memcmp(data, other.data, bytes)))
+    if (gc_same_key(key, other))
       return (GCProbe){entry, (uint32_t)slot};
     slot = (slot + 1) % size;
   }
@@ -285,7 +318,7 @@ static GCProbe gc_lookup(const GCMemory *m, const GCBlock *b, const uint8_t *dat
 
 static GCProbe gc_probe(const GCMemory *m, const GCBlock *b, const uint8_t *row) {
   GCKey key = gc_key(m, b, row);
-  return gc_lookup(m, b, key.data, key.size);
+  return gc_lookup(m, b, key);
 }
 
 static void gc_reindex(GCMemory *m, const GCBlock *b) {
@@ -313,7 +346,7 @@ static void gc_remove(GCMemory *m, GCBlock *b, uint64_t slot, uint32_t entry) {
     if (!candidate)
       break;
     GCKey key = gc_key(m, b, gc_item(m, b, candidate - 1));
-    uint64_t home = gc_hash(key.data, key.size) % size;
+    uint64_t home = gc_hash(key) % size;
     if ((slot + size - home) % size < (i + size - home) % size) {
       gc_index(m, b, slot, candidate);
       slot = i;
@@ -322,36 +355,52 @@ static void gc_remove(GCMemory *m, GCBlock *b, uint64_t slot, uint32_t entry) {
   gc_index(m, b, slot, 0);
 }
 
-static int gc_grow(GCMemory *m, GCBlock *b, uint64_t index, uint64_t minimum, int exact) {
-  if (minimum <= b->capacity)
+static int gc_resize(GCMemory *m, GCBlock *b, uint64_t index, uint64_t minimum, int exact,
+                     int promote) {
+  if (minimum <= b->capacity && !promote)
     return 0;
-  uint64_t extra = (m->budget - graphc_used(m)) / gc_cost(b->format);
-  if (minimum - b->capacity > extra)
+  uint64_t format = promote ? gc_plain_format(b->format) : b->format;
+  uint64_t oldSize = b->capacity * gc_block_cost(b->format);
+  uint64_t cost = gc_block_cost(format);
+  uint64_t maximum = (m->budget - graphc_used(m) + oldSize) / cost;
+  if (minimum > maximum || b->capacity > maximum)
     return GC_ALLOCATION;
-  uint64_t capacity = minimum;
-  if (!exact) {
-    // Double when possible. Near the ceiling use half of the remaining
-    // headroom, avoiding a full table rehash on every last insertion.
+  uint64_t capacity = minimum > b->capacity ? minimum : b->capacity;
+  if (!exact && capacity > b->capacity) {
+    // Double when possible. Near the ceiling use half of the headroom.
+    uint64_t extra = maximum - b->capacity;
     uint64_t growth = b->capacity <= extra ? b->capacity : (extra + 1) / 2;
-    if (minimum < b->capacity + growth)
+    if (capacity < b->capacity + growth)
       capacity = b->capacity + growth;
   }
-  uint64_t delta = (capacity - b->capacity) * gc_cost(b->format);
-  uint64_t end = b->offset + b->capacity * gc_cost(b->format);
-  if (end < m->payload)
+  uint64_t delta = capacity * cost - oldSize;
+  uint64_t end = b->offset + oldSize;
+  if (delta && end < m->payload)
     memmove(m->region + end + delta, m->region + end, m->payload - end);
-  for (uint64_t j = index + 1; j < m->live; ++j) {
+  for (uint64_t j = index + 1; delta && j < m->live; ++j) {
     GCBlock next;
     gc_load(m, j, &next);
     next.offset += delta;
     gc_save(m, j, &next);
   }
+  if (promote) {
+    uint8_t *bytes = m->region + b->offset;
+    for (uint64_t i = b->count; i; --i) {
+      uint32_t point = bytes[i - 1];
+      memcpy(bytes + 4 * (i - 1), &point, sizeof point);
+    }
+  }
+  b->format = format;
   b->capacity = capacity;
   m->payload += delta;
   gc_reindex(m, b);
   gc_save(m, index, b);
   gc_account(m);
   return 0;
+}
+
+static int gc_grow(GCMemory *m, GCBlock *b, uint64_t index, uint64_t minimum, int exact) {
+  return gc_resize(m, b, index, minimum, exact, 0);
 }
 
 static int gc_valid_scalar(uint64_t c) {
@@ -499,7 +548,8 @@ static int gc_export(const GCMemory *m, uint64_t format, uint64_t ticket, uint8_
                      uint64_t capacity, uint64_t *size, unsigned depth) {
   uint64_t index;
   GCBlock b;
-  if (!size || depth > GC_MAX_DEPTH || !gc_find(m, ticket, &b, &index) || b.format != format)
+  if (!size || depth > GC_MAX_DEPTH || !gc_find(m, ticket, &b, &index) ||
+      gc_plain_format(b.format) != format)
     return GC_INVALID_OWNER;
   if (b.owners) {
     if (!data || capacity < 16)
@@ -518,11 +568,11 @@ static int gc_export(const GCMemory *m, uint64_t format, uint64_t ticket, uint8_
           uint64_t bytes;
           if (!gc_find(m, word, &child, &index))
             return GC_INVALID_OWNER;
-          int result = gc_export(m, child.format, word, data + n + 16, capacity - n - 16,
-                                 &bytes, depth + 1);
+          int result = gc_export(m, gc_plain_format(child.format), word, data + n + 16,
+                                 capacity - n - 16, &bytes, depth + 1);
           if (result)
             return result;
-          gc_write_be(data + n, child.format, 8);
+          gc_write_be(data + n, gc_plain_format(child.format), 8);
           gc_write_be(data + n + 8, bytes, 8);
           n += 16 + bytes;
         } else {
@@ -544,11 +594,9 @@ static int gc_export(const GCMemory *m, uint64_t format, uint64_t ticket, uint8_
     if (*size)
       memcpy(data, in, *size);
   } else if (gc_kind(format) == GC_TEXT) {
-    for (uint64_t i = 0; i < *size; i += 4) {
-      uint32_t point;
-      memcpy(&point, in + i, 4);
-      gc_write_be(data + i, point, 4);
-    }
+    uint64_t stride = gc_block_stride(b.format);
+    for (uint64_t i = 0; i < b.count; ++i)
+      gc_write_be(data + 4 * i, gc_scalar(in + i * stride, stride), 4);
   } else {
     for (uint64_t i = 0; i < *size; i += 8) {
       uint64_t word;
@@ -577,7 +625,7 @@ static int gc_view(const GCMemory *m, uint64_t format, const uint64_t *d, GCView
   } else {
     if (!gc_find(m, d[0], &view->block, &view->index))
       return GC_INVALID_OWNER;
-    if (view->block.format != format) {
+    if (gc_plain_format(view->block.format) != format) {
       // A dense map entry can lend a single immutable record, without
       // allocating a second record descriptor or exposing either ticket.
       if (gc_kind(format) != GC_RECORD || gc_kind(view->block.format) != GC_MAP ||
@@ -654,11 +702,8 @@ static const uint8_t *gc_data(const GCMemory *m, const GCView *view) {
 static uint64_t gc_lane(const uint8_t *data, uint64_t format, uint64_t lane) {
   if (gc_kind(format) == GC_BYTES)
     return *data;
-  if (gc_kind(format) == GC_TEXT) {
-    uint32_t word;
-    memcpy(&word, data, 4);
-    return word;
-  }
+  if (gc_kind(format) == GC_TEXT)
+    return gc_scalar(data, gc_block_stride(format));
   uint64_t word;
   memcpy(&word, data + lane * 8, 8);
   return word;
@@ -704,10 +749,9 @@ static int gc_less(const GCMemory *m, const GCBlock *b, uint64_t i, uint64_t j, 
   GCKey x = gc_string_key(m, a), y = gc_string_key(m, other);
   if (!x.data || !y.data)
     return 0;
-  for (uint64_t k = 0; k < x.size && k < y.size; k += 4) {
-    uint32_t first, second;
-    memcpy(&first, x.data + k, sizeof first);
-    memcpy(&second, y.data + k, sizeof second);
+  for (uint64_t k = 0; k < x.size && k < y.size; ++k) {
+    uint32_t first = gc_scalar(x.data + k * x.stride, x.stride);
+    uint32_t second = gc_scalar(y.data + k * y.stride, y.stride);
     if (first != second)
       return first < second;
   }
@@ -717,7 +761,7 @@ static int gc_less(const GCMemory *m, const GCBlock *b, uint64_t i, uint64_t j, 
 static void gc_swap(GCMemory *m, const GCBlock *b, uint64_t i, uint64_t j,
                     uint64_t *scratch) {
   uint8_t *a = gc_item(m, b, i), *other = gc_item(m, b, j);
-  uint64_t stride = gc_stride(b->format);
+  uint64_t stride = gc_block_stride(b->format);
   memcpy(scratch, a, stride);
   memcpy(a, other, stride);
   memcpy(other, scratch, stride);
@@ -750,7 +794,28 @@ static void gc_sort(GCMemory *m, const GCBlock *b, uint64_t lane, uint64_t order
 
 // Strict UTF-8. Size once before allocating, so a failed conversion or
 // reservation leaves both the source and all previous allocations intact.
-static int gc_utf8(GCMemory *m, const uint8_t *input, uint64_t size, uint64_t *ticket) {
+static int gc_utf8(GCMemory *m, const uint8_t *input, uint64_t size, uint64_t *ticket,
+                   int compact) {
+  if (compact) {
+    uint64_t i = 0;
+    for (; size - i >= 8; i += 8)
+      if (gc_word(input + i) & UINT64_C(0x8080808080808080))
+        break;
+    for (; i < size && input[i] < 128; ++i)
+      ;
+    if (i == size) {
+      int result = gc_alloc(m, gc_format(GC_TEXT, 1, 0) | GC_ASCII, size, ticket);
+      if (result)
+        return result;
+      GCBlock text;
+      gc_load(m, m->live - 1, &text);
+      if (size)
+        memcpy(m->region + text.offset, input, size);
+      text.count = size;
+      gc_save(m, m->live - 1, &text);
+      return 0;
+    }
+  }
   uint8_t *out = NULL;
   GCBlock *text = &m->source.block;
   *ticket = 0;
@@ -802,6 +867,14 @@ static int gc_emit(GCMemory *m, const GCView *v, uint64_t kind, uint64_t *out) {
     if (v->count)
       memcpy(m->sink + start, data, v->count);
     *out = v->count;
+  } else if (kind == GC_TEXT && (v->block.format & GC_ASCII)) {
+    uint64_t available = m->capacity - start;
+    uint64_t count = v->count > available ? available : v->count;
+    if (count)
+      memcpy(m->sink + start, data, count);
+    if (count != v->count)
+      return GC_OUTPUT_LIMIT;
+    *out = count;
   } else if (kind == GC_TEXT) {
     uint64_t cursor = start;
     for (uint64_t i = 0; i < v->count; ++i) {
@@ -861,7 +934,7 @@ int graphc_own_buffer(GCMemory *m, uint64_t kind, const uint8_t *data, uint64_t 
       (kind != GC_TEXT && kind != GC_BYTES && kind != GC_VECTOR))
     return GC_INVALID_OWNER;
   uint64_t ticket = 0;
-  int error = kind == GC_TEXT ? gc_utf8(m, data, size, &ticket)
+  int error = kind == GC_TEXT ? gc_utf8(m, data, size, &ticket, 0)
                               : graphc_import(m, gc_format(kind, 1, 0), data, size, &ticket);
   if (!error)
     memcpy(slot, &ticket, sizeof ticket);
@@ -892,13 +965,14 @@ static int gc_table(GCMemory *m, uint64_t command, GCView *v, uint64_t *frame) {
     int error = gc_view(m, gc_format(GC_TEXT, 1, 0), frame + 4, text);
     if (error)
       return error;
-    p = gc_lookup(m, b, gc_data(m, text), text->count * 4);
+    GCKey k = {gc_data(m, text), text->count, gc_block_stride(text->block.format)};
+    p = gc_lookup(m, b, k);
     arguments = 3;
   } else {
     GCKey k = gc_key(m, b, key);
     if (!k.data)
       return GC_INVALID_OWNER;
-    p = gc_lookup(m, b, k.data, k.size);
+    p = gc_lookup(m, b, k);
   }
   uint32_t entry = p.entry;
   switch (command) {
@@ -976,8 +1050,9 @@ static int gc_store(GCMemory *m, uint64_t command, GCView *v, uint64_t *frame) {
     return GC_BYTE_RANGE;
   if (kind == GC_TEXT && !gc_valid_scalar(*item))
     return GC_UNICODE;
-  if (push && b->count == b->capacity) {
-    int result = gc_grow(m, b, v->index, b->count + 1, 0);
+  int promote = (format & GC_ASCII) && *item >= 128;
+  if ((push && b->count == b->capacity) || promote) {
+    int result = gc_resize(m, b, v->index, b->count + push, !push, promote);
     if (result) {
       if (b->owners && gc_discard(m, (const uint8_t *)item, b->owners))
         return GC_INVALID_OWNER;
@@ -989,7 +1064,7 @@ static int gc_store(GCMemory *m, uint64_t command, GCView *v, uint64_t *frame) {
   if (!push && b->owners) {
     if (gc_replace(m, dst, item, b))
       return GC_INVALID_OWNER;
-  } else if (kind == GC_BYTES)
+  } else if (kind == GC_BYTES || (b->format & GC_ASCII))
     *dst = (uint8_t)*item;
   else if (kind == GC_TEXT) {
     uint32_t point = (uint32_t)*item;
@@ -1042,9 +1117,12 @@ int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS
   }
   case GC_ALLOC:
   case GC_TRY_ALLOC: {
-    if (gc_kind(frame[0]) == GC_RECORD)
+    uint64_t format = frame[0];
+    if (!gc_valid_format(format) || gc_kind(format) == GC_RECORD)
       return GC_INVALID_OWNER;
-    int result = gc_alloc(m, frame[0], frame[1], &frame[0]);
+    if (gc_kind(format) == GC_TEXT)
+      format |= GC_ASCII;
+    int result = gc_alloc(m, format, frame[1], &frame[0]);
     return command == GC_TRY_ALLOC && result == GC_ALLOCATION ? 0 : result;
   }
   default:
@@ -1107,7 +1185,8 @@ int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS
   case GC_AT: {
     if (frame[4] >= view->count)
       return GC_BOUNDS;
-    const uint8_t *data = gc_data(m, view) + frame[4] * gc_stride(format);
+    uint64_t physical = view->input ? format : b->format;
+    const uint8_t *data = gc_data(m, view) + frame[4] * gc_block_stride(physical);
     if (gc_nested(format)) {
       if (kind != GC_MAP)
         return gc_child(m, gc_word(data), frame);
@@ -1115,7 +1194,7 @@ int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS
       frame[1] = view->start + frame[4];
       frame[2] = 1;
     } else if (kind == GC_TEXT || kind == GC_BYTES)
-      frame[0] = gc_lane(data, format, 0);
+      frame[0] = gc_lane(data, physical, 0);
     else
       memcpy(frame, data, gc_stride(format));
     return 0;
@@ -1124,7 +1203,7 @@ int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS
   case GC_TRY_UTF8:
     if (kind != GC_BYTES)
       return GC_INVALID_OWNER;
-    result = gc_utf8(m, gc_data(m, view), view->count, frame);
+    result = gc_utf8(m, gc_data(m, view), view->count, frame, 1);
     return command == GC_TRY_UTF8 && result == GC_ALLOCATION ? 0 : result;
   case GC_EMIT:
     return gc_emit(m, view, kind, frame);
@@ -1167,9 +1246,10 @@ int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS
     result = gc_view(m, format, frame + 4, other);
     if (result)
       return result;
+    int promote = (b->format & GC_ASCII) && !(other->block.format & GC_ASCII) && other->count;
     result = other->count > UINT64_MAX - b->count
                  ? GC_ALLOCATION
-                 : gc_grow(m, b, view->index, b->count + other->count, 0);
+                 : gc_resize(m, b, view->index, b->count + other->count, 0, promote);
     if (result == GC_ALLOCATION && command == GC_TRY_EXTEND) {
       frame[0] = 0;
       return 0;
@@ -1180,8 +1260,18 @@ int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS
     result = gc_view(m, format, frame + 4, other);
     if (result)
       return result;
-    if (other->count)
-      memcpy(gc_item(m, b, b->count), gc_data(m, other), gc_stride(format) * other->count);
+    if (other->count) {
+      uint8_t *dst = gc_item(m, b, b->count);
+      const uint8_t *src = gc_data(m, other);
+      if (kind == GC_TEXT && !(b->format & GC_ASCII) && (other->block.format & GC_ASCII)) {
+        for (uint64_t i = 0; i < other->count; ++i) {
+          uint32_t point = src[i];
+          memcpy(dst + 4 * i, &point, sizeof point);
+        }
+      } else {
+        memcpy(dst, src, gc_block_stride(b->format) * other->count);
+      }
+    }
     b->count += other->count;
     gc_save(m, view->index, b);
     frame[0] = command == GC_TRY_EXTEND ? 1 : b->count;

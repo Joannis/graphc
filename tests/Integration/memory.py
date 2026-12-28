@@ -87,6 +87,26 @@ def seed(call):
             ["memory", "output"],
         ),
         function("read", [{"view": "string"}, "i64"], "i64", ["at", a, b]),
+        function(
+            "compact_text",
+            ["i64", "i64"],
+            "string",
+            ["let", ["alloc", "string", a],
+             ["let", ["mut", m, ["push", m, b]], ["move", item]]],
+        ),
+        function(
+            "try_promote",
+            ["i64"],
+            "string",
+            ["let", ["alloc", "string", a],
+             ["let", ["mut", m, ["let", ["push", m, 0],
+                                ["if", ["try_push", item, 0x1F98A], 0,
+                                 ["put", item, 0, 65]]]], ["move", item]]],
+        ),
+        function(
+            "utf8_input_slice", ["i64", "i64"], "string",
+            ["utf8", ["slice", ["input_view"], a, b]], ["input", "memory"],
+        ),
         function("replace", ["bytes", "i64", "i64"], "bytes", changed(["put", m, b, c])),
         function("range", ["i64", "i64"], "i64", ["each", ["range", a, b], 0, ["add", m, item]]),
         function("collect", ["i64"], "bytes", ["each", ["range", 0, a], allocation, append]),
@@ -304,6 +324,16 @@ def valid(call, ids):
     assert value("borrowed", tiny, 1, 0) == 0
     assert value("append", "a\0λ", "🙂e\u0301") == "a\0λ🙂e\u0301"
     assert value("read", "👩‍💻", 1) == 0x200D
+    assert value("compact_text", 128, 0, memory_bytes=176) == "\0"
+    assert execute("compact_text", 128, 0, memory_bytes=175, error=True)["error"] == "allocation"
+    assert value("try_promote", 2, memory_bytes=55) == "A"
+    promoted = execute("try_promote", 2, memory_bytes=56)
+    assert promoted["result"] == "\0🦊" and promoted["memory"]["peak_bytes"] == 56
+    assert value("utf8_input_slice", 1, 4, input="!a\0bc!") == "a\0bc"
+    assert value("utf8_input_slice", 1, 7, input="!e\u0301🦊!") == "e\u0301🦊"
+    assert value("utf8_input_slice", 0, 0, input="") == ""
+    assert execute("utf8_input_slice", 0, 2, input=buffer(b"\xc0\x80"),
+                   error=True)["error"] == "unicode"
     text = execute("unicode", "✨\0", 0x10FFFF)
     assert text["output"]["data"] == "✨\0\U0010ffff" and text["result"] == 8
     assert value("replace", tiny, 0, 255) == buffer([255])

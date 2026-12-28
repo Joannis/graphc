@@ -86,7 +86,7 @@ struct SymbolicCollection {
 struct SymbolicArena {
   struct Block {
     SymbolicCollection values;
-    Term capacity, alive;
+    Term capacity, alive, stride;
     // Conservative across both arms of conditionals and unrolled steps.
     size_t maxLength = 0;
     // Local tables have a bounded number of insertions. Keep their dense
@@ -107,6 +107,8 @@ struct SymbolicArena {
   void charge(const Term &live, const Term &bytes);
   void release(Block &, const Term &live);
   Term grow(Block &, const Term &live, const Term &minimum, bool exact);
+  Term growText(Block &, const Term &live, const Term &minimum, bool exact,
+                const Term &promote);
 };
 
 // The domain uses canonical input frames and immutable storage arrays. Both

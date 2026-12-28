@@ -134,7 +134,7 @@ static int read_collection(const struct spec *type, const struct gc_argument *ar
 static int collection_result(const struct spec *type, uint64_t owner, FILE *out) {
   uint64_t format = type->format, slot;
   GCBlock block;
-  if (!gc_find(&arena, owner, &block, &slot) || block.format != format ||
+  if (!gc_find(&arena, owner, &block, &slot) || gc_plain_format(block.format) != format ||
       block.owners != type->owners)
     return 0;
   uint64_t count = block.count;
@@ -153,7 +153,7 @@ static int collection_result(const struct spec *type, uint64_t owner, FILE *out)
   for (uint64_t i = 0; i < count; ++i) {
     int64_t words[GC_MAX_LANES];
     for (unsigned j = 0; j < item->width; ++j) {
-      uint64_t word = gc_lane(gc_item(&arena, &block, i), format, j);
+      uint64_t word = gc_lane(gc_item(&arena, &block, i), block.format, j);
       memcpy(words + j, &word, 8);
     }
     if (!out && !valid_item(item, words))

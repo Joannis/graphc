@@ -33,8 +33,7 @@ void SymbolicArena::charge(const Term &live, const Term &bytes) {
 
 void SymbolicArena::release(Block &block, const Term &live) {
   auto &z = limit.ctx();
-  auto cost = z.bv_val(gc_cost(block.values.type.storageFormat()), 64);
-  auto size = z.bv_val(GC_DESCRIPTOR_BYTES, 64) + block.capacity * cost;
+  auto size = z.bv_val(GC_DESCRIPTOR_BYTES, 64) + block.capacity * block.stride;
   used = z3::ite(live && block.alive, used - size, used);
   block.alive = block.alive && !live;
 }
@@ -44,6 +43,8 @@ void SymbolicArena::release(Block &block, const Term &live) {
 // fail without wrapping an intermediate byte count.
 Term SymbolicArena::grow(Block &block, const Term &live, const Term &minimum, bool exact) {
   auto &z = limit.ctx();
+  if (block.values.type.kind() == Kind::Text)
+    return growText(block, live, minimum, exact, z.bool_val(false));
   auto stride = gc_cost(block.values.type.storageFormat());
   auto cost = z.bv_val(stride, 64);
   auto &capacity = block.capacity;
@@ -71,6 +72,31 @@ Term SymbolicArena::grow(Block &block, const Term &live, const Term &minimum, bo
   return fits;
 }
 
+Term SymbolicArena::growText(Block &block, const Term &live, const Term &minimum, bool exact,
+                             const Term &promote) {
+  auto &z = limit.ctx();
+  auto one = z.bv_val(1, 64);
+  auto wide = z.bv_val(4, 64);
+  auto stride = z3::ite(promote, wide, block.stride);
+  auto capacity = block.capacity;
+  auto oldBytes = capacity * block.stride;
+  auto available = limit - used + oldBytes;
+  auto maximum = z3::ite(stride == one, available, z3::lshr(available, 2));
+  auto fits = z3::ule(capacity, maximum) && z3::ule(minimum, maximum);
+  auto target = minimum;
+  if (!exact) {
+    auto extra = maximum - capacity;
+    auto growth = z3::ite(z3::ule(capacity, extra), capacity, z3::lshr(extra + 1, 1));
+    target = z3::ite(z3::ult(minimum, capacity + growth), capacity + growth, minimum);
+  }
+  target = z3::ite(z3::ugt(minimum, capacity), target, capacity);
+  auto active = live && fits;
+  charge(active, target * stride - oldBytes);
+  block.capacity = z3::ite(active, target, capacity);
+  block.stride = z3::ite(active, stride, block.stride);
+  return fits;
+}
+
 // The contract arguments retain the pre-state. The execution uses a
 // distinct arena tag for each imported sequence. Typed loans in the body
 // alias that block and copies snapshot the writes at the time of copying.
@@ -85,8 +111,9 @@ Term Translation::execute(const Function &fn, Term &live) {
             fn.body);
     arena->charge(live, size);
     auto id = arena->next++;
-    arena->blocks.emplace(
-        id, SymbolicArena::Block{source, source.length, live, MaxProofIterations + 1});
+    arena->blocks.emplace(id,
+                          SymbolicArena::Block{source, source.length, live,
+                                               z.bv_val(stride, 64), MaxProofIterations + 1});
     arguments[pos] = z3::concat(z.bv_val(static_cast<uint64_t>(id), 64),
                                 z3::concat(z.bv_val(0, 64), source.length));
   }
@@ -166,6 +193,7 @@ Term Translation::selectValue(const Type &type, const Term &condition, const Ter
   arena->blocks.emplace(id, SymbolicArena::Block{std::move(values),
                                                  z3::ite(condition, a.capacity, b.capacity),
                                                  z3::ite(condition, a.alive, b.alive),
+                                                 z3::ite(condition, a.stride, b.stride),
                                                  std::max(a.maxLength, b.maxLength)});
   return out;
 }
@@ -193,7 +221,9 @@ Term Translation::allocate(const Expr &allocation, const Terms &args, const Term
     throw Error("unsupported", "expected a flat collection allocation");
   auto free = arena->limit - arena->used;
   auto header = z.bv_val(GC_DESCRIPTOR_BYTES, 64);
-  auto stride = gc_cost(allocation.type.storageFormat());
+  auto stride = !text && allocation.type.kind() == Kind::Text
+                    ? 1
+                    : gc_cost(allocation.type.storageFormat());
   auto cost = z.bv_val(stride, 64);
   auto fits =
       z3::ule(capacity, z.bv_val((MaxMemoryBytes - GC_DESCRIPTOR_BYTES) / stride, 64)) &&
@@ -207,7 +237,7 @@ Term Translation::allocate(const Expr &allocation, const Terms &args, const Term
   auto &block =
       arena->blocks
           .emplace(id, SymbolicArena::Block{SymbolicCollection(z, allocation.type, id),
-                                            capacity, active})
+                                            capacity, active, cost})
           .first->second;
   block.values.length = z.bv_val(uint64_t(count), 64);
   block.maxLength = count;
@@ -358,9 +388,13 @@ Term Translation::mutate(const Expr &expr, const Terms &args, const Term *result
     auto *source = arena->source(slots::slice(from, 0, 1));
     auto offset = slots::slice(from, 1, 1);
     auto count = slots::slice(from, 2, 1);
-    if (source == &block || (!source && !input))
+    if (source == &block || (!source && (!input || seq.type.kind() == Kind::Text)))
       throw Error("unsupported", "bulk copy needs a distinct source");
-    auto fits = arena->grow(block, live, seq.length + count, false);
+    auto minimum = seq.length + count;
+    auto fits = seq.type.kind() == Kind::Text
+                    ? arena->growText(block, live, minimum, false,
+                                      source->stride != z.bv_val(1, 64) && count != zero)
+                    : arena->grow(block, live, minimum, false);
     if (expr.op == Op::Extend)
       require(live, fits, "allocation", record, expr);
     uint64_t upper;
@@ -396,8 +430,12 @@ Term Translation::mutate(const Expr &expr, const Terms &args, const Term *result
     require(live, slots::unicode(value), "unicode", record, expr);
     packed = value.extract(20, 0);
   }
-  auto fits = push ? growOne(seq.length + 1) : z.bool_val(true);
-  if (expr.op == Op::Push)
+  bool textWrite = seq.type.kind() == Kind::Text;
+  auto fits = textWrite ? arena->growText(block, live, push ? seq.length + 1 : seq.length,
+                                          !push, z3::uge(value, z.bv_val(128, 64)))
+              : push    ? growOne(seq.length + 1)
+                        : z.bool_val(true);
+  if (expr.op == Op::Push || (textWrite && !push))
     require(live, fits, "allocation", record, expr);
   auto write = live && fits;
   if (seq.writes.empty())

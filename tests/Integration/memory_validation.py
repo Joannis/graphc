@@ -34,6 +34,10 @@ def samples():
         create("swap", ["i64"], "bytes", ["fold", 4, a,
                ["bytes_literal", "a"], ["bytes_literal", "bc"]], effects=memory),
         create("decode", ["bytes"], "string", ["utf8", a], effects=memory),
+        create("asciiText", [], "string",
+               ["let", ["alloc", "string", 3],
+                ["let", ["mut", local, ["push", local, 0]], ["move", ["local", 1]]]],
+               effects=memory),
         create("make", ["string", nums], row, make, effects=memory),
         create("attempt", ["string", nums], "i64",
                ["try_alloc", make, ["memory_used"], ["memory_peak"]], effects=memory),
@@ -129,6 +133,8 @@ def main(tools, root):
         assert execute("middle", 1, 3, input="01234")["output"]["data"] == "A123B"
         assert execute("both", {"hex":"41"})["output"]["data"] == "AA"
         assert execute("either", memory_bytes=49)["result"] == {"hex":""}
+        assert execute("asciiText", memory_bytes=51)["result"] == "\0"
+        assert execute("asciiText", memory_bytes=50, error=True)["error"] == "allocation"
         assert execute("swap", 4, memory_bytes=100)["memory"]["peak_bytes"] == 100
         assert execute("push", 4, memory_bytes=52)["result"] == {"hex":"00010203"}
         assert "error" in execute("swap", 4, memory_bytes=99, error=True)
