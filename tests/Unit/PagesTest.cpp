@@ -224,8 +224,10 @@ TEST(Pages, LogicalByteThresholdCountsCopiesAndMetadataAcrossDrafts) {
   const auto right = encode((first.id < named.id ? named : first).bindingData()).size();
   EXPECT_EQ(sql(tmp, "SELECT length(data) FROM page_notes"), left + right + 8);
   const auto prefixes = "SELECT count(*) FROM page_notes WHERE hex(substr(data,1,4))="
-      "printf('%08X'," + std::to_string(left) + ") AND hex(substr(data,"
-      + std::to_string(5 + left) + ",4))=printf('%08X'," + std::to_string(right) + ")";
+                        "printf('%08X'," +
+                        std::to_string(left) + ") AND hex(substr(data," +
+                        std::to_string(5 + left) + ",4))=printf('%08X'," +
+                        std::to_string(right) + ")";
   EXPECT_EQ(sql(tmp, prefixes.c_str()), 1);
   Store again(tmp.file);
   auto view = again.head();
@@ -262,7 +264,6 @@ TEST(Pages, DetectManifestPayloadAndMetadataCorruption) {
     EXPECT_THROW((void)store.head().nodes(), Error) << patch;
   }
 }
-
 
 } // namespace
 } // namespace graphc::test

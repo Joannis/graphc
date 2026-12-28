@@ -53,9 +53,9 @@ def terminal(client, identifier):
 
 def task_id(result):
     assert result["resultType"] == "task" and result["status"] == "working", result
-    assert result["ttlMs"] > 0 and result["pollIntervalMs"] > 0
-    assert datetime.datetime.fromisoformat(result["createdAt"]).tzinfo is not None
-    assert datetime.datetime.fromisoformat(result["lastUpdatedAt"]).tzinfo is not None
+    assert result["ttlMs"] is None and result["pollIntervalMs"] > 0
+    for key in ("createdAt", "lastUpdatedAt"):
+        assert datetime.datetime.fromisoformat(result[key].replace("Z", "+00:00")).tzinfo is not None
     assert not any(key in result for key in ("content", "result", "error")), result
     return result["taskId"]
 
@@ -74,12 +74,17 @@ def discovery_and_retention(bin_dir, root, supported):
             assert unchanged["resultType"] == "complete" and baseline.value(unchanged)["ok"]
             request_error(client, "tasks/get", -32601, {"taskId": "not-present"})
             return {"advertised": False, "ordinary_result": "complete"}
+        timed = params(baseline.tool_params("verify"))
+        timed["_meta"]["graphc/timeoutMs"] = 60000
+        ordinary = client.rpc("tools/call", timed)
+        assert ordinary["resultType"] == "complete" and baseline.value(ordinary)["ok"]
         known = []
         for _ in range(24):
             identifier = task_id(tool(client, "verify"))
             known.append(identifier)
             completed = terminal(client, identifier)
             assert completed["status"] == "completed" and baseline.value(completed["result"])["ok"]
+            assert completed["ttlMs"] >= 300_000
         assert len(set(known)) == 24
         overflow = tool(client, "verify")
         assert overflow["resultType"] == "complete" and baseline.value(overflow)["ok"]

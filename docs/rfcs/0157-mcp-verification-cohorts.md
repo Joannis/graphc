@@ -1,4 +1,4 @@
-# RFC 0153 — Coalesce overlapping verification on an immutable snapshot
+# RFC 0157 — Coalesce overlapping verification on an immutable snapshot
 
 Adjacent MCP requests on one stdio connection can ask for the same
 whole-graph verification before the first returns. On a committed graph with
@@ -11,6 +11,9 @@ arguments and an already present snapshot pin. Launch policy, grants, toolchain
 and runtime options are fixed for the session. Only persistent-cache sessions
 without capability grants are eligible. Branches, drafts, targeted and module
 views, per-request deadlines, and negotiated MCP Tasks take the normal path.
+Automatic mutation testing must be switched off by the launcher or by setting
+`mutation_testing: false` on the request. Mutation reports describe the work
+performed for each verification request.
 
 A cohort retains at most one report up to 256 KiB. It closes when verification
 finishes and does not serve later requests. A result is eligible only when it

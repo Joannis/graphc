@@ -79,7 +79,8 @@ def pure_burst(bin_dir, workspace, expected_mode):
     unchanged_prefix = len(scaled_changes(16))
     snapshot = seed(bin_dir / "graphc", db, fixture[unchanged_prefix:], "release")
     assert snapshot > previous
-    command = [bin_dir / "graph-mcp", "--db", db, "--structured-only", "--policy", "release"]
+    standard_command = [bin_dir / "graph-mcp", "--db", db, "--structured-only", "--policy", "release"]
+    command = [*standard_command, "--no-mutation-testing"]
     request = tool_params("verify", snapshot=snapshot, verbose=True)
     measurements = []
     with PipelinedClient(command, timeout=60) as client:
@@ -117,9 +118,14 @@ def pure_burst(bin_dir, workspace, expected_mode):
             assert report_content(reports[1]) != expected
         implicit = tool_params("verify", verbose=True)
         timed = {**request, "_meta": {"graphc/timeoutMs": 60000}}
+        independent = verified_batch(client, [timed] * 8)
+        report_all_independent(independent)
+        assert all(report_content(report) == expected for report in independent)
+        assert all(not report["stats"]["query_executions"] for report in independent)
+        independent_validations = sum(map(validations, independent))
         tx = call(client, "begin")["tx"]
         draft = tool_params("verify", tx=tx, verbose=True)
-        for distinct in (implicit, timed, draft):
+        for distinct in (implicit, draft):
             report_all_independent(verified_batch(client, [distinct] * 2))
         call(client, "abort", tx=tx)
 
@@ -159,8 +165,18 @@ def pure_burst(bin_dir, workspace, expected_mode):
         fresh = verified_batch(client, [request] * 2)
         assert all(report_content(report) == expected for report in fresh)
         assert all(not coalesced(report) and report["stats"]["query_executions"] > 0 for report in fresh)
+    if expected_mode == "cohort":
+        with PipelinedClient(standard_command, timeout=60) as client:
+            with_mutations = verified_batch(client, [request] * 2)
+            report_all_independent(with_mutations)
+            assert all(report["mutation_testing"]["status"] == "completed" for report in with_mutations)
+            opted_out = {**request, "arguments": {**request["arguments"], "mutation_testing": False}}
+            reports = verified_batch(client, [opted_out] * 4)
+            assert [coalesced(report) for report in reports] == [0, 1, 1, 1]
+            assert all(report_content(report) == expected for report in reports)
     return {"obligations": expected["obligations"], "batches_ms_and_validations": measurements,
             "p50_ms": round(median(row[0] for row in measurements), 3),
+            "independent_batch_cache_validations": independent_validations,
             "fresh_queries": [report["stats"]["query_executions"] for report in fresh],
             "independent": ["sequential", "different snapshots", "different policies", "implicit head",
                             "draft", "timed", "errors", "unsatisfied policy", "cancelled", "grants", "no cache"] +
@@ -172,7 +188,8 @@ def effectful_burst(bin_dir, workspace):
     for fixture in ("html", "sensor"):
         db = workspace / f"{fixture}.sqlite"
         snapshot = seed(bin_dir / "graphc", db, json.loads((EXAMPLES / f"{fixture}.json").read_text())["changes"])
-        command = [bin_dir / "graph-mcp", "--db", db, "--structured-only", "--policy", "tested"]
+        command = [bin_dir / "graph-mcp", "--db", db, "--structured-only", "--policy", "tested",
+                   "--no-mutation-testing"]
         request = tool_params("verify", snapshot=snapshot, verbose=True)
         with PipelinedClient(command, timeout=60) as client:
             expected = report_content(value(client.rpc("tools/call", request)))

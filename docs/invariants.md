@@ -89,6 +89,10 @@
   for cached and direct walks, including repeated loop traversals.
 - A reusable result is justified by all relevant reads, environment, toolchain and options.
   When the set of inputs is uncertain, recompute or reject the operation.
+- Share [overlapping verification](rfcs/0157-mcp-verification-cohorts.md)
+  only for a pure immutable snapshot under identical settings. Account for
+  verification work on the request that performed it. Keep MCP task handles
+  scoped to their stdio connection and cancellation scoped to the matching call.
 - Follow every by-value layout declaration to its leaves. Validate the exact
   direct edges and reject cycles and overlarge expanded types.
 - Shared layout edges in a function signature affect its callers even when

@@ -1,6 +1,6 @@
 #include "../Project.h"
+#include "TaskStore.h"
 #include "VerificationCohort.h"
-#include "task_store.h"
 #include "graphc/API/JSON.h"
 #include <algorithm>
 #include <atomic>
@@ -333,9 +333,11 @@ public:
       } else if (!legacy || method == "server/discover") {
         return error(id, -32602, "Missing protocol metadata or initialize handshake");
       }
-      const auto *extensions = clientCapabilities ? clientCapabilities->find("extensions") : nullptr;
+      const auto *extensions =
+          clientCapabilities ? clientCapabilities->find("extensions") : nullptr;
       const auto *tasksExtension = extensions ? extensions->find(TasksExtension) : nullptr;
-      const bool taskClient = tasksExtension && std::holds_alternative<Object>(tasksExtension->data) &&
+      const bool taskClient = tasksExtension &&
+                              std::holds_alternative<Object>(tasksExtension->data) &&
                               tasksExtension->object().empty();
       auto catalogResult = [&](Object result) {
         if (modern) {
@@ -356,7 +358,8 @@ public:
              {"_meta", Object{{"io.modelcontextprotocol/serverInfo", Server}}},
              {"instructions", instructions()}});
       }
-      if (modern && (method == "tasks/get" || method == "tasks/cancel" || method == "tasks/update"))
+      if (modern &&
+          (method == "tasks/get" || method == "tasks/cancel" || method == "tasks/update"))
         return taskRequest(id, method, params, taskClient, queue);
       if (method == "ping")
         return success(id, {}, modern);
@@ -388,26 +391,37 @@ public:
       }
       const CallLane lane = dispatchLane(name, args);
       // Task handles and any off-lane reads retain independent verification results.
-      auto cohort = taskClient || lane != CallLane::Ordered ? cohorts.join({})
-                                                          : verificationCohort(name, args, deadline);
-      if (taskClient && deadline == NoDeadline && (name == "graph.execute" || name == "graph.verify")) {
+      auto cohort = taskClient || lane != CallLane::Ordered
+                        ? cohorts.join({})
+                        : verificationCohort(name, args, deadline);
+      if (taskClient && deadline == NoDeadline &&
+          (name == "graph.execute" || name == "graph.verify")) {
         if (auto task = tasks.create()) {
           auto taskId = task->id;
-          if (!queue.push(taskQueueID(taskId), [this, id, name, args, compact, lane, taskId](const auto &cancel) {
-                tasks.settle(taskId, invokeTool(id, name, args, compact, true, lane, cancel, NoDeadline, {}));
-                return std::nullopt;
-              }, lane, std::nullopt)) {
+          if (!queue.push(
+                  taskQueueID(taskId),
+                  [this, id, name, args, compact, lane, taskId](const auto &cancel) {
+                    tasks.settle(taskId, invokeTool(id, name, args, compact, true, lane,
+                                                    cancel, NoDeadline, {}));
+                    return std::nullopt;
+                  },
+                  lane, std::nullopt)) {
             tasks.discard(taskId);
-            return toolError(id, Error("rate_limit", "too many queued tool calls"), compact, modern);
+            return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
+                             modern);
           }
           task->seed["resultType"] = "task";
           return success(id, std::move(task->seed), true);
         }
       }
-      if (!queue.push(id, [this, id, name, args, compact, modern, lane, deadline,
-                           cohort = std::move(cohort)](const auto &cancel) {
-            return invokeTool(id, name, args, compact, modern, lane, cancel, deadline, cohort);
-          }, lane, std::move(expiration)))
+      if (!queue.push(
+              id,
+              [this, id, name, args, compact, modern, lane, deadline,
+               cohort = std::move(cohort)](const auto &cancel) {
+                return invokeTool(id, name, args, compact, modern, lane, cancel, deadline,
+                                  cohort);
+              },
+              lane, std::move(expiration)))
         return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
                          modern);
       return std::nullopt;
@@ -419,15 +433,14 @@ public:
   }
 
 private:
-  static Value taskQueueID(const std::string &id) {
-    return Array{TasksExtension, id};
-  }
+  static Value taskQueueID(const std::string &id) { return Array{TasksExtension, id}; }
 
   Value taskRequest(const Value &id, std::string_view method, const Value &params,
                     bool taskClient, SessionQueue &queue) {
     if (!taskClient)
       return error(id, -32021, "Missing required client capability",
-                   Object{{"requiredCapabilities", Object{{"extensions", Object{{TasksExtension, Object{}}}}}}});
+                   Object{{"requiredCapabilities",
+                           Object{{"extensions", Object{{TasksExtension, Object{}}}}}}});
     const auto &taskId = params.at("taskId").string();
     if (method == "tasks/get") {
       if (auto result = tasks.get(taskId))
@@ -465,10 +478,12 @@ private:
   verificationCohort(std::string_view name, const Value &args,
                      RequestClock::time_point deadline) {
     const auto *pin = args.find("snapshot");
+    const auto *mutationTesting = args.find("mutation_testing");
     if (name == "graph.verify" && deadline == NoDeadline && snapshotReader &&
         options.cache == CacheMode::Persistent && !options.grants && pin &&
         std::holds_alternative<int64_t>(pin->data) && !args.find("tx") &&
-        !args.find("branch") && !args.find("id") && !args.find("module")) {
+        !args.find("branch") && !args.find("id") && !args.find("module") &&
+        (!options.mutationTesting || (mutationTesting && *mutationTesting == Value(false)))) {
       try {
         if (snapshotReader->containsSnapshot(pin->integer()))
           return cohorts.join(json(args));
@@ -479,11 +494,11 @@ private:
     return cohorts.join({});
   }
 
-  std::optional<Value> invokeTool(const Value &id, std::string_view name, const Value &args,
-                                 bool compact, bool modern, CallLane lane,
-                                 const std::atomic<bool> &cancel,
-                                 RequestClock::time_point deadline,
-                                 const std::shared_ptr<VerificationCohorts::Cohort> &cohort) {
+  std::optional<Value>
+  invokeTool(const Value &id, std::string_view name, const Value &args, bool compact,
+             bool modern, CallLane lane, const std::atomic<bool> &cancel,
+             RequestClock::time_point deadline,
+             const std::shared_ptr<VerificationCohorts::Cohort> &cohort) {
     try {
       {
         std::lock_guard lock(rateMutex);

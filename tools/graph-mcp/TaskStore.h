@@ -24,9 +24,7 @@ public:
   std::optional<Handle> create() {
     std::lock_guard lock(mutex);
     const auto now = Clock::now();
-    std::erase_if(records, [&](const auto &item) {
-      return !item.second.working() && now >= item.second.created + Retention;
-    });
+    std::erase_if(records, [&](const auto &item) { return item.second.expired(now); });
     if (records.size() == MaxTasks)
       return std::nullopt;
     for (;;) {
@@ -46,13 +44,13 @@ public:
   bool contains(std::string_view id) {
     std::lock_guard lock(mutex);
     auto it = records.find(id);
-    return it != records.end() && Clock::now() < it->second.created + Retention;
+    return it != records.end() && !it->second.expired(Clock::now());
   }
 
   std::optional<Object> get(std::string_view id) {
     std::lock_guard lock(mutex);
     auto it = records.find(id);
-    if (it == records.end() || Clock::now() >= it->second.created + Retention)
+    if (it == records.end() || it->second.expired(Clock::now()))
       return std::nullopt;
     return describe(it->first, it->second);
   }
@@ -85,6 +83,9 @@ private:
     Record(Clock::time_point now, std::chrono::system_clock::time_point wall)
         : created(now), updated(now), wall(wall) {}
     bool working() const { return status == Status::Working; }
+    bool expired(Clock::time_point now) const {
+      return !working() && now >= updated + Retention;
+    }
     Clock::time_point created, updated;
     std::chrono::system_clock::time_point wall;
     Status status = Status::Working;
@@ -95,7 +96,8 @@ private:
     const auto time = std::chrono::system_clock::to_time_t(when);
     std::tm utc{};
     char text[24]{};
-    if (!gmtime_r(&time, &utc) || !std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &utc))
+    if (!gmtime_r(&time, &utc) ||
+        !std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &utc))
       throw Error("system_time", "MCP task timestamp is outside the supported range");
     return text;
   }
@@ -103,18 +105,27 @@ private:
   static Object describe(std::string_view id, const Record &record) {
     const auto elapsed = std::chrono::duration_cast<std::chrono::system_clock::duration>(
         record.updated - record.created);
+    Value ttl;
+    if (!record.working())
+      ttl = std::chrono::ceil<std::chrono::milliseconds>(record.updated - record.created +
+                                                         Retention)
+                .count();
     Object value{{"taskId", std::string(id)},
                  {"createdAt", timestamp(record.wall)},
                  {"lastUpdatedAt", timestamp(record.wall + elapsed)},
-                 {"ttlMs", std::chrono::duration_cast<std::chrono::milliseconds>(Retention).count()},
+                 {"ttlMs", std::move(ttl)},
                  {"pollIntervalMs", PollInterval.count()}};
     switch (record.status) {
-    case Status::Working: value["status"] = "working"; break;
+    case Status::Working:
+      value["status"] = "working";
+      break;
     case Status::Completed:
       value["status"] = "completed";
       value["result"] = record.detail;
       break;
-    case Status::Cancelled: value["status"] = "cancelled"; break;
+    case Status::Cancelled:
+      value["status"] = "cancelled";
+      break;
     case Status::Failed:
       value["status"] = "failed";
       value["error"] = record.detail;

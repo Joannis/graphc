@@ -1,4 +1,4 @@
-# RFC 0152 — MCP Tasks for GraphC stdio
+# RFC 0156 — MCP Tasks for GraphC stdio
 
 GraphC advertises the 2026-07-28 [MCP Tasks extension][specification] when it
 serves `graph.execute` or `graph.verify`. A client declares the extension in
@@ -15,10 +15,11 @@ acknowledge the supplied response map. Cancellation removes queued work or
 signals the active worker through the existing cancellation path. Already
 completed effects are retained.
 
-A connection keeps at most 24 handles for five minutes. When the registry is
-full the server can service eligible calls synchronously through the same
-scheduler. Polling is available while work runs. This transport's state lasts
-for the connected stdio process. EOF follows the existing queued-work and worker
+A connection keeps at most 24 handles. Pending and running calls keep their
+handles so they can be polled or cancelled. Terminal results remain available
+for five minutes after settlement. When the registry is full the server can
+service eligible calls synchronously through the same scheduler.
+The registry belongs to the stdio process. EOF follows the existing queued-work and worker
 shutdown policy and a new process will reject old handles. Cross-process task
 resumption and unsolicited status notifications are outside this stdio scope.
 

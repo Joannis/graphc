@@ -30,8 +30,8 @@ public:
     return cohort;
   }
 
-  static void finish(const std::shared_ptr<Cohort> &cohort, const Value &result,
-                     Store &store, SnapshotID pin, bool cancelled) {
+  static void finish(const std::shared_ptr<Cohort> &cohort, const Value &result, Store &store,
+                     SnapshotID pin, bool cancelled) {
     if (!cohort->open.exchange(false) || cohort.use_count() == 1 || cancelled)
       return;
     // Coalescing is an optimization. If eligibility cannot be established,
