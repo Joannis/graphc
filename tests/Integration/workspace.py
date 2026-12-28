@@ -394,7 +394,12 @@ def protocol(directory):
         client.call("package_add", if_review=draft["review"], **args)
         draft = client.call("package_upgrade", **dict(args, range="0.1.0"))
         client.call("package_upgrade", if_review=draft["review"], **dict(args, range="0.1.0"))
-        assert client.call("package_test", member="alpha")["checked"] == 2
+        tested = client.call("package_test", member="alpha")
+        assert tested["checked"] == 2
+        alpha = next(row for row in tested["members"] if row["name"] == "alpha")
+        assert alpha["mutation_testing"]["subjects"]
+        skipped = client.call("package_test", member="alpha", mutation_testing=False)
+        assert all("mutation_testing" not in row for row in skipped["members"])
         plan = client.call("package_preview")
         built = client.call("package_build", locked=True, if_review=plan["review"])
         audit = client.call("package_audit")

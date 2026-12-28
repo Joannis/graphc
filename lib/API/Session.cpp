@@ -609,7 +609,7 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
     Engine engine(store, moduleSnapshot(snapshot, root), options.cache);
     auto report = api::run(engine, options, op, args).object();
     auto baseline = store.predecessor(snapshot);
-    reportMutationTests(report, store, engine.view(), baseline ? &*baseline : nullptr, options,
+    reportMutationTests(report, engine.view(), baseline ? &*baseline : nullptr, options,
                         args);
     report["source_snapshot"] = snapshot.digest().hex();
     report["module"] = root.str();
@@ -659,7 +659,7 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
     auto result = api::run(engine, options, op, args);
     if (op == "graph.verify") {
       auto baseline = store.predecessor(snapshot);
-      reportMutationTests(std::get<Object>(result.data), store, snapshot,
+      reportMutationTests(std::get<Object>(result.data), snapshot,
                           baseline ? &*baseline : nullptr, options, args);
     }
     return result;

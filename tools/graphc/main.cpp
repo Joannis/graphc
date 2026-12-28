@@ -298,7 +298,7 @@ Value verifyStore(int argc, char **argv) {
   auto report =
       verify(engine, options.policy, options.jobs).value(engine, read.verbose).object();
   auto baseline = store.predecessor(source);
-  reportMutationTests(report, store, engine.view(), baseline ? &*baseline : nullptr, options);
+  reportMutationTests(report, engine.view(), baseline ? &*baseline : nullptr, options);
   read.view.describe(report, source);
   report["triple"] = options.target.triple;
   return report;

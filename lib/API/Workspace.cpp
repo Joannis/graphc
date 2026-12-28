@@ -161,7 +161,8 @@ struct Build {
     return addBundled(cache, options, imports, counts, artifacts);
   }
 
-  Object assemblePackages(Lockfile &solution, bool verbose) {
+  Object assemblePackages(Lockfile &solution, const Value &args) {
+    const bool verbose = flag(args, "verbose");
     std::vector<Release> catalog;
     std::set<std::string> done;
     for (const auto &[name, r] : solution.packages)
@@ -179,6 +180,7 @@ struct Build {
         if (!m.dependencies.empty())
           packages::internal::linkSource(tx, resolve(m, catalog),
                                          [&](Digest d) { return read(d); });
+        auto dependencies = tx.preview();
         auto module = assemble(tx, item);
         auto snapshot = tx.preview();
         auto summary = verifyGraph(cache, snapshot, options, Policy::Tested, counts);
@@ -207,6 +209,9 @@ struct Build {
           summary["classification_checks"] = std::move(checked);
         auto artifact = pack(snapshot, m);
         auto &release = artifact.release;
+        if (selection == name || !pins || !pins->packages.contains(name) ||
+            pins->packages.at(name).digest != release.digest)
+          reportMutationTests(summary, snapshot, &dependencies, options, args);
         solution.packages.at(name) = release;
         catalog.push_back(release);
         summary["version"] = m.version.str();
@@ -295,7 +300,7 @@ Value workspace(std::string_view op, const SessionOptions &options, const Value 
       return built;
   }
   auto solution = run.select();
-  auto result = run.assemblePackages(solution, flag(args, "verbose"));
+  auto result = run.assemblePackages(solution, args);
   if (!result.at("ok").boolean())
     return result;
   auto digest = solution.digest();

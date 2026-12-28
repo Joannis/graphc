@@ -353,7 +353,7 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                 {"unchanged", changes.empty()},
                 {"written", publish}};
   if (!browser && (publish || op == "graph.app_test" || op == "graph.app_preview"))
-    reportMutationTests(result, *store, graph, &base, options, args);
+    reportMutationTests(result, graph, &base, options, args);
   if (adapterPolicy)
     result["adapter_policy"] = adapterPolicy->hex();
   if (!report.analyses.empty())

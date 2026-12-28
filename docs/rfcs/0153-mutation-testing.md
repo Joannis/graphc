@@ -1,7 +1,7 @@
 # RFC 0153 — Mutation testing and regression test generation
 
 `graph.mutation_test` evaluates a selected local function on a committed view
-or a transaction draft. Verification, graph commits and native application
+or a transaction draft. Verification, graph commits and native application and package
 authoring checks also give mutation feedback by default after successful
 ordinary verification.
 
@@ -11,7 +11,8 @@ Check up to four changed local functions in UUID order, with up to four
 candidates and one regression suggestion per function. Compare a draft with
 its base and a committed view with its first parent. A targeted
 `graph.verify` request checks the selected function. Application authoring
-compares the elaborated graph with the project store. Report the other changed
+compares the elaborated graph with the project store. Package workspaces check
+local source functions in changed or explicitly selected members. Report the other changed
 functions in `remaining`, and use the explicit operation for deeper coverage.
 Automatic checks allow up to 16 affected tests per function and cap each
 solver call at 250 ms, subject to the launcher's lower limit.
@@ -71,7 +72,7 @@ result. With `stage: true`, require a transaction and stage those same test
 creations through `graph.batch`. The regular draft checks and publication
 policy apply. Mutant bodies never become draft edits or committed revisions.
 
-All native execution follows the existing isolated worker path. The operation
-can populate the ordinary test, compiler and equivalence caches. It uses
-existing query identities and graph encodings. Execution and cache reuse are
-reported separately.
+All native execution follows the existing isolated worker path. Automatic
+checks use an in-memory cache for each report. Explicit mutation testing uses
+the launcher's cache configuration. Both use existing query identities and
+graph encodings and report execution separately from cache reuse.

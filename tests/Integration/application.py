@@ -76,6 +76,8 @@ def command(directory):
     run(part, "build", "--locked", error="lockfile")
     preview = run(part, "install", "--preview")
     assert not preview["written"] and not lock.exists()
+    assert preview["mutation_testing"]["subjects"][0]["id"] == preview["entry"]
+    assert "mutation_testing" not in run(part, "test", "--no-mutation-testing")
     assert run(part, "run")["result"] == 42
     assert not lock.exists()
     first = run(directory, "build", "--if-review", preview["review"])

@@ -246,7 +246,7 @@ Value mutationTest(Store &store, const Snapshot &snapshot, const SessionOptions 
 } // namespace graphc::api
 
 namespace graphc {
-void reportMutationTests(Object &report, Store &store, const Snapshot &snapshot,
+void reportMutationTests(Object &report, const Snapshot &snapshot,
                          const Snapshot *baseline, const SessionOptions &options,
                          const Value &request) {
   const auto *enabled = request.find("mutation_testing");
@@ -265,6 +265,9 @@ void reportMutationTests(Object &report, Store &store, const Snapshot &snapshot,
   auto installed = packages::installed(snapshot);
   auto bounded = options;
   bounded.solver.timeoutMs = std::min(bounded.solver.timeoutMs, 250u);
+  // Keep speculative compilation and tests out of the publication cache.
+  // A report can still reuse observations across its own detached trials.
+  std::optional<Store> cache;
   Array subjects;
   size_t remaining = 0;
   for (auto subject : selected) {
@@ -279,8 +282,10 @@ void reportMutationTests(Object &report, Store &store, const Snapshot &snapshot,
       continue;
     }
     try {
+      if (!cache)
+        cache.emplace(":memory:");
       subjects.emplace_back(api::checkMutations(
-          store, snapshot, bounded,
+          *cache, snapshot, bounded,
           Object{
               {"id", subject.str()},
               {"request", Object{{"candidates", 4}, {"generate", true}, {"max_tests", 1}}}},
