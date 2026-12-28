@@ -461,7 +461,7 @@ TEST(Compiler, SymbolHexFormatting) {
 TEST(Compiler, RejectUnsupportedTargetOptionsBeforeLLVM) {
   EXPECT_THROW(Target::forTriple(""), Error);
   EXPECT_THROW(Target::forTriple("x86_64-pc-linux-gnu-extra"), Error);
-  EXPECT_THROW(Target::native(3), Error);
+  EXPECT_THROW(Target::native(5), Error);
   Store store(":memory:");
   Engine engine(store, store.head());
   for (auto field : {&Target::cpu, &Target::triple, &Target::features, &Target::layout}) {
