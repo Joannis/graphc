@@ -53,7 +53,8 @@ Value help(std::string_view command = {}) {
       {"describe", "graphc describe TOPIC|graph.METHOD|stdlib.METHOD"},
       {"demo", "graphc demo DB [--no-cache] [--object NEW_FILE]"},
       {"build", "graphc build [DB] [--target TRIPLE] [--root UUID | --entry NAME] [--out "
-                "NEW_DIR | --library NEW_DIR | --wasm NEW_DIR | --webgpu NEW_DIR | "
+                "NEW_DIR | --library NEW_DIR [--bind swift] | --wasm NEW_DIR | "
+                "--webgpu NEW_DIR | "
                 "[--service] [--native FILE] --exe "
                 "NEW_FILE] [--shapes JSON] [--expect-interface DIGEST] [--module UUID] "
                 "[view] [options]"},

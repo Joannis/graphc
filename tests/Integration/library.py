@@ -132,6 +132,30 @@ def guard_test(root):
             assert failure == {"error": "division", "node": fn["id"], "site": 1}
 
 
+def ios_client_test(root):
+    """Link both iOS packages when Xcode has the SDK. Running them needs a simulator."""
+    linked = []
+    for sdk, triple in [
+        ("iphoneos", "arm64-apple-ios17.0.0"),
+        ("iphonesimulator", "arm64-apple-ios17.0.0-simulator"),
+    ]:
+        found = subprocess.run(["xcrun", "--sdk", sdk, "--show-sdk-path"], capture_output=True)
+        if found.returncode:
+            continue
+        directory = root / ("pkg-" + triple)
+        (directory / "client.c").write_bytes((examples / "twice.c").read_bytes())
+        subprocess.run(
+            ["xcrun", "--sdk", sdk, "clang", "-target", triple, "-std=c11", "-Wall", "-Wextra",
+             "-Werror", "-Wl,-fatal_warnings", "client.c", "graphc_guards.c", "libgraphc.a",
+             "-o", "program"],
+            cwd=directory,
+            check=True,
+            timeout=60,
+        )
+        linked.append(triple)
+    return linked
+
+
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
     db = root / "lib.sqlite"
@@ -151,3 +175,5 @@ with tempfile.TemporaryDirectory() as work:
     compare_packages(root, db, info)
     client_test(root, db, program["changes"][0]["args"]["id"], policy)
     guard_test(root)
+    ios = ios_client_test(root) if sys.platform == "darwin" else []
+    print(json.dumps({"ios_linked": ios, "ios_executed": False}))

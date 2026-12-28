@@ -40,6 +40,8 @@ Object checkObligations(Engine &, NodeID, const Value &, Array &outstanding,
 bool checkApplicationResources(const Snapshot &, const Installation &, NodeID entry,
                                bool service, Object *operations = nullptr,
                                bool requirePinnedSites = false);
+// Triples that can host an adapter. iOS only receives static libraries.
+Array adapterTargets();
 void validateNativeContract(const Value &);
 void validateTransportContract(const Value &);
 

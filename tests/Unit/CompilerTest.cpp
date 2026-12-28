@@ -386,7 +386,7 @@ TEST(Compiler, CrossTargetsIsolateObjectsAndReuseMaterializedMLIR) {
       }
     }
   }
-  EXPECT_EQ(outputs.size(), 3u);
+  EXPECT_EQ(outputs.size(), Target::triples().size());
 }
 
 TEST(Compiler, RejectUnsupportedTargetOptionsBeforeLLVM) {

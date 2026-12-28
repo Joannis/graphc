@@ -20,11 +20,11 @@ to check missing evidence on the destination.
 
 Use `llvm::writeArchiveToStream` with a normal linker symbol table,
 deterministic metadata, embedded object bytes, the Darwin writer for
-macOS and the GNU writer for Linux. Order members by UUID, name each
+macOS and iOS and the GNU writer for Linux. Order members by UUID, name each
 `<lowercase-hyphenated-uuid>.o` and pass no input paths. A member must
 contain a definition of its graph function. Reject duplicate IDs, missing
-or corrupted objects, incompatible architecture or format, and archive
-writer warnings. Packaging preserves separate compilation boundaries.
+or corrupted objects, incompatible architecture, format or Apple platform,
+and archive writer warnings. Packaging preserves separate compilation boundaries.
 Each requested export writes a fresh package, with one
 `archive_executions` counted separately from query work.
 
@@ -63,3 +63,6 @@ results. The caller must pass the same target and a closed set of units.
 The API cannot infer optimization settings or establish dependency closure
 from object files. Use `cHeader` and `cFailureHandler` for the C interface.
 The implementation holds the units and archive in memory during export.
+
+Add `--bind` for a typed host language layer over this interface. It adds an
+archive member and writes manifest format 4, see [RFC 0151](0151-language-bindings.md).

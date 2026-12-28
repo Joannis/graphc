@@ -1,4 +1,5 @@
 #include "graphc/Runtime/Library.h"
+#include "HostObject.h"
 #include "ObjectExport.h"
 #include <algorithm>
 #include <llvm/Object/ArchiveWriter.h>
@@ -18,7 +19,8 @@ void host::requireExport(const llvm::Triple &triple, llvm::MemoryBufferRef bytes
   const auto &object = **parsed;
   bool format = triple.isOSDarwin() ? object.isMachO() : object.isELF();
   if (!format || !object.isRelocatableObject() || !object.isLittleEndian() ||
-      object.getBytesInAddress() != 8 || object.getArch() != triple.getArch())
+      object.getBytesInAddress() != 8 || object.getArch() != triple.getArch() ||
+      !matchesPlatform(triple, object))
     throw Error("target", "object does not match the target", node);
 
   auto expected = (object.isMachO() ? "_" : "") + symbol;
@@ -40,7 +42,8 @@ void host::requireExport(const llvm::Triple &triple, llvm::MemoryBufferRef bytes
 
 std::string objectFilename(NodeID id) { return id.str() + ".o"; }
 
-std::string staticLibrary(const Target &target, std::span<const CompiledUnit> units) {
+std::string staticLibrary(const Target &target, std::span<const CompiledUnit> units,
+                          std::string_view pin) {
   target.validate();
   if (units.empty())
     throw Error("empty", "no objects to archive");
@@ -53,7 +56,7 @@ std::string staticLibrary(const Target &target, std::span<const CompiledUnit> un
 
   llvm::Triple triple(target.triple);
   std::vector<llvm::NewArchiveMember> members;
-  members.reserve(units.size());
+  members.reserve(units.size() + 1);
   std::optional<NodeID> previous;
   for (const auto *unit : sorted) {
     if (previous == unit->id)
@@ -69,6 +72,12 @@ std::string staticLibrary(const Target &target, std::span<const CompiledUnit> un
     member.MemberName = member.Buf->getBufferIdentifier();
     host::requireExport(triple, member.Buf->getMemBufferRef(), symbol(unit->id),
                         unit->id.str());
+  }
+  if (!pin.empty()) {
+    auto &member = members.emplace_back();
+    member.Buf = llvm::MemoryBuffer::getMemBuffer(pin, "graphc_interface.o",
+                                                  /*RequiresNullTerminator=*/false);
+    member.MemberName = member.Buf->getBufferIdentifier();
   }
 
   using llvm::object::Archive;

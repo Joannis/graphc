@@ -48,7 +48,7 @@ remain unresolved.
 
 The integration suite validates scans, conditional and consuming loops,
 record accumulators, calls, owner mutation, output, empty and full-bound
-inputs on all three supported triples at O0 and O2. Mutation tests alter
+inputs on every supported triple at O0 and O2. Mutation tests alter
 only the object-generation input after a proven LLVM result, including
 an update which is correct for the first 1024 iterations and wrong
 thereafter. All proof queries are independent of execution samples.

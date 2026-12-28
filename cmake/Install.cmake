@@ -1,7 +1,7 @@
 include(CMakePackageConfigHelpers)
 
 set(graphc_exports "")
-foreach(component Options Graph Query Exchange Semantics Dialect ABI Compiler Wire Runtime Certificates Verification API)
+foreach(component Options Graph Query Exchange Semantics Dialect ABI Compiler Wire Bindings Runtime Certificates Verification API)
   string(TOLOWER "${component}" lower)
   set_target_properties(graphc_${lower} PROPERTIES EXPORT_NAME "${component}")
   list(APPEND graphc_exports graphc_${lower})

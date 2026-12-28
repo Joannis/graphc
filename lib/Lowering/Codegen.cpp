@@ -19,8 +19,9 @@
 
 namespace graphc {
 namespace {
-constexpr std::array<std::string_view, 3> Triples{
-    "aarch64-unknown-linux-gnu", "arm64-apple-macosx14.0.0", "x86_64-pc-linux-gnu"};
+constexpr std::array<std::string_view, 5> Triples{
+    "aarch64-unknown-linux-gnu", "arm64-apple-ios17.0.0", "arm64-apple-ios17.0.0-simulator",
+    "arm64-apple-macosx14.0.0", "x86_64-pc-linux-gnu"};
 
 const std::string &hostTriple() {
   static const std::string host = [] {
