@@ -1,5 +1,7 @@
 #include "graphc/Runtime/Executable.h"
 #include "HostObject.h"
+
+#include "ExecutableCache.h"
 #include "HostProcess.h"
 #include "Hosts.h"
 #include "Native.h"
@@ -18,6 +20,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <llvm/ADT/ScopeExit.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/SHA256.h>
@@ -59,8 +62,8 @@ struct Workspace {
     if (!out)
       throw Error("file", "cannot stage linker input");
   }
-  std::string diagnostics() const {
-    std::ifstream input(directory / "diagnostics");
+  std::string diagnostics(const std::string &name) const {
+    std::ifstream input(directory / name);
     std::string text(4096, '\0');
     input.read(text.data(), text.size());
     text.resize(input.gcount());
@@ -90,7 +93,12 @@ void driverOptions(std::vector<std::string> &arguments, [[maybe_unused]] bool in
 // Run a fixed host tool with a private working directory. No shell, user
 // scripts or flags from a graph, manifest or adapter declaration.
 void driver(const Workspace &work, std::vector<std::string> arguments, bool instrument,
-            bool native = true, bool capture = false) {
+            bool native = true, bool capture = false, std::string_view stage = {},
+            const InvocationControl *control = nullptr) {
+  if (control)
+    control->check();
+  auto diagnostics = std::string(stage) + "diagnostics";
+  auto standardOutput = std::string(stage) + "stdout";
   detail::posix::Spawn setup;
   check(setup.init());
   auto *files = &setup.files;
@@ -110,9 +118,9 @@ void driver(const Workspace &work, std::vector<std::string> arguments, bool inst
 #endif
   check(posix_spawn_file_actions_addopen(files, STDIN_FILENO, "/dev/null", O_RDONLY, 0));
   check(posix_spawn_file_actions_addopen(
-      files, STDOUT_FILENO, capture ? "stdout" : "/dev/null",
+      files, STDOUT_FILENO, capture ? standardOutput.c_str() : "/dev/null",
       capture ? O_WRONLY | O_CREAT | O_EXCL : O_WRONLY, 0600));
-  check(posix_spawn_file_actions_addopen(files, STDERR_FILENO, "diagnostics",
+  check(posix_spawn_file_actions_addopen(files, STDERR_FILENO, diagnostics.c_str(),
                                          O_WRONLY | O_CREAT | O_EXCL, 0600));
   driverOptions(arguments, instrument, native);
   std::vector<char *> argv;
@@ -129,6 +137,8 @@ void driver(const Workspace &work, std::vector<std::string> arguments, bool inst
   auto deadline = steady_clock::now() + seconds(120);
   int status = 0;
   while (child.pid > 0) {
+    if (control)
+      control->check();
     int rc = child.pollExit(status);
     if (rc && rc != EINTR)
       check(rc);
@@ -140,7 +150,7 @@ void driver(const Workspace &work, std::vector<std::string> arguments, bool inst
       check(detail::posix::delay(5));
   }
   if (!WIFEXITED(status) || WEXITSTATUS(status))
-    throw Error("link", work.diagnostics());
+    throw Error("link", work.diagnostics(diagnostics));
 }
 
 Digest sha256(llvm::StringRef bytes) {
@@ -200,8 +210,8 @@ Object nativeToolchain(const Workspace &work) {
   return tools;
 }
 
-void link(const Workspace &work, bool service, const host::NativePlan *plan,
-          Object *receipt) {
+void link(const Workspace &work, bool service, const host::NativePlan *plan, Object *receipt,
+          const InvocationControl *control = nullptr) {
   std::vector<std::string> arguments{"/usr/bin/cc", "-std=c11",   "-O2", "-g0",
                                      "driver.c",    "@units.rsp", "-o",  "program"};
   if (receipt) {
@@ -218,7 +228,7 @@ void link(const Workspace &work, bool service, const host::NativePlan *plan,
     for (const auto &name : plan->libraries)
       arguments.push_back("-l" + name);
   }
-  driver(work, std::move(arguments), service || plan);
+  driver(work, std::move(arguments), service || plan, true, false, {}, control);
 }
 
 } // namespace
@@ -577,10 +587,227 @@ std::string host::readAdapter(const std::string &path, Digest expected) {
   return bytes;
 }
 
+namespace {
+using Clock = std::chrono::steady_clock;
+namespace cache = host::executable_cache;
+
+uint64_t elapsed(Clock::time_point start) {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+}
+
+std::string readStaged(const Workspace &work, std::string_view name, size_t limit) {
+  auto file = llvm::MemoryBuffer::getFile((work.directory / name).string(), false, false);
+  if (!file || (*file)->getBufferSize() > limit)
+    return {};
+  return (*file)->getBuffer().str();
+}
+
+struct HostToolchain {
+  Path clang, ld, sdk, developer;
+  Object inputs;
+};
+
+// Apple's default cc shim selects the active developer installation. Only the
+// standard Xcode driver and SDK layout is covered by this local recipe. Tool
+// variants and affected system libraries must be identified before reuse.
+std::optional<HostToolchain> cacheToolchain() {
+#ifdef __APPLE__
+  try {
+    Path selector = "/var/db/xcode_select_link";
+    std::error_code ec;
+    auto developer = std::filesystem::canonical(selector, ec);
+    if (ec)
+      return {};
+    auto tools = developer / "Toolchains/XcodeDefault.xctoolchain/usr";
+    auto sdk = developer / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
+    HostToolchain result{tools / "bin/clang", tools / "bin/ld", sdk, developer, {}};
+    const Path required[]{selector,
+                          "/usr/bin/cc",
+                          "/usr/bin/xcrun",
+                          "/System/Library/CoreServices/SystemVersion.plist",
+                          result.clang,
+                          result.ld,
+                          tools / "lib/libLTO.dylib",
+                          tools / "lib/libtapi.dylib",
+                          tools / "lib/libcodedirectory.dylib",
+                          tools / "lib/libswiftDemangle.dylib",
+                          sdk / "SDKSettings.json",
+                          sdk / "usr/lib/libSystem.tbd"};
+    for (const auto &path : required) {
+      auto identity = cache::localIdentity(path);
+      if (identity.isNull())
+        return {};
+      result.inputs.emplace(path.string(), std::move(identity));
+    }
+    for (const Path &dir : {Path("/usr/local/lib"), sdk / "usr/local/lib", sdk / "usr/lib"}) {
+      auto identity = cache::localIdentity(dir);
+      // A local search directory can shadow SDK libraries and their
+      // reexports. Leave that configuration to the normal fresh linker.
+      if (dir != sdk / "usr/lib" && !identity.isNull())
+        return {};
+      result.inputs.emplace(dir.string(), std::move(identity));
+    }
+    return result;
+  } catch (const Error &) {
+    return {};
+  }
+#else
+  return {};
+#endif
+}
+
+bool printedPath(std::string_view command, std::string_view flag, const Path &path) {
+  auto option = " " + std::string(flag) + " ";
+  return command.find(option + path.string() + " ") != command.npos ||
+         command.find(option + '"' + path.string() + '"' + " ") != command.npos;
+}
+
+std::optional<Object> linkedInputs(const Workspace &work, const HostToolchain &tools,
+                                   timespec started) {
+  try {
+    auto diagnostics = readStaged(work, "link-diagnostics", 128 * 1024);
+    if (diagnostics.find("\n \"" + tools.ld.string() + "\" ") == std::string::npos ||
+        !printedPath(diagnostics, "-syslibroot", tools.sdk))
+      return {};
+    auto trace = readStaged(work, "link-stdout", 256 * 1024);
+    Object inputs;
+    bool system = false;
+    for (llvm::StringRef rows(trace); !rows.empty();) {
+      auto [line, remaining] = rows.split('\n');
+      rows = remaining;
+      if (!line.starts_with('/')) {
+        if (line == "driver.o" || (line.starts_with("graphc_fn_") && line.ends_with(".o")))
+          continue;
+        return {};
+      }
+      // Darwin's -t appends the archive member in parentheses.
+      auto path = Path(line.ends_with(')') ? line.rsplit('(').first.str() : line.str());
+      if (!path.string().starts_with(tools.developer.string() + "/"))
+        return {};
+      auto identity = cache::localIdentity(path);
+      if (identity.isNull())
+        return {};
+      const auto &fields = identity.array();
+      if (fields[4].integer() > started.tv_sec ||
+          (fields[4].integer() == started.tv_sec && fields[5].integer() >= started.tv_nsec))
+        return {};
+      inputs.try_emplace(path.string(), std::move(identity));
+      system |= path.filename() == "libSystem.tbd" || path.filename() == "libSystem.B.tbd";
+    }
+    if (system && cache::unchanged(tools.inputs))
+      return inputs;
+  } catch (const Error &) {
+    // Incomplete or changing host input descriptions are ineligible.
+  }
+  return {};
+}
+
+struct LocalLink {
+  std::optional<cache::Cache> storage;
+  std::optional<HostToolchain> toolchain;
+  std::optional<Object> linkInputs;
+  std::string driverKey, programKey, freshHost;
+  NativeExecutable result{};
+
+  bool prepare(const Workspace &work, const NativeCacheRequest &request, NodeID entry,
+               size_t memoryBytes, const Array &objects, std::string_view source) {
+    auto started = Clock::now();
+    llvm::scope_exit account([&] { result.lookupNanos += elapsed(started); });
+    toolchain = cacheToolchain();
+    if (!toolchain)
+      return false;
+    storage.emplace(request.database);
+    if (!*storage)
+      return false;
+    try {
+      driver(
+          work,
+          {"/usr/bin/cc", "-std=c11", "-O2", "-g0", "-v", "-E", "driver.c", "-o", "driver.i"},
+          false, true, false, "preprocess-", &request.invocation);
+    } catch (const Error &error) {
+      // The ordinary driver still diagnoses the same source with its normal
+      // flags when an unrecognized toolchain rejects the preprocessing probe.
+      if (error.code == "link")
+        return false;
+      throw;
+    }
+    auto diagnostics = readStaged(work, "preprocess-diagnostics", 128 * 1024);
+    auto input = readStaged(work, "driver.i", cache::MaxBinary);
+    if (input.empty() || !cache::unchanged(toolchain->inputs) ||
+        !printedPath(diagnostics, "-isysroot", toolchain->sdk) ||
+        diagnostics.find("\n \"" + toolchain->clang.string() + "\" -cc1 ") ==
+            std::string::npos) {
+      toolchain.reset();
+      return false;
+    }
+    driverKey = "driver-" + hash("graphc.native-cache-driver/1",
+                                 encode(Array{toolchain->inputs, sha256(input).hex()}))
+                                .hex();
+    programKey = "program-" + hash("graphc.native-cache-program/1",
+                                   encode(Array{request.pins.hex(), entry.str(), memoryBytes,
+                                                sha256(source).hex(), driverKey, objects}))
+                                  .hex();
+    if (auto hit = storage->get(programKey);
+        hit && !hit->inputs.empty() && cache::unchanged(toolchain->inputs)) {
+      result.cached = true;
+      result.links = result.hostCompiles = 0;
+      linkInputs = std::move(hit->inputs);
+      // The record is already digest checked, but must be staged as its own
+      // inode before the usual no-overwrite publication step.
+      account.release();
+      result.lookupNanos += elapsed(started);
+      started = Clock::now();
+      auto path = work.directory / "program";
+      cache::Descriptor file(
+          open(path.c_str(), O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, 0755));
+      if (file.fd < 0 || !cache::writeAll(file.fd, hit->bytes) || file.finish())
+        throw Error("file", "cannot create staged executable from local cache");
+      result.materializeNanos += elapsed(started);
+    }
+    return true;
+  }
+
+  bool current() const {
+    return linkInputs && cache::unchanged(toolchain->inputs) && cache::unchanged(*linkInputs);
+  }
+
+  void linkProgram(const Workspace &work, const InvocationControl &control) {
+    auto started = Clock::now();
+    auto hit = storage->get(driverKey);
+    result.lookupNanos += elapsed(started);
+    if (hit && cache::unchanged(toolchain->inputs)) {
+      work.write("driver.o", hit->bytes);
+      result.hostCompiles = 0;
+      result.cachedHost = true;
+    } else {
+      started = Clock::now();
+      driver(work,
+             {"/usr/bin/cc", "-std=c11", "-O2", "-g0", "-c", "driver.i", "-o", "driver.o"},
+             false, true, false, "compile-", &control);
+      result.hostCompileNanos = elapsed(started);
+      freshHost = readStaged(work, "driver.o", cache::MaxBinary);
+    }
+    if (!cache::unchanged(toolchain->inputs))
+      throw Error("toolchain", "native toolchain changed during cached build");
+    timespec beforeLink{};
+    bool timed = !clock_gettime(CLOCK_REALTIME, &beforeLink);
+    started = Clock::now();
+    driver(work,
+           {"/usr/bin/cc", "-std=c11", "-O2", "-g0", "-v", "-Wl,-t", "driver.o", "@units.rsp",
+            "-o", "program"},
+           false, true, true, "link-", &control);
+    result.linkNanos = elapsed(started);
+    if (timed)
+      linkInputs = linkedInputs(work, *toolchain, beforeLink);
+  }
+};
+} // namespace
+
 static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
                                     std::span<const CompiledUnit> units,
                                     const Path &destination, size_t memoryBytes, bool service,
-                                    const host::NativePlan *plan, Object *receipt) {
+                                    const host::NativePlan *plan, Object *receipt,
+                                    const NativeCacheRequest *request = nullptr) {
   if (memoryBytes > MaxMemoryBytes)
     throw Error("limit", "memory budget exceeds 128 MiB");
   if (destination.empty() || destination.string().find('\0') != std::string::npos)
@@ -598,30 +825,53 @@ static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
   auto source = tasks.isNull() ? adapter(entry, sig, memoryBytes, plan)
                                : host::taskAdapter(entry, sig, tasks);
   work.write("driver.c", source);
-  std::string list;
+  LocalLink local;
+  const auto *control = request ? &request->invocation : nullptr;
+  auto eligible = request && tasks.isNull() && !service && !plan && !receipt;
   Array objects, adapters;
-  for (auto &unit : units) {
+  for (const auto &unit : units) {
     if (unit.object.empty() || unit.object.size() != unit.size ||
         hash("blob", unit.object) != unit.digest)
       throw Error("object", "missing or invalid object bytes", unit.id.str());
     host::requireNative(unit.object, unit.id);
-    auto filename = symbol(unit.id) + ".o";
-    work.write(filename, unit.object);
-    list += filename + "\n";
-    if (receipt)
+    if (receipt || eligible)
       objects.emplace_back(
           Object{{"id", unit.id.str()}, {"digest", unit.digest.hex()}, {"bytes", unit.size}});
   }
-  if (plan)
-    for (size_t i = 0; i < plan->objects.size(); ++i) {
-      auto name = "adapter_" + std::to_string(i) + ".o";
-      work.write(name, plan->objects[i]);
-      list += name + "\n";
-      if (receipt)
-        adapters.emplace_back(sha256(plan->objects[i]).hex());
+  auto prepared =
+      eligible && local.prepare(work, *request, entry, memoryBytes, objects, source);
+  if (local.result.cached && !local.current()) {
+    if (unlink((work.directory / "program").c_str()))
+      throw Error("file", "cannot discard stale staged executable");
+    prepared = false;
+    local.result.cached = false;
+    local.result.links = local.result.hostCompiles = 1;
+  }
+  if (!local.result.cached) {
+    std::string list;
+    for (const auto &unit : units) {
+      auto filename = symbol(unit.id) + ".o";
+      work.write(filename, unit.object);
+      list += filename + "\n";
     }
-  work.write("units.rsp", list);
-  link(work, service, plan, receipt);
+    if (plan)
+      for (size_t i = 0; i < plan->objects.size(); ++i) {
+        auto name = "adapter_" + std::to_string(i) + ".o";
+        work.write(name, plan->objects[i]);
+        list += name + "\n";
+        if (receipt)
+          adapters.emplace_back(sha256(plan->objects[i]).hex());
+      }
+    work.write("units.rsp", list);
+    if (prepared)
+      local.linkProgram(work, *control);
+    else {
+      auto started = Clock::now();
+      link(work, service, plan, receipt, control);
+      local.result.linkNanos = elapsed(started);
+    }
+  }
+  auto materialize = Clock::now();
   auto program = work.directory / "program";
   auto file = llvm::MemoryBuffer::getFile(program.string(), false, false);
   if (!file)
@@ -641,11 +891,49 @@ static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
         hash("executable", (*after)->getBuffer()) != digest)
       throw Error("adapter_probe", "candidate executable changed during the probe");
   }
+  // Freeze candidate bytes before publishing a writable alias to the staged
+  // inode. An exporter can never alter an entry through its output.
+  std::string cacheBytes;
+  if (prepared && !local.result.cached && local.linkInputs &&
+      (*file)->getBufferSize() <= cache::MaxBinary)
+    cacheBytes = (*file)->getBuffer().str();
+  if (control)
+    control->check();
+  if (local.result.cached && !local.current())
+    throw Error("toolchain", "native toolchain changed before executable publication");
   std::error_code ec;
   std::filesystem::create_hard_link(program, output, ec);
   if (ec)
     throw Error("file", "cannot publish new executable: " + ec.message());
-  return {digest, (*file)->getBufferSize()};
+  local.result.materializeNanos += elapsed(materialize);
+  local.result.digest = digest;
+  local.result.bytes = (*file)->getBufferSize();
+  if (prepared && !local.result.cached && cache::unchanged(local.toolchain->inputs)) {
+    if (!local.freshHost.empty())
+      local.storage->put(local.driverKey, local.freshHost, {});
+    if (!cacheBytes.empty() && cache::unchanged(*local.linkInputs))
+      local.storage->put(local.programKey, cacheBytes, *local.linkInputs);
+  }
+  return local.result;
+}
+
+void NativeExecutable::describe(Object &result) const {
+  result["link_executions"] = links;
+  result["host_compile_executions"] = hostCompiles;
+  result["native_cache_hit"] = cached;
+  result["host_object_cache_hit"] = cachedHost;
+  result["native_build_ns"] = Object{{"lookup", lookupNanos},
+                                     {"host_compile", hostCompileNanos},
+                                     {"link", linkNanos},
+                                     {"materialize", materializeNanos}};
+}
+
+NativeExecutable linkCachedExecutable(const Snapshot &snapshot, NodeID entry,
+                                      std::span<const CompiledUnit> units,
+                                      const Path &destination, size_t memoryBytes,
+                                      const NativeCacheRequest &request) {
+  return linkProgram(snapshot, entry, units, destination, memoryBytes, false, nullptr,
+                     nullptr, &request);
 }
 
 NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,

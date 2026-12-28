@@ -103,6 +103,26 @@ Object addBundled(Store &cache, const SessionOptions &options, const Manifest &i
     artifacts.emplace(item.release.digest, std::move(item));
   return Object{{"ok", true}};
 }
+Digest nativeExportPins(const Snapshot &snapshot, const SessionOptions &options,
+                        const Report *report) {
+  Array evidence, analyses;
+  if (report) {
+    for (const auto &record : report->evidence)
+      evidence.emplace_back(Array{record.obligation.str(), name(record.status),
+                                  record.key.hex(), record.output.hex()});
+    for (const auto &record : report->analyses)
+      analyses.emplace_back(
+          Array{record.at("rule"), record.at("key"), record.at("evidence")});
+  }
+  return hash(
+      "native-export-pins/1",
+      encode(Array{snapshot.digest().hex(), options.target.identity(), options.policy.value(),
+                   report ? Value(report->required.value()) : Value{},
+                   options.runner.identity(), options.solver.timeoutMs,
+                   options.solver.resourceLimit, options.mutationTesting, std::move(evidence),
+                   std::move(analyses)}));
+}
+
 Digest objectSet(const Snapshot &snapshot, const Target &target,
                  const std::vector<CompiledUnit> &units) {
   auto contents = encode(Array{1, target.identity()});

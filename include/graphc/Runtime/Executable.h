@@ -14,7 +14,23 @@ NodeID selectEntry(const Snapshot &snapshot, std::optional<NodeID> root = {},
 struct NativeExecutable {
   Digest digest;
   uint64_t bytes;
+  uint64_t links = 1, hostCompiles = 1;
+  uint64_t lookupNanos = 0, hostCompileNanos = 0, linkNanos = 0, materializeNanos = 0;
+  bool cached = false, cachedHost = false;
+  void describe(Object &) const;
 };
+
+// A trusted launcher supplies the local database path and the identity of
+// its current policy, evidence and other input pins after normal verification.
+struct NativeCacheRequest {
+  std::filesystem::path database;
+  Digest pins;
+  const InvocationControl &invocation;
+};
+NativeExecutable linkCachedExecutable(const Snapshot &, NodeID entry,
+                                      std::span<const CompiledUnit> units,
+                                      const std::filesystem::path &destination,
+                                      size_t memoryBytes, const NativeCacheRequest &);
 inline constexpr std::string_view NativeBuildReceipt = "graphc.native-build/1";
 NativeExecutable linkExecutable(const Snapshot &, NodeID entry,
                                 std::span<const CompiledUnit> units,

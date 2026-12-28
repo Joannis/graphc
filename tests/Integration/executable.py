@@ -32,6 +32,8 @@ def function(n, name, params, result, body):
 with tempfile.TemporaryDirectory() as work:
     root = Path(work) / "Graph C's (native) $tests"
     root.mkdir()
+    cache_home = root / "trusted cache"
+    os.environ["XDG_CACHE_HOME"] = str(cache_home)
     db = root / "example.sqlite"
     program = root / "twice; touch should_never_exist"
     release_report = graph("apply", db, "--policy", "release", payload=release)
@@ -84,6 +86,58 @@ with tempfile.TemporaryDirectory() as work:
     assert other["stats"]["compilation_executions"] == 2
     assert other["executable"] == linked["executable"]
     assert program.read_bytes() == duplicate.read_bytes()
+
+    if (sys.platform == "darwin" and Path("/var/db/xcode_select_link").exists()
+            and not Path("/usr/local/lib").exists()):
+        def export(name, *args):
+            target = root / name
+            report = graph("build", db, "--entry", "twice", *args, "--exe", target)
+            return report, target
+
+        warm, another = export("warm", "--policy", "release", "-O2")
+        assert warm["link_executions"] == 1, warm  # Optimized profile has its own entry.
+        hit, copied = export("cached copy", "--policy", "release", "-O2")
+        assert hit["link_executions"] == hit["host_compile_executions"] == 0, hit
+        assert hit["native_cache_hit"] and hit["stats"]["compilation_executions"] == 0
+        assert copied.read_bytes() == another.read_bytes() and native(copied, 40) == "42"
+        copied.write_bytes(b"corrupt exported file")
+        unchanged, clean = export("after output tampering", "--policy", "release", "-O2")
+        assert unchanged["native_cache_hit"] and clean.read_bytes() == another.read_bytes()
+        rejected, _ = export("other policy", "--policy", "default", "-O2")
+        assert not rejected["native_cache_hit"] and rejected["link_executions"] == 1
+        larger, _ = export("other memory", "--policy", "release", "-O2", "--memory-bytes", "33554433")
+        assert not larger["native_cache_hit"] and larger["link_executions"] == 1
+
+        programs = list((cache_home / "graphc-native-v1").glob("*/program-*"))
+        assert programs
+        for record in programs:
+            record.chmod(0o600)
+            record.write_bytes(b"corrupt cache entry")
+            record.chmod(0o400)
+        repaired, rebuilt = export("after cache corruption", "--policy", "release", "-O2")
+        assert repaired["link_executions"] == 1 and not repaired["native_cache_hit"]
+        assert rebuilt.read_bytes() == another.read_bytes()
+        again, _ = export("after repair", "--policy", "release", "-O2")
+        assert again["native_cache_hit"]
+
+        separate = root / "edit.sqlite"
+        helper = function(52, "helper", ["i64"], "i64", ["add", ["arg", 0], 1])
+        seed = function(51, "main", ["i64"], "i64", ["call", helper["args"]["id"], ["arg", 0]])
+        graph("apply", separate, payload={"changes": [seed, helper]})
+        first = root / "before edit"
+        graph("build", separate, "--entry", "main", "--exe", first)
+        mutation = {"op": "graph.mutate", "args": {"id": helper["args"]["id"],
+                    "body": ["add", ["arg", 0], 2]}}
+        graph("apply", separate, payload={"changes": [mutation]})
+        second = root / "after edit"
+        edited = graph("build", separate, "--entry", "main", "--exe", second)
+        fresh = root / "after edit fresh"
+        full = graph("build", separate, "--entry", "main", "--exe", fresh, "--no-cache")
+        assert edited["link_executions"] == 1 and edited["host_compile_executions"] == 0
+        assert edited["host_object_cache_hit"] and not edited["native_cache_hit"]
+        assert full["link_executions"] == full["host_compile_executions"] == 1
+        assert native(first, 40) == "41" and native(second, 40) == "42"
+        assert second.read_bytes() == fresh.read_bytes()
 
     target = root / "same destination"
     def race(n):

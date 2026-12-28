@@ -41,7 +41,7 @@ Value tuning(Store &, const Snapshot &, const SessionOptions &, const Value &);
 Value optimization(Store &, const Snapshot &, const SessionOptions &, const Value &, bool);
 Value workspace(std::string_view operation, const SessionOptions &, const Value &args);
 Value application(std::string_view operation, const SessionOptions &, const Value &args,
-                  std::map<Digest, Output> &outputs);
+                  std::map<Digest, Output> &outputs, InvocationControl);
 
 inline NodeID id(const Value &args, std::string_view field = "id") {
   return NodeID::parse(args.at(field).string());

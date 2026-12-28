@@ -75,6 +75,8 @@ def reproducible(directory):
     same(warm, original)
     assert warm["executable"] == original["executable"]
     assert not original["reproduction_verified"]
+    assert original["link_executions"] == original["host_compile_executions"] == 1
+    assert not original["native_cache_hit"]
     receipt = Path(original["build_receipt"])
     program = Path(original["binary"]).read_bytes()
     manifest = read(receipt)
@@ -104,6 +106,14 @@ def reproducible(directory):
         verified = agent.call("app_build", verify_build=manifest)
         assert verified["reproduction_verified"]
         assert verified["build_digest"] == rebuilt["build_digest"]
+        assert verified["link_executions"] == verified["host_compile_executions"] == 1
+        if warm.get("native_cache_hit") or (sys.platform == "darwin"
+                and Path("/var/db/xcode_select_link").exists()
+                and not Path("/usr/local/lib").exists()):
+            ordinary = agent.call("app_build", locked=True)
+            reused = agent.call("app_build", locked=True)
+            assert reused["native_cache_hit"] and reused["link_executions"] == 0
+            assert Path(ordinary["binary"]).read_bytes() == Path(reused["binary"]).read_bytes() == program
 
     previous = set((consumer / ".graphc" / "app").glob("build-*"))
     manifest["output"]["sha256"] = "0" * 64
@@ -118,6 +128,48 @@ def reproducible(directory):
     assert "inputs.sources" in rejected["message"]
     assert set((consumer / ".graphc" / "app").glob("build-*")) == previous
     run(consumer, "build", "--wasm", "--reproducible", error="build_receipt")
+
+
+def cancelled_export(directory):
+    run(directory, "init", "--template", "command", "--checked")
+    run(directory, "install")
+    worker_dir = directory / "blocked worker"
+    worker_dir.mkdir()
+    server = worker_dir / "graph-mcp"
+    shutil.copy2(mcp, server)
+    ready = worker_dir / "ready"
+    os.mkfifo(ready)
+    worker = worker_dir / "graph-runner"
+    worker.write_text(f"""#!{sys.executable}
+import os
+import signal
+with open({str(ready)!r}, "wb") as stream:
+    stream.write(str(os.getpid()).encode())
+signal.pause()
+""")
+    worker.chmod(0o700)
+
+    with os.fdopen(os.open(ready, os.O_RDWR | os.O_NONBLOCK), "rb") as event:
+        with Client(server, None, "--project", directory, allow, "--structured-only") as agent:
+            agent.sequence += 1
+            request = agent.sequence
+            agent.send({"jsonrpc": "2.0", "id": request, "method": "tools/call",
+                        "params": {"name": "graph.app_build", "arguments": {"reproducible": True}}})
+            assert select.select([event], [], [], 15)[0], "export verification did not start"
+            pid = int(os.read(event.fileno(), 20))
+            agent.send({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                        "params": {"requestId": request}})
+            # An unpinned request runs after the cancelled publication.
+            assert agent.call("search", kind="function", limit=1)["items"]
+            assert not (directory / ".graphc" / "app" / "build-receipt.json").exists()
+            assert not list((directory / ".graphc" / "app").glob("build-*"))
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                pass
+            else:
+                raise AssertionError("cancelled application build leaked a verification worker")
+    assert run(directory, "build", "--locked")["link_executions"] == 1
 
 
 def command(directory):
@@ -351,6 +403,7 @@ def service(directory):
 
 if __name__ == "__main__":
     os.environ.pop("GRAPHC_PACKAGES", None)
-    for check in (command, reproducible, imports, byte_fixtures, service):
+    for check in (command, reproducible, cancelled_export, imports, byte_fixtures, service):
         with tempfile.TemporaryDirectory() as work:
+            os.environ["XDG_CACHE_HOME"] = str(Path(work) / "cache")
             check(Path(work))

@@ -1,3 +1,4 @@
+#include "../../lib/Runtime/ExecutableCache.h"
 #include "../TestStore.h"
 #include "graphc/Cache/Exchange.h"
 #include "graphc/Runtime/Fixture.h"
@@ -9,6 +10,25 @@
 
 namespace graphc::test {
 namespace {
+
+TEST(NativeExportCache, HostInputReplacementInvalidatesThePin) {
+  TemporaryStore tmp;
+  auto tool = tmp.dir / "host-tool";
+  auto next = tmp.dir / "replacement";
+  std::ofstream(tool) << "old";
+  const auto originalTime = std::filesystem::last_write_time(tool);
+  Object pinned{{tool.string(), host::executable_cache::localIdentity(tool)}};
+  EXPECT_TRUE(host::executable_cache::unchanged(pinned));
+
+  std::ofstream(next) << "new";
+  std::filesystem::last_write_time(next, originalTime);
+  std::filesystem::rename(next, tool);
+  EXPECT_EQ(std::filesystem::last_write_time(tool), originalTime);
+  EXPECT_FALSE(host::executable_cache::unchanged(pinned));
+
+  std::filesystem::remove(tool);
+  EXPECT_FALSE(host::executable_cache::unchanged(pinned));
+}
 
 TEST(CacheExchange, SigningRequiresACommittedSnapshotInTheProducerStore) {
   TemporaryStore tmp;

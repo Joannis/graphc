@@ -20,5 +20,6 @@ Array delta(const packages::Lockfile *, const packages::Lockfile &, bool scoped)
 Object trust(const packages::Lockfile &);
 Object addBundled(Store &, const SessionOptions &, const packages::Manifest &, Counts &,
                   std::map<Digest, packages::Artifact> &);
+Digest nativeExportPins(const Snapshot &, const SessionOptions &, const Report *);
 Digest objectSet(const Snapshot &, const Target &, const std::vector<CompiledUnit> &);
 } // namespace graphc::api::workspace_graph

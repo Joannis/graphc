@@ -382,7 +382,7 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
       outputs.clear();
       streamOutput.reset();
     }
-    return api::application(op, options, args, outputs);
+    return api::application(op, options, args, outputs, editRequest);
   }
   if (op.starts_with("stdlib.")) {
     if (args.find("snapshot"))

@@ -147,7 +147,7 @@ Object failReport(Object summary, Counts &counts) {
 } // namespace
 
 Value application(std::string_view op, const SessionOptions &launch, const Value &args,
-                  std::map<Digest, Output> &outputs) try {
+                  std::map<Digest, Output> &outputs, InvocationControl control) try {
   const auto *expected = args.find("verify_build");
   const bool reproduce = expected || flag(args, "reproducible");
   auto options = launch;
@@ -280,11 +280,12 @@ Value application(std::string_view op, const SessionOptions &launch, const Value
   };
   if (!webgpu)
     checkReview();
-  Engine engine(*store, graph, options.cache);
+  Engine engine(*store, graph, options.cache, control);
   registerVerification(engine, options.target, options.runner, options.solver);
   bool inspect = op == "graph.app_obligations";
   auto report = inspect ? verify(engine, options.policy, options.jobs)
                         : detail::verifyApplication(engine, options.policy, options.jobs);
+  control.check();
   // Checked drafts often change before their fixtures. A failing example
   // must still fail inspection, but need not hide a protocol diagnostic
   // when the graph itself passed structural verification.
@@ -416,11 +417,11 @@ Value application(std::string_view op, const SessionOptions &launch, const Value
                   "browser applications cannot use native adapters, services or host grants");
     result["target"] = webgpu ? "webgpu" : "wasm32-unknown-unknown";
   }
-  fs::path reproducibleDirectory;
+  fs::path buildDirectory;
   llvm::scope_exit discardBuild([&] {
-    if (!reproducibleDirectory.empty()) {
+    if (!buildDirectory.empty()) {
       std::error_code ignored;
-      fs::remove_all(reproducibleDirectory, ignored);
+      fs::remove_all(buildDirectory, ignored);
     }
   });
   if (webgpu || (buildApp && browser)) {
@@ -444,11 +445,18 @@ Value application(std::string_view op, const SessionOptions &launch, const Value
       result["browser"] = directory.string();
     }
   } else if (buildApp) {
+    std::optional<Digest> cachePins;
+    if (!reproduce && !source.service && !source.transport && !host.compile &&
+        host.links.isNull() && !options.grants && options.cache == CacheMode::Persistent)
+      cachePins = hash(
+          "native-export-app/1",
+          encode(Array{nativeExportPins(graph, options, &report).hex(),
+                       files.identity().hex(), lock.digest().hex(),
+                       rules ? Value(packages::obligationDigest(*rules).hex()) : Value{}}));
     result.merge(app::build(engine, options, lock, entry, source.service, source.transport,
                             files.output, evidence, rules,
-                            reproduction ? &*reproduction : nullptr));
-    if (reproduction)
-      reproducibleDirectory = fs::path(result.at("binary").string()).parent_path();
+                            reproduction ? &*reproduction : nullptr, cachePins));
+    buildDirectory = fs::path(result.at("binary").string()).parent_path();
   }
   if (run) {
     auto bounded = options;
@@ -464,6 +472,7 @@ Value application(std::string_view op, const SessionOptions &launch, const Value
   if (json(result).size() > 1024 * 1024 - 256)
     throw Error("limit", "application response exceeds 1 MiB, omit verbose and include_lock");
   if (publish) {
+    control.check();
     auto commit = base.id();
     files.finish({}, [&] {
       if (!changes.empty())

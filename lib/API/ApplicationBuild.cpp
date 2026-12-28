@@ -96,7 +96,8 @@ Object execute(Engine &engine, const SessionOptions &options, const Value &reque
 Object build(Engine &engine, const SessionOptions &options, const packages::Lockfile &lock,
              NodeID entry, bool service, const std::optional<std::string> &transport,
              const fs::path &directory, const Runner::ObjectPins *evidence,
-             const Value *policy, const Reproduction *reproduction) {
+             const Value *policy, const Reproduction *reproduction,
+             std::optional<Digest> cachePins) {
   if (!options.target.isNative())
     throw Error("target", "application executables require a native target");
   const auto &host = *options.application;
@@ -120,8 +121,7 @@ Object build(Engine &engine, const SessionOptions &options, const packages::Lock
   Object result{{"artifact", artifact.hex()},
                 {"units", units.size()},
                 {"target", options.target.triple},
-                {"binary", destination.string()},
-                {"link_executions", 1}};
+                {"binary", destination.string()}};
   try {
     auto links = host.compile ? host.compile(lock, dir) : host.links;
     if (host.approvedPolicy) {
@@ -152,9 +152,15 @@ Object build(Engine &engine, const SessionOptions &options, const packages::Lock
     } else {
       if (!host.adapterPolicy.isNull())
         throw Error("adapter_policy", "adapter evidence requires native bindings");
-      auto link = service ? linkService : linkExecutable;
-      executable = link(engine.view(), entry, units, destination, options.runner.memoryBytes,
-                        linkInputs);
+      if (cachePins && !service && !reproduction) {
+        executable = linkCachedExecutable(engine.view(), entry, units, destination,
+                                          options.runner.memoryBytes,
+                                          {host.database, *cachePins, engine.invocation()});
+      } else {
+        auto link = service ? linkService : linkExecutable;
+        executable = link(engine.view(), entry, units, destination,
+                          options.runner.memoryBytes, linkInputs);
+      }
     }
     result["bytes"] = executable.bytes;
     result["executable"] = executable.digest.hex();
@@ -205,6 +211,7 @@ Object build(Engine &engine, const SessionOptions &options, const packages::Lock
       result["build_digest"] = hash(NativeBuildReceipt, encode(receipt)).hex();
       result["reproduction_verified"] = reproduction->expected != nullptr;
     }
+    executable.describe(result);
     return result;
   } catch (...) {
     std::error_code ignored;

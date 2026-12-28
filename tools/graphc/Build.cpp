@@ -338,7 +338,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   }
   ObjectReview review;
   BrowserReview browserReview;
-  std::optional<Digest> approvedKernel;
+  std::optional<Digest> approvedKernel, nativePins;
   if (read.requirePolicy) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
@@ -354,6 +354,9 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
         approvedKernel = report.reviewedShader(backend == "metal" ? "metal_checked" : backend,
                                                *build.root);
       review = report.reviewedObjects();
+      if (build.executable && !build.service && !build.native && !options.grants &&
+          engine.cacheMode() == CacheMode::Persistent)
+        nativePins = api::workspace_graph::nativeExportPins(engine.view(), options, &report);
     }
   }
   // Both standalone adapters bake the arena budget into the executable.
@@ -579,6 +582,14 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       result["native"] = std::move(linked.resolution);
       // Detached checked links also consult the type query for the selected entry.
       result["stats"] = statistics(engine, read.verbose);
+    } else if (!build.service && !options.grants &&
+               engine.cacheMode() == CacheMode::Persistent) {
+      auto pins = nativePins ? *nativePins
+                             : api::workspace_graph::nativeExportPins(engine.view(), options,
+                                                                      nullptr);
+      executable = linkCachedExecutable(engine.view(), *build.root, units, *build.executable,
+                                        options.runner.memoryBytes,
+                                        {database, pins, engine.invocation()});
     } else {
       auto link = build.service ? linkService : linkExecutable;
       executable = link(engine.view(), *build.root, units, *build.executable,
@@ -590,7 +601,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       result["memory_bytes"] = options.runner.memoryBytes;
     result["executable"] = executable.digest.hex();
     result["bytes"] = executable.bytes;
-    result["link_executions"] = 1;
+    executable.describe(result);
   }
   return result;
 }
