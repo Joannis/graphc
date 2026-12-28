@@ -1529,11 +1529,13 @@ Value describe(const SessionOptions &options, const Value &args) {
                                     create(makeContract(claim, fn, true, post), "successor"),
                                     create(makeProof(proof, claim), "prove_successor")}}};
   }
-  std::string valid_topics;
-  for (const auto &t : topics()) {
-    if (!valid_topics.empty()) valid_topics += ", ";
-    valid_topics += std::get<std::string>(t.data);
+  std::string validTopics;
+  for (const auto &entry : topics()) {
+    if (!validTopics.empty())
+      validTopics += ", ";
+    validTopics += entry.string();
   }
-  throw Error("topic", "unknown graph.describe topic; valid topics: " + valid_topics);
+  throw Error("topic", "unknown graph.describe topic '" + topic +
+                           "'; valid topics: " + validTopics);
 }
 } // namespace graphc::api
