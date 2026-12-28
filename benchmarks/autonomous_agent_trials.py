@@ -337,7 +337,8 @@ def rust_check(config, track, workload, submission, root, deadline, seed, ledger
         f"type=bind,src={root},dst=/source,readonly", "--entrypoint", "/bin/sh", "-i",
         config.rust_image, "-ec", "cd /work; rustc --edition 2021 -O /source/main.rs -o candidate"
         " 2>compile.err || { head -c 2048 compile.err >&2; exit 2; };"
-        " ./candidate > out 2>run.err; head -c 65536 out"]
+        " ./candidate > out 2>run.err || { head -c 2048 run.err >&2; exit 3; };"
+        " head -c 65536 out"]
     usage = {"calls": 1, "request_utf8_bytes": len(compact(command).encode()) + len(inputs)}
     ledger.append(usage)
     try:
@@ -347,7 +348,13 @@ def rust_check(config, track, workload, submission, root, deadline, seed, ledger
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=5, check=False)
     usage["response_utf8_bytes"] = len(run.stdout) + len(run.stderr)
     if run.returncode != 0:
-        raise ValueError("isolated_rust_build_or_runtime_rejected")
+        usage["exit_code"] = run.returncode
+        if run.returncode == 2:
+            usage["compiler_diagnostic"] = run.stderr.decode(errors="replace").splitlines()[:2]
+            raise ValueError("isolated_rust_build_rejected")
+        if run.returncode == 3:
+            raise ValueError("isolated_rust_runtime_rejected")
+        raise ValueError("isolated_rust_environment_rejected")
     if run.stdout != expected:
         raise ValueError("hidden_acceptance_failed")
     return {"hidden_cases_passed": len(hidden_cases(seed))}
