@@ -407,9 +407,10 @@ TEST(Compiler, RejectUnsupportedTargetOptionsBeforeLLVM) {
 TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
   Store store(":memory:");
   auto tx = store.begin();
+  const Signature diagnostic{{Type::I32}, B};
 
   // Test 1: Binary comparison type mismatch shows both types
-  tx.put(makeFunction(A, unary, Array{"eq", x, 1}));
+  tx.put(makeFunction(A, diagnostic, Array{"eq", x, 1}));
   Engine e(store, tx.preview());
   registerSemantics(e);
   try {
@@ -423,7 +424,7 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
   }
 
   // Test 2: Split if-branch diagnostics show condition type and branch types
-  tx.put(makeFunction(A, unary, Array{"if", x, 1, 2}));
+  tx.put(makeFunction(A, diagnostic, Array{"if", x, 1, 2}));
   Engine e2(store, tx.preview());
   registerSemantics(e2);
   try {
@@ -435,7 +436,7 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
     EXPECT_NE(msg.find("i32"), std::string::npos);
   }
 
-  tx.put(makeFunction(A, unary, Array{"if", true, Array{"literal", "i32", 1}, 2}));
+  tx.put(makeFunction(A, diagnostic, Array{"if", true, Array{"literal", "i32", 1}, 2}));
   Engine e3(store, tx.preview());
   registerSemantics(e3);
   try {
@@ -448,7 +449,7 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
   }
 
   // Test 3: Literal hint appears only for bare int64_t operands
-  tx.put(makeFunction(A, unary, Array{"eq", x, 1}));
+  tx.put(makeFunction(A, diagnostic, Array{"eq", x, 1}));
   Engine e4(store, tx.preview());
   registerSemantics(e4);
   try {
@@ -459,7 +460,7 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
     EXPECT_NE(msg.find("use [\"literal\", \"i32\","), std::string::npos);
   }
 
-  tx.put(makeFunction(A, unary, Array{"eq", 1, x}));
+  tx.put(makeFunction(A, diagnostic, Array{"eq", 1, x}));
   Engine e5(store, tx.preview());
   registerSemantics(e5);
   try {
@@ -471,7 +472,7 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
   }
 
   // Test 4: No literal hint when both operands are typed (not bare int64_t)
-  tx.put(makeFunction(A, unary, Array{"eq", Array{"literal", "i32", 1}, Array{"literal", "i64", 1}}));
+  tx.put(makeFunction(A, diagnostic, Array{"eq", Array{"literal", "i32", 1}, Array{"literal", "i64", 1}}));
   Engine e6(store, tx.preview());
   registerSemantics(e6);
   try {
@@ -483,8 +484,8 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
     EXPECT_EQ(msg.find("use [\"literal\","), std::string::npos);
   }
 
-  // Test 5: Explicit i64 literal hint for i32 target
-  tx.put(makeFunction(A, unary, Array{"eq", x, Array{"literal", "i64", 1}}));
+  // Test 5: An explicit i64 operand should keep its declared type
+  tx.put(makeFunction(A, diagnostic, Array{"eq", x, Array{"literal", "i64", 1}}));
   Engine e7(store, tx.preview());
   registerSemantics(e7);
   try {
@@ -493,11 +494,11 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
   } catch (const Error &error) {
     std::string msg = error.what();
     EXPECT_NE(msg.find("mismatched operand types for eq"), std::string::npos);
-    EXPECT_NE(msg.find("use [\"literal\", \"i32\","), std::string::npos);
+    EXPECT_EQ(msg.find("use [\"literal\","), std::string::npos);
   }
 
   // Test 6: No hint for out-of-range bare literal (2147483648 vs i32)
-  tx.put(makeFunction(A, unary, Array{"eq", x, 2147483648LL}));
+  tx.put(makeFunction(A, diagnostic, Array{"eq", x, 2147483648LL}));
   Engine e8(store, tx.preview());
   registerSemantics(e8);
   try {
@@ -510,11 +511,23 @@ TEST(Semantics, DiagnosticMessagesShowTypesAndLiteralHints) {
   }
 
   // Test 7: No hint for non-comparison ops (and with i32 and bare 1)
-  tx.put(makeFunction(A, unary, Array{"and", x, 1}));
+  tx.put(makeFunction(A, diagnostic, Array{"and", x, 1}));
   Engine e9(store, tx.preview());
   registerSemantics(e9);
   try {
     e9.run("type_check", A);
+    FAIL();
+  } catch (const Error &error) {
+    std::string msg = error.what();
+    EXPECT_EQ(msg.find("use [\"literal\","), std::string::npos);
+  }
+
+  // Test 8: No hint for non-comparison ops (add with i32 and bare 1)
+  tx.put(makeFunction(A, diagnostic, Array{"add", x, 1}));
+  Engine e10(store, tx.preview());
+  registerSemantics(e10);
+  try {
+    e10.run("type_check", A);
     FAIL();
   } catch (const Error &error) {
     std::string msg = error.what();
