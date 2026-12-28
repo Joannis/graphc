@@ -30,3 +30,12 @@ operation set and worker dispatch. The build stamps invalidate artifacts
 and observations compiled by an earlier release. Transfer formats are
 unchanged. Runtime template comparison treats the codec command as a
 trusted storage boundary and does not prove its C implementation.
+
+## Portable specialization
+
+On AArch64 builds with Advanced SIMD enabled by the target compiler, full
+contiguous groups use NEON. Other builds and wide text use the scalar
+algorithm. Validation only skips whole blocks when every lane is valid.
+An invalid lane restarts classification at that block's first byte to
+preserve error order. The final partial quantum uses scalar code and
+no block load or store crosses the checked input or output extent.

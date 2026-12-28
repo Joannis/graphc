@@ -4,6 +4,10 @@
 #include "Memory.h"
 #endif
 #include <string.h>
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(GRAPHC_BASE64_FORCE_SCALAR)
+#include <arm_neon.h>
+#define GC_BASE64_NEON 1
+#endif
 
 _Static_assert(sizeof(GCBlock) == GC_DESCRIPTOR_BYTES,
                "unexpected collection descriptor size");
@@ -892,8 +896,48 @@ static const uint8_t gc_base64_alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 enum { GC_B64_LENGTH = -1, GC_B64_DIGIT = -2, GC_B64_PADDING = -3, GC_B64_MEMORY = -4 };
 
+#ifdef GC_BASE64_NEON
+static uint8x16_t gc_neon_between(uint8x16_t value, uint8_t first, uint8_t last) {
+  return vcleq_u8(vsubq_u8(value, vdupq_n_u8(first)), vdupq_n_u8(last - first));
+}
+
+static uint8x16_t gc_neon_encode(uint8x16_t value) {
+  uint8x16_t result =
+      vbslq_u8(vceqq_u8(value, vdupq_n_u8(62)), vdupq_n_u8('+'), vdupq_n_u8('/'));
+  result = vbslq_u8(gc_neon_between(value, 52, 61), vsubq_u8(value, vdupq_n_u8(4)), result);
+  result = vbslq_u8(gc_neon_between(value, 26, 51), vaddq_u8(value, vdupq_n_u8(71)), result);
+  return vbslq_u8(vcleq_u8(value, vdupq_n_u8(25)), vaddq_u8(value, vdupq_n_u8('A')), result);
+}
+
+static uint8x16_t gc_neon_decode(uint8x16_t value) {
+  uint8x16_t result =
+      vbslq_u8(vceqq_u8(value, vdupq_n_u8('/')), vdupq_n_u8(63), vdupq_n_u8(128));
+  result = vbslq_u8(vceqq_u8(value, vdupq_n_u8('+')), vdupq_n_u8(62), result);
+  result = vbslq_u8(gc_neon_between(value, '0', '9'), vaddq_u8(value, vdupq_n_u8(4)), result);
+  result =
+      vbslq_u8(gc_neon_between(value, 'a', 'z'), vsubq_u8(value, vdupq_n_u8(71)), result);
+  return vbslq_u8(gc_neon_between(value, 'A', 'Z'), vsubq_u8(value, vdupq_n_u8('A')), result);
+}
+#endif
 
 static void gc_base64_encode(const uint8_t *input, uint64_t size, uint8_t *out) {
+#ifdef GC_BASE64_NEON
+  while (size >= 48) {
+    uint8x16x3_t raw = vld3q_u8(input);
+    uint8x16_t a = raw.val[0], b = raw.val[1], c = raw.val[2];
+    uint8x16_t mask = vdupq_n_u8(63);
+    uint8x16x4_t digits = {{
+        gc_neon_encode(vshrq_n_u8(a, 2)),
+        gc_neon_encode(vandq_u8(vorrq_u8(vshlq_n_u8(a, 4), vshrq_n_u8(b, 4)), mask)),
+        gc_neon_encode(vandq_u8(vorrq_u8(vshlq_n_u8(b, 2), vshrq_n_u8(c, 6)), mask)),
+        gc_neon_encode(vandq_u8(c, mask)),
+    }};
+    vst4q_u8(out, digits);
+    input += 48;
+    out += 64;
+    size -= 48;
+  }
+#endif
   while (size >= 3) {
     out[0] = gc_base64_alphabet[input[0] >> 2];
     out[1] = gc_base64_alphabet[((input[0] & 3) << 4) | (input[1] >> 4)];
@@ -936,6 +980,11 @@ static int gc_base64_size(const uint8_t *input, uint64_t size, uint64_t stride,
     padding = gc_scalar(input + (size - 2) * stride, stride) == '=' ? 2 : 1;
   uint64_t digits = size - padding;
   uint64_t i = 0;
+#ifdef GC_BASE64_NEON
+  for (; stride == 1 && digits - i >= 16; i += 16)
+    if (vmaxvq_u8(gc_neon_decode(vld1q_u8(input + i))) >= 128)
+      break;
+#endif
   for (; i < digits; ++i) {
     uint32_t c = gc_scalar(input + i * stride, stride);
     if (c == '=')
@@ -954,6 +1003,22 @@ static int gc_base64_size(const uint8_t *input, uint64_t size, uint64_t stride,
 // in the last quantum are real bytes.
 static void gc_base64_decode(const uint8_t *input, uint64_t stride, uint8_t *out,
                              uint64_t size) {
+#ifdef GC_BASE64_NEON
+  while (stride == 1 && size >= 48) {
+    uint8x16x4_t wire = vld4q_u8(input);
+    uint8x16_t a = gc_neon_decode(wire.val[0]), b = gc_neon_decode(wire.val[1]);
+    uint8x16_t c = gc_neon_decode(wire.val[2]), d = gc_neon_decode(wire.val[3]);
+    uint8x16x3_t raw = {{
+        vorrq_u8(vshlq_n_u8(a, 2), vshrq_n_u8(b, 4)),
+        vorrq_u8(vshlq_n_u8(b, 4), vshrq_n_u8(c, 2)),
+        vorrq_u8(vshlq_n_u8(c, 6), d),
+    }};
+    vst3q_u8(out, raw);
+    input += 64;
+    out += 48;
+    size -= 48;
+  }
+#endif
   while (size >= 3) {
     unsigned a = (unsigned)gc_base64_digit(gc_scalar(input, stride));
     unsigned b = (unsigned)gc_base64_digit(gc_scalar(input + stride, stride));
