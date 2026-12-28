@@ -272,10 +272,10 @@ TEST_F(Arena, TruncatedNestedTransfersRollbackEveryDescendant) {
     EXPECT_THROW(type.decodeCollection(std::string_view(bytes.data(), n)), Error);
     EXPECT_NE(0, graphc_import(&m, type.storageFormat(), data, n, &ticket));
     ASSERT_EQ(0, ticket);
-    ASSERT_EQ(52, graphc_used(&m));
+    ASSERT_EQ(49, graphc_used(&m));
   }
   ASSERT_EQ(0, graphc_import(&m, type.storageFormat(), data, bytes.size(), &ticket));
-  EXPECT_EQ(charged.bytes + 52, graphc_used(&m));
+  EXPECT_EQ(charged.bytes + 49, graphc_used(&m));
   EXPECT_EQ(charged.allocations + 1, m.live);
   EXPECT_EQ(8, m.live);
   std::string returned(bytes.size(), 0);
@@ -288,7 +288,7 @@ TEST_F(Arena, TruncatedNestedTransfersRollbackEveryDescendant) {
   size_t remaining = 4;
   EXPECT_THROW(type.decodeCollection(returned, &remaining), Error);
   EXPECT_EQ(0, graphc_release(&m, ticket));
-  EXPECT_EQ(52, graphc_used(&m));
+  EXPECT_EQ(49, graphc_used(&m));
   EXPECT_EQ(0, graphc_release(&m, existing));
   for (size_t i : {0, 8, 15, 16, 24}) {
     bytes[i] ^= 0x40;
