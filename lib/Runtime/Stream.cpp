@@ -3,7 +3,9 @@
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cerrno>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -12,6 +14,13 @@ namespace graphc {
 namespace {
 using namespace protocol;
 uint64_t number(std::string_view bytes) {
+  if (bytes.size() == 8) {
+    uint64_t value;
+    std::memcpy(&value, bytes.data(), 8);
+    if constexpr (std::endian::native == std::endian::little)
+      value = __builtin_bswap64(value);
+    return value;
+  }
   uint64_t value = 0;
   for (unsigned char c : bytes)
     value = (value << 8) | c;
