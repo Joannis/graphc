@@ -150,6 +150,13 @@ Object execute(Engine &engine, const Runner &runner, const Plan &plan,
   Dispatch dispatch{engine, runner, placement, Clock::now() + runner.timeout};
   std::vector<Array> buffers;
   buffers.reserve(plan.buffers.size());
+  // Keep stable plan indices, but retain values only until their last consumer.
+  std::vector<size_t> uses(plan.buffers.size());
+  for (auto &stage : plan.stages)
+    for (auto source : stage.args)
+      ++uses.at(source);
+  for (auto output : plan.outputs)
+    ++uses.at(output);
   for (size_t i = 0; i < plan.inputs; ++i) {
     auto &arg = args.at(i);
     auto &input = plan.buffers.at(i);
@@ -173,6 +180,9 @@ Object execute(Engine &engine, const Runner &runner, const Plan &plan,
     if (data.size() != plan.buffers.at(buffers.size()).elements() ||
         dispatch.stepCalls != stage.calls || dispatch.grids - before != stage.grids)
       throw Error("tensor", "executed work differs from tensor plan");
+    for (auto source : stage.args)
+      if (--uses.at(source) == 0)
+        Array{}.swap(buffers.at(source));
     buffers.push_back(std::move(data));
     ++dispatch.index;
   }

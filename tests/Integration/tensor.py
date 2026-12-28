@@ -107,6 +107,9 @@ def main(tools, root, require_gpu):
         ids = stage(call, [
             binary("div", "div"), binary("sub", "sub"), binary("add", "add"), binary("mul", "mul"),
             create("lt", ["i32", "i32"], "bool", ["lt", a, b], effects=[]),
+            tensor("shared", [("i32", [4])], [
+                step("map", 0, 0, kernel="$add"), step("map", 1, 1, kernel="$mul"),
+                step("map", 2, 1, kernel="$sub"), step("map", 3, 0, kernel="$add")], [1, 4]),
             tensor("tag", [("i32", ["X", 1]), ("i32", [2])], [
                 step("map", 0, 1, kernel="$lt"), step("transpose", 2, axes=[1, 0]),
                 step("reshape", 3, shape=[1, 2, "X"]), step("broadcast", 4, shape=[2, 2, "X"])], [5]),
@@ -123,6 +126,9 @@ def main(tools, root, require_gpu):
         assert single["results"] == [dict(type="f32", shape=[], values=[16777216])]
         assert single["executed_grids"] == 0
         call("tensor_plan", id=ids["scalar"], devices=["metal"], error=True)
+        shared = call("execute", id=ids["shared"], args=[arg([4], 1, 2, 3, 4)])
+        assert [x["values"] for x in shared["results"]] == [[2, 4, 6, 8], [3, 14, 33, 60]]
+        assert shared["executed_calls"] == 16 and shared["executed_grids"] == 4
         tags = call("execute", id=ids["tag"], args=[arg([3, 1], 0, 3, 6), arg([2], 2, 4)])
         assert tags["devices"] == ["cpu", "host", "host", "host"]
         assert tags["results"] == [dict(type="bool", shape=[2, 2, 3],
@@ -156,6 +162,19 @@ def main(tools, root, require_gpu):
         assert call("tensor_plan", id=ids["grid"], device="auto",
                     shapes=[[8196], []])["devices"] == ["cpu"]
         call("tensor_plan", id=ids["grid"], device="metal_checked", shapes=[[2], []], error=True)
+        # Compare actual work for independent rows against one padded dispatch.
+        sizes = [1, 4, 16, 64]
+        def mapped(n):
+            return call("execute", id=ids["large"], args=[arg([n], *range(n)), arg([], 1)])
+
+        rows = [mapped(n) for n in sizes]
+        padded = call("execute", id=ids["large"], args=[
+            arg([256], *(i for n in sizes for i in list(range(n)) + [0] * (64 - n))), arg([], 1)])
+        for i, (n, result) in enumerate(zip(sizes, rows)):
+            assert result["results"][0]["values"] == padded["results"][0]["values"][64*i:64*i+n]
+        assert sum(r["executed_calls"] for r in rows) == 85 and padded["executed_calls"] == 256
+        assert sum(r["executed_grids"] for r in rows) == 4 and padded["executed_grids"] == 1
+
         tiled = call("execute", id=ids["large"], args=row)
         assert tiled["executed_grids"] == 2 and tiled["results"][0]["values"] == [43]*8195+[42]
         if sys.platform == "darwin" or require_gpu:

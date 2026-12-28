@@ -107,7 +107,11 @@ void recurrences(Array &facts, const Type &type, const Value &slot, const Value 
       return;
     bool add = is(expr, "add");
     Value total = completed;
-    if (delta == iteration) {
+    // The first n odd numbers sum to n*n, including modulo the lane width.
+    // Propose this before generic bounds, subject to the same induction check.
+    if (delta == Array{"add", Array{"mul", numeral(type, 2), iteration}, numeral(type, 1)}) {
+      total = Array{"mul", completed, completed};
+    } else if (delta == iteration) {
       // The maximum iteration count keeps this product within i64. Divide
       // before narrowing. Low bits lost before division cannot be recovered.
       total = convertIndex(

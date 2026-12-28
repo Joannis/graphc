@@ -46,6 +46,11 @@ delta, cast the completed iteration count to the accumulator type before
 multiplication. The proposed sum has the same modular arithmetic as the
 original sequence.
 
+For a step that adds or subtracts `2 * i + 1` at zero-based position
+`i`, propose the seed plus or minus `n * n` after `n` iterations. Cast
+the count to the accumulator width before squaring. This candidate goes
+through the same initialization and step checks as every other template.
+
 For a sum of the loop positions, evaluate `n * (n - 1) / 2` in i64
 before the cast. The maximum legal loop bound keeps this product within
 range. Narrowing the product before division could discard a required bit.

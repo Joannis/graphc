@@ -79,7 +79,12 @@ iteration points per step, 262144 scalar calls, 256 grids and 32768
 returned elements. Transfer, worker and transport limits also apply.
 An absolute deadline covers materialization and all grid executions.
 The host owns checked intermediate arrays and temporary contraction data
-outside the worker arena. Host memory, number of copies and GPU transfer
+outside the worker arena. The native host releases consumed arrays after
+their final stage use and retains exported buffers through result assembly.
+Each repeated argument counts as a use. The materialization limit still
+counts the entire plan, even when storage is released early.
+
+Host memory, number of copies and GPU transfer
 cost are separate from scalar kernel resource evidence.
 
 These are typed layout checks and per-execution comparisons. Correctness

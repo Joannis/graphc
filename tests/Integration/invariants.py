@@ -46,6 +46,13 @@ def modular(mcp, db):
                    ["fold", bound, a, lane("u16", 0), ["cast", "u16", ["add", k, 1]]], effects=[]),
             create("triangle", ["i64"], "u8",
                    ["fold", 50, a, lane("u8", 0), ["add", s, narrow("u8", k)]], effects=[]),
+            create("squares", ["i64"], "i64",
+                   ["fold", 64, a, 0, ["add", s, ["add", ["mul", 2, k], 1]]], effects=[]),
+            create("squaresU8", ["i64"], "u8", ["fold", 64, a, lane("u8", 0),
+                   ["add", s, ["add", ["mul", lane("u8", 2), narrow("u8", k)], lane("u8", 1)]]],
+                   effects=[]),
+            create("nearSquares", ["i64"], "i64",
+                   ["fold", 64, a, 0, ["add", s, ["add", ["mul", 2, k], 2]]], effects=[]),
             create("odd", ["u8"], "u8", ["bit_or", a, lane("u8", 1)], effects=[]),
             create("eachNarrow", ["i64"], "i8",
                    ["each", ["range", 0, a], lane("i8", 0), ["sub", s, lane("i8", 1)]],
@@ -69,6 +76,19 @@ def modular(mcp, db):
                                request={"requires": pre, "ensures": wrong})
                 assert not refused["established"] and "changes" not in refused, refused
                 assert call("execute", id=fn, args=[100])["result"] == 55
+        square_request = {"requires": ["and", ["ge", a, 0], ["le", a, 64]], "limit": 1}
+        squares = call("discover_invariants", id=ids["squares"], request=square_request)
+        assert squares["status"] == "proven" and squares["attempts"] == 1, squares
+        assert squares["ensures"] == ["eq", out, ["mul", a, a]]
+        assert squares["invariant"] == ["eq", s, ["mul", k, k]]
+        warm_squares = call("discover_invariants", id=ids["squares"], request=square_request)
+        assert warm_squares["artifact"] == squares["artifact"] and not warm_squares["stats"]["query_executions"]
+        wrapped = call("discover_invariants", id=ids["squaresU8"], request=square_request)
+        assert wrapped["status"] == "proven", wrapped
+        assert wrapped["ensures"] == ["eq", out, ["mul", narrow("u8", a), narrow("u8", a)]]
+        wrong = call("discover_invariants", id=ids["nearSquares"],
+                     request={**square_request, "hints": [squares["invariant"]]})
+        assert wrong["status"] != "proven", wrong
         odd = call("discover_invariants", id=ids["odd"])
         assert ["ne", out, lane("u8", 0)] in odd["facts"]
         # At 17 the product is 272. Truncating before the division would give 8.

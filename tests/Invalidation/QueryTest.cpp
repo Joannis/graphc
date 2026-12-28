@@ -91,6 +91,40 @@ TEST(Query, InspectionReportsFirstUnmatchedReadAndFindsHistoricalReverts) {
   EXPECT_GE(revert.stats("parity").validations, 40u);
 }
 
+TEST(Query, SharedLeafFanoutMatchesFreshAcrossEdits) {
+  for (int width : {32, 128, 512}) {
+    TemporaryStore tmp;
+    Store store(tmp.file);
+    auto snapshot = setup(store);
+    auto run = [width](Engine &engine) {
+      define(engine);
+      engine.define("fanout", "1", {}, [width](Context &ctx, NodeID id, const Value &) {
+        std::string result;
+        for (int i = 0; i < width; ++i)
+          result += ctx.query("app", id, std::to_string(i));
+        return result;
+      });
+      return engine.run("fanout", A, width).bytes;
+    };
+    {
+      Engine cold(store, snapshot);
+      run(cold);
+      EXPECT_EQ(cold.stats("app").executions, width);
+      EXPECT_EQ(cold.stats("parity").executions, 1u);
+    }
+    for (int value : {3, 5, 6, 8}) {
+      auto tx = store.begin();
+      tx.put(constant(B, value));
+      auto next = tx.commit();
+      Engine warm(store, next), fresh(store, next, CacheMode::Disabled);
+      EXPECT_EQ(run(warm), run(fresh));
+      EXPECT_EQ(warm.stats("parity").executions, 1u);
+      EXPECT_EQ(warm.stats("app").executions, value == 6 ? width : 0);
+      EXPECT_EQ(warm.stats("fanout").executions, value == 6 ? 1u : 0u);
+    }
+  }
+}
+
 TEST(Query, PersistentRedGreenAndUnrelatedReuse) {
   TemporaryStore tmp;
   {
