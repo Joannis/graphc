@@ -237,7 +237,8 @@ bool checkResults(const Test &test, const Signature &sig, const Value &payload,
   return true;
 }
 
-std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) {
+std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native,
+                    Runner::TestTemplates *templates, const Snapshot &snapshot) {
   auto node = ctx.read(id);
   if (node.kind != NodeKind::Test)
     throw Error("test", "expected test node", id.str());
@@ -310,9 +311,15 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
   try {
     std::vector<std::string> captured;
     std::vector<MemoryReport> reports;
-    auto results =
-        runner.executeMany(ctx, subject, cases, test.input ? &*test.input : nullptr,
-                           &captured, replay, &reports);
+    // Distinct one-off entries use the ordinary worker and avoid the extra
+    // template process. This gate affects execution routing only.
+    unsigned attachments = 0;
+    for (auto edge : snapshot.incoming(subject))
+      if (snapshot.at(edge.target).kind == NodeKind::Test && ++attachments == 2)
+        break;
+    auto results = runner.verifyCases(ctx, subject, cases,
+                                      test.input ? &*test.input : nullptr, &captured, replay,
+                                      &reports, attachments >= 2 ? templates : nullptr);
     if (!reports.empty()) {
       Array memory;
       for (const auto &report : reports)
@@ -322,13 +329,11 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native) 
     std::vector<Output> outputs;
     for (auto &row : captured)
       outputs.emplace_back(std::move(row));
-    ctx.event("jit_link");
     ctx.event("test_case", cases.size());
     status = checkResults(test, sig, payload, cases, results, outputs, details)
                  ? Status::Passed
                  : Status::Failed;
   } catch (const GuardFailure &failure) {
-    ctx.event("jit_link");
     ctx.event("test_case", failure.index + 1);
     details["diagnostic"] = diagnostic(failure);
     if (test.sampled())
@@ -433,8 +438,9 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
                 Object{{"target", target.identity()},
                        {"runtime", runner.identity()},
                        {"semantics", SemanticsVersion}},
-                [runner, native = target.isNative()](Context &ctx, NodeID id, const Value &) {
-                  return runTest(ctx, id, runner, native);
+                [runner, native = target.isNative(), templates = Runner::testTemplates(),
+                 &snapshot = engine.view()](Context &ctx, NodeID id, const Value &) {
+                  return runTest(ctx, id, runner, native, templates.get(), snapshot);
                 });
 }
 } // namespace graphc

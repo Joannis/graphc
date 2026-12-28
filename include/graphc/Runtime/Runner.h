@@ -136,5 +136,11 @@ struct Runner {
                     const Input *input = nullptr, std::vector<std::string> *outputs = nullptr,
                     const Value *replay = nullptr,
                     std::vector<MemoryReport> *memory = nullptr) const;
+  // Private to an attached-test engine, including its parallel query workers.
+  struct TestTemplates;
+  static std::shared_ptr<TestTemplates> testTemplates();
+  Array verifyCases(Context &, NodeID, std::span<const Array>, const Input *,
+                    std::vector<std::string> *, const Value *, std::vector<MemoryReport> *,
+                    TestTemplates *) const;
 };
 } // namespace graphc

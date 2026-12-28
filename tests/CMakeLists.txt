@@ -189,6 +189,9 @@ add_test(NAME acceptance.agent_workflows COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(acceptance.agent_workflows PROPERTIES TIMEOUT 240)
 add_test(NAME api.verification_stages COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/verification_stages.py $<TARGET_FILE:graph-mcp> $<TARGET_FILE:graphc>)
+add_test(NAME api.verification_templates COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/verification_templates.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.verification_templates PROPERTIES TIMEOUT 90)
 add_test(NAME api.engineering_budgets COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/engineering_budgets.py --bin $<TARGET_FILE_DIR:graphc>)
 add_test(NAME acceptance.group_jsonl COMMAND ${Python3_EXECUTABLE}

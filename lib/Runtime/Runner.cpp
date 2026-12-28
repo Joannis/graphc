@@ -7,12 +7,70 @@
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Semantics/Storage.h"
 #include "graphc/Semantics/Tasks.h"
+#include <array>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/TargetParser/Host.h>
+#include <mutex>
 #include <set>
 
 namespace graphc {
+struct Runner::TestTemplates {
+  static constexpr size_t Limit = 8, MaxActivations = 128;
+  struct Entry {
+    Digest key{};
+    bool active = false;
+    size_t activations = 0;
+    std::unique_ptr<detail::WorkerTemplate> worker;
+  };
+  std::mutex mutex;
+  std::array<Entry, Limit> cache;
+
+  class Lease {
+  public:
+    Lease(TestTemplates &pool, Digest key) : pool(pool) {
+      std::unique_ptr<detail::WorkerTemplate> retired;
+      std::lock_guard lock(pool.mutex);
+      auto find = [&](auto predicate) {
+        return std::ranges::find_if(
+            pool.cache, [&](const Entry &item) { return !item.active && predicate(item); });
+      };
+      auto slot = find([&](const Entry &item) { return item.worker && item.key == key; });
+      if (slot == pool.cache.end())
+        slot = find([](const Entry &item) { return !item.worker; });
+      if (slot == pool.cache.end())
+        slot = find([](const Entry &) { return true; });
+      if (slot != pool.cache.end()) {
+        entry = &*slot;
+        entry->active = true;
+        if (entry->key != key) {
+          retired = std::move(entry->worker);
+          entry->key = key;
+          entry->activations = 0;
+        }
+      }
+    }
+    Lease(const Lease &) = delete;
+    ~Lease() {
+      if (entry) {
+        if (!reusable)
+          entry->worker.reset();
+        std::lock_guard lock(pool.mutex);
+        entry->active = false;
+      }
+    }
+    Entry *entry = nullptr;
+    bool reusable = false;
+
+  private:
+    TestTemplates &pool;
+  };
+};
+
+std::shared_ptr<Runner::TestTemplates> Runner::testTemplates() {
+  return std::make_shared<TestTemplates>();
+}
+
 namespace {
 using namespace std::chrono;
 using namespace protocol;
@@ -113,6 +171,78 @@ struct Measurement {
   }
 };
 
+std::string prefix(std::string_view header) {
+  std::string bytes;
+  for (int shift : {24, 16, 8, 0})
+    bytes.push_back(static_cast<char>((header.size() >> shift) & 255));
+  return bytes;
+}
+
+// Only the checked link closure crosses this control channel. The fixture
+// and case header go directly to a single-use child over a different socket.
+template <class Parse>
+std::optional<Array>
+runTemplate(Runner::TestTemplates &templates, const Runner &runner, const Signature &sig,
+            Object &fields, std::span<const std::string> objects,
+            std::vector<std::string_view> &packet, steady_clock::time_point deadline,
+            size_t limit, const std::atomic<bool> *cancel, detail::WorkerTimings &timings,
+            bool &reused, Parse parse) {
+  Object plan{{"version", Version},           {"worker", GRAPHC_WORKER_VERSION},
+              {"entry", fields.at("entry")},  {"framed", sig.framed()},
+              {"reads", sig.effects.input},   {"writes", sig.effects.output},
+              {"memory", sig.effects.memory}, {"sizes", fields.at("sizes")}};
+  auto header = encode(plan);
+  Array digests;
+  for (const auto &bytes : objects)
+    digests.emplace_back(hash("blob", bytes).hex());
+  const auto key =
+      hash("worker-test-template/1",
+           encode(Array{hash("test-template-plan", header).hex(),
+                        hash("test-template-worker-path", runner.binary.string()).hex(),
+                        runner.memoryBytes, runner.timeout.count(), digests}));
+  Runner::TestTemplates::Lease lease(templates, key);
+  if (!lease.entry)
+    return std::nullopt;
+  if (!lease.entry->worker) {
+    auto frame = prefix(header);
+    std::vector<std::string_view> link{frame, header};
+    link.insert(link.end(), objects.begin(), objects.end());
+    try {
+      lease.entry->worker = std::make_unique<detail::WorkerTemplate>(
+          runner.binary.string(), link, deadline, cancel, timings);
+    } catch (const Error &error) {
+      if (error.code == "timeout" || error.code == "cancelled")
+        throw;
+      return std::nullopt;
+    }
+    lease.entry->activations = 0;
+  } else
+    reused = true;
+  fields["sizes"] = Array{};
+  header = encode(fields);
+  auto frame = prefix(header);
+  packet[0] = frame;
+  packet[1] = header;
+  auto response =
+      lease.entry->worker->run(std::span(packet).first(packet.size() - objects.size()),
+                               deadline, limit, cancel, timings);
+  auto keep = ++lease.entry->activations < Runner::TestTemplates::MaxActivations;
+  try {
+    auto result = parse(response);
+    lease.reusable = keep;
+    return result;
+  } catch (const GuardFailure &) {
+    lease.reusable = keep;
+    throw;
+  }
+}
+
+struct TestExecution {
+  Runner::TestTemplates *pool;
+  detail::WorkerTimings timings{};
+  bool reused = false;
+};
+
 template <class Read, class Resolve, class Compile>
 Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      std::span<const Runner::Row> cases, const Input *input,
@@ -121,7 +251,8 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      Read read, Resolve signature, Compile compile,
                      detail::StreamExchange *stream = nullptr, Measurement *profile = nullptr,
                      steady_clock::time_point outer = steady_clock::time_point::max(),
-                     const std::atomic<bool> *cancel = nullptr, bool grid = false) {
+                     const std::atomic<bool> *cancel = nullptr, bool grid = false,
+                     TestExecution *test = nullptr) {
   if (cases.empty() || cases.size() > (grid ? MaxGrid : MaxCases))
     throw Error("limit",
                 grid ? "grid requires 1..8192 lanes" : "worker requires 1..256 cases",
@@ -233,10 +364,8 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
   auto header = encode(fields);
   if (header.size() > MaxHeader)
     throw Error("limit", "worker header too large", subject.str());
-  std::string prefix;
-  for (int shift : {24, 16, 8, 0})
-    prefix.push_back(static_cast<char>((header.size() >> shift) & 255));
-  std::vector<std::string_view> packet{prefix, header};
+  auto frame = prefix(header);
+  std::vector<std::string_view> packet{frame, header};
   packet.reserve(3 + arguments.transfers.size() + objects.size());
   if (input)
     packet.push_back(input->bytes());
@@ -248,7 +377,42 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
                      sig.result.owner() ? &sig.result : nullptr,
                      {},
                      std::move(arguments.imported)};
-  try {
+  auto parse = [&](std::string_view response) {
+    Array parsed;
+    try {
+      parsed = parseReply(response, GRAPHC_WORKER_VERSION, cases.size(), sig.result.width(),
+                          sig.effects.output ? &captured : nullptr,
+                          sig.effects.memory ? &memory : nullptr,
+                          tasks.jobs ? &tasks : nullptr, grid);
+    } catch (GuardFailure &failure) {
+      auto origin = NodeID::parse(failure.node);
+      auto unit = linked.find(origin);
+      if (unit == linked.end() || !unit->second)
+        throw Error("worker", "guard refers to a function outside the linked program");
+      if (failure.site) {
+        try {
+          failure.location =
+              detail::sourceLocation("body", unit->second->at("body"), failure.site);
+        } catch (const Error &) {
+          throw Error("worker", "guard refers to an invalid expression", failure.node);
+        }
+      }
+      throw;
+    }
+    if (!memory.collection)
+      for (auto &value : parsed) {
+        std::vector<int64_t> slots;
+        for (const auto &word : value.array())
+          slots.push_back(word.integer());
+        try {
+          value = sig.result.expand(slots);
+        } catch (const Error &e) {
+          throw Error("worker", e.what(), subject.str());
+        }
+      }
+    return parsed;
+  };
+  {
     const auto now = steady_clock::now();
     if (outer <= now)
       throw Error("timeout", "execution deadline elapsed before worker start", subject.str());
@@ -265,42 +429,23 @@ Array executeClosure(const Runner &runner, NodeID subject, const Signature &sig,
       command.emplace_back("--profile");
     if (grid)
       command.emplace_back("--grid");
-    auto response = detail::supervise(
-        tasks.jobs ? detail::ProcessKind::TaskWorker : detail::ProcessKind::Worker,
-        std::move(command), packet, deadline,
-        MaxResponse + (sig.effects.output ? MaxOutputBytes : 0) +
-            (memory.collection ? MaxCollectionBytes : 0),
-        onCall, cancel);
-    results = parseReply(response, GRAPHC_WORKER_VERSION, cases.size(), sig.result.width(),
-                         sig.effects.output ? &captured : nullptr,
-                         sig.effects.memory ? &memory : nullptr,
-                         tasks.jobs ? &tasks : nullptr, grid);
-  } catch (GuardFailure &failure) {
-    auto origin = NodeID::parse(failure.node);
-    auto unit = linked.find(origin);
-    if (unit == linked.end() || !unit->second)
-      throw Error("worker", "guard refers to a function outside the linked program");
-    if (failure.site) {
-      try {
-        failure.location =
-            detail::sourceLocation("body", unit->second->at("body"), failure.site);
-      } catch (const Error &) {
-        throw Error("worker", "guard refers to an invalid expression", failure.node);
-      }
-    }
-    throw;
+    if (test)
+      command.emplace_back("--verification-test");
+    const auto limit = MaxResponse + (sig.effects.output ? MaxOutputBytes : 0) +
+                       (memory.collection ? MaxCollectionBytes : 0);
+    std::optional<Array> templated;
+    constexpr size_t MaxTemplateObjects = 8 * 1024 * 1024;
+    if (test && test->pool && !onCall && !tasks.jobs && !grid &&
+        compiled <= MaxTemplateObjects)
+      templated = runTemplate(*test->pool, runner, sig, fields, objects, packet, deadline,
+                              limit, cancel, test->timings, test->reused, parse);
+    results = templated
+                  ? std::move(*templated)
+                  : parse(detail::supervise(tasks.jobs ? detail::ProcessKind::TaskWorker
+                                                       : detail::ProcessKind::Worker,
+                                            std::move(command), packet, deadline, limit,
+                                            onCall, cancel, test ? &test->timings : nullptr));
   }
-  if (!memory.collection)
-    for (auto &value : results) {
-      std::vector<int64_t> slots;
-      for (const auto &word : value.array())
-        slots.push_back(word.integer());
-      try {
-        value = sig.result.expand(slots);
-      } catch (const Error &e) {
-        throw Error("worker", e.what(), subject.str());
-      }
-    }
   if (tasks.jobs) {
     auto count = [&](std::string_view name, size_t n) {
       for (size_t i = 0; i < n; ++i)
@@ -534,17 +679,54 @@ StreamResult Runner::stream(Engine &e, NodeID id, const Value &state, StreamRead
   return exchange.finish(memory.at(0));
 }
 
-Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases,
-                          const Input *input, std::vector<std::string> *outputs,
-                          const Value *replay, std::vector<MemoryReport> *memory) const {
+namespace {
+Array executeContext(const Runner &runner, Context &ctx, NodeID id,
+                     std::span<const Array> cases, const Input *input,
+                     std::vector<std::string> *outputs, const Value *replay,
+                     std::vector<MemoryReport> *memory, TestExecution *test = nullptr) {
   const auto &control = ctx.invocation();
   control.check();
   return executeClosure(
-      *this, id, readSignature(ctx, id), borrowRows(id, cases), input, outputs,
+      runner, id, readSignature(ctx, id), borrowRows(id, cases), input, outputs,
       ExternalCalls{.replay = replay}, memory,
       [&](std::string_view name) { ctx.event(name); }, [&](NodeID n) { return ctx.read(n); },
       [&](NodeID n) { return readSignature(ctx, n, true); },
       [&](NodeID n) { return ctx.query("compile", n); }, nullptr, nullptr, control.deadline,
-      control.cancel);
+      control.cancel, false, test);
+}
+} // namespace
+
+Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases,
+                          const Input *input, std::vector<std::string> *outputs,
+                          const Value *replay, std::vector<MemoryReport> *memory) const {
+  return executeContext(*this, ctx, id, cases, input, outputs, replay, memory);
+}
+
+Array Runner::verifyCases(Context &ctx, NodeID id, std::span<const Array> cases,
+                          const Input *input, std::vector<std::string> *outputs,
+                          const Value *replay, std::vector<MemoryReport> *memory,
+                          TestTemplates *templates) const {
+  TestExecution test{replay ? nullptr : templates};
+  auto record = [&] {
+    const auto &timings = test.timings;
+    ctx.event("jit_link", timings.links);
+    ctx.event("test_link_nanos", timings.link);
+    ctx.event("test_worker_start_nanos", timings.startup);
+    ctx.event("test_transfer_nanos", timings.transfer);
+    ctx.event("test_worker_processes", timings.processes);
+    ctx.event("test_activations", timings.activated);
+    ctx.event("test_template_hits", test.reused && timings.processes);
+    if (input && timings.transferred)
+      ctx.event("test_fixture_bytes", input->bytes().size());
+  };
+  try {
+    auto result =
+        executeContext(*this, ctx, id, cases, input, outputs, replay, memory, &test);
+    record();
+    return result;
+  } catch (...) {
+    record();
+    throw;
+  }
 }
 } // namespace graphc

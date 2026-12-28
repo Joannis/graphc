@@ -1,3 +1,4 @@
+#include "../../lib/Runtime/HostProcess.h"
 #include "Filter.h"
 #include "Tasks.h"
 #include "Transfers.h"
@@ -8,12 +9,15 @@
 #include <array>
 #include <bit>
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/TargetSelect.h>
 #include <memory>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -282,21 +286,95 @@ void profileBarrier(size_t phase) noexcept {
     std::_Exit(2);
 }
 
-[[noreturn]] void execute(bool profile) {
+Value receiveHeader() {
   size_t length = 0;
   for (unsigned char byte : receive(4))
     length = (length << 8) | byte;
   if (length > MaxHeader)
     throw Error("protocol", "oversized header");
-  auto request = decode(receive(length));
+  return decode(receive(length));
+}
+
+uint64_t elapsed(std::chrono::steady_clock::time_point start) {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now() - start)
+      .count();
+}
+
+void reportLink(uint64_t duration, bool isTemplate) {
+  std::string receipt(TestLinkMagic);
+  if (isTemplate)
+    receipt += implementation;
+  auto offset = receipt.size();
+  receipt.resize(offset + 8);
+  word(receipt.data() + offset, duration);
+  sendBytes(receipt);
+}
+
+struct LinkPlan {
+  NodeID entry;
+  bool framed, reads, writes, memory;
+  bool operator==(const LinkPlan &) const = default;
+};
+
+struct TestCode {
+  LinkPlan plan;
+  llvm::orc::ExecutorAddr address;
+};
+
+// The template stays single-threaded, and inactive platforms do not run
+// object initializers. All object symbols resolve before any fork.
+std::unique_ptr<llvm::orc::LLJIT> linkObjects(const Array &sizes, bool memory,
+                                              bool external) {
+  if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter())
+    throw Error("jit", "native target initialization failed");
+  auto jit = unwrap(llvm::orc::LLJITBuilder()
+                        .setNumCompileThreads(0)
+                        .setLinkProcessSymbolsByDefault(false)
+                        .setPlatformSetUp(llvm::orc::setUpInactivePlatform)
+                        .create());
+  llvm::orc::SymbolMap runtime;
+  runtime[jit->mangleAndIntern("graphc_fail")] = llvm::orc::ExecutorSymbolDef(
+      llvm::orc::ExecutorAddr::fromPtr(&graphc_fail),
+      llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+  if (memory)
+    runtime[jit->mangleAndIntern("graphc_memory")] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr::fromPtr(&graphc_memory),
+        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+  if (memory)
+    runtime[jit->mangleAndIntern("graphc_own_buffer")] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr::fromPtr(&graphc_own_buffer),
+        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+  if (external)
+    runtime[jit->mangleAndIntern("graphc_external")] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr::fromPtr(&graphc_external),
+        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+  if (external && memory)
+    runtime[jit->mangleAndIntern("graphc_buffered")] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr::fromPtr(&graphc_buffered),
+        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
+  check(jit->getMainJITDylib().define(llvm::orc::absoluteSymbols(std::move(runtime))));
+  size_t remaining = MaxInput;
+  for (const auto &size : sizes) {
+    if (size.integer() <= 0 || static_cast<uint64_t>(size.integer()) > remaining)
+      throw Error("protocol", "oversized object");
+    remaining -= size.integer();
+    auto bytes = receive(size.integer());
+    check(jit->addObjectFile(llvm::MemoryBuffer::getMemBufferCopy(bytes, "graphc-unit")));
+  }
+  return jit;
+}
+
+[[noreturn]] void execute(bool profile, bool test = false, const TestCode *code = nullptr) {
+  auto request = receiveHeader();
   if (request.at("version").integer() != Version ||
       request.at("worker").string() != GRAPHC_WORKER_VERSION)
     throw Error("protocol", "execution worker implementation mismatch");
   const auto &cases = request.at("cases").array();
   const auto &sizes = request.at("sizes").array();
   NodeID entry = NodeID::parse(request.at("entry").string());
-  if (cases.empty() || cases.size() > (gridMode ? MaxGrid : MaxCases) || sizes.empty() ||
-      sizes.size() > MaxUnits)
+  if (cases.empty() || cases.size() > (gridMode ? MaxGrid : MaxCases) ||
+      sizes.empty() != bool(code) || sizes.size() > MaxUnits)
     throw Error("protocol", "invalid worker header");
   const bool framed = request.at("framed").boolean();
   const size_t stream = request.at("stream").unsignedInteger();
@@ -358,42 +436,11 @@ void profileBarrier(size_t phase) noexcept {
     if (!region)
       throw Error("allocation", "cannot reserve worker memory", entry.str());
   }
-  if (llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter())
-    throw Error("jit", "native target initialization failed");
-  auto jit = unwrap(llvm::orc::LLJITBuilder()
-                        .setNumCompileThreads(0)
-                        .setLinkProcessSymbolsByDefault(false)
-                        .setPlatformSetUp(llvm::orc::setUpInactivePlatform)
-                        .create());
-  llvm::orc::SymbolMap runtime;
-  runtime[jit->mangleAndIntern("graphc_fail")] = llvm::orc::ExecutorSymbolDef(
-      llvm::orc::ExecutorAddr::fromPtr(&graphc_fail),
-      llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
-  if (transfers.active)
-    runtime[jit->mangleAndIntern("graphc_memory")] = llvm::orc::ExecutorSymbolDef(
-        llvm::orc::ExecutorAddr::fromPtr(&graphc_memory),
-        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
-  if (transfers.active)
-    runtime[jit->mangleAndIntern("graphc_own_buffer")] = llvm::orc::ExecutorSymbolDef(
-        llvm::orc::ExecutorAddr::fromPtr(&graphc_own_buffer),
-        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
-  if (external)
-    runtime[jit->mangleAndIntern("graphc_external")] = llvm::orc::ExecutorSymbolDef(
-        llvm::orc::ExecutorAddr::fromPtr(&graphc_external),
-        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
-  if (external && transfers.active)
-    runtime[jit->mangleAndIntern("graphc_buffered")] = llvm::orc::ExecutorSymbolDef(
-        llvm::orc::ExecutorAddr::fromPtr(&graphc_buffered),
-        llvm::JITSymbolFlags::Exported | llvm::JITSymbolFlags::Callable);
-  check(jit->getMainJITDylib().define(llvm::orc::absoluteSymbols(std::move(runtime))));
-  size_t remaining = MaxInput;
-  for (const auto &size : sizes) {
-    if (size.integer() <= 0 || static_cast<uint64_t>(size.integer()) > remaining)
-      throw Error("protocol", "oversized object");
-    remaining -= size.integer();
-    auto bytes = receive(size.integer());
-    check(jit->addObjectFile(llvm::MemoryBuffer::getMemBufferCopy(bytes, "graphc-unit")));
-  }
+  LinkPlan plan{entry, framed, reads, writes, transfers.active};
+  if (code && (code->plan != plan || parallel || external || stream || gridMode || profile))
+    throw Error("protocol", "test activation does not match the linked template");
+  auto linkStart = std::chrono::steady_clock::now();
+  auto jit = code ? nullptr : linkObjects(sizes, transfers.active, external);
   llvm::orc::ExecutorAddr address;
   GCTaskPlan tasks{};
   if (parallel) {
@@ -404,8 +451,11 @@ void profileBarrier(size_t phase) noexcept {
     if (!gc_task_install())
       throw Error("isolation", "cannot install task cancellation handlers");
   } else
-    address =
-        unwrap(jit->lookup(hostSymbol(entry, framed, {reads, writes, transfers.active})));
+    address = code ? code->address
+                   : unwrap(jit->lookup(
+                         hostSymbol(entry, framed, {reads, writes, transfers.active})));
+  if (test)
+    reportLink(elapsed(linkStart), false);
   using Entry =
       int64_t (*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
   using Framed = void (*)(const int64_t *, int64_t *);
@@ -450,6 +500,8 @@ void profileBarrier(size_t phase) noexcept {
   // child installs the ordinary pure-worker filter before entering JIT code.
   if (!parallel && !worker::restrictExecution(external || stream || profile))
     fail(Error("isolation", "cannot install worker syscall filter"));
+  if (test || code)
+    sendBytes(TestRunMagic);
   auto pure = [&](const auto &input, auto &output) noexcept {
     if (framed)
       address.toPtr<Framed>()(input.data(), output.data());
@@ -593,6 +645,135 @@ void profileBarrier(size_t phase) noexcept {
   }
   sendReply({response, static_cast<size_t>(cursor - response)});
 }
+volatile sig_atomic_t stopped = 0;
+
+void stopTemplate(int) noexcept {
+  stopped = 1;
+  (void)shutdown(STDIN_FILENO, SHUT_RDWR);
+}
+
+int receiveActivation() {
+  char request = 0;
+  iovec payload{&request, 1};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
+  msghdr message{};
+  message.msg_iov = &payload;
+  message.msg_iovlen = 1;
+  message.msg_control = control;
+  message.msg_controllen = sizeof(control);
+  ssize_t received;
+  do {
+    received = recvmsg(STDIN_FILENO, &message, 0);
+  } while (received < 0 && errno == EINTR && !stopped);
+  if (!received || stopped)
+    return -1;
+  auto *descriptor = CMSG_FIRSTHDR(&message);
+  if (received != 1 || request != TemplateActivation || (message.msg_flags & MSG_CTRUNC) ||
+      !descriptor || descriptor->cmsg_len != CMSG_LEN(sizeof(int)) ||
+      descriptor->cmsg_level != SOL_SOCKET || descriptor->cmsg_type != SCM_RIGHTS)
+    throw Error("protocol", "invalid test activation socket");
+  int fd = -1;
+  std::memcpy(&fd, CMSG_DATA(descriptor), sizeof(fd));
+  if (fd <= STDERR_FILENO)
+    throw Error("protocol", "invalid test activation descriptor");
+  return fd;
+}
+
+void reportNumber(uint64_t value) {
+  char bytes[8];
+  word(bytes, value);
+  size_t offset = 0;
+  while (offset < sizeof(bytes)) {
+    auto count = write(STDOUT_FILENO, bytes + offset, sizeof(bytes) - offset);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      throw Error("protocol", "could not report isolated test status");
+    offset += static_cast<size_t>(count);
+  }
+}
+
+void configureSignal(int number, void (*handler)(int)) {
+  struct sigaction action{};
+  action.sa_handler = handler;
+  if (sigemptyset(&action.sa_mask) < 0 || sigaction(number, &action, nullptr) < 0)
+    throw Error("isolation", "cannot configure test template signal handler");
+}
+
+[[noreturn]] void activate(int fd, const TestCode &code) {
+  if (dup2(fd, STDIN_FILENO) < 0 || dup2(fd, STDOUT_FILENO) < 0 || close(fd) < 0)
+    std::_Exit(2);
+  configureSignal(SIGTERM, SIG_DFL);
+  configureSignal(SIGPIPE, SIG_DFL);
+  execute(false, false, &code);
+}
+
+[[noreturn]] void testTemplate() {
+  auto request = receiveHeader();
+  if (request.object().size() != 8 || request.at("version").integer() != Version ||
+      request.at("worker").string() != implementation)
+    throw Error("protocol", "invalid test template header");
+  auto &sizes = request.at("sizes").array();
+  if (sizes.empty() || sizes.size() > MaxUnits)
+    throw Error("protocol", "invalid test template object count");
+  LinkPlan plan{NodeID::parse(request.at("entry").string()), request.at("framed").boolean(),
+                request.at("reads").boolean(), request.at("writes").boolean(),
+                request.at("memory").boolean()};
+  if (!plan.framed && (plan.reads || plan.writes || plan.memory))
+    throw Error("protocol", "invalid test template frame");
+  auto started = std::chrono::steady_clock::now();
+  auto jit = linkObjects(sizes, plan.memory, false);
+  TestCode code{plan, unwrap(jit->lookup(hostSymbol(
+                          plan.entry, plan.framed, {plan.reads, plan.writes, plan.memory})))};
+  configureSignal(SIGTERM, stopTemplate);
+  configureSignal(SIGPIPE, SIG_IGN);
+  reportLink(elapsed(started), true);
+
+  namespace posix = graphc::detail::posix;
+  while (!stopped) {
+    posix::Descriptor socket(receiveActivation());
+    if (socket.fd < 0)
+      break;
+    auto pid = fork();
+    if (pid < 0)
+      throw Error("worker", "cannot fork an isolated test activation");
+    if (!pid)
+      activate(socket.fd, code);
+    posix::Child child(pid);
+    if (stopped)
+      break;
+    if (socket.finish())
+      throw Error("worker", "cannot close activation socket in its template");
+    reportNumber(pid);
+    char complete = 0;
+    ssize_t readCount;
+    do {
+      readCount = read(STDIN_FILENO, &complete, 1);
+    } while (readCount < 0 && errno == EINTR && !stopped);
+    if (stopped || readCount != 1 || complete != TemplateComplete)
+      break;
+    bool ready = false;
+    int rc;
+    do {
+      rc = child.observe(ready);
+      if (rc && rc != EINTR)
+        throw Error("worker", "cannot observe isolated test exit");
+      if (!ready && posix::delay(1))
+        throw Error("worker", "cannot wait for isolated test exit");
+    } while (!ready && !stopped);
+    if (stopped)
+      break;
+    int status;
+    do {
+      rc = child.collect(status, 0);
+    } while (rc == EINTR);
+    if (rc)
+      throw Error("worker", "cannot reap isolated test activation");
+    reportNumber(static_cast<unsigned>(status));
+  }
+  std::_Exit(0);
+}
+
 } // namespace
 
 #ifdef __APPLE__
@@ -631,11 +812,14 @@ int main(int argc, char **argv) {
       throw Error("device_unavailable", "Metal execution requires macOS");
 #endif
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--test-template")
+      testTemplate();
+    bool test = argc == 2 && std::string_view(argv[1]) == "--verification-test";
     bool profile = argc == 2 && std::string_view(argv[1]) == "--profile";
     gridMode = argc == 2 && std::string_view(argv[1]) == "--grid";
-    if (argc != 1 && !profile && !gridMode)
+    if (argc != 1 && !test && !profile && !gridMode)
       throw Error("protocol", "unexpected worker arguments");
-    execute(profile);
+    execute(profile, test);
   } catch (const Error &error) {
     fail(error);
   } catch (const std::exception &error) {

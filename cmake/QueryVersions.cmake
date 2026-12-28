@@ -135,7 +135,7 @@ graphc_query_version(graphc_verification SMT 14 ${symbolic}
 set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/graph-runner/main.cpp
   tools/graph-runner/Metal.mm lib/Runtime/Accelerator.cpp
   tools/graph-runner/Filter.h tools/graph-runner/Filter.cpp tools/graph-runner/Transfers.h
-  tools/graph-runner/Tasks.h lib/Runtime/TaskRuntime.h lib/Runtime/Tasks.c
+  tools/graph-runner/Tasks.h lib/Runtime/HostProcess.h lib/Runtime/TaskRuntime.h lib/Runtime/Tasks.c
   lib/Runtime/Memory.h lib/Runtime/Memory.c)
 foreach(target graph-runner graphc_runtime)
   graphc_query_version(${target} WORKER "${GRAPHC_LLVM_VERSION}-${GRAPHC_SANITIZE}-${GRAPHC_SECCOMP}" ${worker})
@@ -155,7 +155,7 @@ graphc_query_version(graphc_runtime WASM_LINK 1 ${abi} include/graphc/Runtime/We
 graphc_query_version(graphc NATIVE_ARCHIVE 1 tools/graphc/Build.cpp
   include/graphc/Runtime/Library.h lib/Runtime/Library.cpp)
 graphc_query_version(graphc_runtime FIXTURE 1 ${graph} ${fixtures} include/graphc/Semantics/Function.h)
-graphc_query_version(graphc_verification TEST 14 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
+graphc_query_version(graphc_verification TEST 15 ${sites} ${graph} ${types} ${abi} ${evidence} ${fixtures}
   include/graphc/Runtime/Protocol.h include/graphc/Runtime/Runner.h
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Tests.cpp lib/Runtime/Runner.cpp
   include/graphc/Runtime/Capabilities.h lib/Runtime/Capabilities.cpp lib/Runtime/Buffers.h

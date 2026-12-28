@@ -18,7 +18,8 @@ with tempfile.TemporaryDirectory() as work:
                                          stdout=subprocess.PIPE, check=True, timeout=30).stdout)
 
     cold = run("apply", "--jobs", "4", data=payload)
-    assert cold["stats"]["test_executions"] == 2 and cold["stats"]["jit_links"] == 2
+    assert cold["stats"]["test_executions"] == 2 and 1 <= cold["stats"]["jit_links"] <= 2
+    assert cold["stats"]["test_worker_processes"] == 2
     assert cold["stats"]["test_cases"] == 320 and cold["stats"]["compilation_executions"] == 1
     warm = run("verify", "--verbose")
     assert warm["ok"] and warm["stats"]["query_executions"] == 0

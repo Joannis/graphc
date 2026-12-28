@@ -13,6 +13,10 @@ inline constexpr std::string_view PageMagic = "GCP\x0d";
 inline constexpr std::string_view ProfileMagic = "GCT\x01";
 // Opt-in tensor grids have a 16-bit row index and exactly one scalar result.
 inline constexpr std::string_view GridMagic = "GCG\x01";
+// Native verification-only link receipt and template control dialogue.
+inline constexpr std::string_view TestLinkMagic = "GCL\x01";
+inline constexpr std::string_view TestRunMagic = "GCA\x01";
+inline constexpr char TemplateActivation = 'A', TemplateComplete = 'C';
 inline constexpr std::string_view MetalGrid = "graphc.metal-grid/1";
 inline constexpr size_t MaxGrid = 8192;
 inline constexpr size_t ProfileSamples = 7;

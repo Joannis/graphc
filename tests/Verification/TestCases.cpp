@@ -163,6 +163,43 @@ TEST(Verification, TimeoutsAreInconclusiveAndNeverReused) {
   }
 }
 
+TEST(Verification, TimedOutTemplateIsRetiredBeforeFollowingTest) {
+  Store store(":memory:");
+  auto tx = store.begin();
+  auto recursive = Array{"call", distance.str(), Array{"sub", x, 1}};
+  tx.put(makeFunction(distance, unary,
+                      Array{"if", Array{"lt", x, 1}, 1, Array{"add", recursive, recursive}}));
+  auto before = NodeID::parse("98000000-0000-4000-8000-000000000001");
+  auto slow = NodeID::parse("98000000-0000-4000-8000-000000000002");
+  auto after = NodeID::parse("98000000-0000-4000-8000-000000000003");
+  tx.put(makeTest(before, distance, {3}, 8));
+  tx.put(makeTest(slow, distance, {55}, 0));
+  tx.put(makeTest(after, distance, {4}, 16));
+  auto snapshot = tx.commit();
+  auto limited = runner;
+  limited.timeout = std::chrono::milliseconds{150};
+  Engine cold(store, snapshot);
+  registerVerification(cold, Target::native(), limited);
+  auto report = verify(cold, Policy::Tested, 1);
+  ASSERT_EQ(report.evidence.size(), 3u);
+  EXPECT_EQ(report.evidence[0].status, Status::Passed);
+  EXPECT_EQ(report.evidence[1].status, Status::Timeout);
+  EXPECT_EQ(report.evidence[2].status, Status::Passed);
+  EXPECT_FALSE(report.evidence[1].reusable);
+  EXPECT_EQ(cold.events("jit_link"), 2u);
+  EXPECT_EQ(cold.events("test_template_hits"), 1u);
+  EXPECT_EQ(cold.events("test_worker_processes"), 3u);
+
+  Engine warm(store, snapshot);
+  registerVerification(warm, Target::native(), limited);
+  auto cached = verify(warm, Policy::Tested, 1);
+  ASSERT_EQ(cached.evidence.size(), 3u);
+  for (size_t i = 0; i < report.evidence.size(); ++i)
+    EXPECT_EQ(cached.evidence[i].value(), report.evidence[i].value());
+  EXPECT_EQ(warm.stats("run_test").reused, 2u);
+  EXPECT_EQ(warm.events("test_worker_processes"), 1u);
+}
+
 TEST(Verification, MalformedTestAndForgedStatusFailClosed) {
   Store store(":memory:");
   auto tx = store.begin();
