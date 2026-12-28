@@ -1289,6 +1289,57 @@ std::string detail::checkedModule(Context &ctx, NodeID id) {
   return session.checkedText(materializer.build(), function.id);
 }
 
+// Keep the expansion small even for hostile DAGs. Only consider up to four
+// call sites per level, two levels deep. Do not mix in native wrappers.
+std::string detail::runtimeModule(Context &ctx, NodeID id) {
+  auto root = Function::deserialize(ctx.query("type_check", id));
+  auto eligible = [](const Function &fn) {
+    return !fn.taskGroup && !fn.sig.effects.memory && fn.sig.capabilities.empty();
+  };
+  if (!eligible(root))
+    return checkedModule(ctx, id);
+  std::map<NodeID, Function> imports;
+  auto visit = [&](auto &self, const Function &fn, unsigned depth) -> void {
+    unsigned calls = 0;
+    detail::eachExpression(fn.body, [&](const Expr &e) { calls += e.op == Op::Call; });
+    if (calls > 4)
+      return;
+    for (auto &[key, sig] : fn.callees) {
+      if (key == id || imports.contains(key) || sig.effects.memory || !sig.capabilities.empty())
+        continue;
+      auto bytes = ctx.query("type_check", key);
+      if (bytes.size() > 32768)
+        continue;
+      auto child = Function::deserialize(bytes);
+      if (!eligible(child) || child.id != key || child.sig != sig ||
+          (depth == 2 && !child.callees.empty()))
+        continue;
+      size_t slots = 0, sites = 0;
+      bool loop = false;
+      detail::eachExpression(child.body, [&](const Expr &e) {
+        slots += e.type.width();
+        sites += e.op == Op::Call;
+        loop |= e.op == Op::Fold || e.op == Op::Each;
+      });
+      if (slots > 768 || sites > 4 || loop)
+        continue;
+      // Only import direct non-leaves when their children are leaves.
+      // Reject cycles and cross-edges between direct candidates.
+      if (std::ranges::any_of(child.callees, [&](const auto &edge) {
+            return edge.first == id || root.callees.contains(edge.first);
+          }))
+        continue;
+      auto &saved = imports.emplace(key, std::move(child)).first->second;
+      if (depth == 1)
+        self(self, saved, 2);
+    }
+  };
+  visit(visit, root, 1);
+  Session session;
+  Materializer materializer(session.context, root, imports);
+  return session.checkedText(materializer.build(), id);
+}
+
 std::string materialize(const Function &function) {
   detail::Session session;
   const std::map<NodeID, Function> empty;

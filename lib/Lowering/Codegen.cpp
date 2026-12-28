@@ -10,6 +10,8 @@
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Passes/PassBuilder.h>
+#include <llvm/ADT/StringMap.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Support/SourceMgr.h>
@@ -79,12 +81,30 @@ const auto &baselines() {
 Array Target::triples() { return Array(Triples.begin(), Triples.end()); }
 
 Target Target::forTriple(std::string_view triple, unsigned optimization) {
-  if (optimization != 0 && optimization != 2)
-    throw Error("options", "machine code optimization must be 0 or 2");
+  if (optimization != 0 && optimization != 2 && optimization != 3 && optimization != 4)
+    throw Error("options", "unsupported CPU optimization profile");
   auto entry = baselines().find(triple);
   if (entry == baselines().end())
     throw Error("target", "unsupported target triple, see graphc version");
   auto target = entry->second;
+  if (optimization == 4) {
+    if (triple != hostTriple())
+      throw Error("target", "host optimization cannot cross-compile");
+    static const auto host = [] {
+      std::map<std::string, bool> flags;
+      for (auto &entry : llvm::sys::getHostCPUFeatures())
+        flags.emplace(entry.getKey().str(), entry.getValue());
+      std::string features;
+      for (const auto &[name, enabled] : flags) {
+        if (!features.empty())
+          features += ",";
+        features += (enabled ? "+" : "-") + name;
+      }
+      return std::pair{llvm::sys::getHostCPUName().str(), features};
+    }();
+    target.cpu = host.first;
+    target.features = host.second;
+  }
   target.optimization = optimization;
   return target;
 }
@@ -126,6 +146,29 @@ std::string emitObject(std::string_view text, NodeID id, const Target &target) {
   llvm::raw_string_ostream os(diagnostics);
   if (llvm::verifyModule(*module, &os))
     throw Error("llvm_ir", diagnostics, id.str());
+  if (target.optimization >= 3) {
+    if (auto *fail = module->getFunction("graphc_fail")) {
+      fail->addFnAttr(llvm::Attribute::NoReturn);
+      fail->addFnAttr(llvm::Attribute::Cold);
+    }
+    llvm::PipelineTuningOptions tuning;
+    tuning.LoopVectorization = true;
+    tuning.SLPVectorization = true;
+    llvm::PassBuilder builder(backend.get(), tuning);
+    llvm::LoopAnalysisManager loops;
+    llvm::FunctionAnalysisManager functions;
+    llvm::CGSCCAnalysisManager scc;
+    llvm::ModuleAnalysisManager modules;
+    builder.registerModuleAnalyses(modules);
+    builder.registerCGSCCAnalyses(scc);
+    builder.registerFunctionAnalyses(functions);
+    builder.registerLoopAnalyses(loops);
+    builder.crossRegisterProxies(loops, functions, scc, modules);
+    auto pipeline = builder.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O3);
+    pipeline.run(*module, modules);
+    if (llvm::verifyModule(*module, &os))
+      throw Error("llvm_ir", diagnostics, id.str());
+  }
   llvm::SmallVector<char, 0> bytes;
   llvm::raw_svector_ostream stream(bytes);
   llvm::legacy::PassManager passes;
@@ -146,15 +189,21 @@ void registerCompiler(Engine &engine, const Target &target) {
       "mlir", GRAPHC_MLIR_VERSION,
       Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 11}, {"inline", "graphc.wrapper/1"}},
       [](Context &ctx, NodeID id, const Value &) { return detail::checkedModule(ctx, id); });
+  if (target.optimization >= 3)
+    engine.define("runtime_mlir", GRAPHC_MLIR_VERSION, target.identity(),
+                  [](Context &ctx, NodeID id, const Value &) {
+                    return detail::runtimeModule(ctx, id);
+                  });
   engine.define("llvm_ir", GRAPHC_IR_VERSION, target.identity(),
                 [target](Context &ctx, NodeID id, const Value &) {
-                  return lowerMLIR(ctx.query("mlir", id), id, target);
+                  return lowerMLIR(ctx.query(target.optimization >= 3 ? "runtime_mlir" : "mlir", id), id, target);
                 });
   engine.define("compile", GRAPHC_OBJECT_VERSION, target.identity(),
                 [target](Context &ctx, NodeID id, const Value &) {
                   return emitObject(ctx.query("llvm_ir", id), id, target);
                 });
-  detail::ResultIndex::enable(
+  if (target.optimization < 3)
+    detail::ResultIndex::enable(
       engine, "objects", "6",
       {"type_layout", "constant_value", "type_check", "mlir", "llvm_ir", "compile"});
   engine.define(
@@ -162,7 +211,7 @@ void registerCompiler(Engine &engine, const Target &target) {
       target.identity(), [target](Context &ctx, NodeID id, const Value &) {
         auto original = ctx.query("compile", id);
         // New compiler contexts, no reuse of IR or machine code for the replica.
-        auto ir = lowerMLIR(detail::checkedModule(ctx, id), id, target);
+        auto ir = lowerMLIR(target.optimization >= 3 ? detail::runtimeModule(ctx, id) : detail::checkedModule(ctx, id), id, target);
         ctx.event("reproduction_compile");
         auto replica = emitObject(ir, id, target);
         if (replica != original)

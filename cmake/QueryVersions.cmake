@@ -44,13 +44,13 @@ graphc_query_version(graphc_api TENSOR_EXECUTION 1
 set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/Accelerator.cpp)
 graphc_query_version(graphc_compiler GPU 2 ${gpu})
 graphc_query_version(graphc_compiler SHADER 2 ${gpu})
-graphc_query_version(graphc_compiler MLIR 12 ${sites} ${types} ${abi} ${dialect}
+graphc_query_version(graphc_compiler MLIR 13 ${sites} ${types} ${abi} ${dialect}
   lib/Lowering/Materialize.h lib/Lowering/Materialize.cpp lib/Lowering/Codegen.cpp
   lib/Semantics/Functions.h lib/Semantics/Functions.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler WASM 1 ${abi} ${types} ${dialect}
   lib/Lowering/Lower.cpp lib/Lowering/WebAssembly.cpp lib/Lowering/WebAssembly.h)
-graphc_query_version(graphc_compiler OBJECT 6 ${abi} lib/Lowering/Codegen.cpp)
+graphc_query_version(graphc_compiler OBJECT 7 ${abi} lib/Lowering/Codegen.cpp)
 set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Slots.h
   lib/Verification/SymbolicOutput.h lib/Verification/Symbolic.h lib/Verification/Symbolic.cpp

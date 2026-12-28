@@ -23,7 +23,7 @@ inline Array launchFlags(bool authoring) {
           "--memory-bytes 0..134217728",
           "--solver-ms 1..60000",
           "--solver-rlimit 1..100000000",
-          "-O2",
+          "-O2", "-O3", "-Ohost",
           "--no-cache",
           "--no-mutation-testing",
           authoring ? "--allow-spec-changes" : "--verbose"};
@@ -126,6 +126,8 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
           flag == "--policy-file" ? readPolicy(argument) : EvidencePolicy(policy(argument));
     } else if (flag == "-O2")
       options.target = Target::native(2);
+    else if (flag == "-O3" || flag == "-Ohost")
+      options.target = Target::native(flag == "-O3" ? 3 : 4);
     else if (numericOption(flag) && i + 1 < argc) {
       std::string_view number(argv[++i]);
       unsigned value = 0;
