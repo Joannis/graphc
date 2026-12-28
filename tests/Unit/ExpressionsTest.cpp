@@ -1,5 +1,6 @@
 #include "graphc/Graph/Expressions.h"
 #include "../TestStore.h"
+#include "../../lib/API/Merge.h"
 #include "graphc/Graph/Archive.h"
 #include "graphc/Semantics/Function.h"
 #include <fstream>
@@ -265,44 +266,40 @@ TEST(MergeAncestry, LimitCountsDistinctSourcesAndDoesNotStageAnOverflow) {
   EXPECT_EQ(store.mergeParents(head), parents);
   EXPECT_EQ(store.commonAncestor(extra, head).id(), parents.back());
 }
+
 TEST(MergePermutation, LargeOperandSetPreservesOrderAndDetectsMissing) {
-  // Regression test for the O(n) unordered_map path in permutation().
-  // Verifies that large operand sets (>128) produce correct merge results.
-  Store store(":memory:");
-  store.branch("source", store.headID());
+  // Exercise expression assembly before the separate type and layout checks.
+  Array body{"array"};
+  for (int i = 1; i <= 200; ++i)
+    body.emplace_back(i);
+  auto base = fn(body);
+  auto ids = expressionIDs(base);
 
-  // Build an expression with many operands to exercise the large-set path.
-  // Create a function with 200 distinct argument references.
-  auto subject = NodeID::named("wide_func");
-  Signature sig{};
-  for (int i = 0; i < 200; ++i)
-    sig.parameters.push_back(Type::I64);
-  sig.returns = Type::I64;
+  auto reordered = body;
+  std::swap(reordered[1], reordered[2]);
+  auto reorderedIDs = ids;
+  std::swap(reorderedIDs.at("/1"), reorderedIDs.at("/2"));
+  auto ours = withExpressionIDs(fn(reordered), reorderedIDs);
 
-  Value body = Array{"add"};
-  for (int i = 0; i < 200; ++i)
-    body.array.push_back(Array{"arg", static_cast<int>(i)});
+  auto edited = body;
+  edited[2] = 900;
+  auto theirs = withExpressionIDs(fn(edited), ids);
+  Array conflicts;
+  std::set<NodeID> arithmeticMoves;
+  auto merged = api::mergeFunction(base, ours, theirs, conflicts, arithmeticMoves);
+  ASSERT_TRUE(merged);
+  EXPECT_TRUE(conflicts.empty());
+  reordered[1] = 900;
+  EXPECT_EQ(merged->payload.at("body"), Value(reordered));
+  EXPECT_EQ(expressionIDs(*merged), reorderedIDs);
 
-  auto node = makeFunction(subject, sig, std::move(body));
-  auto ids = expressionIDs(node);
-  auto tagged = withExpressionIDs(node, ids);
-
-  // Commit and verify the expression is stored correctly.
-  auto draft = store.begin();
-  draft.record(tagged);
-  auto head = draft.commit().id();
-  auto loaded = store.load(head);
-  EXPECT_EQ(loaded.operands.size(), 201u); // 1 add + 200 args
-
-  // Verify merge with a reordered branch preserves correctness.
-  store.branch("reorder", head);
-  auto left = store.begin().commit().id();
-  auto right = store.begin("reorder").commit().id();
-  auto x = store.begin(), y = store.begin("reorder");
-  x.recordMerge(right);
-  y.recordMerge(left);
-  auto a = x.commit(), b = y.commit();
-  EXPECT_NO_THROW(store.commonAncestor(a.id(), b.id()));
+  reordered[1] = 2;
+  reordered[3] = 901;
+  reorderedIDs.at("/3") = NodeID::named("replacement operand");
+  ours = withExpressionIDs(fn(reordered), reorderedIDs);
+  EXPECT_FALSE(api::mergeFunction(base, ours, theirs, conflicts, arithmeticMoves));
+  ASSERT_EQ(conflicts.size(), 1u);
+  EXPECT_EQ(conflicts.front().at("reason").string(), "ambiguous_move");
 }
 
 } // namespace
