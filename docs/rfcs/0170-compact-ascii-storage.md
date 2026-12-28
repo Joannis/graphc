@@ -32,8 +32,11 @@ and package recipes remain compatible.
 
 ## Borrowing validated input
 
-Converting a nonempty ASCII slice of the invocation's immutable input takes
-a descriptor but reserves no payload. Conversion scans the entire slice
+A host can opt into input-backed ASCII owners when its input buffer lives
+through result serialization and arena release. Converting a nonempty ASCII
+slice then takes a descriptor and reserves no payload. Streaming workers
+that recycle pages and public arena callers use copied storage by default.
+Conversion scans the entire slice
 before it may return a text owner. This preserves UTF-8 validation when
 later consumers take a smaller window. The ticket is still an owner.
 Any operation that modifies the payload first reserves independent arena
@@ -41,3 +44,7 @@ storage and copies the original contents. A mutation that does not fit
 fails before the original contents change. Clearing an owner discards its
 logical contents and retains its scalar capacity. Non-ASCII input
 continues through strict UTF-8 decoding into the arena.
+
+Result validation still checks canonical scalar bytes and descriptor counts.
+For an ASCII result the transfer proves at least the descriptor charge.
+It cannot distinguish a compact copy from an immutable input-backed owner.

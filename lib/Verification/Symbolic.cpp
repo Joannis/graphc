@@ -77,7 +77,7 @@ Inputs::Inputs(const Signature &sig, bool fresh) : valid(z.bool_val(true)) {
     if (type.collection()) {
       auto id = args.size();
       auto &collection = collections.try_emplace(id, z, type, id).first->second;
-      valid = valid && z3::ule(collection.length, z.bv_val(collection.capacityBound(), 64));
+      valid = valid && z3::ule(collection.length, z.bv_val(collection.capacityBound(fresh), 64));
       auto tag = z.bv_val(static_cast<uint64_t>(id + 1), 64);
       args.push_back(z3::concat(z3::concat(tag, z.bv_val(0, 64)), collection.length));
       continue;

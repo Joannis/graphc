@@ -50,8 +50,11 @@ uint64_t cardinality(const Type &type) {
 }
 } // namespace
 
-uint64_t SymbolicCollection::capacityBound() const {
-  auto n = (MaxMemoryBytes - GC_DESCRIPTOR_BYTES) / gc_cost(type.storageFormat());
+uint64_t SymbolicCollection::capacityBound(bool imported) const {
+  // A loan can name an existing compact owner. Canonical entry imports
+  // still reserve four bytes per scalar.
+  auto stride = type.kind() == Kind::Text && !imported ? 1 : gc_cost(type.storageFormat());
+  auto n = (MaxMemoryBytes - GC_DESCRIPTOR_BYTES) / stride;
   return positions ? std::min(n, cardinality(type.part(0))) : n;
 }
 

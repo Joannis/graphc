@@ -68,7 +68,7 @@ struct SymbolicCollection {
   Type type;
   Term length, data;
   std::optional<Term> positions;
-  uint64_t capacityBound() const;
+  uint64_t capacityBound(bool imported) const;
   Term keyAt(const Term &index) const;
   Term inverse(const Term &index) const;
   Term position(const Term &key, const Term &active, Term &constraints) const;
