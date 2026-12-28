@@ -23,8 +23,8 @@ class Studio:
         self.rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                 "clientInfo": {"name": "studio", "version": "1"}})
         self.rpc("notifications/initialized", {}, notify=True)
-        self.budgets = any(tool["name"] == "graph.budget"
-                           for tool in self.rpc("tools/list", {})["tools"])
+        self.tools = {tool["name"] for tool in self.rpc("tools/list", {})["tools"]}
+        self.budgets = "graph.budget" in self.tools
 
     def close(self):
         self.proc.stdin.close()
@@ -112,13 +112,18 @@ class Studio:
         view = {"tx": self.tx} if self.tx else {"snapshot": version[0]}
         key = p.get("id")
         if op == "inspect":
-            node = self.call("query", id=key, **view)
+            node = self.call("query", id=key, fields=["payload", "obligations", "metadata"], **view)
             node["evidence"] = self.call("evidence", id=key, verbose=True, **view)
             node["impact"] = self.call("impact", id=key, **view)
             if node["kind"] == "function":
                 node["expressions"] = self.call("expressions", id=key, **view)
                 if self.budgets:
                     node["budgets"] = self.call("budget", id=key, observe=False, **view)
+                if "graph.work" in self.tools and not self.tx:
+                    work = self.rpc("tools/call", {"name": "graph.work",
+                                                   "arguments": dict(view, ids=[key])})
+                    if not work["isError"]:
+                        node["owner"] = work["structuredContent"]["items"][0].get("owner")
             if node["kind"] == "function" and "body" in node["payload"]:
                 node["edit"] = json.dumps({"changes": [{"op": "graph.mutate", "args": {
                     "id": key, "if_revision": node["revision"], "body": node["payload"]["body"]}}]},

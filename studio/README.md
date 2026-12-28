@@ -65,6 +65,8 @@ Use only trusted databases, matching binaries and a trusted local machine.
   evidence and assumptions before relying on a result. Verify checks the
   current snapshot or draft. Replay reruns concrete arguments in the current
   view. It is not a recorded instruction trace.
+- The Inspector shows an active function assignment on a committed view.
+  Use Show pseudocode to read a function's operations on demand.
 - Open Evidence to inspect engineering budgets. Use Compare performance to measure
   a baseline and candidate under the same argument array. GraphC reports any
   candidate it cannot prove equivalent.

@@ -40,6 +40,37 @@ function bufferText(value) {
     (text ? text.slice(0, size) + (text.length > size ? "…" : "") : "(empty)");
 }
 
+function pseudocode(body, label) {
+  let remaining = 1200;
+  const infix = new Map([
+    ["add", "+"], ["sub", "−"], ["mul", "×"], ["div", "÷"], ["rem", "%"],
+    ["eq", "="], ["lt", "<"], ["le", "≤"], ["gt", ">"], ["ge", "≥"],
+    ["and", "and"], ["or", "or"],
+  ]);
+  function render(term, depth = 0) {
+    if (--remaining < 0 || depth > 64) return "…";
+    if (!Array.isArray(term)) return readable(term);
+    const [op, ...operands] = term;
+    const next = (value) => render(value, depth + 1);
+    const companion = (i) => next(operands[i]);
+    if (op === "arg" || op === "local") return op + " " + operands[0];
+    if (op === "if")
+      return "if " + companion(0) + " then " + companion(1) + " else " + companion(2);
+    if (op === "let")
+      return "let local 0 = " + companion(0) + " in " + companion(1);
+    if (op === "call")
+      return label(operands[0]) + "(" + operands.slice(1).map(next).join(", ") + ")";
+    if (op === "assert")
+      return "require " + companion(0) + " before " + companion(1);
+    if (infix.has(op) && operands.length === 2)
+      return "(" + companion(0) + " " + infix.get(op) + " " + companion(1) + ")";
+    const operation = typeof op === "string" ? op.replaceAll("_", " ") : "expression";
+    return operation + "(" + operands.slice(0, 64).map(next).join(", ") +
+      (operands.length > 64 ? ", …" : "") + ")";
+  }
+  return "return " + render(body);
+}
+
 function group(...children) {
   const e = el("section");
   e.append(...children);
@@ -227,10 +258,11 @@ function inspect() {
     p = n.payload || {},
     records = n.evidence.items;
   const demo = data.demo?.[n.id] || data.demo?.[p.subject];
-  const label = (key) =>
-    nodes.find((k) => k.id === key)?.name ||
-    n.obligations?.find((k) => k.id === key)?.name ||
-    "Related item";
+  const label = (key) => {
+    const item = nodes.find((entry) => entry.id === key) ||
+      n.obligations?.find((entry) => entry.id === key);
+    return item ? name(item) : "Related item";
+  };
   const title = { contract: "Rule", test: "Example", function: "Function" };
   const linked = (key, text, detail) => {
     const b = btn("", () => select(key), "row");
@@ -351,6 +383,8 @@ function inspect() {
       line("Showing the first " + n.impact.items.length + " items.");
     return;
   }
+  const owner = n.owner || n.metadata?.owner;
+  if (typeof owner === "string") line("Assigned to " + owner);
   if (p.subject) linked(p.subject, label(p.subject), "Checks");
   if (p.contract) {
     heading("When");
@@ -406,6 +440,10 @@ function inspect() {
       );
     if (p.effects?.includes("input")) line("Reads a byte buffer supplied with the call.");
     if (p.effects?.includes("output")) line("Appends to the output buffer.");
+    if ("body" in p)
+      d.append(
+        btn("Show pseudocode", () => show("Pseudocode", el("pre", pseudocode(p.body, label)))),
+      );
     if (demo === "retry" || demo === "delay") {
       const rows =
         demo === "retry"

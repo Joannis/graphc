@@ -26,6 +26,15 @@ class GraphTest(unittest.TestCase):
     def invoke(self, op, **args):
         return self.s.dispatch(op, dict(version=self.state["version"], id=self.delay["id"], **args))
 
+    def test_inspector_shows_active_owner(self):
+        claim = self.s.call("claim", id=self.delay["id"], owner="review-demo",
+                            request_id="studio-owner", if_base=self.state["version"][0],
+                            ttl_ms=30_000)
+        self.assertEqual(self.invoke("inspect")["owner"], "review-demo")
+        self.s.call("claim_release", id=self.delay["id"], owner="review-demo",
+                    claim=claim["claim"])
+        self.assertIsNone(self.invoke("inspect")["owner"])
+
     def test_graph(self):
         self.assertEqual(len(self.delay["dependencies"]), 2)
         self.assertEqual(self.delay["statuses"].count("proven"), 4)

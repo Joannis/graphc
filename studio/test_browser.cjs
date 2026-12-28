@@ -43,6 +43,11 @@ async function run(db, failedPolicy, output) {
       await page.getByText("Output buffer · R3JhcGhD").waitFor();
       await shot("01-base64-output");
       await page.locator("#close").click();
+      assert.equal(await page.locator("#detail pre").count(), 0);
+      await button("Show pseudocode").click();
+      await page.getByText(/^return require/).waitFor();
+      await shot("06-pseudocode");
+      await page.locator("#close").click();
       await button("Impact").click();
       await page.getByText(/items may need checking/).waitFor();
       await shot("02-change-impact");
