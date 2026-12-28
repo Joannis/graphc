@@ -102,7 +102,7 @@ def route_matches():
     return both(same(method, c), same(path, d))
 
 
-def valid_header_cursor():
+def valid_header_cursor(max_body=MAX_BODY):
     # A caller may advance fields_at to search for duplicates. Reconstruct
     # every other offset from the bytes and only accept a complete line
     # boundary. Never subtract from, or index with, an unchecked cursor.
@@ -115,7 +115,7 @@ def valid_header_cursor():
         return choose(both(bounds, same_request), crlf, False)
 
     return let(
-        http("parse", a, MAX_BODY),
+        http("parse", a, max_body),
         lambda parsed: choose(["is_ok", parsed], let(["unwrap", parsed], matches), False),
     )
 
@@ -187,17 +187,17 @@ def routes(p):
     )
 
 
-def http_package():
+def http_package(*, max_body=MAX_BODY):
     p = Package("http", dependencies=["string"])
     syntax(p)
-    head(p)
-    framing(p)
+    head(p, max_body)
+    framing(p, max_body)
     routes(p)
     response(p)
     return p
 
 
-def checked_http(p):
+def checked_http(p, *, max_body=MAX_BODY):
     nibble = Result(I64, {"enum": ["invalid_digit"]})
     decoded = nibble.check(
         either(digit(a), between(lower(a), 97, 102)),
@@ -237,8 +237,8 @@ def checked_http(p):
         case([binary("a%"), binary("")], {"error": "invalid_escape"}),
     )
     p.reimplement("ipv6", ipv6(checked=True))
-    p.reimplement("chunks", guard(between(b, 0, MAX_BODY), chunks(a, b, checked=True)))
-    p.reimplement("body", body(checked=True))
+    p.reimplement("chunks", guard(between(b, 0, max_body), chunks(a, b, checked=True)))
+    p.reimplement("body", body(checked=True, max_body=max_body))
 
     def checked_tests(name):
         for test in p.functions[name]["tests"]:
@@ -248,9 +248,9 @@ def checked_http(p):
 
     message = Result(REQUEST, I64)
     parsed = choose(
-        between(b, 0, MAX_BODY),
+        between(b, 0, max_body),
         let(
-            parse(),
+            parse(max_body),
             lambda req: message.check(eq(field(req, "status"), 200), req, field(req, "status")),
         ),
         message.fail(-1),
@@ -266,7 +266,7 @@ def checked_http(p):
         description,
         *checked_tests("parse"),
         case([binary(""), -1], {"error": -1}),
-        case([binary(""), MAX_BODY + 1], {"error": -1}),
+        case([binary(""), max_body + 1], {"error": -1}),
         semantic={"limitations": p.functions["parse"]["semantic"]["limitations"]},
     )
     p.replace(
@@ -301,7 +301,7 @@ def checked_http(p):
         "header",
         selected.type,
         choose(
-            valid_header_cursor(),
+            valid_header_cursor(max_body),
             let(
                 header(),
                 lambda value: selected.check(["ge", field(value, "start"), 0], value, "not_found"),

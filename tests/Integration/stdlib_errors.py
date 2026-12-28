@@ -25,7 +25,8 @@ def exported(call):
     assert {item["name"] for item in packages} == NAMES
     for item in packages:
         package = item["name"]
-        assert item["version"] == "3.0.0" and item["direct"]
+        version = "3.1.0" if package == "std.http" else "3.0.0"
+        assert item["version"] == version and item["direct"]
         symbols.update({package[4:] + "." + label: key for label, key in item["exports"].items()})
     return symbols
 

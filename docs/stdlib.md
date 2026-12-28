@@ -235,8 +235,10 @@ See the [upgrade instructions](upgrade.md#add-tcp-and-http-to-an-existing-projec
 to add the packages to an older project.
 
 [`std.http`](rfcs/0058-http.md) also works independently on byte views.
-`http.parse` accepts one message with a decoded body limit from zero
-through 1 MiB. `http.read_request` uses the input snapshot. In 3.x
+`http.parse` accepts one message with a caller-supplied decoded body limit.
+The ceiling is 1 MiB through `std.http` 3.0 and 10 MiB in 3.1. A caller
+that supplies 1 MiB still gets that limit. `http.read_request` uses the
+input snapshot. In 3.x
 `ok` carries a complete request with offsets into the original bytes.
 `error` carries 0 for an incomplete request, −1 for an invalid limit or
 a positive HTTP status for a protocol failure. `http.header` distinguishes

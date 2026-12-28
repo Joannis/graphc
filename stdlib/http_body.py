@@ -101,7 +101,7 @@ def chunks(data, maximum, out=None, *, checked=False):
     return each(data, state(), step)
 
 
-def parse():
+def parse(max_body=MAX_BODY):
     def size(req):
         start = field(req, "body_at")
         declared = field(req, "length")
@@ -131,10 +131,10 @@ def parse():
             default=req,
         )
 
-    return guard(between(b, 0, MAX_BODY), let(http("scan_fields", a), size))
+    return guard(between(b, 0, max_body), let(http("scan_fields", a), size))
 
 
-def body(checked=False):
+def body(checked=False, *, max_body=MAX_BODY):
     n = field(b, "length")
 
     def extract(data):
@@ -151,12 +151,12 @@ def body(checked=False):
         )
 
     return guard(
-        both(eq(field(b, "status"), 200), between(n, 0, MAX_BODY)),
+        both(eq(field(b, "status"), 200), between(n, 0, max_body)),
         let(span(a, field(b, "body_at"), length(a)), extract),
     )
 
 
-def framing(package):
+def framing(package, max_body=MAX_BODY):
     raw = b"2\r\nab\r\n3\r\nc\x00d\r\n0\r\n\r\n"
     first_line = "POST /x HTTP/1.1\r\n"
     start = first_line + "Host: x\r\n"
@@ -179,11 +179,11 @@ def framing(package):
         "chunks",
         [DATA, I64],
         CHUNK,
-        guard(between(b, 0, MAX_BODY), chunks(a, b)),
+        guard(between(b, 0, max_body), chunks(a, b)),
         "Measure decoded HTTP chunks and reject incomplete or malformed framing.",
         case([binary(raw), 5], {"mode": 0, "remaining": 0, "length": 5, "status": 200}),
         case([binary(raw[:-1]), 5], {"mode": FINAL_LF, "remaining": 0, "length": 5, "status": 0}),
-        case([binary("f" * 32), MAX_BODY], {"mode": 0, "remaining": 0, "length": 0, "status": 413}),
+        case([binary("f" * 32), max_body], {"mode": 0, "remaining": 0, "length": 0, "status": 413}),
         case([binary("Z"), 0], {"mode": 0, "remaining": 0, "length": 0, "status": 400}),
         public=False,
     )
@@ -191,7 +191,7 @@ def framing(package):
         "parse",
         [DATA, I64],
         REQUEST,
-        parse(),
+        parse(max_body),
         "Parse one HTTP/1.1 request from bytes under a decoded body limit. "
         "Status 0 needs more bytes, 200 is complete, other statuses are HTTP errors.",
         case([binary(fixed + b"hello"), 5], meta(fixed)),
@@ -206,11 +206,12 @@ def framing(package):
         ),
         case([binary(start + "Expect: 100-continue\r\n\r\n"), 5], request(417)),
         case([binary(start + "Host: x\r\n\r\n"), 0], request(400)),
-        requires=between(b, 0, MAX_BODY),
+        requires=between(b, 0, max_body),
         semantic={
             "terms": ["HTTP", "request", "parse", "headers", "chunked", "Content-Length", "server"],
             "limitations": [
-                "Origin-form HTTP/1.1, one message, 16 KiB head, 100 fields, 8 KiB target, 1 MiB body.",
+                "Origin-form HTTP/1.1, one message, 16 KiB head, 100 fields, 8 KiB target, "
+                f"{max_body // (1024 * 1024)} MiB body.",
                 "No extensions, trailers, pipelining, protocol upgrades or 100-continue handshake.",
             ],
         },
@@ -224,13 +225,13 @@ def framing(package):
         case([5], meta(fixed), input=fixed + b"hello"),
         case([5], request(0), input=fixed),
         effects=["input"],
-        requires=between(a, 0, MAX_BODY),
+        requires=between(a, 0, max_body),
     )
     package.memory(
         "body",
         [DATA, REQUEST],
         BYTES,
-        body(),
+        body(max_body=max_body),
         "Copy the binary HTTP body, removing chunk framing. Pass the original bytes and parsed request.",
         case([binary(fixed + b"hello"), meta(fixed)], binary("hello")),
         case([binary(chunked + raw), meta(chunked)], binary(b"abc\x00d")),

@@ -199,8 +199,18 @@ def limits(http):
     end = record | {"fields_at": record["body_at"] - 2}
     assert http.execute("header", data, end, "x")["result"] == {"error": "not_found"}
     assert http.execute("route", data, incomplete, "GET", "/", error=True)["error"] == "assertion"
-    for bound in [-1, 1048577]:
+    mib = 1024 * 1024
+    maximum = 10 * mib
+    for bound in (-1, maximum + 1):
         assert http.execute("parse", binary(fixed), bound)["result"] == {"error": -1}
+    for size, limit, error in (
+        (mib + 1, mib, 413),
+        (mib + 1, maximum, 0),
+        (maximum, maximum, 0),
+        (maximum + 1, maximum, 413),
+    ):
+        head = start + f"Content-Length: {size}\r\n\r\n".encode()
+        assert http.execute("parse", binary(head), limit)["result"] == {"error": error}
     # Upload only once. The request input can exceed an MCP frame.
     for n in (1048576, 1048577):
         head = start + f"Content-Length: {n}\r\n\r\n".encode()
@@ -212,6 +222,47 @@ def limits(http):
             assert row == {"error": 413}
     too_many = chunked + b"0" * 65536 + b"\r\n\r\n"
     assert http.execute("parse", binary(too_many), 3)["result"] == {"error": 413}
+
+
+def body_probe(http, prefix, limit):
+    client, exports = http.client, http.exports
+    packet = prefix + b'Content-Length: 2\r\n\r\nab'
+    result_type = {'record': {'length': 'i64', 'first': 'i64', 'last': 'i64', 'host_start': 'i64'}}
+    wire = ['input_view']
+    owner = ['local', 1]
+    body = ['call', exports['body'], wire, ['unwrap', ['local', 0]]]
+    header = ['call', exports['header'], wire, ['unwrap', ['local', 1]], ['literal', {'string': 40}, 'host']]
+    values = ['record', {'length': ['length', owner], 'first': ['at', owner, 0],
+                         'last': ['at', owner, ['sub', ['length', owner], 1]],
+                         'host_start': ['field', ['unwrap', ['local', 0]], 'start']}]
+    extract = ['let', body, ['let', header, ['assert', ['is_ok', ['local', 0]], values]]]
+    entry = {'interface': {'params': ['i64'], 'result': result_type}, 'effects': ['input', 'memory'],
+             'body': ['let', ['call', exports['read_request'], ['arg', 0]],
+                      ['assert', ['is_ok', ['local', 0]], extract]]}
+    tx = client.call('begin')['tx']
+    target = client.call('create', tx=tx, kind='function', name='read-body-and-host-header', payload=entry)['id']
+    expected = {'length': 2, 'first': ord('a'), 'last': ord('b'), 'host_start': prefix.index(b'local')}
+    client.call('add_test', tx=tx, subject=target, input={'hex': packet.hex()},
+                args=[limit], expected=expected)
+    client.call('commit', tx=tx)
+    return target
+
+
+
+def expanded_bodies(http):
+    limit = 10 * 1024 * 1024
+    prefix = b"PATCH /x HTTP/1.1\r\nHost: local\r\n"
+    probe = body_probe(http, prefix, limit)
+    payload = b"X" + b"\x00" * (limit - 2) + b"Y"
+    fixed = prefix + f"Content-Length: {len(payload)}\r\n\r\n".encode() + payload
+    chunked = (prefix + b"Transfer-Encoding: chunked\r\n\r\n" + f"{len(payload):x}\r\n".encode()
+               + payload + b"\r\n0\r\n\r\n")
+    expected = {"length": limit, "first": ord("X"), "last": ord("Y"), "host_start": prefix.index(b"local")}
+    for packet in (fixed, chunked):
+        digest = http.client.upload(packet)
+        answer = http.call("execute", id=probe, args=[limit], input_digest=digest)
+        assert answer["result"] == expected and not answer["stats"]["external_calls"]
+        assert http.execute("read_request", 1024 * 1024, input_digest=digest)["result"] == {"error": 413}
 
 
 def encodings(http):
@@ -259,6 +310,7 @@ def main():
             http = Http(client)
             round_trips(http)
             limits(http)
+            expanded_bodies(http)
             encodings(http)
         print("HTTP framing, limits, binary round trips and URL decoding passed")
 

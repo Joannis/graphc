@@ -82,6 +82,7 @@ ORIGINAL = {
     "std.json@3.0.0": "91de1da0b17e7be00caabe01582392597c0663ee8b816b2a283bce0dc4678ccc",
     "std.net@3.0.0": "f588606cc001fe7cc0e83f1362ea9be0a0631e03caeb9ac05471bff46e4f0129",
     "std.http@3.0.0": "89dfa0e6b141a374c8dacecbadb88b9a029b8ddf18b22c78cf297cf15a81142e",
+    "std.http@3.1.0": "32d1f1a2fd8144045afa98c10d5e9ff268b7445768e85d29e1fe6b0d44c15029",
     "std.resource@3.0.0": "78620ef842d6cfa30905a1290b79653561694b832c1dc87b36dae32d2e447943",
 }
 MIN, MAX = -(2**63), 2**63 - 1
@@ -129,7 +130,7 @@ class Client:
             input=data,
             capture_output=True,
             check=False,
-            # The serial rebuild verifies all 44 releases and their dependency
+            # The serial rebuild verifies all releases and their dependency
             # graphs without reuse. Leave time for the configured build in CTest.
             timeout=480 if uncached_build else 150,
         )
@@ -197,7 +198,7 @@ class Client:
         wrappers = set()
         for lib in releases:
             version = lib["manifest"]["version"]
-            if version == "3.0.0":
+            if version.startswith("3."):
                 assert set(lib["manifest"]["dependencies"].values()) <= {"^3.0.0"}
             for name, descriptor in lib["exports"].items():
                 symbol = lib["manifest"]["name"].removeprefix("std.") + "." + name
