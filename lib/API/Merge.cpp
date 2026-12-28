@@ -39,17 +39,43 @@ bool assemble(Expression &expr, const std::string &path, ExpressionIDs &ids,
 // operand slot. Mixing a partial permutation with replacements is ambiguous.
 using Order = std::vector<size_t>;
 std::optional<Order> permutation(const Expression &base, const Expression &branch) {
+  if (base.operands.size() < 128) {
+    Order order;
+    bool moved = false, missing = false;
+    for (const auto &operand : branch.operands) {
+      auto it = std::ranges::find(base.operands, operand.id, &Expression::id);
+      if (it == base.operands.end()) {
+        missing = true;
+        order.push_back(order.size());
+      } else {
+        auto index = static_cast<size_t>(it - base.operands.begin());
+        moved |= index != order.size();
+        order.push_back(index);
+      }
+    }
+    if (moved && missing)
+      return std::nullopt;
+    return order;
+  }
+  // Build a sorted vector of (id, index) pairs for binary-search lookup.
+  // NodeID has operator<=> so std::sort and std::lower_bound work directly.
+  // This avoids the need for std::hash<NodeID> which is not provided.
+  std::vector<std::pair<NodeID, size_t>> sorted;
+  sorted.reserve(base.operands.size());
+  for (size_t i = 0; i < base.operands.size(); ++i)
+    sorted.emplace_back(base.operands[i].id, i);
+  std::sort(sorted.begin(), sorted.end());
   Order order;
   bool moved = false, missing = false;
   for (const auto &operand : branch.operands) {
-    auto it = std::ranges::find(base.operands, operand.id, &Expression::id);
-    if (it == base.operands.end()) {
+    auto it = std::lower_bound(sorted.begin(), sorted.end(),
+                               std::pair{operand.id, size_t{}});
+    if (it == sorted.end() || it->first != operand.id) {
       missing = true;
       order.push_back(order.size());
     } else {
-      auto index = static_cast<size_t>(it - base.operands.begin());
-      moved |= index != order.size();
-      order.push_back(index);
+      moved |= it->second != order.size();
+      order.push_back(it->second);
     }
   }
   if (moved && missing)
