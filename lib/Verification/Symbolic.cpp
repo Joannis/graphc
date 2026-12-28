@@ -3,6 +3,7 @@
 #include "LoopValidation.h"
 #include "RuntimeReference.h"
 #include "graphc/Lowering/GuardCodes.h"
+#include <llvm/ADT/APFloat.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -417,7 +418,10 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
     auto noPath = live && !condition;
     auto yes = eval(expr.inputs.at(1), args, result, yesPath, record);
     auto no = eval(expr.inputs.at(2), args, result, noPath, record);
-    live = yesPath || noPath;
+    // When neither branch added an obligation, their union is the incoming
+    // path. Avoid retaining dead floating-point predicates at the join.
+    if (!z3::eq(yesPath, live && condition) || !z3::eq(noPath, live && !condition))
+      live = yesPath || noPath;
     return selectValue(expr.type, condition, yes, no);
   }
   case Op::Not:
@@ -470,8 +474,134 @@ z3::sort Translation::floatSort(const Type &type) {
   floating = true;
   return type.bits() == 32 ? z.fpa_sort(8, 24) : z.fpa_sort(11, 53);
 }
+// An inclusive magnitude bound on the current path. Unknown expressions retain
+// their full solver obligation. IEEE round-to-nearest is monotone, so rounding
+// the sum/product of the two magnitudes bounds all sign combinations.
+namespace {
+struct FloatBounds {
+  using Bound = std::optional<llvm::APFloat>;
+  Terms facts;
+  unsigned fuel = 128;
+
+  explicit FloatBounds(const Term &live) { collect(live, 0); }
+
+  // At a join, retain only facts which hold on every incoming path.
+  unsigned remaining = 1024;
+  void collect(const Term &x, unsigned depth) {
+    if (!remaining || depth >= 128)
+      return;
+    --remaining;
+    if (x.is_and()) {
+      for (unsigned i = 0; i < x.num_args() && remaining; ++i)
+        collect(x.arg(i), depth + 1);
+    } else if (x.is_or() && x.num_args() == 2) {
+      auto start = facts.size();
+      collect(x.arg(0), depth + 1);
+      auto mid = facts.size();
+      collect(x.arg(1), depth + 1);
+      auto end = facts.begin() + mid;
+      auto keep = std::remove_if(facts.begin() + start, end, [&](const Term &a) {
+        return std::none_of(end, facts.end(), [&](const Term &b) { return z3::eq(a, b); });
+      });
+      facts.erase(keep, facts.end());
+    } else {
+      facts.push_back(x);
+    }
+  }
+
+  static bool binary64(const Term &x) {
+    return x.is_fpa() && x.get_sort().fpa_ebits() == 11 && x.get_sort().fpa_sbits() == 53;
+  }
+
+  static Bound constant(const Term &x) {
+    uint64_t bits;
+    if (x.decl().decl_kind() != Z3_OP_FPA_TO_FP || x.num_args() != 1 ||
+        !x.arg(0).is_bv() || !x.arg(0).is_numeral_u64(bits))
+      return {};
+    llvm::APFloat v(llvm::APFloat::IEEEdouble(), llvm::APInt(64, bits));
+    return v.isFinite() ? Bound(v) : Bound{};
+  }
+
+  Bound magnitude(const Term &x) {
+    if (!binary64(x) || !fuel)
+      return {};
+    --fuel;
+    auto op = x.decl().decl_kind();
+    if (auto c = constant(x)) {
+      c->clearSign();
+      return c;
+    }
+    Bound lo, hi;
+    for (auto &p : facts) {
+      if (p.decl().decl_kind() != Z3_OP_FPA_LE)
+        continue;
+      if (z3::eq(p.arg(0), x))
+        hi = constant(p.arg(1));
+      if (z3::eq(p.arg(1), x))
+        lo = constant(p.arg(0));
+    }
+    if (lo && hi) {
+      lo->clearSign();
+      hi->clearSign();
+      return *lo > *hi ? lo : hi;
+    }
+    if (op == Z3_OP_FPA_TO_FP && x.num_args() == 1 && x.arg(0).is_bv()) {
+      auto word = x.arg(0);
+      // The input domain excludes all-ones exponents.
+      auto exponent = word.extract(62, 52);
+      auto all = x.ctx().bv_val(2047, 11);
+      for (auto &p : facts)
+        if (p.is_distinct() && p.num_args() == 2 && z3::eq(p.arg(0), exponent) &&
+            z3::eq(p.arg(1), all))
+          return llvm::APFloat::getLargest(llvm::APFloat::IEEEdouble());
+      // Recover the magnitude through floatWord's signed-zero normalization.
+      if (word.is_ite() && word.arg(2).decl().decl_kind() == Z3_OP_FPA_TO_IEEE_BV &&
+          z3::eq(word.arg(1), x.ctx().bv_val(0, 64)))
+        return magnitude(word.arg(2).arg(0));
+    }
+    if (op == Z3_OP_FPA_TO_FP_UNSIGNED && x.arg(1).get_sort().bv_size() <= 32) {
+      auto bits = x.arg(1);
+      unsigned width = bits.get_sort().bv_size();
+      uint64_t limit = (uint64_t{1} << width) - 1;
+      // A nonnegative signed value bounds its unsigned low bits.
+      for (auto &p : facts) {
+        if (p.decl().decl_kind() != Z3_OP_SLEQ)
+          continue;
+        auto v = p.arg(0);
+        unsigned w = v.get_sort().bv_size();
+        uint64_t high;
+        if (w < width || w > 64 || !p.arg(1).simplify().is_numeral_u64(high) ||
+            high >= limit || !z3::eq(bits.simplify(), v.extract(width - 1, 0).simplify()))
+          continue;
+        for (auto &q : facts)
+          if (q.decl().decl_kind() == Z3_OP_SLEQ && z3::eq(q.arg(1), v) &&
+              z3::eq(q.arg(0).simplify(), x.ctx().bv_val(0, w)))
+            limit = high;
+      }
+      return llvm::APFloat(static_cast<double>(limit));
+    }
+    if ((op == Z3_OP_FPA_ADD || op == Z3_OP_FPA_MUL) &&
+        x.arg(0).decl().decl_kind() == Z3_OP_FPA_RM_NEAREST_TIES_TO_EVEN) {
+      auto a = magnitude(x.arg(1)), b = magnitude(x.arg(2));
+      if (a && b) {
+        if (op == Z3_OP_FPA_ADD)
+          a->add(*b, llvm::APFloat::rmNearestTiesToEven);
+        else
+          a->multiply(*b, llvm::APFloat::rmNearestTiesToEven);
+        if (a->isFinite())
+          return a;
+      }
+    }
+    return {};
+  }
+};
+} // namespace
 Term Translation::floatWord(const Expr &expr, const Term &value, Term &live, bool record) {
-  require(live, !value.mk_is_inf() && !value.mk_is_nan(), "numeric", record, expr);
+  auto finite = !value.mk_is_inf() && !value.mk_is_nan();
+  if (FloatBounds::binary64(value) && FloatBounds(live).magnitude(value))
+    finite = z.bool_val(true);
+  if (!finite.is_true())
+    require(live, finite, "numeric", record, expr);
   auto word = slots::extend(value.mk_to_ieee_bv(), expr.type);
   return z3::ite(value.mk_is_zero(), z.bv_val(0, 64), word);
 }

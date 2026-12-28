@@ -1,0 +1,1510 @@
+{
+  "spec": {
+    "entry": "bridge_wendy_telemetry_step",
+    "interface": {
+      "params": [
+        {
+          "record": {
+            "cursor": "i32",
+            "duration_ms": "i32",
+            "closed": "bool",
+            "cancelled": "bool",
+            "base": "f64",
+            "drift": "f64"
+          }
+        }
+      ],
+      "result": {
+        "record": {
+          "kind": "i32",
+          "next_cursor": "i32",
+          "closed": "bool",
+          "offset_ms": "i32",
+          "value": "f64"
+        }
+      }
+    },
+    "tests": [
+      {
+        "args": [
+          {
+            "cursor": 0,
+            "duration_ms": 3000,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 1,
+          "next_cursor": 1,
+          "closed": false,
+          "offset_ms": 0,
+          "value": 20.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 1,
+            "duration_ms": 3000,
+            "closed": false,
+            "cancelled": false,
+            "base": 50.0,
+            "drift": -0.2
+          }
+        ],
+        "expected": {
+          "kind": 1,
+          "next_cursor": 2,
+          "closed": false,
+          "offset_ms": 1000,
+          "value": 49.8
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 2,
+            "duration_ms": 3000,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 1,
+          "next_cursor": 3,
+          "closed": false,
+          "offset_ms": 2000,
+          "value": 21.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 3,
+            "duration_ms": 3000,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 2,
+          "next_cursor": 3,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 3,
+            "duration_ms": 3000,
+            "closed": true,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 0,
+          "next_cursor": 3,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 1,
+            "duration_ms": 3000,
+            "closed": false,
+            "cancelled": true,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 3,
+          "next_cursor": 1,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 1,
+            "duration_ms": 3000,
+            "closed": true,
+            "cancelled": true,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 0,
+          "next_cursor": 1,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 3,
+            "duration_ms": 3000,
+            "closed": false,
+            "cancelled": true,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 3,
+          "next_cursor": 3,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 0,
+            "duration_ms": 999,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 2,
+          "next_cursor": 0,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 1,
+            "duration_ms": 1999,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 2,
+          "next_cursor": 1,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 59,
+            "duration_ms": 60000,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 1,
+          "next_cursor": 60,
+          "closed": false,
+          "offset_ms": 59000,
+          "value": 49.5
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 0,
+            "duration_ms": 60001,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 4,
+          "next_cursor": 0,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": -1,
+            "duration_ms": 3000,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 4,
+          "next_cursor": -1,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 4,
+            "duration_ms": 3000,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 4,
+          "next_cursor": 4,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      },
+      {
+        "args": [
+          {
+            "cursor": 0,
+            "duration_ms": -1,
+            "closed": false,
+            "cancelled": false,
+            "base": 20.0,
+            "drift": 0.5
+          }
+        ],
+        "expected": {
+          "kind": 4,
+          "next_cursor": 0,
+          "closed": true,
+          "offset_ms": 0,
+          "value": 0.0
+        }
+      }
+    ]
+  },
+  "edit": {
+    "body": [
+      "let",
+      [
+        "if",
+        [
+          "or",
+          [
+            "or",
+            [
+              "lt",
+              [
+                "field",
+                [
+                  "arg",
+                  0
+                ],
+                "duration_ms"
+              ],
+              [
+                "literal",
+                "i32",
+                0
+              ]
+            ],
+            [
+              "gt",
+              [
+                "field",
+                [
+                  "arg",
+                  0
+                ],
+                "duration_ms"
+              ],
+              [
+                "literal",
+                "i32",
+                60000
+              ]
+            ]
+          ],
+          [
+            "or",
+            [
+              "lt",
+              [
+                "field",
+                [
+                  "arg",
+                  0
+                ],
+                "cursor"
+              ],
+              [
+                "literal",
+                "i32",
+                0
+              ]
+            ],
+            [
+              "gt",
+              [
+                "field",
+                [
+                  "arg",
+                  0
+                ],
+                "cursor"
+              ],
+              [
+                "div",
+                [
+                  "field",
+                  [
+                    "arg",
+                    0
+                  ],
+                  "duration_ms"
+                ],
+                [
+                  "literal",
+                  "i32",
+                  1000
+                ]
+              ]
+            ]
+          ]
+        ],
+        [
+          "literal",
+          "i32",
+          4
+        ],
+        [
+          "if",
+          [
+            "field",
+            [
+              "arg",
+              0
+            ],
+            "closed"
+          ],
+          [
+            "literal",
+            "i32",
+            0
+          ],
+          [
+            "if",
+            [
+              "field",
+              [
+                "arg",
+                0
+              ],
+              "cancelled"
+            ],
+            [
+              "literal",
+              "i32",
+              3
+            ],
+            [
+              "if",
+              [
+                "eq",
+                [
+                  "field",
+                  [
+                    "arg",
+                    0
+                  ],
+                  "cursor"
+                ],
+                [
+                  "div",
+                  [
+                    "field",
+                    [
+                      "arg",
+                      0
+                    ],
+                    "duration_ms"
+                  ],
+                  [
+                    "literal",
+                    "i32",
+                    1000
+                  ]
+                ]
+              ],
+              [
+                "literal",
+                "i32",
+                2
+              ],
+              [
+                "literal",
+                "i32",
+                1
+              ]
+            ]
+          ]
+        ]
+      ],
+      [
+        "if",
+        [
+          "eq",
+          [
+            "local",
+            0
+          ],
+          [
+            "literal",
+            "i32",
+            1
+          ]
+        ],
+        [
+          "if",
+          [
+            "and",
+            [
+              "le",
+              [
+                "literal",
+                "i32",
+                0
+              ],
+              [
+                "field",
+                [
+                  "arg",
+                  0
+                ],
+                "cursor"
+              ]
+            ],
+            [
+              "le",
+              [
+                "field",
+                [
+                  "arg",
+                  0
+                ],
+                "cursor"
+              ],
+              [
+                "literal",
+                "i32",
+                59
+              ]
+            ]
+          ],
+          [
+            "let",
+            [
+              "cast",
+              "f64",
+              [
+                "cast",
+                "u8",
+                [
+                  "field",
+                  [
+                    "arg",
+                    0
+                  ],
+                  "cursor"
+                ]
+              ]
+            ],
+            [
+              "if",
+              [
+                "and",
+                [
+                  "le",
+                  [
+                    "literal",
+                    "f64",
+                    -2.8088955232223683e+306
+                  ],
+                  [
+                    "field",
+                    [
+                      "arg",
+                      0
+                    ],
+                    "drift"
+                  ]
+                ],
+                [
+                  "le",
+                  [
+                    "field",
+                    [
+                      "arg",
+                      0
+                    ],
+                    "drift"
+                  ],
+                  [
+                    "literal",
+                    "f64",
+                    2.8088955232223683e+306
+                  ]
+                ]
+              ],
+              [
+                "let",
+                [
+                  "mul",
+                  [
+                    "field",
+                    [
+                      "arg",
+                      0
+                    ],
+                    "drift"
+                  ],
+                  [
+                    "local",
+                    0
+                  ]
+                ],
+                [
+                  "if",
+                  [
+                    "and",
+                    [
+                      "and",
+                      [
+                        "le",
+                        [
+                          "literal",
+                          "f64",
+                          -8.988465674311579e+307
+                        ],
+                        [
+                          "field",
+                          [
+                            "arg",
+                            0
+                          ],
+                          "base"
+                        ]
+                      ],
+                      [
+                        "le",
+                        [
+                          "field",
+                          [
+                            "arg",
+                            0
+                          ],
+                          "base"
+                        ],
+                        [
+                          "literal",
+                          "f64",
+                          8.988465674311579e+307
+                        ]
+                      ]
+                    ],
+                    [
+                      "and",
+                      [
+                        "le",
+                        [
+                          "literal",
+                          "f64",
+                          -8.988465674311579e+307
+                        ],
+                        [
+                          "local",
+                          0
+                        ]
+                      ],
+                      [
+                        "le",
+                        [
+                          "local",
+                          0
+                        ],
+                        [
+                          "literal",
+                          "f64",
+                          8.988465674311579e+307
+                        ]
+                      ]
+                    ]
+                  ],
+                  [
+                    "record",
+                    {
+                      "kind": [
+                        "literal",
+                        "i32",
+                        1
+                      ],
+                      "next_cursor": [
+                        "add",
+                        [
+                          "field",
+                          [
+                            "arg",
+                            0
+                          ],
+                          "cursor"
+                        ],
+                        [
+                          "literal",
+                          "i32",
+                          1
+                        ]
+                      ],
+                      "closed": false,
+                      "offset_ms": [
+                        "mul",
+                        [
+                          "field",
+                          [
+                            "arg",
+                            0
+                          ],
+                          "cursor"
+                        ],
+                        [
+                          "literal",
+                          "i32",
+                          1000
+                        ]
+                      ],
+                      "value": [
+                        "add",
+                        [
+                          "field",
+                          [
+                            "arg",
+                            0
+                          ],
+                          "base"
+                        ],
+                        [
+                          "local",
+                          0
+                        ]
+                      ]
+                    }
+                  ],
+                  [
+                    "let",
+                    [
+                      "add",
+                      [
+                        "mul",
+                        [
+                          "field",
+                          [
+                            "arg",
+                            0
+                          ],
+                          "base"
+                        ],
+                        [
+                          "literal",
+                          "f64",
+                          0.5
+                        ]
+                      ],
+                      [
+                        "mul",
+                        [
+                          "local",
+                          0
+                        ],
+                        [
+                          "literal",
+                          "f64",
+                          0.5
+                        ]
+                      ]
+                    ],
+                    [
+                      "if",
+                      [
+                        "and",
+                        [
+                          "le",
+                          [
+                            "literal",
+                            "f64",
+                            -8.988465674311579e+307
+                          ],
+                          [
+                            "local",
+                            0
+                          ]
+                        ],
+                        [
+                          "le",
+                          [
+                            "local",
+                            0
+                          ],
+                          [
+                            "literal",
+                            "f64",
+                            8.988465674311579e+307
+                          ]
+                        ]
+                      ],
+                      [
+                        "record",
+                        {
+                          "kind": [
+                            "literal",
+                            "i32",
+                            1
+                          ],
+                          "next_cursor": [
+                            "add",
+                            [
+                              "field",
+                              [
+                                "arg",
+                                0
+                              ],
+                              "cursor"
+                            ],
+                            [
+                              "literal",
+                              "i32",
+                              1
+                            ]
+                          ],
+                          "closed": false,
+                          "offset_ms": [
+                            "mul",
+                            [
+                              "field",
+                              [
+                                "arg",
+                                0
+                              ],
+                              "cursor"
+                            ],
+                            [
+                              "literal",
+                              "i32",
+                              1000
+                            ]
+                          ],
+                          "value": [
+                            "mul",
+                            [
+                              "local",
+                              0
+                            ],
+                            [
+                              "literal",
+                              "f64",
+                              2
+                            ]
+                          ]
+                        }
+                      ],
+                      [
+                        "record",
+                        {
+                          "kind": [
+                            "literal",
+                            "i32",
+                            4
+                          ],
+                          "next_cursor": [
+                            "field",
+                            [
+                              "arg",
+                              0
+                            ],
+                            "cursor"
+                          ],
+                          "closed": true,
+                          "offset_ms": [
+                            "literal",
+                            "i32",
+                            0
+                          ],
+                          "value": [
+                            "literal",
+                            "f64",
+                            0
+                          ]
+                        }
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              [
+                "let",
+                [
+                  "mul",
+                  [
+                    "mul",
+                    [
+                      "field",
+                      [
+                        "arg",
+                        0
+                      ],
+                      "drift"
+                    ],
+                    [
+                      "literal",
+                      "f64",
+                      0.015625
+                    ]
+                  ],
+                  [
+                    "local",
+                    0
+                  ]
+                ],
+                [
+                  "if",
+                  [
+                    "and",
+                    [
+                      "le",
+                      [
+                        "literal",
+                        "f64",
+                        -2.8088955232223683e+306
+                      ],
+                      [
+                        "local",
+                        0
+                      ]
+                    ],
+                    [
+                      "le",
+                      [
+                        "local",
+                        0
+                      ],
+                      [
+                        "literal",
+                        "f64",
+                        2.8088955232223683e+306
+                      ]
+                    ]
+                  ],
+                  [
+                    "let",
+                    [
+                      "mul",
+                      [
+                        "local",
+                        0
+                      ],
+                      [
+                        "literal",
+                        "f64",
+                        64
+                      ]
+                    ],
+                    [
+                      "if",
+                      [
+                        "and",
+                        [
+                          "and",
+                          [
+                            "le",
+                            [
+                              "literal",
+                              "f64",
+                              -8.988465674311579e+307
+                            ],
+                            [
+                              "field",
+                              [
+                                "arg",
+                                0
+                              ],
+                              "base"
+                            ]
+                          ],
+                          [
+                            "le",
+                            [
+                              "field",
+                              [
+                                "arg",
+                                0
+                              ],
+                              "base"
+                            ],
+                            [
+                              "literal",
+                              "f64",
+                              8.988465674311579e+307
+                            ]
+                          ]
+                        ],
+                        [
+                          "and",
+                          [
+                            "le",
+                            [
+                              "literal",
+                              "f64",
+                              -8.988465674311579e+307
+                            ],
+                            [
+                              "local",
+                              0
+                            ]
+                          ],
+                          [
+                            "le",
+                            [
+                              "local",
+                              0
+                            ],
+                            [
+                              "literal",
+                              "f64",
+                              8.988465674311579e+307
+                            ]
+                          ]
+                        ]
+                      ],
+                      [
+                        "record",
+                        {
+                          "kind": [
+                            "literal",
+                            "i32",
+                            1
+                          ],
+                          "next_cursor": [
+                            "add",
+                            [
+                              "field",
+                              [
+                                "arg",
+                                0
+                              ],
+                              "cursor"
+                            ],
+                            [
+                              "literal",
+                              "i32",
+                              1
+                            ]
+                          ],
+                          "closed": false,
+                          "offset_ms": [
+                            "mul",
+                            [
+                              "field",
+                              [
+                                "arg",
+                                0
+                              ],
+                              "cursor"
+                            ],
+                            [
+                              "literal",
+                              "i32",
+                              1000
+                            ]
+                          ],
+                          "value": [
+                            "add",
+                            [
+                              "field",
+                              [
+                                "arg",
+                                0
+                              ],
+                              "base"
+                            ],
+                            [
+                              "local",
+                              0
+                            ]
+                          ]
+                        }
+                      ],
+                      [
+                        "let",
+                        [
+                          "add",
+                          [
+                            "mul",
+                            [
+                              "field",
+                              [
+                                "arg",
+                                0
+                              ],
+                              "base"
+                            ],
+                            [
+                              "literal",
+                              "f64",
+                              0.5
+                            ]
+                          ],
+                          [
+                            "mul",
+                            [
+                              "local",
+                              0
+                            ],
+                            [
+                              "literal",
+                              "f64",
+                              0.5
+                            ]
+                          ]
+                        ],
+                        [
+                          "if",
+                          [
+                            "and",
+                            [
+                              "le",
+                              [
+                                "literal",
+                                "f64",
+                                -8.988465674311579e+307
+                              ],
+                              [
+                                "local",
+                                0
+                              ]
+                            ],
+                            [
+                              "le",
+                              [
+                                "local",
+                                0
+                              ],
+                              [
+                                "literal",
+                                "f64",
+                                8.988465674311579e+307
+                              ]
+                            ]
+                          ],
+                          [
+                            "record",
+                            {
+                              "kind": [
+                                "literal",
+                                "i32",
+                                1
+                              ],
+                              "next_cursor": [
+                                "add",
+                                [
+                                  "field",
+                                  [
+                                    "arg",
+                                    0
+                                  ],
+                                  "cursor"
+                                ],
+                                [
+                                  "literal",
+                                  "i32",
+                                  1
+                                ]
+                              ],
+                              "closed": false,
+                              "offset_ms": [
+                                "mul",
+                                [
+                                  "field",
+                                  [
+                                    "arg",
+                                    0
+                                  ],
+                                  "cursor"
+                                ],
+                                [
+                                  "literal",
+                                  "i32",
+                                  1000
+                                ]
+                              ],
+                              "value": [
+                                "mul",
+                                [
+                                  "local",
+                                  0
+                                ],
+                                [
+                                  "literal",
+                                  "f64",
+                                  2
+                                ]
+                              ]
+                            }
+                          ],
+                          [
+                            "record",
+                            {
+                              "kind": [
+                                "literal",
+                                "i32",
+                                4
+                              ],
+                              "next_cursor": [
+                                "field",
+                                [
+                                  "arg",
+                                  0
+                                ],
+                                "cursor"
+                              ],
+                              "closed": true,
+                              "offset_ms": [
+                                "literal",
+                                "i32",
+                                0
+                              ],
+                              "value": [
+                                "literal",
+                                "f64",
+                                0
+                              ]
+                            }
+                          ]
+                        ]
+                      ]
+                    ]
+                  ],
+                  [
+                    "record",
+                    {
+                      "kind": [
+                        "literal",
+                        "i32",
+                        4
+                      ],
+                      "next_cursor": [
+                        "field",
+                        [
+                          "arg",
+                          0
+                        ],
+                        "cursor"
+                      ],
+                      "closed": true,
+                      "offset_ms": [
+                        "literal",
+                        "i32",
+                        0
+                      ],
+                      "value": [
+                        "literal",
+                        "f64",
+                        0
+                      ]
+                    }
+                  ]
+                ]
+              ]
+            ]
+          ],
+          [
+            "record",
+            {
+              "kind": [
+                "literal",
+                "i32",
+                4
+              ],
+              "next_cursor": [
+                "field",
+                [
+                  "arg",
+                  0
+                ],
+                "cursor"
+              ],
+              "closed": true,
+              "offset_ms": [
+                "literal",
+                "i32",
+                0
+              ],
+              "value": [
+                "literal",
+                "f64",
+                0
+              ]
+            }
+          ]
+        ],
+        [
+          "record",
+          {
+            "kind": [
+              "local",
+              0
+            ],
+            "next_cursor": [
+              "field",
+              [
+                "arg",
+                0
+              ],
+              "cursor"
+            ],
+            "closed": true,
+            "offset_ms": [
+              "literal",
+              "i32",
+              0
+            ],
+            "value": [
+              "literal",
+              "f64",
+              0
+            ]
+          }
+        ]
+      ]
+    ],
+    "ensures": [
+      "and",
+      [
+        "eq",
+        [
+          "field",
+          [
+            "result"
+          ],
+          "closed"
+        ],
+        [
+          "not",
+          [
+            "eq",
+            [
+              "field",
+              [
+                "result"
+              ],
+              "kind"
+            ],
+            [
+              "literal",
+              "i32",
+              1
+            ]
+          ]
+        ]
+      ],
+      [
+        "and",
+        [
+          "or",
+          [
+            "eq",
+            [
+              "field",
+              [
+                "result"
+              ],
+              "kind"
+            ],
+            [
+              "literal",
+              "i32",
+              1
+            ]
+          ],
+          [
+            "and",
+            [
+              "eq",
+              [
+                "field",
+                [
+                  "result"
+                ],
+                "next_cursor"
+              ],
+              [
+                "field",
+                [
+                  "arg",
+                  0
+                ],
+                "cursor"
+              ]
+            ],
+            [
+              "eq",
+              [
+                "field",
+                [
+                  "result"
+                ],
+                "offset_ms"
+              ],
+              [
+                "literal",
+                "i32",
+                0
+              ]
+            ]
+          ]
+        ],
+        [
+          "or",
+          [
+            "not",
+            [
+              "or",
+              [
+                "or",
+                [
+                  "lt",
+                  [
+                    "field",
+                    [
+                      "arg",
+                      0
+                    ],
+                    "duration_ms"
+                  ],
+                  [
+                    "literal",
+                    "i32",
+                    0
+                  ]
+                ],
+                [
+                  "gt",
+                  [
+                    "field",
+                    [
+                      "arg",
+                      0
+                    ],
+                    "duration_ms"
+                  ],
+                  [
+                    "literal",
+                    "i32",
+                    60000
+                  ]
+                ]
+              ],
+              [
+                "or",
+                [
+                  "lt",
+                  [
+                    "field",
+                    [
+                      "arg",
+                      0
+                    ],
+                    "cursor"
+                  ],
+                  [
+                    "literal",
+                    "i32",
+                    0
+                  ]
+                ],
+                [
+                  "gt",
+                  [
+                    "field",
+                    [
+                      "arg",
+                      0
+                    ],
+                    "cursor"
+                  ],
+                  [
+                    "div",
+                    [
+                      "field",
+                      [
+                        "arg",
+                        0
+                      ],
+                      "duration_ms"
+                    ],
+                    [
+                      "literal",
+                      "i32",
+                      1000
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ],
+          [
+            "eq",
+            [
+              "field",
+              [
+                "result"
+              ],
+              "kind"
+            ],
+            [
+              "literal",
+              "i32",
+              4
+            ]
+          ]
+        ]
+      ]
+    ]
+  }
+}

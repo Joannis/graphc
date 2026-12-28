@@ -172,6 +172,38 @@ struct Problem : Inputs {
     auto body = translation.execute(fn, live);
     returned = live;
     auto post = translation.eval(spec.post, args, &body, live);
+    // Distribute a postcondition over a bounded result decision tree. This
+    // projects unused floating-point fields before bit-blasting. Every branch
+    // keeps its original condition; failure and lifetime guards are untouched.
+    if (translation.usesFloat() && body.is_ite() && body.is_bv()) {
+      unsigned leaves = 16;
+      z3::expr_vector from(z);
+      from.push_back(body);
+      auto project = [&](auto &&self, const Term &value, unsigned depth) -> Term {
+        if (depth && leaves && value.is_ite()) {
+          --leaves;
+          auto yes = self(self, value.arg(1), depth - 1);
+          auto no = self(self, value.arg(2), depth - 1);
+          auto guard = value.arg(0);
+          // On the true edge of (ite(p, tag, other) == wanted), distinct
+          // literal tags imply !p. Fold that fact only in the projected
+          // postcondition on this edge, preserving the original guard.
+          if (guard.is_eq() && guard.arg(0).is_ite() && guard.arg(0).is_bv() &&
+              guard.arg(0).arg(1).is_numeral() && guard.arg(1).is_numeral() &&
+              !z3::eq(guard.arg(0).arg(1), guard.arg(1))) {
+            z3::expr_vector predicate(z), replacement(z);
+            predicate.push_back(guard.arg(0).arg(0).simplify());
+            replacement.push_back(z.bool_val(false));
+            yes = yes.substitute(predicate, replacement).simplify();
+          }
+          return z3::eq(yes, no) ? yes : z3::ite(guard, yes, no);
+        }
+        z3::expr_vector to(z);
+        to.push_back(value);
+        return post.substitute(from, to).simplify();
+      };
+      post = project(project, body, 8);
+    }
     translation.require(live, post, "postcondition", true, spec.post);
     return body;
   }

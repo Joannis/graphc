@@ -519,6 +519,9 @@ set_tests_properties(api.repair PROPERTIES TIMEOUT 180)
 add_test(NAME api.hierarchy COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/hierarchy.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.hierarchy PROPERTIES TIMEOUT 180)
+add_test(NAME api.wendy_float_proof COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/wendy_float_proof.py --bin $<TARGET_FILE_DIR:graph-mcp>)
+set_tests_properties(api.wendy_float_proof PROPERTIES TIMEOUT 180)
 add_test(NAME api.proof_coverage COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/proof_coverage.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.proof_coverage PROPERTIES TIMEOUT 180)
