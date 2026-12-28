@@ -311,3 +311,14 @@ Only a granted native operation can issue a ticket. See the
 [agent guide](agents.md#manage-native-resources) for checked cleanup.
 Existing standard project locks keep their dependency selection. Add
 `std.resource` explicitly when adopting these helpers in an older project.
+
+## Encode and decode Base64 bytes
+
+`std.encoding` 3.1 adds `base64_encode_bytes`, `base64_decode_bytes`,
+and `base64_decode_bytes_checked`. Use the byte APIs for binary stdin,
+network payloads and other byte buffers. They accept the standard alphabet
+with canonical padding. The checked decoder takes an exclusive bytes
+destination, appends the decoded bytes and leaves the destination intact on
+failure. The text APIs in this release use the same codec and keep their
+typed interfaces. Explicit pins to earlier releases retain their original
+recipes. [RFC 0174](rfcs/0174-byte-base64.md) specifies the byte contract.

@@ -582,7 +582,7 @@ struct Declaration {
     effects.input |= op == "byte" || op == "input_length" || op == "input_view";
     effects.output |= op == "emit" || op == "emit_text" || op == "emit_bytes";
     if (!effects.memory)
-      for (int i = int(Op::Allocate); i <= int(Op::BytesLiteral); ++i)
+      for (int i = int(Op::Allocate); i <= int(Op::Base64DecodeInto); ++i)
         if (op == name(Op(i))) {
           effects.memory = true;
           break;

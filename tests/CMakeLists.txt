@@ -486,6 +486,17 @@ set_tests_properties(api.memory PROPERTIES TIMEOUT 240)
 add_test(NAME acceptance.default_base64 COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/benchmarks/default_base64.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(acceptance.default_base64 PROPERTIES TIMEOUT 120)
+add_test(NAME acceptance.byte_base64 COMMAND ${Python3_EXECUTABLE}
+  ${PROJECT_SOURCE_DIR}/benchmarks/default_base64.py --byte-codec --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(acceptance.byte_base64 PROPERTIES TIMEOUT 120)
+set(base64_sanitize_arg)
+if(GRAPHC_SANITIZE)
+  set(base64_sanitize_arg --sanitize)
+endif()
+add_test(NAME api.base64_runtime COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/base64_runtime.py --cc ${CMAKE_C_COMPILER}
+  ${base64_sanitize_arg})
+set_tests_properties(api.base64_runtime PROPERTIES TIMEOUT 120)
 add_test(NAME api.conformance COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/conformance.py --bin $<TARGET_FILE_DIR:graphc> --cc ${CMAKE_C_COMPILER})
 set_tests_properties(api.conformance PROPERTIES TIMEOUT 180)

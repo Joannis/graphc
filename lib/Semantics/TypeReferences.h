@@ -77,7 +77,7 @@ void eachConstructorReference(V &expr, const Visitor &visit) {
     return;
   auto &name = args->front().string();
   if (name == "literal" || name == "ok" || name == "error" || name == "vector" ||
-      name == "cast" || name == "alloc" || name == "variant")
+      name == "cast" || name == "alloc" || name == "base64_encode" || name == "variant")
     eachTypeReference((*args)[1], visit);
 }
 } // namespace graphc::detail

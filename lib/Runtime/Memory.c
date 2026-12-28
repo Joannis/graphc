@@ -886,6 +886,183 @@ static int gc_utf8(GCMemory *m, const uint8_t *input, uint64_t size, uint64_t *t
   return 0;
 }
 
+static const uint8_t gc_base64_alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                            "abcdefghijklmnopqrstuvwxyz"
+                                            "0123456789+/";
+
+enum { GC_B64_LENGTH = -1, GC_B64_DIGIT = -2, GC_B64_PADDING = -3, GC_B64_MEMORY = -4 };
+
+
+static void gc_base64_encode(const uint8_t *input, uint64_t size, uint8_t *out) {
+  while (size >= 3) {
+    out[0] = gc_base64_alphabet[input[0] >> 2];
+    out[1] = gc_base64_alphabet[((input[0] & 3) << 4) | (input[1] >> 4)];
+    out[2] = gc_base64_alphabet[((input[1] & 15) << 2) | (input[2] >> 6)];
+    out[3] = gc_base64_alphabet[input[2] & 63];
+    input += 3;
+    out += 4;
+    size -= 3;
+  }
+  if (size) {
+    uint8_t second = size == 2 ? input[1] : 0;
+    out[0] = gc_base64_alphabet[input[0] >> 2];
+    out[1] = gc_base64_alphabet[((input[0] & 3) << 4) | (second >> 4)];
+    out[2] = size == 2 ? gc_base64_alphabet[(second & 15) << 2] : '=';
+    out[3] = '=';
+  }
+}
+
+static int gc_base64_digit(uint32_t c) {
+  if (c >= 'A' && c <= 'Z')
+    return (int)c - 'A';
+  if (c >= 'a' && c <= 'z')
+    return (int)c - 'a' + 26;
+  if (c >= '0' && c <= '9')
+    return (int)c - '0' + 52;
+  if (c == '+')
+    return 62;
+  return c == '/' ? 63 : GC_B64_DIGIT;
+}
+
+static int gc_base64_size(const uint8_t *input, uint64_t size, uint64_t stride,
+                          uint64_t *decoded) {
+  if (size % 4)
+    return GC_B64_LENGTH;
+  *decoded = 0;
+  if (!size)
+    return 0;
+  uint64_t padding = 0;
+  if (gc_scalar(input + (size - 1) * stride, stride) == '=')
+    padding = gc_scalar(input + (size - 2) * stride, stride) == '=' ? 2 : 1;
+  uint64_t digits = size - padding;
+  uint64_t i = 0;
+  for (; i < digits; ++i) {
+    uint32_t c = gc_scalar(input + i * stride, stride);
+    if (c == '=')
+      return GC_B64_PADDING;
+    if (gc_base64_digit(c) < 0)
+      return GC_B64_DIGIT;
+  }
+  if (padding && (gc_base64_digit(gc_scalar(input + (digits - 1) * stride, stride)) &
+                  (padding == 1 ? 3 : 15)))
+    return GC_B64_PADDING;
+  *decoded = size / 4 * 3 - padding;
+  return 0;
+}
+
+// Call only after validation. The exact extent identifies which lanes
+// in the last quantum are real bytes.
+static void gc_base64_decode(const uint8_t *input, uint64_t stride, uint8_t *out,
+                             uint64_t size) {
+  while (size >= 3) {
+    unsigned a = (unsigned)gc_base64_digit(gc_scalar(input, stride));
+    unsigned b = (unsigned)gc_base64_digit(gc_scalar(input + stride, stride));
+    unsigned c = (unsigned)gc_base64_digit(gc_scalar(input + 2 * stride, stride));
+    unsigned d = (unsigned)gc_base64_digit(gc_scalar(input + 3 * stride, stride));
+    out[0] = (uint8_t)((a << 2) | (b >> 4));
+    out[1] = (uint8_t)((b << 4) | (c >> 2));
+    out[2] = (uint8_t)((c << 6) | d);
+    input += 4 * stride;
+    out += 3;
+    size -= 3;
+  }
+  if (size) {
+    unsigned a = (unsigned)gc_base64_digit(gc_scalar(input, stride));
+    unsigned b = (unsigned)gc_base64_digit(gc_scalar(input + stride, stride));
+    out[0] = (uint8_t)((a << 2) | (b >> 4));
+    if (size == 2) {
+      unsigned c = (unsigned)gc_base64_digit(gc_scalar(input + 2 * stride, stride));
+      out[1] = (uint8_t)((b << 4) | (c >> 2));
+    }
+  }
+}
+
+// A Result frame stores the tag, success value, and error enumeration.
+static void gc_base64_result(uint64_t *frame, int error, uint64_t count) {
+  frame[0] = !error;
+  frame[1] = error ? 0 : count;
+  frame[2] = error ? (uint64_t)(-error - 1) : 0;
+}
+
+static int gc_base64(GCMemory *m, uint64_t command, GCView *view, uint64_t *frame) {
+  int encode = command == GC_BASE64_ENCODE;
+  int append = command == GC_BASE64_DECODE_INTO;
+  uint64_t kind = gc_kind(frame[0]);
+  uint64_t outputKind = encode ? frame[4] : GC_BYTES;
+  if (((encode || append) && kind != GC_BYTES) || (kind != GC_TEXT && kind != GC_BYTES) ||
+      (outputKind != GC_BYTES && outputKind != GC_TEXT))
+    return GC_INVALID_OWNER;
+
+  GCView *source = view;
+  GCBlock *destination = &view->block;
+  uint64_t sourceFormat = frame[0];
+  if (append) {
+    source = &m->source;
+    sourceFormat = frame[4];
+    if (!view->whole || frame[1] == frame[5] ||
+        (sourceFormat != gc_format(GC_TEXT, 1, 0) &&
+         sourceFormat != gc_format(GC_BYTES, 1, 0)))
+      return GC_INVALID_OWNER;
+    int result = gc_view(m, sourceFormat, frame + 5, source);
+    if (result)
+      return result;
+  }
+
+  uint64_t size = source->count, count = 0;
+  uint64_t stride = source->input ? 1 : gc_block_stride(source->block.format);
+  if (encode) {
+    // Dividing before rounding up bounds the arithmetic even if the
+    // maximum supported buffer size increases.
+    uint64_t quanta = size / 3 + (size % 3 != 0);
+    if (quanta > UINT64_MAX / 4)
+      return GC_ALLOCATION;
+    count = quanta * 4;
+  } else {
+    int result = gc_base64_size(gc_data(m, source), size, stride, &count);
+    if (result) {
+      if (!append)
+        return GC_ASSERTION;
+      gc_base64_result(frame, result, 0);
+      return 0;
+    }
+  }
+
+  uint64_t index;
+  if (append) {
+    index = view->index;
+    if (count > UINT64_MAX - destination->count ||
+        gc_grow(m, destination, index, destination->count + count, 1)) {
+      gc_base64_result(frame, GC_B64_MEMORY, 0);
+      return 0;
+    }
+    // A previous arena block's growth can have shifted the source payload.
+    int result = gc_view(m, sourceFormat, frame + 5, source);
+    if (result)
+      return result;
+  } else {
+    uint64_t format = gc_format(outputKind, 1, 0);
+    if (outputKind == GC_TEXT)
+      format |= GC_ASCII;
+    int result = gc_alloc(m, format, count, frame);
+    if (result)
+      return result;
+    index = m->live - 1;
+    destination = &m->source.block;
+    gc_load(m, index, destination);
+  }
+
+  uint8_t *output = gc_item(m, destination, destination->count);
+  if (encode)
+    gc_base64_encode(gc_data(m, source), size, output);
+  else
+    gc_base64_decode(gc_data(m, source), stride, output, count);
+  destination->count += count;
+  gc_save(m, index, destination);
+  if (append)
+    gc_base64_result(frame, 0, count);
+  return 0;
+}
+
 static int gc_emit(GCMemory *m, const GCView *v, uint64_t kind, uint64_t *out) {
   if (!m->written || *m->written > m->capacity)
     return GC_INVALID_OWNER;
@@ -1233,8 +1410,13 @@ int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS
   case GC_TRY_UTF8:
     if (kind != GC_BYTES)
       return GC_INVALID_OWNER;
-    result = gc_utf8(m, gc_data(m, view), view->count, frame, 1, view->input && m->input_stable, view->start);
+    result = gc_utf8(m, gc_data(m, view), view->count, frame, 1,
+                     view->input && m->input_stable, view->start);
     return command == GC_TRY_UTF8 && result == GC_ALLOCATION ? 0 : result;
+  case GC_BASE64_ENCODE:
+  case GC_BASE64_DECODE:
+  case GC_BASE64_DECODE_INTO:
+    return gc_base64(m, command, view, frame);
   case GC_EMIT:
     return gc_emit(m, view, kind, frame);
   case GC_CONTAINS:

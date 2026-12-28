@@ -518,6 +518,18 @@ class Evaluator {
       if (gc_keys(expr.type.storageFormat()))
         cost.bulk = std::max(cost.bulk, value.number.order);
       break;
+    case Op::Base64Encode:
+    case Op::Base64Decode:
+      value.length = expr.op == Op::Base64Encode
+                         ? sum(times(operands[0].length, fixed(2)), fixed(4))
+                         : operands[0].length;
+      cost.allocate(bytesFor(expr.type, value.length));
+      cost.bulk = std::max(cost.bulk, operands[0].length.order);
+      break;
+    case Op::Base64DecodeInto:
+      growth(operands[1].length);
+      cost.bulk = std::max(cost.bulk, operands[1].length.order);
+      break;
     case Op::Utf8:
       value.length = operands[0].length;
       cost.allocate(bytesFor(expr.type, value.length));
@@ -614,7 +626,8 @@ public:
       args.emplace_back(Shape::read(shape));
     auto scan = [&](auto &self, const Expr &e) -> void {
       if (e.op == Op::Push || e.op == Op::TryPush || e.op == Op::Extend ||
-          e.op == Op::TryExtend || e.op == Op::Insert || e.op == Op::TryInsert ||
+          e.op == Op::TryExtend || e.op == Op::Base64DecodeInto || e.op == Op::Insert ||
+          e.op == Op::TryInsert ||
           (e.op == Op::Call && std::ranges::any_of(e.inputs, [](const Expr &input) {
              return input.type.kind() == Kind::Mut;
            })))

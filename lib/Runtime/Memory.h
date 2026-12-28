@@ -34,6 +34,7 @@ typedef struct {
 } GCMemory;
 
 enum {
+  GC_ASSERTION = 2,
   GC_BOUNDS = 4,
   GC_BYTE_RANGE = 6,
   GC_OUTPUT_LIMIT = 7,

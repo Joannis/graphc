@@ -180,6 +180,7 @@ class Ownership {
       return;
     }
     case Op::TryExtend:
+    case Op::Base64DecodeInto:
     case Op::Extend: {
       Loans loans;
       borrow(args[0], loans, true);
@@ -222,6 +223,8 @@ class Ownership {
     case Op::Contains:
     case Op::Get:
     case Op::GetOr:
+    case Op::Base64Encode:
+    case Op::Base64Decode:
     case Op::Utf8:
     case Op::EmitBytes:
       if (args[0].type.collection()) {

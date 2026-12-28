@@ -25,7 +25,7 @@ def exported(call):
     assert {item["name"] for item in packages} == NAMES
     for item in packages:
         package = item["name"]
-        version = "3.1.0" if package == "std.http" else "3.0.0"
+        version = "3.1.0" if package in ("std.http", "std.encoding") else "3.0.0"
         assert item["version"] == version and item["direct"]
         symbols.update({package[4:] + "." + label: key for label, key in item["exports"].items()})
     return symbols
@@ -192,6 +192,7 @@ def install_observers(call, ids):
     cases = {
         "encoding.hex_decode_checked": ([""], 0, "!"),
         "encoding.base64_decode_checked": ([""], 0, "!"),
+        "encoding.base64_decode_bytes_checked": ([binary(b"")], 0, "!"),
         "encoding.utf8_decode_checked": ([binary(b"")], 0, "!"),
         "http.url_decode_checked": ([binary(b"%21")], 1, "!!"),
         "string.substring_checked": (["x", 0, 0], 0, "!"),
@@ -275,7 +276,7 @@ def check_rows(call, probes, symbol, cases):
     return run["memory"]
 
 
-def decoders(call, probes):
+def decoders(call, ids, probes):
     cases = {"hex": [], "base64": [], "utf8": []}
 
     def observe(encoding, args, expected, data=b""):
@@ -323,6 +324,14 @@ def decoders(call, probes):
         observe("base64", text, {"error": error})
     for name, examples in cases.items():
         check_rows(call, probes, "encoding." + name + "_decode_checked", examples)
+    rows = [([binary(args[0])], result, output) for args, result, output in cases["base64"]]
+    check_rows(call, probes, "encoding.base64_decode_bytes_checked", rows)
+    raw = [b"", b"f", b"fo", b"foo", bytes(range(256))]
+    encoded = [base64.b64encode(data) for data in raw]
+    for name, src, want in (("encode", raw, encoded), ("decode", encoded, raw)):
+        reply = call("execute", id=ids[f"encoding.base64_{name}_bytes"],
+                     inputs=[[binary(data)] for data in src])
+        assert reply["results"] == [binary(data) for data in want]
     for name, argument in (("hex", "616263"), ("base64", "YWJj"), ("utf8", binary(b"abc"))):
         key = probes["encoding." + name + "_decode_checked"]
         good = call("execute", id=key, args=[argument])
@@ -615,7 +624,7 @@ def exercise(cli, mcp, jobs):
         reject_unhandled(call, ids)
         arithmetic_and_search(call, ids)
         probes, caps = install_observers(call, ids)
-        decoders(call, probes)
+        decoders(call, ids, probes)
         destinations(call, probes)
         files(call, ids, probes, caps)
         planned = checked_composition(call)

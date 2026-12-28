@@ -8,7 +8,7 @@ from .checked import checked_release
 from .collections import collections_package
 from .composition import verified_operations
 from .coverage import durations, extrema, search
-from .encoding import encoding_package
+from .encoding import byte_base64, encoding_package
 from .generics import generalize
 from .http import checked_http, http_package
 from .json import json_package
@@ -110,6 +110,11 @@ def releases():
     # release retained by the caller. Keep the original dependency order.
     for package in {p.name: p for p in historical_releases()}.values():
         yield checked_release(package)
+
+    encoding = checked_release(encoding_package("2.2.0"))
+    encoding.manifest["version"] = "3.1.0"
+    byte_base64(encoding)
+    yield encoding
 
     expanded_body_limit = 10 * 1024 * 1024
     http = http_package(max_body=expanded_body_limit)

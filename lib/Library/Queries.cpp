@@ -69,6 +69,9 @@ struct Profile {
     case Op::BytesLiteral:
     case Op::Allocate:
     case Op::TryAllocate:
+    case Op::Base64Encode:
+    case Op::Base64Decode:
+    case Op::Base64DecodeInto:
     case Op::Utf8:
     case Op::Push:
     case Op::TryPush:

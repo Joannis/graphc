@@ -34,8 +34,9 @@ constexpr auto Ops = std::to_array<std::string_view>(
      "try_insert",  "remove",      "contains",     "get",
      "get_or",      "sort",        "sort_by",      "clear",
      "emit_bytes",  "put_field",   "utf8",         "memory_limit",
-     "memory_used", "memory_peak", "text_literal", "bytes_literal"});
-static_assert(Ops.size() == static_cast<size_t>(Op::BytesLiteral) + 1);
+     "memory_used", "memory_peak", "text_literal", "bytes_literal",
+     "base64_encode", "base64_decode", "base64_decode_into"});
+static_assert(Ops.size() == static_cast<size_t>(Op::Base64DecodeInto) + 1);
 
 Op parseOp(std::string_view op) {
   auto it = std::find(Ops.begin(), Ops.end(), op);

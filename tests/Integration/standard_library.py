@@ -77,6 +77,7 @@ ORIGINAL = {
     "std.collections@3.0.0": "1d5a2be29561ecbcbdf960119a922ceb0babec899a2201412dd92f9c4f68e98a",
     "std.string@3.0.0": "4bdf9853b3a536fa4e968dd9ef66ea131725c04d9297a773a5386b21c0b09d38",
     "std.encoding@3.0.0": "e5c384205fa77db87407b83873e3e0498cd1b51b17b842f44679c2ab70dc2634",
+    "std.encoding@3.1.0": "cd361065ec8bc236ba53cc062db2698e11ea0dbe34e35657f9aeef6573b11ea8",
     "std.io@3.0.0": "d638d3c6cd771966e1022cf07553c0ac422dcabbca78dc4a6c17fbd09d48b3cc",
     "std.testing@3.0.0": "8f3d5f597eececc8d369079cdbb67494082051499b45a1e4e1ff4abc2a3fc6bb",
     "std.json@3.0.0": "91de1da0b17e7be00caabe01582392597c0663ee8b816b2a283bce0dc4678ccc",
@@ -177,6 +178,7 @@ class Client:
             "2.1.0",
             "2.2.0",
             "3.0.0",
+            "3.1.0",
         ]
         assert encodings[0]["exports"] == encodings[1]["exports"]
         previous, current = (release["exports"] for release in encodings[3:5])

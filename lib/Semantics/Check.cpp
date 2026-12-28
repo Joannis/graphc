@@ -119,6 +119,9 @@ struct Checker {
     for (int i = static_cast<int>(Op::Allocate); i <= static_cast<int>(Op::MemoryPeak); ++i)
       if (op == name(static_cast<Op>(i)))
         return memory(static_cast<Op>(i), a, depth);
+    for (auto codec : {Op::Base64Encode, Op::Base64Decode, Op::Base64DecodeInto})
+      if (op == name(codec))
+        return memory(codec, a, depth);
     if (op == "input_length" || op == "byte") {
       arity(op == "byte" ? 1 : 0);
       if (!sig.effects.input)
@@ -472,8 +475,8 @@ struct Checker {
            no = check(a[3], depth + 1);
       expect(condition.type == Bool,
              "if requires a bool condition, got " + std::string(name(condition.type)));
-      expect(yes.type == no.type,
-             "if branches must match: " + std::string(name(yes.type)) + " vs " + std::string(name(no.type)));
+      expect(yes.type == no.type, "if branches must match: " + std::string(name(yes.type)) +
+                                      " vs " + std::string(name(no.type)));
       return {Op::If, yes.type, 0, {}, {std::move(condition), std::move(yes), std::move(no)}};
     }
     if (op == "assert") {
@@ -500,10 +503,9 @@ struct Checker {
         std::string msg = "mismatched operand types for " + op + ": " +
                           std::string(name(lhs.type)) + " vs " + std::string(name(rhs.type));
         auto canRetypeLiteral = [](const Value &value, const Type &target) {
-          if (!target.numeric() ||
-              !(std::holds_alternative<int64_t>(value.data) ||
-                std::holds_alternative<uint64_t>(value.data) ||
-                std::holds_alternative<double>(value.data)))
+          if (!target.numeric() || !(std::holds_alternative<int64_t>(value.data) ||
+                                     std::holds_alternative<uint64_t>(value.data) ||
+                                     std::holds_alternative<double>(value.data)))
             return false;
           try {
             target.validate(value);
@@ -580,6 +582,30 @@ Expr Checker::memory(Op op, const Array &a, size_t depth, std::optional<Expr> fi
     if (!sig.effects.input)
       throw Error("effects", "input_view requires the input effect");
     return done(Type::view(Type::bytes()));
+  case Op::Base64Encode: {
+    arity(2);
+    auto output = Type::parse(a[1], resolve);
+    expect(output == Type::bytes() || output == Type::string(),
+           "base64_encode output must be bytes or string");
+    expect(child(2).storage() == Type::bytes(),
+           "base64_encode requires a byte buffer or view");
+    return done(output);
+  }
+  case Op::Base64Decode:
+  case Op::Base64DecodeInto: {
+    bool append = op == Op::Base64DecodeInto;
+    arity(append ? 2 : 1);
+    if (append)
+      expect(child(1) == Type::mut(Type::bytes()),
+             "base64_decode_into requires an exclusive bytes destination");
+    auto source = child(append ? 2 : 1).storage();
+    expect(source == Type::bytes() || source == Type::string(),
+           "base64 decode requires bytes or text");
+    return done(append ? Type::result(I64, Type::enumeration(
+                                               {"invalid_length", "invalid_digit",
+                                                "invalid_padding", "insufficient_memory"}))
+                       : Type::bytes());
+  }
   case Op::Allocate: {
     arity(2);
     auto type = Type::parse(a[1], resolve);

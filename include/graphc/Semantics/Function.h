@@ -7,7 +7,7 @@
 
 namespace graphc {
 
-inline constexpr int SemanticsVersion = 20;
+inline constexpr int SemanticsVersion = 21;
 inline constexpr size_t MaxParameters = 8;
 inline constexpr size_t MaxCapabilities = 32;
 inline constexpr size_t MaxExternalBytes = 64 * 1024;
@@ -206,7 +206,10 @@ enum class Op {
   MemoryUsed,
   MemoryPeak,
   TextLiteral,
-  BytesLiteral
+  BytesLiteral,
+  Base64Encode,
+  Base64Decode,
+  Base64DecodeInto
 };
 std::string_view name(Op);
 

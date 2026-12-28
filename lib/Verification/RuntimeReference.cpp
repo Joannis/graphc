@@ -61,6 +61,12 @@ unsigned opcode(Op op) {
     return GC_LIMIT;
   case Op::MemoryPeak:
     return GC_PEAK;
+  case Op::Base64Encode:
+    return GC_BASE64_ENCODE;
+  case Op::Base64Decode:
+    return GC_BASE64_DECODE;
+  case Op::Base64DecodeInto:
+    return GC_BASE64_DECODE_INTO;
   case Op::MemoryUsed:
     return GC_USED;
   default:
@@ -236,6 +242,10 @@ Term RuntimeReference::eval(const Expr &expr, const Terms &args, Term &live) {
   auto &layout = source.storage();
   Terms words{word(source.storageFormat())};
   append(words, child(0), true);
+  if (code == GC_BASE64_ENCODE)
+    words.push_back(word(gc_kind(expr.type.storageFormat())));
+  if (code == GC_BASE64_DECODE_INTO)
+    words.push_back(word(expr.inputs[1].type.storageFormat()));
   if (code == GC_FIELD || code == GC_PUT_FIELD) {
     auto &field = layout.part(expr.number);
     words.push_back(word(layout.offset(expr.number)));
@@ -255,8 +265,8 @@ Term RuntimeReference::eval(const Expr &expr, const Terms &args, Term &live) {
   }
   bool lookup =
       code == GC_GET || code == GC_GET_OR || code == GC_REMOVE || code == GC_CONTAINS;
-  bool view =
-      code == GC_EXTEND || code == GC_TRY_EXTEND || (lookup && layout.part(0).owner());
+  bool view = code == GC_EXTEND || code == GC_TRY_EXTEND || code == GC_BASE64_DECODE_INTO ||
+              (lookup && layout.part(0).owner());
   for (size_t i = 1; i < expr.inputs.size(); ++i)
     append(words, child(i), i == 1 && view);
   return command(&expr, code, std::move(words), expr.type, live);

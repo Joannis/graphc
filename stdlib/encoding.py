@@ -548,3 +548,44 @@ def checked_encoding(p):
             for bad in ["80", "c0af", "eda080", "e09f80", "f08fbfbf", "f4908080", "f09f"]
         ),
     )
+
+
+def byte_base64(p):
+    """Add the 3.1 codec while leaving earlier package recipes intact."""
+    p.reimplement("base64_encode", ["base64_encode", TEXT, a])
+    p.reimplement("base64_decode", ["base64_decode", a])
+    data = view(BYTES)
+    metadata = {
+        "properties": ["standard_alphabet", "padding_required", "canonical_pad_bits"],
+        "terms": ["base64", "binary", "canonical padded"],
+    }
+    vectors = ((b"", b""), (b"f", b"Zg=="), (b"fo", b"Zm8="),
+               (b"foo", b"Zm9v"), (b"\xfb\xff\0", b"+/8A"))
+    p.memory(
+        "base64_encode_bytes", [data], BYTES, ["base64_encode", BYTES, a],
+        "Encode bytes as canonical standard padded Base64 bytes.",
+        *(case([binary(raw)], binary(encoded)) for raw, encoded in vectors),
+        semantic=metadata,
+    )
+    p.memory(
+        "base64_decode_bytes", [data], BYTES, ["base64_decode", a],
+        "Decode canonical standard padded Base64 bytes. Trap on invalid input.",
+        *(case([binary(encoded)], binary(raw)) for raw, encoded in vectors),
+        semantic=metadata,
+    )
+    outcome = Result(
+        I64, {"enum": ["invalid_length", "invalid_digit", "invalid_padding", "insufficient_memory"]}
+    )
+
+    checked = ["base64_decode_into", b, a]
+    p.reimplement("base64_decode_checked", checked)
+    p.memory(
+        "base64_decode_bytes_checked", [data, exclusive(BYTES)], outcome.type, checked,
+        "Append decoded standard Base64 bytes and return their count. Leave output intact on failure.",
+        *(case([binary(encoded), binary(b"!")], {"ok": len(raw)}) for raw, encoded in vectors),
+        case([binary(b"xxx"), binary(b"!")], {"error": "invalid_length"}),
+        case([binary(b"A!AA"), binary(b"!")], {"error": "invalid_digit"}),
+        case([binary(b"Zg=x"), binary(b"!")], {"error": "invalid_padding"}),
+        case([binary(b"Zh=="), binary(b"!")], {"error": "invalid_padding"}),
+        semantic=metadata,
+    )

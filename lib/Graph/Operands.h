@@ -43,7 +43,7 @@ template <class V, class Visitor> void eachOperand(V &source, Visitor visit) {
   if (op == "vector")
     first = 3;
   else if (op == "call" || op == "external" || op == "fold" || op == "ok" || op == "error" ||
-           op == "string" || op == "cast" || op == "alloc")
+           op == "string" || op == "cast" || op == "alloc" || op == "base64_encode")
     first = 2;
   for (size_t i = first; i < args->size(); ++i)
     if (i != 2 || (op != "field" && op != "with" && op != "sort_by" && op != "put_field"))

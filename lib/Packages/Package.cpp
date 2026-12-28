@@ -45,11 +45,14 @@ int requiredSemantics(const Node &node) {
   int version = BaseSemantics;
   auto visit = [&](auto &self, const Value &expr) -> void {
     auto *args = std::get_if<Array>(&expr.data);
-    if (version == 19 || !args || args->empty())
+    if (version == 21 || !args || args->empty())
       return;
     auto &op = args->front();
+    if (op == "base64_encode" || op == "base64_decode" || op == "base64_decode_into") {
+      version = 21;
+    }
     if (op == "node_count") {
-      version = 19;
+      version = std::max(version, 19);
       return;
     }
     if (op == "variant" || op == "case_index" || op == "case_field" || op == "is_case" ||
@@ -57,7 +60,7 @@ int requiredSemantics(const Node &node) {
          (op == "ok" || op == "error" || op == "literal" || op == "vector" ||
           op == "alloc") &&
          variantDescriptor((*args)[1]))) {
-      version = 18;
+      version = std::max(version, 18);
     }
     if (op == "text_literal" || op == "bytes_literal")
       version = std::max(version, 16);
@@ -68,13 +71,13 @@ int requiredSemantics(const Node &node) {
   };
   if (node.kind == NodeKind::Function) {
     if (payload.find("failure") || payload.find("inline"))
-      return 20;
+      version = 20;
     if (variantDescriptor(payload.at("interface")))
-      version = 18;
+      version = std::max(version, 18);
     if (auto *caps = payload.find("capabilities"))
       for (const auto &[_, endpoint] : caps->object()) {
         if (variantDescriptor(endpoint))
-          version = 18;
+          version = std::max(version, 18);
         if (endpoint.find("buffers"))
           version = std::max(version, 16);
       }

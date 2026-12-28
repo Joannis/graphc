@@ -661,8 +661,9 @@ struct Analysis : Flow {
           reject("information_flow", "classified output");
         if ((op == Op::Put || op == Op::Reserve || op == Op::TryReserve ||
              op == Op::PutField || op == Op::Push || op == Op::TryPush || op == Op::Extend ||
-             op == Op::TryExtend || op == Op::Insert || op == Op::TryInsert ||
-             op == Op::Remove || op == Op::Clear || op == Op::Sort || op == Op::SortBy) &&
+             op == Op::TryExtend || op == Op::Base64DecodeInto || op == Op::Insert ||
+             op == Op::TryInsert || op == Op::Remove || op == Op::Clear || op == Op::Sort ||
+             op == Op::SortBy) &&
             (!f.tags.empty() || !pc.empty()))
           reject("information_flow", "classified mutable flow needs an explicit boundary");
         if (std::ranges::any_of(args, [](auto &a) { return !a.unit.empty(); })) {

@@ -791,6 +791,12 @@ private:
       return GC_SORT;
     case Op::EmitBytes:
       return GC_EMIT;
+    case Op::Base64Encode:
+      return GC_BASE64_ENCODE;
+    case Op::Base64Decode:
+      return GC_BASE64_DECODE;
+    case Op::Base64DecodeInto:
+      return GC_BASE64_DECODE_INTO;
     default:
       throw Error("encoding", "invalid collection command");
     }
@@ -857,7 +863,12 @@ private:
     // Complete all operand evaluations before reusing the shared scratch.
     Values args{integer(type.storageFormat())};
     descriptor(args, source);
-    if (expr.op == Op::Extend || expr.op == Op::TryExtend)
+    if (expr.op == Op::Base64Encode)
+      args.push_back(integer(gc_kind(expr.type.storageFormat())));
+    else if (expr.op == Op::Base64DecodeInto) {
+      args.push_back(integer(expr.inputs[1].type.storageFormat()));
+      descriptor(args, operand(1));
+    } else if (expr.op == Op::Extend || expr.op == Op::TryExtend)
       descriptor(args, operand(1));
     else if (expr.op == Op::Field || expr.op == Op::PutField) {
       const auto &layout = type.storage();
