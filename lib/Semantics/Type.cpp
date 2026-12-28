@@ -372,11 +372,16 @@ bool Type::nested() const {
 }
 uint64_t Type::ownerMask() const {
   const auto &s = storage();
+  if (!s.owner())
+    return 0;
   uint64_t mask = 0;
-  if (s.owner())
-    for (size_t i = 0; i < s.length(); ++i)
-      if (s.part(i).owner())
-        mask |= uint64_t{1} << s.offset(i);
+  size_t position = 0;
+  for (size_t i = 0; i < s.length(); ++i) {
+    const auto &part = s.part(i);
+    if (part.owner())
+      mask |= uint64_t{1} << position;
+    position += part.width();
+  }
   return mask;
 }
 size_t Type::width() const { return shape && !boxed() ? shape->width : 1; }

@@ -22,6 +22,7 @@ keys = {"set": "string"}
 counts = {"map": ["string", "i64"]}
 wide = {"array": "i64", "length": 63}
 wide_row = {"record": {"data": wide, "label": "string"}}
+split_row = {"record": {"head": "string", "middle": {"array": "i64", "length": 62}, "tail": "string"}}
 
 
 def function(name, params, result, body):
@@ -65,6 +66,11 @@ def build(call):
             wide_row,
             update(["put_field", x, "label", ["move", b]]),
         ),
+        function(
+            "split_replace", [split_row, "string"], split_row,
+            update(["put_field", x, "tail", ["move", b]]),
+        ),
+        function("split_drop", [split_row], "i64", ["let", ["drop", a], ["memory_used"]]),
         function(
             "wide_lookup",
             [{"map": ["string", wide]}, {"view": "string"}],
@@ -186,6 +192,11 @@ def run(call, ids):
     assert value("wide_replace", wide_value, "🦊") == dict(wide_value, label="🦊")
     assert value("wide_lookup", [{"key": "λ", "value": payload}], "λ") == payload
     assert value("wide_lookup", [], "") == [0] * 63
+    # Owned strings straddle 62 scalar lanes, so the owner mask needs bits 0 and 63.
+    split_value = {"head": "keep" * 128, "middle": payload[:62], "tail": "release" * 128}
+    changed = value("split_replace", split_value, "replacement")
+    assert changed == dict(split_value, tail="replacement")
+    assert value("split_drop", changed) == 0
     assert value("try_make", "", [], memory_bytes=96) == 0
     assert value("try_make", "", [], memory_bytes=168) == 168
     assert value("replace", items[0], "new") == dict(items[0], label="new")
