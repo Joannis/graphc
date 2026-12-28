@@ -442,6 +442,12 @@ public:
       const auto &name = params.at("name").string();
       if (!options.tools.includes(name))
         return error(id, -32602, "Unknown tool: " + name);
+      // Context reserves space for the transport as well as both payload
+      // representations. Bound the only variable part of that envelope.
+      if (name == "graph.context" && json(id).size() > 64)
+        return error(id, -32602,
+                     "graph.context requires an encoded request ID of at most 64 bytes");
+
       const Value &args = params.find("arguments") ? params.at("arguments") : empty;
       args.object();
       bool compact = structuredOnly && (modern || legacyHasStructuredResults);

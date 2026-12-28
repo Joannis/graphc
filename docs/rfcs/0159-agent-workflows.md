@@ -35,8 +35,9 @@ Global requirements, scoped rules and attached contract statements precede
 advisory rows. Advisory rows include callers, dependencies, tests and cached
 evidence. Source bodies require explicit opt-in. The budget counts UTF-8 bytes
 conservatively as one unit each, including both MCP JSON result renderings
-and 128 bytes of transport allowance. An unavailable tokenizer is identified
-as such. The result reserves space for omissions and identifies when required
+and 128 bytes of transport allowance. MCP limits this tool's encoded request
+ID to 64 bytes so the allowance covers the response envelope. An unavailable
+tokenizer is identified as such. The result reserves space for omissions and identifies when required
 context remains. An oversized item cannot be skipped by advancing the cursor.
 A budget below the minimum transport reservation receives a range diagnostic.
 

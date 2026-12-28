@@ -114,6 +114,9 @@ def run(binary, db):
         context = dict(task="Check Base64 contract and expected output", ids=[MAIN],
                        snapshot=commit["committed"], budget=1500, tokenizer="unavailable-example")
         page = call("context", **context)
+        client.send({"jsonrpc": "2.0", "id": "request-id-" * 8, "method": "tools/call",
+                     "params": {"name": "graph.context", "arguments": context}})
+        assert json.loads(client.process.stdout.readline())["error"]["code"] == -32602
         assert page["accounted"] <= 1500 and page["accounting"] == "utf8_bytes_mcp"
         assert call("context", **context) == page
         if page.get("next"):
