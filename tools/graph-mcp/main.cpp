@@ -1,4 +1,5 @@
 #include "../Project.h"
+#include "VerificationCohort.h"
 #include "task_store.h"
 #include "graphc/API/JSON.h"
 #include <algorithm>
@@ -381,11 +382,14 @@ public:
                                 compact, modern)};
       }
       const CallLane lane = dispatchLane(name, args);
+      // Task handles and any off-lane reads retain independent verification results.
+      auto cohort = taskClient || lane != CallLane::Ordered ? cohorts.join({})
+                                                          : verificationCohort(name, args, deadline);
       if (taskClient && deadline == NoDeadline && (name == "graph.execute" || name == "graph.verify")) {
         if (auto task = tasks.create()) {
           auto taskId = task->id;
           if (!queue.push(taskQueueID(taskId), [this, id, name, args, compact, lane, taskId](const auto &cancel) {
-                tasks.settle(taskId, invokeTool(id, name, args, compact, true, lane, cancel, NoDeadline));
+                tasks.settle(taskId, invokeTool(id, name, args, compact, true, lane, cancel, NoDeadline, {}));
                 return std::nullopt;
               }, lane, std::nullopt)) {
             tasks.discard(taskId);
@@ -395,8 +399,9 @@ public:
           return success(id, std::move(task->seed), true);
         }
       }
-      if (!queue.push(id, [this, id, name, args, compact, modern, lane, deadline](const auto &cancel) {
-            return invokeTool(id, name, args, compact, modern, lane, cancel, deadline);
+      if (!queue.push(id, [this, id, name, args, compact, modern, lane, deadline,
+                           cohort = std::move(cohort)](const auto &cancel) {
+            return invokeTool(id, name, args, compact, modern, lane, cancel, deadline, cohort);
           }, lane, std::move(expiration)))
         return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
                          modern);
@@ -451,10 +456,29 @@ private:
     return CallLane::Ordered;
   }
 
+  std::shared_ptr<VerificationCohorts::Cohort>
+  verificationCohort(std::string_view name, const Value &args,
+                     RequestClock::time_point deadline) {
+    const auto *pin = args.find("snapshot");
+    if (name == "graph.verify" && deadline == NoDeadline && snapshotReader &&
+        options.cache == CacheMode::Persistent && !options.grants && pin &&
+        std::holds_alternative<int64_t>(pin->data) && !args.find("tx") &&
+        !args.find("branch") && !args.find("id") && !args.find("module")) {
+      try {
+        if (snapshotReader->containsSnapshot(pin->integer()))
+          return cohorts.join(json(args));
+      } catch (const Error &) {
+        // The authoritative verification path handles unreadable pins.
+      }
+    }
+    return cohorts.join({});
+  }
+
   std::optional<Value> invokeTool(const Value &id, std::string_view name, const Value &args,
-                                  bool compact, bool modern, CallLane lane,
-                                  const std::atomic<bool> &cancel,
-                                  RequestClock::time_point deadline) {
+                                 bool compact, bool modern, CallLane lane,
+                                 const std::atomic<bool> &cancel,
+                                 RequestClock::time_point deadline,
+                                 const std::shared_ptr<VerificationCohorts::Cohort> &cohort) {
     try {
       {
         std::lock_guard lock(rateMutex);
@@ -471,11 +495,21 @@ private:
         reader = snapshotReader.get();
       if (lane == CallLane::ExpressionDiff)
         reader = expressionReader.get();
+      if (cohort && cohort->completed) {
+        if (cancel.load(std::memory_order_relaxed))
+          return std::nullopt;
+        return success(id, toolResult(*cohort->completed, false, compact), modern);
+      }
       auto result = reader ? Session(*reader, options).call(name, args, &cancel, deadline)
                            : invoke(name, args, cancel, deadline);
+      if (cohort)
+        VerificationCohorts::finish(cohort, result, *store, args.at("snapshot").integer(),
+                                    cancel.load(std::memory_order_relaxed));
       bool failed = result.find("ok") && !result.at("ok").boolean();
       return success(id, toolResult(std::move(result), failed, compact), modern);
     } catch (const Error &failure) {
+      if (cohort)
+        cohort->open = false;
       if (failure.code == "cancelled" && cancel.load(std::memory_order_relaxed))
         return std::nullopt;
       if ((failure.code == "timeout" || failure.code == "capability_timeout") &&
@@ -484,6 +518,8 @@ private:
                          compact, modern);
       return toolError(id, failure, compact, modern);
     } catch (const std::exception &) {
+      if (cohort)
+        cohort->open = false;
       return error(id, -32603, "Internal error");
     }
   }
@@ -512,6 +548,7 @@ private:
   std::unique_ptr<Store> store, snapshotReader, expressionReader;
   std::unique_ptr<Session> active;
   mcp::TaskStore tasks;
+  VerificationCohorts cohorts;
   bool structuredOnly;
   bool legacy = false;
   bool legacyHasStructuredResults = false;
