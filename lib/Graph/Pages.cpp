@@ -26,11 +26,20 @@ void dangling(NodeID source, NodeID target) {
 }
 
 std::string notesBytes(const std::vector<std::string> &notes) {
-  std::string result;
+  size_t total_size = 0;
   for (const auto &note : notes) {
-    for (int shift : {24, 16, 8, 0})
-      result.push_back(static_cast<char>((note.size() >> shift) & 255));
-    result += note;
+    total_size += 4 + note.size();
+  }
+  std::string result;
+  result.reserve(total_size);
+  for (const auto &note : notes) {
+    const auto size = note.size();
+    const char prefix[] = {static_cast<char>((size >> 24) & 255),
+                           static_cast<char>((size >> 16) & 255),
+                           static_cast<char>((size >> 8) & 255),
+                           static_cast<char>(size & 255)};
+    result.append(prefix, sizeof prefix);
+    result.append(note);
   }
   return result;
 }
