@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GraphC Studio</title>
+    <link rel="stylesheet" href="studio.css" />
+    <script defer src="studio.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong
+        ><svg
+          viewBox="0 0 32 32"
+          width="26"
+          height="26"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <path d="M7 23 16 6l9 17H7" />
+          <g fill="#191926">
+            <circle cx="7" cy="23" r="4" />
+            <circle cx="25" cy="23" r="4" />
+            <circle cx="16" cy="6" r="4" />
+          </g></svg
+        >GraphC Studio</strong
+      >
+      <span id="branch"></span><span class="space"></span
+      ><button id="refresh">↻ Refresh</button
+      ><button id="verify">✓ Verify</button><button id="review">Review</button>
+    </header>
+    <main>
+      <aside id="left">
+        <h3>Explorer</h3>
+        <input
+          id="find"
+          placeholder="Find name or UUID ↵"
+          aria-label="Search nodes"
+        />
+        <div id="nodes"></div>
+        <section id="pages"></section>
+        <button id="policy">Requirements</button>
+      </aside>
+      <article>
+        <nav id="views"></nav>
+        <div id="canvas"><div id="world"></div></div>
+        <div id="note" hidden></div>
+        <div id="zoom">
+          <button id="minus" aria-label="Zoom out">−</button
+          ><button id="fit">Fit</button
+          ><button id="plus" aria-label="Zoom in">+</button>
+        </div>
+        <form id="command">
+          <b>›_</b
+          ><input
+            id="prompt"
+            aria-label="Command"
+            placeholder="Find, verify, run [3], or ask your agent…"
+            autocomplete="off"
+          /><button class="primary" aria-label="Submit">↵</button>
+        </form>
+      </article>
+      <aside id="right">
+        <nav id="tabs"></nav>
+        <div id="detail"></div>
+      </aside>
+    </main>
+    <footer>
+      <b>Timeline</b>
+      <div id="events"></div>
+      <span class="space"></span><span id="status">Connecting…</span>
+    </footer>
+    <dialog id="modal">
+      <header>
+        <strong id="title"></strong><span class="space"></span
+        ><button id="close" aria-label="Close">✕</button>
+      </header>
+      <div id="sheet"></div>
+    </dialog>
+  </body>
+</html>

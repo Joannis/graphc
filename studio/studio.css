@@ -1,0 +1,402 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: dark;
+  --bg: #14151e;
+  --line: #2c2d3b;
+  --muted: #a1a4bb;
+  --accent: #b4a1ff;
+  --green: #68dfb6;
+  font:
+    13px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  color: #e5e5f1;
+  background: var(--bg);
+}
+body {
+  margin: 0;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: 54px minmax(0, 1fr) 54px;
+}
+header,
+footer,
+nav,
+form,
+section,
+strong,
+#events {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header,
+footer {
+  padding: 0 18px;
+  border-bottom: 1px solid var(--line);
+  background: #191a25;
+}
+strong {
+  font-size: 15px;
+  letter-spacing: -0.3px;
+}
+strong svg,
+b,
+em {
+  color: var(--accent);
+  font-style: normal;
+}
+.space {
+  flex: 1;
+}
+#branch {
+  border-left: 1px solid #44445b;
+  margin-left: 12px;
+  padding-left: 18px;
+  color: var(--muted);
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  background: #212230;
+  border: 1px solid #363747;
+  color: inherit;
+  padding: 7px 11px;
+  border-radius: 7px;
+  min-width: 0;
+}
+button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover {
+  background: #32344a;
+  color: white;
+}
+button.active {
+  color: #d8ceff;
+  background: #353052;
+  border-color: #514478;
+}
+.primary {
+  background: #795ae6;
+  border-color: #947afa;
+  color: white;
+}
+#verify {
+  color: var(--green);
+  border-color: #376359;
+  background: #19302e;
+}
+main {
+  display: grid;
+  grid-template-columns: clamp(195px, 17vw, 275px) 1fr clamp(288px, 23vw, 430px);
+  min-height: 0;
+}
+aside {
+  padding: 0 14px 18px;
+  overflow: auto;
+  min-width: 0;
+}
+#left {
+  border-right: 1px solid var(--line);
+}
+#right {
+  border-left: 1px solid var(--line);
+}
+h3 {
+  font-size: 13px;
+  margin: 17px 0 12px;
+}
+h2 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+  margin: 20px 0 8px;
+}
+input,
+textarea {
+  width: 100%;
+  background: #10111a;
+  outline-color: var(--accent);
+}
+#nodes button,
+#detail .row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 8px;
+}
+#nodes button.active,
+#nodes button:hover,
+#detail .row:hover {
+  background: #302c4d;
+}
+#nodes span,
+.node span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+small,
+#status {
+  color: var(--muted);
+  font-size: 12px;
+}
+i {
+  width: 7px;
+  height: 7px;
+  display: inline-block;
+  border-radius: 50%;
+  background: #85879a;
+  flex: none;
+  margin-left: auto;
+}
+.proven,
+.passed {
+  background: var(--green);
+}
+.passed {
+  background: #7bbfff;
+}
+.failed,
+.disproven {
+  background: #ff797f;
+}
+.unknown,
+.unsupported {
+  background: #ffbd68;
+}
+article {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  background: #0e0f17;
+}
+nav {
+  height: 44px;
+  border-bottom: 1px solid var(--line);
+  overflow: auto;
+  gap: 3px;
+}
+article nav {
+  padding: 0 10px;
+  background: var(--bg);
+}
+nav button {
+  background: transparent;
+  border: none;
+  font-size: 12px;
+}
+#canvas {
+  position: absolute;
+  inset: 44px 0 0;
+  overflow: hidden;
+  touch-action: none;
+  background: radial-gradient(#303143 0.85px, transparent 1px) 0 0/19px 19px;
+  cursor: grab;
+}
+#world {
+  transform-origin: 0 0;
+  position: absolute;
+}
+#world svg {
+  overflow: visible;
+  position: absolute;
+  pointer-events: none;
+}
+.node {
+  position: absolute;
+  width: 174px;
+  height: 70px;
+  text-align: left;
+  padding: 11px 13px;
+  background: linear-gradient(#242637, #1c1e2c);
+  border-color: #484961;
+  box-shadow: 0 4px 14px #0004;
+  border-radius: 10px;
+  font-weight: 550;
+  font-size: 14px;
+}
+.node small {
+  display: block;
+  font:
+    12px ui-monospace,
+    monospace;
+  margin-top: 8px;
+}
+.node i {
+  float: right;
+  margin: 5px 0 0 5px;
+}
+.node.active {
+  border-color: #b8a1ff;
+  box-shadow:
+    0 0 0 2px #8468fc,
+    0 0 28px #6b50ee66;
+}
+.node.mark {
+  outline: 2px solid #f1ba69;
+  outline-offset: 4px;
+}
+#command,
+#zoom,
+#note {
+  position: absolute;
+  display: flex;
+  background: #1f2030;
+  border: 1px solid #47475f;
+  box-shadow: 0 6px 26px #0006;
+  border-radius: 10px;
+}
+#command {
+  bottom: 19px;
+  left: 9%;
+  right: 9%;
+  padding: 7px 9px 7px 14px;
+}
+#command input {
+  background: none;
+  border: none;
+  outline: none;
+}
+#zoom {
+  right: 12px;
+  top: 56px;
+}
+#zoom button {
+  background: none;
+  border: none;
+  padding: 6px 9px;
+}
+#note {
+  top: 94px;
+  left: 12px;
+  right: 12px;
+  padding: 12px;
+  color: #ddd4ff;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  max-height: 100px;
+  overflow: auto;
+  z-index: 2;
+}
+#note[hidden] {
+  display: none;
+}
+pre,
+textarea,
+code {
+  font:
+    12px/1.6 ui-monospace,
+    SFMono-Regular,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+pre {
+  background: #10111a;
+  color: #c9c8e3;
+  border: 1px solid var(--line);
+  padding: 11px;
+  border-radius: 7px;
+  max-height: 42vh;
+  overflow: auto;
+}
+section {
+  margin: 11px 0;
+  flex-wrap: wrap;
+}
+section input {
+  flex: 1;
+  min-width: 54px;
+}
+details {
+  margin: 14px 0;
+}
+summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+footer {
+  border-top: 1px solid var(--line);
+  gap: 20px;
+}
+#events {
+  overflow: auto;
+}
+#events button {
+  font:
+    12px ui-monospace,
+    monospace;
+}
+dialog {
+  background: var(--bg);
+  color: inherit;
+  border: 1px solid #46485b;
+  border-radius: 14px;
+  padding: 0;
+  width: min(720px, 94vw);
+  max-height: 88vh;
+}
+dialog header {
+  height: 50px;
+  position: sticky;
+  top: 0;
+}
+dialog::backdrop {
+  background: #050611a8;
+}
+#sheet {
+  padding: 18px;
+}
+textarea {
+  height: 36vh;
+}
+@media (max-width: 950px) {
+  main {
+    grid-template-columns: 165px 1fr 250px;
+  }
+  aside {
+    padding: 0 8px;
+  }
+  #branch {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  main {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 52% 48%;
+  }
+  article {
+    grid-area: 1/1/2/3;
+  }
+  header,
+  footer {
+    padding: 0 5px;
+    gap: 4px;
+  }
+  header button {
+    padding: 6px;
+  }
+  strong {
+    font-size: 13px;
+  }
+  #command {
+    left: 3%;
+    right: 3%;
+    bottom: 8px;
+  }
+  #status {
+    display: none;
+  }
+}
