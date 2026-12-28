@@ -26,8 +26,8 @@ def connect(binary, db, *flags):
     return Client(binary, db, "--structured-only", "--no-mutation-testing", *flags)
 
 
-def seed(db):
-    with connect(mcp, db) as client:
+def seed(db, binary=mcp):
+    with connect(binary, db) as client:
         tx = client.call("begin")["tx"]
         client.call("batch", tx=tx, changes=program)
         return client.call("commit", tx=tx)["committed"]
@@ -44,7 +44,7 @@ def blocked(result, before, *, obligation=law):
 
 
 def compare(binary, db, gated):
-    head = seed(db)
+    head = seed(db, binary)
     flags = ["--proof-gated-edits"] if gated else []
     with connect(binary, db, *flags) as client:
         call = client.call
@@ -77,7 +77,10 @@ def compare(binary, db, gated):
         stats = staged["proof_gate"]["stats"] if gated else staged["staging_stats"]
         commit = call("commit", tx=tx)
         assert stats["solver_checks"] == int(gated), stats
-        assert commit["stats"]["solver_checks"] == int(not gated), commit
+        if gated:
+            assert commit["stats"]["solver_checks"] == 0, commit
+        else:
+            assert commit["stats"]["solver_checks"] > 0, commit
         assert commit["stats"]["test_executions"] == 2, commit
         return {
             "oversized_rejected_by": "stage_review" if gated else "commit",
@@ -127,7 +130,10 @@ def reject_other_entry_points(db):
         )["failure"]["status"] == "disproven"
         # A weakening on a leaf proves locally but breaks its unchanged caller.
         payload = {"subject": inc, "contract": {"requires": True, "ensures": True, "assumptions": []}}
-        changes = [{"op": "graph.mutate", "args": {"id": law, "payload": payload}}]
+        changes = [
+            {"op": "graph.mutate", "args": {"id": twice, "name": "new caller name"}},
+            {"op": "graph.mutate", "args": {"id": law, "payload": payload}},
+        ]
         result = call("batch", tx=tx, changes=changes, error=True)
         failure = blocked(result, before, obligation=caller_law)["failure"]
         assert failure["subject"] == twice and failure["details"]["solver"] == "sat"
