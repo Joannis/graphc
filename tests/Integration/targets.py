@@ -8,7 +8,7 @@ from pathlib import Path
 
 examples = Path(__file__).resolve().parents[2] / "examples"
 sys.path.insert(0, str(examples))
-from agent import Client
+from agent import ARG, Client, function
 
 cli, mcp = map(Path, sys.argv[1:])
 
@@ -26,9 +26,40 @@ def files(directory):
     return {p.name: p.read_bytes() for p in directory.iterdir()}
 
 
+def check_scoped_units(db):
+    leaf = "98000000-0000-4000-8000-000000000001"
+    unrelated = "98000000-0000-4000-8000-000000000003"
+    left = "98000000-0000-4000-8000-000000000013"
+    right = "98000000-0000-4000-8000-000000000017"
+    root = "98000000-0000-4000-8000-000000000023"
+    bodies = {
+        leaf: ["add", ARG, 1],
+        unrelated: ["add", ARG, 2],
+        left: ["call", leaf, ARG],
+        right: ["call", leaf, ARG],
+        root: ["add", ["call", left, ARG], ["call", right, ARG]],
+    }
+    with Client(mcp, db, "--structured-only") as agent:
+        tx = agent.call("begin")["tx"]
+        changes = [
+            {"op": "graph.create", "args": {"kind": "function", "id": node, "payload": function(body)}}
+            for node, body in bodies.items()
+        ]
+        agent.call("batch", tx=tx, changes=changes)
+        assert agent.call("commit", tx=tx)["ok"]
+    for flags in ([], ["--no-cache"]):
+        with Client(mcp, db, "--structured-only", *flags) as agent:
+            first = agent.call("compile", id=root, limit=2)
+            assert first["total"] == 4 and [row["id"] for row in first["items"]] == [leaf, left]
+            second = agent.call("compile", id=root, limit=2, offset=first["next"])
+            assert [row["id"] for row in second["items"]] == [right, root]
+            assert "next" not in second
+
+
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
     db = root / "targets.sqlite"
+    check_scoped_units(root / "scoped-units.sqlite")
     info = run("version")
     native = info["target"]
     targets = info["targets"]
