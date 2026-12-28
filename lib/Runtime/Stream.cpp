@@ -14,7 +14,8 @@ namespace graphc {
 namespace {
 using namespace protocol;
 uint64_t number(std::string_view bytes) {
-  if (bytes.size() == 8) {
+  if (bytes.size() == 8 && (std::endian::native == std::endian::little ||
+                            std::endian::native == std::endian::big)) {
     uint64_t value;
     std::memcpy(&value, bytes.data(), 8);
     if constexpr (std::endian::native == std::endian::little)

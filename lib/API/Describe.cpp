@@ -1535,7 +1535,7 @@ Value describe(const SessionOptions &options, const Value &args) {
       validTopics += ", ";
     validTopics += entry.string();
   }
-  throw Error("topic", "unknown graph.describe topic '" + topic +
-                           "'; valid topics: " + validTopics);
+  throw Error("topic",
+              "unknown graph.describe topic '" + topic + "'; valid topics: " + validTopics);
 }
 } // namespace graphc::api

@@ -1105,8 +1105,8 @@ static void checkFields(const Method &entry, const Value &args, bool step) {
             fields += ", ";
           fields += field;
         }
-      throw Error("field", "unexpected argument '" + key + "'; valid fields: " +
-                               (fields.empty() ? "(none)" : fields));
+      throw Error("field", "unexpected argument '" + key +
+                               "'; valid fields: " + (fields.empty() ? "(none)" : fields));
     }
     if (!matches(value, fieldType(key)))
       throw Error("type", "invalid argument '" + key + "'");

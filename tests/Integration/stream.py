@@ -185,8 +185,7 @@ def main():
             run("store", data, *flags, "--memory-bytes", "49", raw=True, error=True)["error"]
             == "allocation"
         )
-        # Multibyte length encoding: 768 bytes exercises a 2-byte length field.
-        # Split at a non-power-of-two chunk size (257) to stress framing.
+        # A 257-byte chunk sets two bytes in the fixed-width frame length.
         multi = bytes(range(256)) * 3
         assert run("echo", multi, "--chunk-bytes", "257", raw=True) == multi
         bulk = bytes(range(256)) * (17 * 4096)
