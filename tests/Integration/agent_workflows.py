@@ -1,13 +1,17 @@
 """Exercise a typed, offline reuse and review workflow over MCP stdio."""
 import argparse
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "examples"))
+sys.path.insert(0, str(ROOT / "benchmarks" / "compact_mcp"))
 from agent import Client
 from base64_filter import MAIN, SOLVER, changes
+from reuse import BASE64, MEMORY, MINIMUM
 
 THRESHOLD = "d86c1568-fbfc-4dc9-b0a2-1975497ec570"
 ALTERNATE = "d86c1568-fbfc-4dc9-b0a2-1975497ec571"
@@ -31,6 +35,129 @@ def threshold_changes():
             "id": key[:-1] + {"0": "2", "1": "3", "5": "6"}[key[-1]], "subject": key,
             "suite": "integration", "args": [7, 7], "expected": expected,
         }}
+
+def compact_workflow(binary, project):
+    initialized = subprocess.run([binary / "graphc", "init", project, "--jobs", "3"],
+                                 check=True, capture_output=True, timeout=180, text=True)
+    seed = json.loads(initialized.stdout)
+    assert seed["verification"]["ok"], seed
+    db = project / ".graphc" / "graph.sqlite"
+    flags = ("--structured-only", "--no-mutation-testing", "--allow-spec-changes")
+    with Client(binary / "graph-mcp", db, *flags) as client:
+        call = client.call
+        pin = {"snapshot": seed["commit"]}
+        example = {"args": [{"hex": "fbff"}], "expected": "+/8="}
+        typed = {"intent": "discover", "request": BASE64, "examples": [example], **pin}
+        reused = call("workflow", **typed)
+        legacy = call("workflow", **dict(typed, request={"semantic": dict(BASE64, effects=MEMORY)}))
+        assert reused["status"] == "reused" and reused["id"] == legacy["id"], (reused, legacy)
+        assert reused["revision"] == legacy["revision"] and reused["evidence"] == "known_answers"
+        assert call("workflow", **typed) == reused
+        assert len(json.dumps(reused).encode()) < 3072
+        wrong = call("workflow", **dict(typed, examples=[dict(example, expected="-_8=")]))
+        assert wrong["status"] == "no_match" and "known_answer_mismatch" in str(wrong), wrong
+        wrong_type = call("workflow", **dict(typed, request=dict(BASE64, input="string")))
+        assert wrong_type["status"] == "no_match", wrong_type
+        no_match = call("workflow", **dict(typed, request=dict(BASE64, capability="encoding.clueless")))
+        assert no_match["status"] == "no_match" and "id" not in no_match, no_match
+        denied = call("workflow", **dict(typed, request=dict(BASE64, effects=[])))
+        assert denied["status"] == "no_match" and "forbidden_effect" in str(denied), denied
+        missing = call("workflow", **dict(typed, request={"capability": "encoding.base64_encode"}))
+        assert missing["missing"] == ["input or params", "output"], missing
+        evidence = call("workflow", intent="discover", request=BASE64, **pin)
+        assert evidence["status"] == "needs_input" and "examples" in str(evidence), evidence
+        target = call("workflow", **dict(typed, request=dict(BASE64, target="nonexistent-cpu")))
+        assert target["status"] == "unsupported_target", target
+        assert call("workflow", **dict(typed, request=dict(BASE64, external="live")),
+                    error=True)["error"] == "field"
+
+        reader = call("stdlib.describe", **pin, request={"capability": "io.read_at"})["items"][0]
+        read_request = {"capability": reader["key"], "params": reader["signature"]["params"],
+                        "output": reader["signature"]["result"], "effects": reader["effects"]}
+        rejected_io = call("workflow", intent="discover", request=read_request,
+                           examples=[{"args": [0, 0, {"hex": ""}], "expected": {"ok": 0}}], **pin)
+        assert rejected_io["status"] == "no_match", rejected_io
+        assert "external_permission_required" in str(rejected_io), rejected_io
+
+        args = [["arg", i] for i in range(2)]
+        min_body = ["if", ["le", *args], *args]
+        min_law = ["eq", ["result"], min_body]
+        minimum = dict(MINIMUM, ensures=min_law, evidence=["formal_proof"])
+        arithmetic = call("workflow", intent="discover", request=minimum, **pin)
+        assert arithmetic["status"] == "reused" and arithmetic["evidence"] == "checked_contract", arithmetic
+        assert call("execute", id=arithmetic["id"], args=[11, -8], **pin)["result"] == -8
+
+        package = call("stdlib.describe", **pin, request={"capability": "math.min"},
+                       verbose=True)["items"][0]
+        capability = package["records"][0]["payload"]
+        local = call("begin")
+        local_id = call("create", tx=local["tx"], kind="function", name="Local signed minimum",
+                        payload={"interface": {"params": ["i64", "i64"], "result": "i64"},
+                                 "effects": [], "body": min_body})["id"]
+        call("create", tx=local["tx"], kind="contract",
+             payload={"subject": local_id, "contract": {
+                 "requires": True, "ensures": min_law, "assumptions": []}})
+        call("add_test", tx=local["tx"], subject=local_id, args=[3, -9], expected=-9)
+        registration = call("stdlib.propose", tx=local["tx"], request={
+            "subject": local_id,
+            "description": {"key": capability["key"], "description": capability["description"],
+                            "capability_version": capability["version"],
+                            "terms": capability["terms"], "variant": "local"}
+        })
+        assert registration["accepted"], registration
+        staged_local = call("batch", tx=local["tx"], changes=registration["changes"])
+        local_match = call("workflow", intent="discover", request=minimum,
+                           tx=local["tx"], revision=staged_local["snapshot"])
+        assert local_match["status"] == "reused" and local_match["id"] == local_id, local_match
+        package_match = call("workflow", intent="discover", request=minimum, id=package["id"],
+                             tx=local["tx"], revision=staged_local["snapshot"])
+        assert package_match["id"] == arithmetic["id"], package_match
+        call("abort", tx=local["tx"])
+
+        vectors = {"array": "i32", "length": 3}
+        sorting = {"capability": "collection.sort", "input": vectors, "output": vectors,
+                   "ensures": ["sorted", "permutation"], "constraints": {"allocations": 0},
+                   "evidence": ["formal_proof"]}
+        choices = call("workflow", intent="discover", request=sorting, **pin)
+        assert choices["status"] == "ambiguous" and len(choices["candidates"]) == 2, choices
+        assert choices == call("workflow", intent="discover", request=sorting, **pin)
+        for selected in choices["candidates"]:
+            chosen = call("workflow", intent="discover", request=sorting, id=selected, **pin)
+            assert chosen["status"] == "reused" and chosen["id"] == selected, chosen
+
+        draft = call("begin")
+        draft_pin = {"tx": draft["tx"], "revision": draft["snapshot"]}
+        proposal = call("workflow", **dict(typed, intent="implement", **draft_pin), error=True)
+        assert proposal["error"] == "view", proposal
+        base = dict(intent="implement", request=BASE64, **draft_pin)
+        present = call("workflow", **base,
+                       examples=[{"args": [{"hex": "666f6f"}], "expected": "Zm9v"}])
+        assert present["status"] == "reused", present
+        first = call("workflow", **base, examples=[example])
+        second = call("workflow", **base, examples=[example, example])
+        assert first["status"] == "preview" and first == second, (first, second)
+        assert len(first["preview"]["tests"]) == 1, first
+        assert not call("diff", tx=draft["tx"])["items"]
+        staged = call("stage_review", tx=draft["tx"], review=first["preview"]["review"])
+        assert staged["staged"] and staged["change_count"] == 1, staged
+        assert call("workflow", **base, examples=[example], error=True)["error"] == "conflict"
+        current = call("workflow", **dict(base, revision=staged["snapshot"]), examples=[example])
+        assert current["status"] == "reused" and "preview" not in current, current
+        call("abort", tx=draft["tx"])
+        head = call("history")["head"]
+        assert head == seed["commit"], head
+
+    with Client(binary / "graph-mcp", db, *flags, "--no-cache") as fresh:
+        assert fresh.call("workflow", **typed) == reused
+        assert fresh.call("workflow", intent="discover", request=minimum, **pin) == arithmetic
+    with Client(binary / "graph-mcp", db, "--structured-only",
+                "--tools", "graph.workflow,stdlib.find") as limited:
+        blocked = limited.call("workflow", **typed, error=True)
+        assert blocked["error"] == "operation", blocked
+    with Client(binary / "graph-mcp", db, "--structured-only", "--tools", "graph.workflow") as limited:
+        blocked = limited.call("workflow", **typed, error=True)
+        assert blocked["error"] == "operation", blocked
+
 
 def run(binary, db):
     with Client(binary / "graph-mcp", db, "--structured-only", "--allow-spec-changes",
@@ -163,6 +290,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=Path("build/dev"))
     parser.add_argument("--db", type=Path)
+    parser.add_argument("--compact-only", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        run(args.bin.resolve(), args.db or Path(work) / "workflows.sqlite")
+        binary = args.bin.resolve()
+        compact_workflow(binary, Path(work) / "compact")
+        if not args.compact_only:
+            run(binary, args.db or Path(work) / "workflows.sqlite")

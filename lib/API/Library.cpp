@@ -121,8 +121,10 @@ Object observations(Store &store, const SessionOptions &options, const Snapshot 
 } // namespace
 
 Catalog::Catalog(Store &store, const SessionOptions &options, Snapshot snapshot,
-                 Transaction *scratch, std::shared_ptr<const Index> *previous)
-    : store(store), options(options), engine(store, snapshot, options.cache), draft(scratch) {
+                 Transaction *scratch, std::shared_ptr<const Index> *previous,
+                 InvocationControl control)
+    : store(store), options(options), engine(store, snapshot, options.cache, control),
+      draft(scratch) {
   if (previous && *previous && snapshot.id() != 0 &&
       (*previous)->view.id() == snapshot.id() &&
       (*previous)->view.digest() == snapshot.digest()) {
@@ -241,7 +243,7 @@ Engine &Catalog::onTarget(const Target &target) {
     return engine;
   auto &slot = cross[target.triple];
   if (!slot) {
-    slot = std::make_unique<Engine>(store, engine.view(), options.cache);
+    slot = std::make_unique<Engine>(store, engine.view(), options.cache, engine.invocation());
     registerVerification(*slot, target, options.runner, options.solver);
   }
   return *slot;

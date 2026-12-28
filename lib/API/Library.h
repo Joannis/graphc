@@ -41,7 +41,7 @@ struct Catalog {
   Transaction *draft;
 
   Catalog(Store &, const SessionOptions &, Snapshot, Transaction *,
-          std::shared_ptr<const Index> *previous = nullptr);
+          std::shared_ptr<const Index> *previous = nullptr, InvocationControl control = {});
   Engine &onTarget(const Target &target);
   std::vector<Match> find(const Value &request, bool declarationsOnly = false);
   Match evaluate(const Entry &, const Value &request);

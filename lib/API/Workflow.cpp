@@ -25,6 +25,10 @@ Array missing(std::initializer_list<std::string_view> keys) {
   return result;
 }
 
+int candidateTier(std::string_view package) {
+  return package.empty() ? 0 : package.starts_with("std.") ? 1 : 2;
+}
+
 struct Candidate {
   NodeID id;
   int tier;
@@ -213,8 +217,9 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
       result["missing"] = std::move(needs);
     return result;
   };
+  const InvocationControl control{cancel, deadline};
   auto dispatch = [&](std::string_view op, Object request = {}) {
-    InvocationControl{cancel, deadline}.check();
+    control.check();
     return call(op, request, cancel, deadline);
   };
   if (intent == "overview") {
@@ -291,6 +296,8 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
     return finish(report.find("ok") && report.at("ok") == false ? "failed" : "review");
   }
 
+  bool compact = request && request->find("capability") &&
+                 (intent == "discover" || intent == "implement");
   auto preview = [&](const Value &changes) {
     Object review{{"changes", changes}, {"limit", args.find("limit") ? args.at("limit") : 8}};
     if (tx)
@@ -299,8 +306,22 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
       review["if_base"] = *pin;
     if (auto *refs = args.find("refs"))
       review["refs"] = *refs;
-    result["preview"] = dispatch("graph.preview", std::move(review));
-    result["next"] = Array{"graph.stage_review", "graph.verify", "graph.commit"};
+    auto proposed = dispatch("graph.preview", std::move(review));
+    if (compact) {
+      // The structural preview either supplies a review or returns an error.
+      Array tests;
+      for (const auto &change : changes.array())
+        tests.push_back(change.at("args").at("id"));
+      Object summary{{"review", proposed.at("review")},
+                     {"snapshot", proposed.at("snapshot")},
+                     {"tests", std::move(tests)}};
+      boundedDetail(summary, "impact", proposed.at("impact"));
+      result["preview"] = std::move(summary);
+      result["next"] = Array{"graph.stage_review"};
+    } else {
+      result["preview"] = std::move(proposed);
+      result["next"] = Array{"graph.stage_review", "graph.verify", "graph.commit"};
+    }
     return finish("preview");
   };
   if (const auto *changes = args.find("changes")) {
@@ -326,8 +347,18 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
 
   if (!request)
     return finish("needs_input", missing({"request"}));
-  fields(*request,
-         {"name", "interface", "effects", "target", "memory_bytes", "semantic", "install"});
+  if (compact) {
+    if (json(*request).size() > 4096)
+      throw Error("limit", "compact capability request exceeds 4 KiB");
+    fields(*request,
+           {"capability", "input", "params", "output", "effects", "target", "memory_bytes",
+            "requires", "ensures", "properties", "evidence", "evidence_policy", "features",
+            "sizes", "constraints", "required_effects"});
+    if (args.find("refs"))
+      throw Error("field", "preview aliases separately from capability selection");
+  } else
+    fields(*request,
+           {"name", "interface", "effects", "target", "memory_bytes", "semantic", "install"});
   if (const auto *install = request->find("install")) {
     if (intent != "implement" || request->object().size() != 1 || selected ||
         args.find("examples"))
@@ -347,7 +378,66 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
   std::vector<Candidate> candidates;
   Array near;
   bool truncated = false;
-  if (const auto *semantic = request->find("semantic")) {
+  if (compact) {
+    Array needed;
+    if (!request->find("input") && !request->find("params"))
+      needed.emplace_back("input or params");
+    if (!request->find("output"))
+      needed.emplace_back("output");
+    if (!needed.empty())
+      return finish("needs_input", std::move(needed));
+    auto criteria = request->object();
+    const auto &key = request->at("capability").string();
+    if (key.empty() || key.size() > 128)
+      throw Error("range", "capability key must contain 1..128 bytes");
+    if (auto *effects = request->find("effects"); effects && *effects == "memory")
+      criteria["effects"] = Array{"memory.read", "memory.write", "heap.allocate"};
+    else if (!effects)
+      criteria["effects"] = Array{};
+    if (selected)
+      criteria["id"] = api::id(args).str();
+    criteria = api::stdlib::normalize(criteria, "find").object();
+    auto types = CallInterface::parse(
+        Object{{"params", criteria.at("params")}, {"result", criteria.at("output")}},
+        [&](NodeID id) { return readLayout(snapshot, id); });
+    auto canonical = types.value();
+    criteria["params"] = canonical.at("params");
+    criteria["output"] = canonical.at("result");
+    if (examples.empty() && !api::stdlib::proofRequested(criteria))
+      return finish("needs_input", missing({"examples or checked contract"}));
+    auto target = api::stdlib::targetFor(options.target, criteria);
+    if (!target || (!examples.empty() && (!target->isNative() || *target != options.target)))
+      return finish("unsupported_target");
+    if (!options.tools.includes("stdlib.find"))
+      throw Error("operation", "capability discovery requires stdlib.find");
+
+    // Use the ordinary semantic matcher without rendering a general-purpose
+    // search page. A different result limit must not change the local-first
+    // ordering or hide same-tier alternatives.
+    control.check();
+    api::stdlib::Catalog catalog(store, options, snapshot, nullptr, &libraryIndex, control);
+    for (auto &match : catalog.find(criteria)) {
+      const auto &entry = *match.entry;
+      if (!entry.direct || (selected && *selected != entry.subject.str() &&
+                            *selected != entry.implementation->id.str()))
+        continue;
+      bool checked = match.checks.contains("contract");
+      Value why;
+      if (!match.accepted()) {
+        Array codes;
+        for (const auto &reason : match.reasons) {
+          if (codes.size() == 4)
+            break;
+          codes.push_back(reason.at("code"));
+        }
+        why = std::move(codes);
+      } else if (!checked && examples.empty())
+        why = "missing behavioral evidence";
+      candidates.push_back(
+          {entry.subject, candidateTier(entry.package), std::move(why), checked});
+    }
+    control.check();
+  } else if (const auto *semantic = request->find("semantic")) {
     if (request->object().size() != 1)
       throw Error("field", "semantic discovery carries its own constraints");
     if (!examples.empty()) {
@@ -371,8 +461,7 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
     for (const auto &item : matches.at("items").array()) {
       if (selected && item.at("subject") != *selected && item.at("id") != *selected)
         continue;
-      auto package = item.at("package").string();
-      auto tier = package.empty() ? 0 : package.starts_with("std.") ? 1 : 2;
+      auto tier = candidateTier(item.at("package").string());
       bool checked = api::text(item, "compatibility_scope") == "checked_contract";
       Value why;
       if (item.at("status") != "compatible")
@@ -478,6 +567,10 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
     }
     if (!attempted.insert(candidate.id).second)
       continue;
+    if (compact && attempted.size() > CandidateLimit) {
+      truncated = true;
+      break;
+    }
     if (auto why = checkExamples(candidate.id); !why.isNull()) {
       if (near.size() < 4)
         near.emplace_back(Object{{"id", candidate.id.str()}, {"reason", std::move(why)}});
@@ -514,6 +607,10 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
         throw Error("conflict", "existing test does not match the known answer", id.str());
       continue;
     }
+    if (compact && std::ranges::any_of(snapshot.incoming(subject), [&](const auto &edge) {
+          return sameExample(snapshot.at(edge.target), test);
+        }))
+      continue;
     test["id"] = id.str();
     if (std::ranges::none_of(
             tests, [&](const Value &prior) { return prior.at("args").at("id") == id.str(); }))

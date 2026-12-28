@@ -18,8 +18,24 @@ pins for discovery, impact, verification and release planning.
 
 1. Choose `discover` with a typed signature and examples, or with a semantic
    `stdlib.find` request for checked guarantees and hard resource limits.
-   Inspect candidate IDs and reasons. A repeated request can reuse the same
-   function, and ambiguous requests require a choice.
+   For an exact registered capability, supply its key and concrete types
+   directly in `request`. For example, with `snapshot` set to an installed
+   view, send:
+
+   ```json
+   {
+     "intent": "discover",
+     "snapshot": 2,
+     "request": {"capability": "encoding.base64_encode", "input": {"view": "bytes"},
+                 "output": "string", "effects": "memory"},
+     "examples": [{"args": [{"hex": "fbff"}], "expected": "+/8="}]
+   }
+   ```
+
+   Use `params` for several arguments. Omit `effects` for a pure operation.
+   Supply examples or a checked contract. Inspect candidate IDs and reasons.
+   A repeated request checks the same pinned view. If several candidates
+   qualify, pass an explicit `id`.
 2. Choose `specify` to propose a contract. Use `implement` to attach known
    answers or preview an approved local package install. Use `implement`
    or `modify` with a batch of explicit GraphC edits when code is needed.
@@ -58,6 +74,7 @@ independent review.
 
 See the protocol RFCs for
 [workflows and context](rfcs/0159-agent-workflows.md),
+[compact capability reuse](rfcs/0173-compact-capability-reuse.md),
 [verification stages](rfcs/0160-progressive-verification.md),
 [coordination](rfcs/0161-agent-coordination.md),
 [engineering budgets](rfcs/0162-engineering-budgets.md) and

@@ -1457,15 +1457,14 @@ Array toolList(const ToolSelection &selection) {
       fields["request"] = Object{
           {"type", "object"},
           {"description",
-           "Discovery uses {name, interface:{params,result}, effects, target?, "
-           "memory_bytes?} "
-           "or {semantic: <stdlib.find request>}. Implement can preview {install:{lock or "
-           "manifest}}. "
-           "Repair uses a draft, revision and function ID. Optional request selects "
-           "{expression_id, attempts, candidates, edits}, provides {expression_id, body}, "
-           "or retrieves prepared details with {review} in place of the function ID. "
-           "Verification accepts {policy}. Specify and "
-           "optimize accept the request for graph.synthesize_spec and graph.optimize."}};
+           "Reuse {capability, input|params, output, effects?} with examples or a checked "
+           "contract. Pure by default. Effects \"memory\" permits graph memory. "
+           "Discovery also accepts {name, interface:{params,result}, effects, target?, "
+           "memory_bytes?} or {semantic:stdlib.find request}. Implement previews "
+           "{install:{lock or manifest}}. Pinned draft repair takes id and "
+           "{expression_id,attempts,candidates,edits}, {expression_id,body}, or {review} "
+           "without id. Verify takes {policy}. Specify and optimize follow "
+           "graph.synthesize_spec and graph.optimize."}};
       fields["examples"] =
           Object{{"type", "array"},
                  {"minItems", 1},

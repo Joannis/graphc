@@ -65,6 +65,7 @@ std::vector<Match> Catalog::find(const Value &request, bool declarationsOnly) {
   auto query = words(text(request, "text"));
   std::vector<Match> matches;
   for (auto *e : lookup(request)) {
+    engine.invocation().check();
     auto similarityScore = similarity(*e, query);
     if (request.find("text") && similarityScore == 0)
       continue;

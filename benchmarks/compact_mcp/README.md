@@ -94,3 +94,29 @@ stateless_prompt field sums preceding content at every action under hypothetical
 full replay. No model ran. Actual prompt, generated and cached token usage,
 inference speed and autonomous completion remain unknown. The narrow grammar
 encodes a specific refactor. These numbers cannot establish general speedup.
+
+## Capability reuse over stdio
+
+`reuse.py` measures scripted selections of standard padded Base64 and
+signed minimum. Initialize a separate project for each revision with
+its matching release tools. Run the same `tiktoken` version on both arms.
+
+```sh
+dir=/path/to/release/build
+project=$(mktemp -d)
+"$dir/graphc" init "$project" --jobs 3
+python3 benchmarks/compact_mcp/reuse.py --bin "$dir" --project "$project" --mode semantic
+python3 benchmarks/compact_mcp/reuse.py --bin "$dir" --project "$project" --mode compact
+```
+
+Choose `semantic` for the nested request available before RFC 0173.
+The same fixtures and isolated execution workers check both forms.
+The script saves each call's exact stdio request and response, the selected
+function pin, and elapsed time. It counts argument JSON, the advertised
+workflow schema, structured content and the full call envelope separately.
+The setup trace contains initialization and tools/list once per client.
+The session total includes setup and both measured calls. Retries count
+additional scripted calls after a failed attempt. Both fixtures must
+succeed on their first attempt. The separate lookup of the immutable
+snapshot is excluded from session and call measurements.
+No model runs. Use `o200k_base` through tiktoken only for measurement.
