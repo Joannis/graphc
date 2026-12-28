@@ -30,6 +30,15 @@ def integer(x):
     return x
 
 
+def compact_body(body):
+    """Use the edit spelling of the unary parameter in inspection results."""
+    if body == ["arg", 0]:
+        return "x"
+    if isinstance(body, list):
+        return [compact_body(item) for item in body]
+    return body
+
+
 class Channel:
     def __init__(self, call, names):
         self.call = call
@@ -102,7 +111,7 @@ class Channel:
             data = self.checked("query", id=node, fields=["interface", "body"])
             handle = self.prefix + "." + str(self.record(data))
             self.handles[handle] = (node, data["revision"])
-            return [handle, data["interface"], data["body"]]
+            return [handle, data["interface"], compact_body(data["body"])]
         if op == "v":
             data = self.checked("verify")
             require(data.get("ok") is True, "unverified")

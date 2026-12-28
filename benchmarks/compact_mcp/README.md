@@ -59,7 +59,12 @@ critical verification after a warm recheck. Any mismatch aborts the run.
 The [negative suite](test_channel.py) covers malformed requests, stale
 handles, an unsupported proof domain, a disproven edit, repair and discard.
 
-## One scripted run
+Inspection presents the unary argument as `"x"` at any nesting depth, matching
+the edit grammar. Raw evidence retains the original GraphC representation.
+Call targets in inspected bodies remain UUIDs. Query the corresponding
+function to get a current handle before constructing a call.
+
+## Historical scripted run before argument projection
 
 Compiler baseline 85b52d5de4cbd59bb8d1c5017239297374d1ee89 (also recorded
 as pin, not inferred from the supplied binary), LLVM/MLIR 22.1.8 dev,
