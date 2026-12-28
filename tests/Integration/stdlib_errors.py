@@ -324,7 +324,7 @@ def decoders(call, ids, probes):
         observe("base64", text, {"error": error})
     for name, examples in cases.items():
         check_rows(call, probes, "encoding." + name + "_decode_checked", examples)
-    rows = [([binary(args[0])], result, output) for args, result, output in cases["base64"]]
+    rows = [([binary(args[0].encode("ascii"))], result, output) for args, result, output in cases["base64"]]
     check_rows(call, probes, "encoding.base64_decode_bytes_checked", rows)
     raw = [b"", b"f", b"fo", b"foo", bytes(range(256))]
     encoded = [base64.b64encode(data) for data in raw]
