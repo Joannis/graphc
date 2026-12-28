@@ -21,6 +21,12 @@ endif()
 set_target_properties(${graphc_exports} PROPERTIES
   INSTALL_RPATH "${graphc_origin};${graphc_origin}/../${CMAKE_INSTALL_LIBDIR}"
   INSTALL_RPATH_USE_LINK_PATH TRUE)
+if(graphc_device_targets)
+  set_property(TARGET ${graphc_device_targets} APPEND PROPERTY INSTALL_RPATH
+    "${graphc_origin};${graphc_origin}/../${CMAKE_INSTALL_LIBDIR}")
+  set_target_properties(${graphc_device_targets} PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
+  install(TARGETS ${graphc_device_targets} RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
 # The proof checker needs graph values and the type checker, independently of
 # the compiler, execution worker, evidence exchange and proof producer.
 set(graphc_proof_exports graphc_options graphc_graph graphc_query graphc_semantics

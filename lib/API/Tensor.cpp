@@ -1,7 +1,9 @@
 #include "graphc/Runtime/Tensor.h"
 #include "Internal.h"
+#include "graphc/Lowering/Accelerator.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Verification/Library.h"
+#include <algorithm>
 
 namespace graphc::api {
 namespace {
@@ -23,19 +25,19 @@ struct Planner {
     }
   }
 
-  void check(NodeID kernel, bool gpu) {
+  void check(NodeID kernel, std::string_view backend = {}) {
     pinCPU(kernel);
-    auto key = kernel.str() + (gpu ? "/metal" : "/cpu");
+    auto key = kernel.str() + "/" + std::string(backend.empty() ? "cpu" : backend);
     if (resolutions.contains(key))
       return;
     resolutions[key] = library::checkResolutions(
         engine, options.policy, kernel, false, options.runner.memoryBytes,
-        gpu ? std::optional<std::string_view>("metal") : std::nullopt);
+        backend.empty() ? std::nullopt : std::optional(backend));
   }
 
   void place(const Value &step, std::string request, bool explicitStep) {
     auto decision = [&](std::string_view where, std::string reason) {
-      placement.metal.push_back(where == "metal_checked");
+      placement.devices.emplace_back(where);
       devices.emplace_back(where);
       reasons.emplace_back(std::move(reason));
     };
@@ -48,32 +50,34 @@ struct Planner {
     std::set<NodeID> kernels{id(step, "kernel")};
     if (step.find("product"))
       kernels.insert(id(step, "product"));
-    if (request != "cpu" && request != "auto" && request != "metal" &&
-        request != "metal_checked")
-      throw Error("device", "expected cpu, metal_checked or auto for tensor computation");
+    auto backend = request == "auto" ? std::string_view("metal") : deviceQuery(request);
+    if (request != "cpu" && backend.empty())
+      throw Error("device", "expected cpu, metal_checked, auto, adreno, cuda, rocm or qnn");
     auto cpu = [&](std::string why) {
       for (auto k : kernels)
-        check(k, false);
+        check(k);
       decision("cpu", std::move(why));
     };
     if (request == "cpu")
       return cpu("requested");
 #ifndef __APPLE__
-    if (request == "auto")
-      return cpu("no Metal backend on this platform");
-    throw Error("device", "Metal execution is unavailable on this platform");
-#else
+    if (backend == "metal") {
+      if (request == "auto")
+        return cpu("no Metal backend on this platform");
+      throw Error("device", "Metal execution is unavailable on this platform");
+    }
+#endif
     if (request == "auto" && step.at("calls").unsignedInteger() < 256)
       return cpu("below 256 calls");
     Runner::ObjectPins eligible;
     try {
       for (auto k : kernels) {
-        auto pin = report.reviewedShader("metal_checked", k);
-        auto digest = engine.run("metal", k).output;
+        auto pin = report.reviewedShader(backend == "metal" ? "metal_checked" : backend, k);
+        auto digest = engine.run(backend, k).output;
         if (pin && *pin != digest)
           throw Error("nonreproducible", "shader differs from translation proof", k.str());
         eligible.emplace(k, digest);
-        check(k, true);
+        check(k, backend);
       }
     } catch (const Error &e) {
       if (request == "auto" && (e.code == "accelerator" || e.code == "stale_profile" ||
@@ -82,13 +86,12 @@ struct Planner {
       throw;
     }
     for (auto &[k, d] : eligible) {
-      placement.shaders.emplace(k, d);
-      shaders[k.str()] = d.hex();
+      placement.shaders.emplace(std::pair{std::string(backend), k}, d);
+      shaders[k.str() + "/" + std::string(backend)] = d.hex();
     }
-    return decision("metal_checked", request == "auto"
-                                         ? "eligible kernel with at least 256 calls"
-                                         : "requested");
-#endif
+    return decision(backend == "metal" ? "metal_checked" : backend,
+                    request == "auto" ? "eligible kernel with at least 256 calls"
+                                      : "requested");
   }
 
   void select(const Value &layout, const Value &args) {
@@ -97,8 +100,8 @@ struct Planner {
     if (overrides && (args.find("device") || overrides->array().size() != steps.size()))
       throw Error("device", "choose one device or exactly one device per step");
     auto device = text(args, "device", "cpu");
-    if (device != "cpu" && device != "auto" && device != "metal" && device != "metal_checked")
-      throw Error("device", "expected cpu, metal_checked or auto");
+    if (device != "cpu" && device != "auto" && deviceQuery(device).empty())
+      throw Error("device", "expected cpu, metal_checked, auto, adreno, cuda, rocm or qnn");
     for (size_t i = 0; i < steps.size(); ++i)
       place(steps[i], overrides ? overrides->array().at(i).string() : device, overrides);
   }
@@ -106,7 +109,7 @@ struct Planner {
 } // namespace
 
 Value runTensor(Store &store, const Snapshot &graph, const SessionOptions &options,
-                const Value &args, bool execute) {
+                const Value &args, bool execute, InvocationControl control) {
   if (!options.target.isNative())
     throw Error("target", "tensor execution requires a native target");
   if (execute)
@@ -129,7 +132,7 @@ Value runTensor(Store &store, const Snapshot &graph, const SessionOptions &optio
   } else if (auto *shapes = args.find("shapes"))
     parameters["shapes"] = *shapes;
 
-  Engine engine(store, graph, options.cache);
+  Engine engine(store, graph, options.cache, control);
   (void)packages::installed(graph);
   registerVerification(engine, options.target, options.runner, options.solver);
   auto lowered = engine.run("tensor_layout", node.id, parameters);
@@ -146,7 +149,7 @@ Value runTensor(Store &store, const Snapshot &graph, const SessionOptions &optio
   auto review = report.reviewedObjects();
   for (auto &[kernel, digest] : planner.placement.units)
     review.check(kernel, digest);
-  Object manifest{{"format", "graphc.tensor-plan/1"},
+  Object manifest{{"format", "graphc.tensor-plan/2"},
                   {"id", node.id.str()},
                   {"revision", node.revision.hex()},
                   {"layout", lowered.output.hex()},
@@ -159,7 +162,9 @@ Value runTensor(Store &store, const Snapshot &graph, const SessionOptions &optio
                   {"revisions", std::move(planner.revisions)},
                   {"shaders", std::move(planner.shaders)},
                   {"resolutions", std::move(planner.resolutions)}};
-  auto digest = hash("tensor/plan/1", encode(manifest)).hex();
+  if (std::ranges::any_of(planner.placement.devices, vendorAccelerator))
+    manifest["device_worker"] = options.runner.acceleratorImplementation();
+  auto digest = hash("tensor/plan/2", encode(manifest)).hex();
   if (auto *pin = args.find("if_plan"); pin && *pin != digest)
     throw Error("stale_plan", "tensor layout, placement or approved code changed",
                 node.id.str());
@@ -232,7 +237,7 @@ Object tensorHelp() {
        "broadcast(shape) remap indices. reduce(axis,kernel,order) and "
        "matmul(product,kernel,order) require left or adjacent-pair tree with odd carry."},
       {"placement",
-       "Choose cpu, metal_checked or auto, or supply devices per step. Layout steps run on "
-       "host. Metal requires a supported platform and compares every lane against CPU."}};
+       "Choose cpu, metal_checked, auto, adreno, cuda, rocm or qnn, or supply devices per "
+       "step. Layout steps run on the host. Every device lane is compared against CPU."}};
 }
 } // namespace graphc::api

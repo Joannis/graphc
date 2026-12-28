@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Promises · GraphC Studio</title>
+    <link rel="stylesheet" href="promises.css">
+    <script defer src="promises.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to promise</a>
+    <header class="top">
+      <div class="top-inner">
+        <div class="brand"><span class="mark" aria-hidden="true">⌘</span> GraphC Studio</div>
+        <span class="section-name">Promises</span>
+        <span id="save-state" role="status">Opening promise…</span>
+      </div>
+    </header>
+    <main id="main">
+      <div class="intro">
+        <h1 id="title">Promise editor</h1>
+        <p>Describe what should happen, then check it against the current code.</p>
+        <p id="error" class="error" role="alert" hidden></p>
+        <div class="actions" id="actions" hidden>
+          <button type="button" class="primary" id="check">Check promise</button>
+          <button type="button" id="save">Save promise</button>
+          <button type="button" id="request" hidden>Save and request code update</button>
+          <a class="assistant-link" href="#assistant-title">Describe a change</a>
+        </div>
+      </div>
+      <div class="workspace" id="workspace" hidden>
+        <div class="editor">
+          <section class="panel" aria-labelledby="rules-title">
+            <label class="field-title" for="claim">What should happen?</label>
+            <textarea id="claim" rows="2" maxlength="2000"></textarea>
+            <div class="section-head">
+              <h2 id="rules-title">When to allow access</h2>
+              <button id="add-rule" class="quiet" type="button">+ Add rule</button>
+            </div>
+            <p class="hint">All conditions in a rule must match. Any matching rule allows access.</p>
+            <div id="rules"></div>
+          </section>
+          <section class="panel" aria-labelledby="examples-title">
+            <div class="section-head first">
+              <h2 id="examples-title">What should happen in these situations?</h2>
+              <button id="add-example" class="quiet" type="button">+ Add example</button>
+            </div>
+            <p class="hint">Find examples that disagree with each other or with the rules above.</p>
+            <div id="examples"></div>
+            <button type="button" id="find-conflicts">Find contradictions</button>
+          </section>
+          <section class="panel" aria-labelledby="assumptions-title">
+            <div class="section-head first">
+              <h2 id="assumptions-title">Assumptions</h2>
+              <button id="add-assumption" class="quiet" type="button">+ Add assumption</button>
+            </div>
+            <p class="hint">These describe what the decision relies on. They still need evidence from the real system.</p>
+            <div id="assumptions"></div>
+            <details class="scope">
+              <summary>Scope and owner</summary>
+              <p id="scope"></p><p id="owner"></p>
+            </details>
+          </section>
+        </div>
+        <aside aria-label="Assistant and verification">
+          <section class="panel assistant" aria-labelledby="assistant-title">
+            <h2 id="assistant-title" tabindex="-1">Describe a change</h2>
+            <form id="chat">
+              <label for="message" class="visually-hidden">What would you like to change?</label>
+              <textarea rows="3" maxlength="2000" id="message"
+                        placeholder="For example, block access when a permission has expired."></textarea>
+              <div class="assistant-actions"><span>AI drafts the change for review.</span><button type="submit" id="ask">Ask AI</button></div>
+            </form>
+            <p id="ai-status" role="status" hidden></p>
+            <div id="proposal" hidden></div>
+          </section>
+          <section class="panel result" aria-labelledby="result-title">
+            <h2 id="result-title" tabindex="-1">Check result</h2>
+            <div id="result" aria-live="polite">
+              <p class="hint">Check the promise to see what the current code would do.</p>
+            </div>
+          </section>
+          <section class="panel" id="fleet" aria-labelledby="fleet-title" hidden>
+            <h2 id="fleet-title">Code update</h2>
+            <div id="job" role="status"></div>
+          </section>
+        </aside>
+      </div>
+    </main>
+    <dialog id="send-dialog">
+      <h2>Send a code update to Fleet?</h2>
+      <p>Studio saves this promise and sends a copy of the committed project history with the approved rule. Fleet checks the repair before accepting it.</p>
+      <div class="actions">
+        <button id="cancel-send" type="button">Cancel</button>
+        <button id="confirm-send" class="primary" type="button">Send to Fleet</button>
+      </div>
+    </dialog>
+  </body>
+</html>

@@ -347,15 +347,16 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["description"] = "Pin public_interface from graph.exports when using entry.";
   }
   if (key == "emit")
-    result["enum"] =
-        Array{"object", "mlir", "llvm_ir", "gpu_mlir", "metal", "wgsl", "wasm", "webgpu"};
+    result["enum"] = Array{"object", "mlir",   "llvm_ir", "gpu_mlir", "metal", "wgsl",
+                           "wasm",   "webgpu", "adreno",  "cuda",     "rocm",  "qnn"};
   if (key == "device")
-    result["enum"] = Array{"cpu", "metal", "metal_checked", "auto"};
+    result["enum"] =
+        Array{"cpu", "metal", "metal_checked", "auto", "adreno", "cuda", "rocm", "qnn"};
   if (key == "if_plan")
     result["pattern"] = "^[a-f0-9]{64}$";
   if (key == "devices")
-    result["items"] =
-        Object{{"enum", Array{"host", "cpu", "metal", "metal_checked", "auto"}}};
+    result["items"] = Object{{"enum", Array{"host", "cpu", "metal", "metal_checked", "auto",
+                                            "adreno", "cuda", "rocm", "qnn"}}};
   if (key == "triple") {
     result["enum"] = Target::triples();
     result["description"] = "Compilation target. Defaults to the session target.";
@@ -378,6 +379,10 @@ Object property(std::string_view key, const ToolSelection &selection) {
                            "gpu_mlir",
                            "metal",
                            "wgsl",
+                           "adreno",
+                           "cuda",
+                           "rocm",
+                           "qnn",
                            "specialization",
                            "check_optimization",
                            "profile_binding",
@@ -1078,9 +1083,10 @@ const std::vector<Method> &methods() {
        view({"id"}, true)},
       {"graph.compile",
        "Compile one function and its dependencies or all functions. Return object hashes "
-       "and task schedule identities, or select mlir, llvm_ir, gpu_mlir, metal, wgsl, wasm "
-       "or webgpu "
-       "for one id or public entry. Tensor ids accept wasm or webgpu with concrete shapes.",
+       "and task schedule identities. For one id or public entry also accept mlir, llvm_ir, "
+       "gpu_mlir, metal, wgsl, wasm, webgpu, adreno, cuda, rocm or qnn. Tensor ids accept "
+       "wasm "
+       "or webgpu with concrete shapes.",
        {},
        view({"id", "entry", "expect_interface", "emit", "triple", "verbose", "shapes"},
             true)},
@@ -1101,7 +1107,8 @@ const std::vector<Method> &methods() {
        "further bytes. Supply input inline or input_digest from graph.input. External calls "
        "require replay or live=true with host grants. Live calls can have side effects. "
        "Use stream with one initial state and input or ordered stream.fixtures for chunked "
-       "I/O. Use device metal or metal_checked for pure row kernels. For a tensor id use "
+       "I/O. For pure row kernels choose metal, metal_checked, adreno, cuda, rocm or qnn. "
+       "For a tensor id use "
        "args with dense shapes and values. Pin with if_plan. See topics gpu and tensor.",
        {},
        view({"id", "entry", "expect_interface", "args", "inputs", "input", "input_digest",

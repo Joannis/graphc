@@ -360,6 +360,14 @@ set_tests_properties(api.device_validation PROPERTIES TIMEOUT 180)
 add_test(NAME api.gpu COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/gpu.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.gpu PROPERTIES TIMEOUT 180)
+add_executable(graphc_device_fixture ../tools/graph-device/main.cpp Integration/DeviceFixture.cpp)
+target_link_libraries(graphc_device_fixture PRIVATE graphc_graph)
+target_compile_definitions(graphc_device_fixture PRIVATE GRAPHC_DEVICE_BACKEND="cuda")
+graphc_query_version(graphc_device_fixture DEVICE "1-${GRAPHC_SANITIZE}" ${graphc_device_implementation_sources})
+add_test(NAME api.device_workers COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/device_workers.py --bin $<TARGET_FILE:graphc>
+  --fixture $<TARGET_FILE:graphc_device_fixture>)
+set_tests_properties(api.device_workers PROPERTIES TIMEOUT 180)
 add_test(NAME api.derivative_refresh COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/derivative_refresh.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.derivative_refresh PROPERTIES TIMEOUT 180)

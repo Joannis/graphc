@@ -279,6 +279,10 @@
   word before returning a checked device batch. An observed match or a
   measured speedup applies to that workload. Establish functional
   equivalence independently before selecting a profiled alternative.
+- Keep [vendor accelerator](rfcs/0167-vendor-accelerators.md) libraries in
+  standalone device workers. Before returning a result, match the backend
+  and worker stamp, validate the entire reply and compare every lane with
+  a CPU worker. A missing device or failed comparison rejects the batch.
 - At [reload](rfcs/0090-live.md), check the generation, event sequence,
   candidate policy and any migration before switching. Preserve the active
   version and state on failure. Never transfer descriptors, leases or loans.

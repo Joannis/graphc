@@ -389,7 +389,8 @@ Value describe(const SessionOptions &options, const Value &args) {
     return Object{
         {"format", "graphc.profile/1"},
         {"tune",
-         "Call graph.tune with just id for 2-64 direct pure test cases, or supply request.windows. "
+         "Call graph.tune with just id for 2-64 direct pure test cases, or supply "
+         "request.windows. "
          "Pass profile options in measure. Replay using profiles instead. After adoption "
          "pin the current manifest in request.if_revision. Set rollback to restore "
          "baseline."},
@@ -417,11 +418,12 @@ Value describe(const SessionOptions &options, const Value &args) {
          Object{{"interface", Object{{"params", Array{"i32", "i32"}}, {"result", "i32"}}},
                 {"effects", Array{}},
                 {"body", Array{"mul", Array{"arg", 0}, Array{"arg", 1}}}}},
-        {"emit", Array{"gpu_mlir", "metal", "wgsl", "webgpu"}},
+        {"emit",
+         Array{"gpu_mlir", "metal", "wgsl", "webgpu", "adreno", "cuda", "rocm", "qnn"}},
         {"webgpu",
          "Use await createGraphCGPU(bytes,manifest) from the adapter, then await the "
          "returned function on 1..256 rows. Every output is checked against WebAssembly."},
-        {"device", Array{"cpu", "metal", "metal_checked"}},
+        {"device", Array{"cpu", "metal", "metal_checked", "adreno", "cuda", "rocm", "qnn"}},
         {"inputs", Array{Array{6, 7}, Array{-3, 4}}},
         {"contract",
          "One independent lane per row. Homogeneous i32, u32 or f32 scalars, "
@@ -429,11 +431,13 @@ Value describe(const SessionOptions &options, const Value &args) {
          "static indexing, bounded static folds and acyclic calls. "
          "CPU agreement mandatory for f32. No device performance "
          "or numeric proof is inferred from host evidence."},
-        {"workflow", "Select emit in graph.compile. For live Metal on macOS pass device to "
-                     "graph.execute. metal_checked requires all CPU results to agree. "
-                     "No implicit fallback. WGSL uses one u32 storage column per argument "
-                     "and a result buffer last, with 64 threads per group. Read layout "
-                     "for each buffer's word count per row."}};
+        {"qnn",
+         "QNN HTP accepts scalar f32 arguments and add, sub and mul with f32 constants. "
+         "The result must agree with the CPU for every row."},
+        {"workflow", "Select emit in graph.compile and device in graph.execute. Metal works "
+                     "on macOS. Adreno, CUDA, ROCm and QNN use optional SDK workers and "
+                     "compare every result against CPU, as does metal_checked. Read layout "
+                     "for the word count of each row in each buffer."}};
   if (topic == "differentiation")
     return Object{
         {"payload",

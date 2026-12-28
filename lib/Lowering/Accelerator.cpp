@@ -1,5 +1,6 @@
 #include "graphc/Lowering/Accelerator.h"
 #include "MLIR.h"
+#include <algorithm>
 #include <bit>
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/Config/llvm-config.h>
@@ -319,16 +320,26 @@ std::string gpuMLIR(Context &ctx, NodeID id, const Value &) {
 // Signed arithmetic operates on unsigned bits. Only comparisons reinterpret
 // those bits as signed, avoiding signed overflow in the device language.
 struct Shader {
-  explicit Shader(bool web) : web(web) {}
+  explicit Shader(std::string_view target)
+      : web(target == "wgsl"), opencl(target == "adreno"),
+        vendor(opencl || target == "cuda" || target == "rocm") {}
   bool web;
+  bool opencl;
+  bool vendor;
   std::string source;
   llvm::DenseMap<mlir::Value, std::string> names;
   size_t next = 0;
   std::string bits(std::string value, std::string_view type) const {
+    if (vendor && !opencl) {
+      auto intrinsic = type == "f32" ? "__uint_as_float" : "__float_as_uint";
+      return std::string(intrinsic) + "(" + value + ")";
+    }
     auto t = web             ? std::string(type)
              : type == "i32" ? "int"
              : type == "f32" ? "float"
                              : "uint";
+    if (opencl)
+      return "as_" + t + "(" + value + ")";
     return std::string(web ? "bitcast<" : "as_type<") + t + ">(" + value + ")";
   }
   std::string use(mlir::Value v) const {
@@ -339,7 +350,13 @@ struct Shader {
   void assign(mlir::Operation &op, const std::string &value) {
     auto key = "v" + std::to_string(next++);
     names.insert({op.getResult(0), key});
-    source += "  " + std::string(web ? "let " : "const auto ") + key + " = " + value + ";\n";
+    auto type = op.getResult(0).getType();
+    auto declaration = web                 ? "let "
+                       : !opencl           ? "const auto "
+                       : type.isF32()      ? "const float "
+                       : type.isInteger(1) ? "const bool "
+                                           : "const uint ";
+    source += std::string("  ") + declaration + key + " = " + value + ";\n";
   }
   void lower(mlir::Operation &op) {
     auto operand = [&](size_t i) { return use(op.getOperand(i)); };
@@ -382,8 +399,15 @@ struct Shader {
       pred = mlir::arith::stringifyCmpFPredicate(fcmp.getPredicate()).lower();
     if (!pred.empty()) {
       if (pred.front() == 's') {
-        left = bits(left, "i32");
-        right = bits(right, "i32");
+        if (vendor && !opencl) {
+          // Flipping the sign bit maps signed order to unsigned order and
+          // avoids depending on a vendor-specific integer cast intrinsic.
+          left = "(" + left + " ^ 2147483648u)";
+          right = "(" + right + " ^ 2147483648u)";
+        } else {
+          left = bits(left, "i32");
+          right = bits(right, "i32");
+        }
       }
       if (pred.size() == 3)
         pred.erase(0, 1);
@@ -412,9 +436,12 @@ struct Shader {
     auto count = block.getNumArguments();
     require(count >= 2 && count <= MaxParameters + 1 && (!web || count <= 8),
             "unsupported shader buffer count");
-    source =
-        web ? ""
-            : "#include <metal_stdlib>\nusing namespace metal;\nkernel void graphc_map(\n";
+    if (opencl)
+      source = "#pragma OPENCL FP_CONTRACT OFF\n__kernel void graphc_map(\n";
+    else if (vendor)
+      source = "typedef unsigned int uint;\nextern \"C\" __global__ void graphc_map(\n";
+    else if (!web)
+      source = "#include <metal_stdlib>\nusing namespace metal;\nkernel void graphc_map(\n";
     for (unsigned i = 0; i < count; ++i) {
       auto name = "buffer" + std::to_string(i);
       names.insert({block.getArgument(i), name});
@@ -422,6 +449,9 @@ struct Shader {
       if (web)
         source += "@group(0) @binding(" + std::to_string(i) + ") var<storage, " +
                   (output ? "read_write" : "read") + "> " + name + ": array<u32>;\n";
+      else if (vendor)
+        source += std::string(opencl ? "  __global " : "  ") +
+                  (output ? "uint *" : "const uint *") + name + ",\n";
       else
         source += std::string(output ? "  device uint *" : "  device const uint *") + name +
                   " [[buffer(" + std::to_string(i) + ")]],\n";
@@ -432,6 +462,11 @@ struct Shader {
                 "  let lane = gid.x;\n  if (lane >= arrayLength(&" +
                 use(block.getArgument(count - 1)) + ") / " + std::to_string(outputWords) +
                 "u) { return; }\n";
+    else if (vendor)
+      source +=
+          std::string("  uint lanes) {\n  const uint lane = ") +
+          (opencl ? "(uint)get_global_id(0)" : "blockIdx.x * blockDim.x + threadIdx.x") +
+          ";\n  if (lane >= lanes) return;\n";
     else
       source += "  uint lane [[thread_position_in_grid]]) {\n";
     for (auto &op : block)
@@ -440,7 +475,60 @@ struct Shader {
   }
 };
 
-std::string shader(Context &ctx, NodeID id, bool web) {
+// Translate only the one-word floating point subset supported by the HTP
+// operator graph. Operand numbers are backward references into this recipe.
+std::string qnnGraph(mlir::gpu::GPUFuncOp kernel, const Signature &sig) {
+  require(
+      sig.result == Type::F32 &&
+          std::ranges::all_of(sig.parameters, [](const Type &t) { return t == Type::F32; }),
+      "QNN requires scalar f32 arguments and result");
+  auto &block = kernel.getBody().front();
+  llvm::DenseMap<mlir::Value, size_t> values;
+  std::string recipe = "graphc.qnn/1\n";
+  auto use = [&](mlir::Value value) {
+    auto it = values.find(value);
+    require(it != values.end(), "unsupported QNN operand");
+    return std::to_string(it->second);
+  };
+  bool output = false;
+  for (auto &op : block) {
+    if (mlir::isa<mlir::gpu::GlobalIdOp, mlir::gpu::ReturnOp>(op))
+      continue;
+    if (auto load = mlir::dyn_cast<mlir::memref::LoadOp>(op)) {
+      auto arg = mlir::cast<mlir::BlockArgument>(load.getMemRef()).getArgNumber();
+      recipe += "input " + std::to_string(arg);
+    } else if (auto constant = mlir::dyn_cast<mlir::arith::ConstantOp>(op)) {
+      auto value = mlir::dyn_cast<mlir::FloatAttr>(constant.getValue());
+      require(bool(value), "QNN requires f32 constants");
+      recipe +=
+          "constant " + std::to_string(value.getValue().bitcastToAPInt().getZExtValue());
+    } else if (auto store = mlir::dyn_cast<mlir::memref::StoreOp>(op)) {
+      auto value = store.getValue();
+      require(value.getDefiningOp<mlir::arith::AddFOp>() ||
+                  value.getDefiningOp<mlir::arith::SubFOp>() ||
+                  value.getDefiningOp<mlir::arith::MulFOp>(),
+              "QNN requires an arithmetic result");
+      recipe += "output " + use(value) + "\n";
+      output = true;
+      continue;
+    } else {
+      auto name = op.getName().getStringRef();
+      auto opcode = name == "arith.addf"   ? "add"
+                    : name == "arith.subf" ? "sub"
+                    : name == "arith.mulf" ? "mul"
+                                           : nullptr;
+      require(opcode, "unsupported QNN operation " + name.str());
+      recipe +=
+          std::string(opcode) + " " + use(op.getOperand(0)) + " " + use(op.getOperand(1));
+    }
+    values.insert({op.getResult(0), values.size()});
+    recipe += "\n";
+  }
+  require(output, "QNN graph is missing an output");
+  return recipe;
+}
+
+std::string shader(Context &ctx, NodeID id, std::string_view target) {
   detail::Session session;
   auto module = parse(session, ctx.query("gpu_mlir", id), id);
   std::string code;
@@ -449,7 +537,11 @@ std::string shader(Context &ctx, NodeID id, bool web) {
     auto width = (*module)->getAttrOfType<mlir::IntegerAttr>("graphc.output_words");
     require(width && width.getInt() > 0 && width.getInt() <= int64_t(MaxSlots),
             "invalid GPU result stride");
-    code = Shader(web).translate(kernel, width.getInt());
+    if (target == "qnn") {
+      auto fn = Function::deserialize(ctx.query("type_check", id));
+      code = qnnGraph(kernel, fn.sig);
+    } else
+      code = Shader(target).translate(kernel, width.getInt());
   });
   require(!code.empty() && code.size() <= 512 * 1024, "invalid or oversized device kernel");
   return code;
@@ -489,8 +581,14 @@ void registerAccelerator(Engine &engine) {
   engine.define("gpu_mlir", GRAPHC_GPU_VERSION, env, gpuMLIR);
   engine.define(
       "metal", GRAPHC_SHADER_VERSION, env,
-      [](Context &ctx, NodeID id, const Value &) { return shader(ctx, id, false); });
-  engine.define("wgsl", GRAPHC_SHADER_VERSION, env,
-                [](Context &ctx, NodeID id, const Value &) { return shader(ctx, id, true); });
+      [](Context &ctx, NodeID id, const Value &) { return shader(ctx, id, "metal"); });
+  engine.define(
+      "wgsl", GRAPHC_SHADER_VERSION, env,
+      [](Context &ctx, NodeID id, const Value &) { return shader(ctx, id, "wgsl"); });
+  for (std::string_view backend : {"adreno", "cuda", "rocm", "qnn"})
+    engine.define(std::string(backend), GRAPHC_VENDOR_SHADER_VERSION, env,
+                  [backend](Context &ctx, NodeID id, const Value &) {
+                    return shader(ctx, id, backend);
+                  });
 }
 } // namespace graphc

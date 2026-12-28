@@ -109,7 +109,13 @@ struct Runner {
     std::optional<Digest> shader{};
   };
   Array executeGrid(Engine &, NodeID, std::span<const Row>, const Grid &) const;
-  // Compiler-generated shaders only. Floating-point rows always require CPU agreement.
+  // Compiler-generated kernels only. Vendor devices always require CPU agreement.
+  std::filesystem::path acceleratorWorker(std::string_view backend) const;
+  std::string_view acceleratorImplementation() const;
+  Array executeAccelerator(Engine &, NodeID, std::span<const Row>, std::string_view device,
+                           Object &observation, const Grid *grid = nullptr,
+                           const ObjectPins *verified = nullptr,
+                           std::optional<Digest> approvedKernel = {}) const;
   Array executeMetal(Engine &, NodeID, std::span<const Row>, bool compare,
                      Object &observation, const Grid *grid = nullptr,
                      const ObjectPins *verified = nullptr,

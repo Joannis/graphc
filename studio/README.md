@@ -51,6 +51,47 @@ untrusted data. The loopback URL contains a session secret in its fragment.
 Keep it private. The browser has separate privileges including commit access.
 Use only trusted databases, matching binaries and a trusted local machine.
 
+## Edit promises in Studio
+
+Open the recording-access example from the repository root:
+
+```sh
+python3 studio/studio.py --mcp "$PWD/build/dev/graph-mcp" \
+  --promise "$PWD/examples/promises/recording-access.json" --promise-ai
+```
+
+In the **Recording access** tab, change a condition by choosing Yes, No, or
+Either answer. **Check promise** compares the current code with your draft.
+**Find contradictions** shows a concrete situation where two examples
+disagree or an example disagrees with the rule. **Save promise** saves the
+form to its source file.
+
+You can also describe the change under **Describe a change**. With
+`--promise-ai`, Studio sends the described change and the editable form to
+the local signed-in Codex CLI. Review the proposed rule, examples, and marked
+AI assumptions before applying it. Assumptions describe what still needs
+evidence from the deployed system.
+
+To let the browser request repairs, add
+`--fleet-checkout /path/to/qwen-worker-app`. The workspace owner first needs a
+committed implementation and matching promise checker. **Apply and request
+update** or **Save and request code update** sends the approved rule to Fleet
+when the current code disagrees. Conflicting examples must be resolved
+before requesting a repair.
+
+To let an MCP client read, check, and propose changes in the same form:
+
+```toml
+[mcp_servers.graphc_promises]
+command = "python3"
+args = ["/path/to/graphc/studio/studio.py", "--stdio", "--mcp", "/path/to/graphc/build/dev/graph-mcp", "--promise", "/path/to/graphc/examples/promises/recording-access.json"]
+```
+
+The MCP opens its own editor tab. Call `promise.read` for the revision and
+input names, `promise.check` to validate a draft, and `promise.propose` to
+send a checked suggestion to the browser. The form presents the proposal for
+review and applies it with the user's action.
+
 ## Explore and edit
 
 - Drag to pan, scroll to zoom, and click the percentage to fit. Zoom in on

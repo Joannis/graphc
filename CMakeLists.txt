@@ -159,6 +159,7 @@ if(GRAPHC_SANITIZE)
     COMPILE_DEFINITIONS GRAPHC_SANITIZED)
 endif()
 add_dependencies(graphc_runtime graph-runner)
+include(cmake/DeviceWorkers.cmake)
 
 # The standalone certificate checker links neither the solver nor code generation.
 add_library(graphc_certificates lib/Proof/Checker.cpp lib/Proof/Theorem.cpp lib/Proof/Circuit.cpp)

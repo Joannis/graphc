@@ -481,8 +481,10 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
 
 Array Runner::executeGrid(Engine &engine, NodeID subject, std::span<const Row> rows,
                           const Grid &grid) const {
+  const auto &control = engine.invocation();
+  control.check();
   return runChecked(*this, engine, subject, rows, nullptr, nullptr, nullptr, &grid.units, {},
-                    nullptr, nullptr, nullptr, &grid);
+                    nullptr, nullptr, nullptr, &grid, control.cancel);
 }
 
 Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,

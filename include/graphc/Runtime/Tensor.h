@@ -5,8 +5,9 @@
 
 namespace graphc::tensor {
 struct Placement {
-  Runner::ObjectPins units, shaders;
-  std::vector<bool> metal;
+  Runner::ObjectPins units;
+  std::map<std::pair<std::string, NodeID>, Digest> shaders;
+  std::vector<std::string> devices;
 };
 
 // Arguments are row-major tensors. Materialize all inputs and check their

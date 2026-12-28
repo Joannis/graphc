@@ -228,6 +228,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         files = {"/": ("index.html", "text/html"), "/studio.js": ("studio.js", "text/javascript"),
                  "/studio.css": ("studio.css", "text/css")}
+        if hasattr(self.server, "promises"):
+            files = {"/": ("promises.html", "text/html"),
+                     "/promises.js": ("promises.js", "text/javascript"),
+                     "/promises.css": ("promises.css", "text/css")}
         if self.path not in files or self.headers.get("Host") != self.server.host:
             return self.send_error(404)
         name, mime = files[self.path]
@@ -243,6 +247,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 2**20:
                 raise ValueError("Expected a request of at most 1 MiB")
             p = json.loads(self.rfile.read(size))
+            if hasattr(self.server, "promises"):
+                result = self.server.promises.dispatch(p.pop("op"), p)
+                return self.respond(json.dumps(result).encode(), "application/json")
             if p.get("op") == "poll":
                 revision = None
                 validate = hasattr(self.server, "studio")
@@ -255,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.lock:
                 result = self.server.studio.dispatch(p.pop("op"), p)
             self.respond(json.dumps(browser_value(result)).encode(), "application/json")
-        except (ValueError, KeyError, TypeError, AttributeError, OSError,
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, AssertionError,
                 subprocess.SubprocessError, RecursionError) as error:
             self.respond(json.dumps({"message": str(error)}).encode(), "application/json", 400)
 
@@ -265,6 +272,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--db", type=Path)
     source.add_argument("--demo", action="store_true")
+    source.add_argument("--promise", type=Path, help="Open the plain-language promise editor")
     policy = parser.add_mutually_exclusive_group()
     policy.add_argument("--policy")
     policy.add_argument("--policy-file")
@@ -274,10 +282,25 @@ def main():
     parser.add_argument("--solver-ms", type=int)
     parser.add_argument("--solver-rlimit", type=int)
     parser.add_argument("--agent", help="Trusted local JSON proposal executable")
+    parser.add_argument("--promise-ai", action="store_true", help="Enable the signed-in Codex assistant")
+    parser.add_argument("--fleet-checkout", type=Path, help="Enable requests through this Qwen Fleet checkout")
     parser.add_argument("--mcp", default="graph-mcp")
     parser.add_argument("--stdio", action="store_true", help="Serve presentation MCP on stdin/stdout")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
+    if not args.promise and (args.promise_ai or args.fleet_checkout):
+        parser.error("--promise-ai and --fleet-checkout require --promise")
+    if args.promise:
+        from promises import PromiseMCP, Promises, ask_codex
+        if args.fleet_checkout and not (args.fleet_checkout / "fleet/client.py").is_file():
+            parser.error("--fleet-checkout must name a Qwen Fleet checkout")
+        try:
+            promises = Promises(args.promise, args.mcp,
+                                args.fleet_checkout.resolve() if args.fleet_checkout else None,
+                                ask_codex if args.promise_ai else None)
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
+        return serve(args, "promises", promises, PromiseMCP(promises))
     options = []
     if args.policy_file:
         options = ["--policy-file", args.policy_file]
@@ -294,13 +317,20 @@ def main():
     try:
         if args.demo:
             studio.demo()
+        serve(args, "studio", studio, Presenter())
+    finally:
+        studio.close()
+
+
+def serve(args, mode, state, presenter):
+    try:
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            server.studio = studio
+            setattr(server, mode, state)
             server.lock = threading.Lock()
             server.host = "127.0.0.1:" + str(server.server_port)
             server.token = secrets.token_urlsafe(32)
             url = "http://" + server.host + "/#" + server.token
-            server.presenter = Presenter()
+            server.presenter = presenter
             if args.stdio:
                 threading.Thread(target=server.presenter.serve, args=(server,), daemon=True).start()
             print(url, file=sys.stderr if args.stdio else sys.stdout, flush=True)
@@ -309,8 +339,6 @@ def main():
             server.serve_forever()
     except KeyboardInterrupt:
         pass
-    finally:
-        studio.close()
 
 
 if __name__ == "__main__":

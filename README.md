@@ -94,6 +94,7 @@ for embedding, protected interfaces and release evidence.
 | Integrate a coding agent | [MCP guide](#use-graphc-with-mcp), [agent API](docs/agents.md) |
 | Learn the language and standard library | [Language and verification](docs/language-and-verification.md), [stdlib](docs/stdlib.md) |
 | Build a checked application | [Construction guide](docs/construction.md), [examples below](#start-a-source-application) |
+| Run a kernel on Adreno, CUDA, ROCm or QNN | [Accelerator setup and examples](docs/rfcs/0167-vendor-accelerators.md#build-and-run) |
 | Understand correctness checks | [Proof of a rewrite](#prove-a-rewrite-preserves-behavior), [completion tracker](#verify-and-reload-a-completion-tracker) |
 | Inspect the implementation | [Architecture](docs/architecture.md), [invariants](docs/invariants.md), [scope](#scope) |
 | See evidence behind performance and coverage claims | [Validation record](docs/validation.md), [incremental benchmarks](benchmarks/RESULTS.md) |
@@ -349,6 +350,10 @@ build/dev/graphc build "$work/program.sqlite" --policy-file "$policy" --out "$wo
 Start `graph-mcp --db DB --policy-file FILE` to enforce the same checks
 at commit. The operator controls the file. See the [format, trust boundary
 and coverage rules](docs/rfcs/0027-evidence-policies.md).
+
+Use an [editable promise](docs/rfcs/0166-editable-promises.md) to record a
+Boolean decision, prove it against GraphC code, and send a committed failing
+revision to Qwen Fleet.
 
 ### Link the program into a C or C++ application
 

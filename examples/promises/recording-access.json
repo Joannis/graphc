@@ -1,0 +1,21 @@
+{
+  "format": "graphc.promise/2",
+  "id": "recording-access",
+  "claim": "Allow recording reads for authenticated organization members with a grant for the requested recording.",
+  "owner": "Bridge access policy owner",
+  "scope": "Illustrative recording read decision. The inputs describe facts supplied by the calling service.",
+  "assumptions": [
+    "The service establishes identity, organization membership and the grant for the requested recording.",
+    "The service enforces the decision before returning recording data or issuing a download link."
+  ],
+  "inputs": ["authenticated", "member", "recording_grant", "grant_current"],
+  "allow_when": [
+    {"authenticated": true, "member": true, "recording_grant": true}
+  ],
+  "examples": [
+    {"name": "Someone outside the organization is blocked", "when": {"member": false}, "allow": false},
+    {"name": "A member with a current permission can read", "when": {"authenticated": true, "member": true, "recording_grant": true, "grant_current": true}, "allow": true}
+  ],
+  "subject": "0fa90e1c-ec93-472e-822b-8eda9360776e",
+  "implementation": "examples/promises/recording-access.body.json"
+}

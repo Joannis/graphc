@@ -37,13 +37,14 @@ graphc_query_version(graphc_semantics MODULE 8 ${graph} ${types} lib/Semantics/C
   include/graphc/Semantics/Module.h lib/Semantics/Module.cpp)
 graphc_query_version(graphc_compiler TENSOR 1 ${types} lib/Semantics/Check.cpp
   include/graphc/Lowering/Tensor.h lib/Lowering/Tensor.cpp)
-graphc_query_version(graphc_api TENSOR_EXECUTION 1
+graphc_query_version(graphc_api TENSOR_EXECUTION 2
   include/graphc/Lowering/Tensor.h lib/Lowering/Tensor.cpp
   include/graphc/Runtime/Tensor.h lib/Runtime/Tensor.cpp lib/Runtime/Runner.cpp
   lib/API/Tensor.cpp)
 set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/Accelerator.cpp)
 graphc_query_version(graphc_compiler GPU 2 ${gpu})
 graphc_query_version(graphc_compiler SHADER 2 ${gpu})
+graphc_query_version(graphc_compiler VENDOR_SHADER 1 ${gpu})
 graphc_query_version(graphc_compiler MLIR 13 ${sites} ${types} ${abi} ${dialect}
   lib/Lowering/Materialize.h lib/Lowering/Materialize.cpp lib/Lowering/Codegen.cpp
   lib/Semantics/Functions.h lib/Semantics/Functions.cpp)
@@ -138,6 +139,14 @@ set(worker ${graph} ${types} ${abi} include/graphc/Runtime/Protocol.h tools/grap
   lib/Runtime/Memory.h lib/Runtime/Memory.c)
 foreach(target graph-runner graphc_runtime)
   graphc_query_version(${target} WORKER "${GRAPHC_LLVM_VERSION}-${GRAPHC_SANITIZE}-${GRAPHC_SECCOMP}" ${worker})
+endforeach()
+set(graphc_device_implementation_sources ${graph} ${types}
+  include/graphc/Runtime/DeviceProtocol.h include/graphc/Runtime/Protocol.h
+  tools/graph-device/main.cpp tools/graph-device/Device.h
+  tools/graph-device/Adreno.cpp tools/graph-device/GPU.cpp tools/graph-device/QNN.cpp
+  cmake/DeviceWorkers.cmake cmake/QnnConfig.h.in)
+foreach(target graphc_runtime ${graphc_device_targets})
+  graphc_query_version(${target} DEVICE "1-${GRAPHC_SANITIZE}" ${graphc_device_implementation_sources})
 endforeach()
 set(fixtures include/graphc/Runtime/Fixture.h lib/Runtime/Fixture.cpp
   include/graphc/Runtime/Input.h lib/Runtime/Input.cpp)

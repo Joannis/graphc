@@ -117,8 +117,12 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
   auto selected = library::checkResolutions(engine, options.policy, root, false, {}, backend);
   bool verbose = flag(args, "verbose");
   auto describeUnit = [&](NodeID id, Object unit) {
-    if (acceleratorFormat(emit))
-      unit["layout"] = acceleratorLayout(readSignature(engine.view(), id));
+    if (acceleratorFormat(emit)) {
+      auto layout = acceleratorLayout(readSignature(engine.view(), id));
+      if (vendorAccelerator(emit))
+        layout["requires_cpu_check"] = true;
+      unit["layout"] = std::move(layout);
+    }
     if (auto schedule = taskSchedule(engine.view(), id); !schedule.isNull())
       unit["tasks"] = describeTasks(schedule);
     return unit;
@@ -150,8 +154,8 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
     if (gpu && args.find("triple"))
       throw Error("target", "CPU triple does not select a GPU architecture");
     if (emit != "mlir" && emit != "llvm_ir" && !gpu)
-      throw Error("emit",
-                  "expected object, mlir, llvm_ir, gpu_mlir, metal, wgsl, wasm or webgpu");
+      throw Error("emit", "expected object, mlir, llvm_ir, gpu_mlir, metal, wgsl, wasm, "
+                          "webgpu, adreno, cuda, rocm or qnn");
     auto subject = root ? *root : selectedFunction(engine, args);
     auto result = engine.run(emit, subject);
     if (approvedKernel && *approvedKernel != result.output)

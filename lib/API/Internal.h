@@ -17,7 +17,8 @@ const std::vector<Method> &methods();
 Array topics();
 Object asyncHelp();
 Object tensorHelp();
-Value runTensor(Store &, const Snapshot &, const SessionOptions &, const Value &, bool);
+Value runTensor(Store &, const Snapshot &, const SessionOptions &, const Value &, bool,
+                InvocationControl = {});
 Value describe(const SessionOptions &options, const Value &args);
 void validate(std::string_view op, const Value &args);
 void validateStep(const Value &step);

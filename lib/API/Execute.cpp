@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/Tensor.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Packages/Package.h"
@@ -14,23 +15,24 @@ Value Session::execute(const Value &args, const std::atomic<bool> *cancel,
   streamOutput.reset();
   auto graph = view(args);
   if (args.find("id") && library::is(graph.at(api::id(args)), tensor::Format))
-    return api::runTensor(store, graph, options, args, true);
+    return api::runTensor(store, graph, options, args, true, {cancel, deadline});
   if (args.find("devices") || args.find("if_plan"))
     throw Error("arguments", "devices and if_plan require a tensor environment");
   auto runner = options.runner;
   auto device = api::text(args, "device", "cpu");
-  if (device != "cpu" && device != "metal" && device != "metal_checked")
-    throw Error("device", "expected cpu, metal or metal_checked");
+  auto backend = deviceQuery(device);
+  if (device != "cpu" && backend.empty())
+    throw Error("device", "expected cpu, metal, metal_checked, adreno, cuda, rocm or qnn");
   if (device != "cpu" && (args.find("input") || args.find("input_digest") ||
                           args.find("stream") || args.find("replay") || args.find("live")))
-    throw Error("device", "Metal execution takes pure argument rows only");
+    throw Error("device", "accelerator execution takes pure argument rows only");
   if (auto *budget = args.find("memory_bytes")) {
     auto amount = budget->unsignedInteger();
     if (amount > runner.memoryBytes)
       throw Error("limit", "memory_bytes exceeds the session budget");
     runner.memoryBytes = amount;
   }
-  Engine engine(store, std::move(graph), options.cache);
+  Engine engine(store, std::move(graph), options.cache, {cancel, deadline});
   if (!api::flag(args, "live"))
     (void)packages::installed(engine.view());
   registerVerification(engine, options.target, runner, options.solver);
@@ -52,7 +54,7 @@ Value Session::execute(const Value &args, const std::atomic<bool> *cancel,
       return failure;
     }
     if (device != "cpu")
-      kernel = report.reviewedShader("metal_checked", subject);
+      kernel = report.reviewedShader(backend == "metal" ? "metal_checked" : backend, subject);
     pins = report.reviewedObjects().selection(engine, subject, options.jobs);
     options.policy.identify(result, "verified_policy");
   }
@@ -61,7 +63,7 @@ Value Session::execute(const Value &args, const std::atomic<bool> *cancel,
     result["tasks"] = describeTasks(tasks);
   auto resolutions = library::checkResolutions(
       engine, options.policy, subject, api::flag(args, "live"), runner.memoryBytes,
-      device == "cpu" ? std::nullopt : std::optional<std::string_view>("metal"));
+      backend.empty() ? std::nullopt : std::optional(backend));
   if (!resolutions.empty())
     result["resolutions"] = std::move(resolutions);
   std::optional<Input> supplied;
@@ -151,8 +153,8 @@ Value Session::execute(const Value &args, const std::atomic<bool> *cancel,
 
   if (device != "cpu") {
     Object observation;
-    auto values = runner.executeMetal(engine, subject, cases, device == "metal_checked",
-                                      observation, nullptr, verified, kernel);
+    auto values = runner.executeAccelerator(engine, subject, cases, device, observation,
+                                            nullptr, verified, kernel);
     result["accelerator"] = std::move(observation);
     if (inputs)
       result["results"] = std::move(values);

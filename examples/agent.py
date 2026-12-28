@@ -81,8 +81,11 @@ class Client:
 
     def __exit__(self, *exc):
         self.process.stdin.close()
-        if self.process.wait(timeout=10) != 0:
-            raise RuntimeError("graph-mcp terminated unsuccessfully")
+        try:
+            if self.process.wait(timeout=10) != 0:
+                raise RuntimeError("graph-mcp terminated unsuccessfully")
+        finally:
+            self.process.stdout.close()
 
 
 ARG = ["arg", 0]

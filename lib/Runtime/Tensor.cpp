@@ -1,4 +1,5 @@
 #include "graphc/Runtime/Tensor.h"
+#include "graphc/Lowering/Accelerator.h"
 #include "graphc/Runtime/Protocol.h"
 #include <algorithm>
 #include <iterator>
@@ -28,6 +29,7 @@ struct Dispatch {
   std::set<std::string> hardware{};
 
   void checkTime() const {
+    engine.invocation().check();
     if (Clock::now() >= deadline)
       throw Error("timeout", "tensor execution deadline reached");
   }
@@ -35,10 +37,11 @@ struct Dispatch {
   template <typename Row> Array evaluate(NodeID kernel, size_t count, Row row) {
     Array result;
     result.reserve(count);
-    bool device = placement.metal.at(index);
+    auto &device = placement.devices.at(index);
+    auto backend = deviceQuery(device);
     Runner::Grid grid{placement.units, deadline};
-    if (device)
-      grid.shader = placement.shaders.at(kernel);
+    if (!backend.empty())
+      grid.shader = placement.shaders.at({std::string(backend), kernel});
     for (size_t base = 0; base < count; base += Tile) {
       checkTime();
       auto length = std::min(Tile, count - base);
@@ -49,9 +52,10 @@ struct Dispatch {
       std::vector<Runner::Row> rows(storage.begin(), storage.end());
       Array values;
       try {
-        if (device) {
+        if (!backend.empty()) {
           Object observation;
-          values = runner.executeMetal(engine, kernel, rows, true, observation, &grid);
+          values =
+              runner.executeAccelerator(engine, kernel, rows, device, observation, &grid);
           hardware.insert(observation.at("device").string());
           compared += length;
         } else {
@@ -147,7 +151,8 @@ struct Dispatch {
 
 Object execute(Engine &engine, const Runner &runner, const Plan &plan,
                const Placement &placement, const Array &args) {
-  Dispatch dispatch{engine, runner, placement, Clock::now() + runner.timeout};
+  Dispatch dispatch{engine, runner, placement,
+                    std::min(engine.invocation().deadline, Clock::now() + runner.timeout)};
   std::vector<Array> buffers;
   buffers.reserve(plan.buffers.size());
   // Keep stable plan indices, but retain values only until their last consumer.

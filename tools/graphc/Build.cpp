@@ -5,6 +5,7 @@
 #include "Console.h"
 #include "Selection.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Lowering/Accelerator.h"
 #include "graphc/Lowering/Tensor.h"
 #include "graphc/Packages/Native.h"
 #include "graphc/Packages/Package.h"
@@ -297,10 +298,10 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       (exports.names.empty() || *build.expectedInterface != exports.digest))
     throw Error("interface_mismatch", "public interface does not match the pinned digest");
   bool tensors = build.root && library::is(engine.view().at(*build.root), tensor::Format);
-  if ((build.shapes && !(tensors && build.wasm)) ||
-      ((build.device || build.plan) && !(run && tensors)))
-    throw Error("usage", "--shapes requires a browser tensor build, --device and --if-plan "
-                         "require a tensor run");
+  if ((build.shapes && !(tensors && build.wasm)) || (build.device && !run) ||
+      (build.plan && !(run && tensors)))
+    throw Error("usage", "--shapes requires a browser tensor build, --device requires run, "
+                         "and --if-plan requires a tensor run");
   if (tensors && run) {
     if (build.standardInput || build.standardOutput || options.grants || build.replay ||
         build.streaming || build.record)
@@ -326,8 +327,18 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     build.root = !build.root && !exports.names.empty()
                      ? exports.resolve(build.entry)
                      : selectEntry(engine.view(), build.root, build.entry);
+  std::string_view device = build.device ? build.device : "cpu";
+  auto backend = deviceQuery(device);
+  if (run && device != "cpu") {
+    if (backend.empty())
+      throw Error("device", "expected cpu, metal, metal_checked, adreno, cuda, rocm or qnn");
+    if (build.standardInput || build.standardOutput || options.grants || build.replay ||
+        build.streaming || build.record)
+      throw Error("usage", "accelerator execution takes pure argument rows only");
+  }
   ObjectReview review;
   BrowserReview browserReview;
+  std::optional<Digest> approvedKernel;
   if (read.requirePolicy) {
     auto report = verify(engine, options.policy, options.jobs);
     if (!report.ok()) {
@@ -338,19 +349,26 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     }
     if (build.wasm)
       browserReview = report.reviewedBrowser(build.webgpu);
-    else
+    else {
+      if (!backend.empty())
+        approvedKernel = report.reviewedShader(backend == "metal" ? "metal_checked" : backend,
+                                               *build.root);
       review = report.reviewedObjects();
+    }
   }
   // Both standalone adapters bake the arena budget into the executable.
   // Graph-only exports defer that choice to the eventual caller.
   std::optional<uint64_t> runtimeMemory;
   if (run || build.executable)
     runtimeMemory = options.runner.memoryBytes;
-  auto resolutions = library::checkResolutions(
-      engine, options.policy, build.root, run && options.grants.has_value(), runtimeMemory,
-      build.wasm ? std::optional<std::string_view>(build.webgpu ? "webgpu"
-                                                                : "wasm32-unknown-unknown")
-                 : std::nullopt);
+  std::optional<std::string_view> resolutionTarget;
+  if (build.wasm)
+    resolutionTarget = build.webgpu ? "webgpu" : "wasm32-unknown-unknown";
+  else if (!backend.empty())
+    resolutionTarget = backend;
+  auto resolutions = library::checkResolutions(engine, options.policy, build.root,
+                                               run && options.grants.has_value(),
+                                               runtimeMemory, resolutionTarget);
   if (run) {
     auto checked = review.selection(engine, *build.root, options.jobs);
     if (options.grants)
@@ -422,16 +440,28 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     }
     std::string output;
     MemoryReport memory;
-    auto answer = options.runner.execute(engine, *build.root, arguments, nullptr,
-                                         input ? &*input : nullptr,
-                                         sig.effects.output ? &output : nullptr,
-                                         checked ? &*checked : nullptr, calls, &memory);
-    engine.event("jit_link");
+    Object accelerator;
+    Value answer;
+    if (backend.empty()) {
+      answer = options.runner.execute(engine, *build.root, arguments, nullptr,
+                                      input ? &*input : nullptr,
+                                      sig.effects.output ? &output : nullptr,
+                                      checked ? &*checked : nullptr, calls, &memory);
+      engine.event("jit_link");
+    } else {
+      Runner::Row row(arguments);
+      auto values = options.runner.executeAccelerator(
+          engine, *build.root, {&row, 1}, device, accelerator, nullptr,
+          checked ? &*checked : nullptr, approvedKernel);
+      answer = std::move(values.front());
+    }
     Object result{{"ok", true},
                   {"entry", build.root->str()},
                   {"result", std::move(answer)},
                   {"snapshot", engine.view().digest().hex()},
                   {"stats", statistics(engine, read.verbose)}};
+    if (!accelerator.empty())
+      result["accelerator"] = std::move(accelerator);
     calls.describe(result);
     if (auto tasks = taskSchedule(engine.view(), *build.root); !tasks.isNull())
       result["tasks"] = describeTasks(tasks);
