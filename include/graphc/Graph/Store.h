@@ -2,6 +2,7 @@
 
 #include "graphc/Graph/Graph.h"
 #include <mutex>
+#include <set>
 
 namespace graphc {
 namespace detail {
@@ -15,6 +16,19 @@ struct BranchHead {
   std::string name;
   SnapshotID commit;
   Digest digest;
+};
+
+struct ClaimFence {
+  NodeID id;
+  std::string owner;
+  NodeID token;
+};
+
+struct WorkClaim {
+  ClaimFence fence;
+  SnapshotID base;
+  Digest revision;
+  int64_t expiresAt;
 };
 
 struct RevisionChange {
@@ -44,6 +58,12 @@ public:
   Snapshot commit();
   Snapshot mergeBase(SnapshotID source) const;
   void recordMerge(SnapshotID source);
+  void checkReviewedMerge() const;
+  std::span<const SnapshotID> pendingMergeParents() const { return mergeParents; }
+  const auto &reviewedMergeSources() const { return reviewedSources; }
+  void recordReviewedMerge(std::string sourceBranch, SnapshotID source, bool recordParent);
+  void attachClaims(std::vector<ClaimFence> claims);
+  void checkClaims() const;
 
 private:
   friend class Store;
@@ -55,6 +75,9 @@ private:
   std::shared_ptr<Bindings> staged;
   mutable std::optional<Snapshot> validated;
   std::vector<SnapshotID> mergeParents;
+  std::map<std::string, SnapshotID, std::less<>> reviewedSources;
+  std::optional<Snapshot> reviewedMerge;
+  std::vector<ClaimFence> claims;
   bool closed = false;
 };
 
@@ -62,7 +85,7 @@ private:
 // for lazy reads after the Store goes out of scope.
 class Store {
 public:
-  static constexpr int SchemaVersion = 7;
+  static constexpr int SchemaVersion = 8;
   explicit Store(const std::string &filename);
   ~Store();
   Store(const Store &) = delete;
@@ -88,6 +111,13 @@ public:
   std::vector<SnapshotID> mergeParents(SnapshotID snapshot) const;
   std::vector<Dependency> dependents(SnapshotID snapshot, NodeID id) const;
 
+  Value acquireClaim(std::string_view branch, NodeID id, std::string_view owner,
+                     SnapshotID base, std::string_view request, int64_t ttlMs);
+  Value renewClaim(std::string_view branch, const ClaimFence &, std::string_view request,
+                   int64_t ttlMs);
+  Value releaseClaim(std::string_view branch, const ClaimFence &);
+  std::vector<WorkClaim> workClaims(std::string_view branch, SnapshotID base) const;
+
   Digest putBlob(std::string_view bytes);
   std::string blob(Digest id) const;
 
@@ -102,6 +132,13 @@ private:
   mutable std::optional<Snapshot> recent;
   mutable int64_t recentVersion = 0;
   Snapshot commit(const Transaction &tx);
+  struct ClaimChanges {
+    std::set<NodeID> subjects;
+    std::map<NodeID, std::optional<Digest>> revisions;
+    bool unscoped = false;
+  };
+  std::optional<ClaimChanges> claimChanges(const Transaction &) const;
+  void requireClaims(const Transaction &, const std::optional<ClaimChanges> &) const;
   Snapshot commonAncestor(SnapshotID left, SnapshotID right,
                           std::span<const SnapshotID> merged) const;
   SnapshotID root(std::string_view branch) const;

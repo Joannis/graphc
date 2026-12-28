@@ -2,6 +2,7 @@
 #include "Analysis.h"
 #include "Application.h"
 #include "Assertions.h"
+#include "Engineering.h"
 #include "graphc/Lowering/Compiler.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/WebAssembly.h"
@@ -268,13 +269,18 @@ Value Report::value(const Engine &engine, bool verbose) const {
     observations.insert(observations.end(), analyses.begin(), analyses.end());
     observations.insert(observations.end(), artifacts.begin(), artifacts.end());
   }
-  Object result{{"ok", ok()},
-                {"checked", checked},
-                {"obligations", evidence.size() + artifacts.size() + analyses.size()},
-                {"results", std::move(observations)},
-                {"diagnostics", diagnostics},
-                {"stats", statistics(engine, verbose)},
-                {"snapshot", engine.view().digest().hex()}};
+  Object result{
+      {"ok", ok()},
+      {"checked", checked},
+      {"obligations", evidence.size() + artifacts.size() + analyses.size() + budgets.size()},
+      {"results", std::move(observations)},
+      {"diagnostics", diagnostics},
+      {"stats", statistics(engine, verbose)},
+      {"snapshot", engine.view().digest().hex()}};
+  if (!required.budgets().empty()) {
+    result["budgets"] = budgets;
+    result["budget_checks"] = budgets.size();
+  }
   if (target)
     result["target"] = target->str();
   else {
@@ -536,12 +542,38 @@ Report resolve(Engine &engine, const EvidencePolicy &required, unsigned jobs,
       }
     }
   }
+  if (!target && report.ok())
+    for (const auto &rule : required.budgets()) {
+      auto observation = detail::engineering::check(engine, rule);
+      if (rule.required() && observation.at("status") != "passed") {
+        auto message = "required engineering budget was " + observation.at("status").string();
+        report.diagnostics.push_back(
+            diagnostic(Error("engineering_budget", message, rule.id.str())));
+      }
+      report.budgets.push_back(std::move(observation));
+    }
   return report;
 }
 } // namespace
 
 Report verify(Engine &engine, const EvidencePolicy &required, unsigned jobs) {
   return resolve(engine, required, jobs, {}, required);
+}
+
+Report detail::verifyReleaseStage(Engine &engine, const EvidencePolicy &launchPolicy,
+                                  unsigned jobs) {
+  EvidencePolicy release = Policy::Release;
+  const auto &floor = release.global();
+  const auto &launch = launchPolicy.global();
+  if (std::ranges::includes(launch, floor))
+    return verify(engine, launchPolicy, jobs);
+  if (!launchPolicy.digest() && std::ranges::includes(floor, launch))
+    return resolve(engine, release, jobs, {}, launchPolicy);
+  auto requirements = launch;
+  requirements.insert(floor.begin(), floor.end());
+  auto document = launchPolicy.value();
+  document["require"] = describeRequirements(requirements);
+  return resolve(engine, EvidencePolicy::parse(document), jobs, {}, launchPolicy);
 }
 
 Report detail::verifyApplication(Engine &engine, const EvidencePolicy &launchPolicy,

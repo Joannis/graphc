@@ -12,6 +12,7 @@
 #include "graphc/Semantics/Module.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
+#include <array>
 
 namespace graphc {
 namespace {
@@ -399,6 +400,8 @@ Value Session::edit(std::string_view op, const Value &args) {
     }
     snapshot = next->preview();
   }
+  if (!previewBatch)
+    next->checkClaims();
   Value stats;
   {
     Engine staging(store, snapshot, options.cache);
@@ -557,24 +560,46 @@ Value Session::refactor(const Value &args) {
     lastReview.emplace(
         ReviewedEdit{review, text(args, "tx"), "graph.refactor", std::move(replay)});
   }
-  if (ok && !preview)
+  if (ok && !preview) {
+    next->checkClaims();
     current = std::move(next);
+  }
   return response;
 }
 
-Value Session::merge(const Value &args) {
+Value Session::merge(std::string_view op, const Value &args) {
   auto &current = draft(args);
-  auto selected = store.headID(args.at("source").string());
+  const auto &sourceBranch = args.at("source").string();
+  const bool reviewed = op != "graph.merge";
+  const bool preview = op == "graph.merge_preview";
+  const auto target = current->preview();
+  if (reviewed) {
+    current->checkReviewedMerge();
+    if (sourceBranch == current->branchName())
+      throw Error("conflict", "reviewed merge requires an independent source branch");
+    if (args.at("if_base").integer() != current->base().id() ||
+        store.headID(current->branchName()) != current->base().id() ||
+        Digest::parse(args.at("if_target").string()) != target.digest())
+      throw Error("conflict", "reviewed merge target advanced or changed");
+  }
+  auto selected = store.headID(sourceBranch);
   if (auto *expected = args.find("if_source"); expected && expected->integer() != selected)
     throw Error("conflict", "source branch advanced, review its current head");
   auto source = store.snapshot(selected);
   auto base = current->mergeBase(source.id());
-  auto target = current->preview();
   auto next = std::make_unique<Transaction>(current->fork());
   std::set<NodeID> changed;
   std::map<NodeID, std::set<NodeID>> moves;
   Array conflicts, details;
   size_t count = 0;
+  if (reviewed)
+    if (auto conflict = api::semanticMergeConflict(base, target, source))
+      return Object{{"ok", false},
+                    {"base", base.id()},
+                    {"source_commit", selected},
+                    {"conflicts", Array{conflict->at("id")}},
+                    {"count", 1},
+                    {"conflict_details", Array{std::move(*conflict)}}};
   for (auto uuid : source.changesFrom(base)) {
     auto *ancestor = base.find(uuid), *theirs = source.find(uuid), *ours = target.find(uuid);
     if (api::same(ancestor, theirs) || api::same(theirs, ours))
@@ -643,7 +668,7 @@ Value Session::merge(const Value &args) {
     checkMoves(staging);
     stats = statistics(staging).object();
   }
-  for (auto *view : {&base, &target, &source}) {
+  for (const auto *view : std::array<const Snapshot *, 3>{&base, &target, &source}) {
     if (moves.empty())
       break;
     Engine engine(store, *view, options.cache);
@@ -657,19 +682,82 @@ Value Session::merge(const Value &args) {
   }
   if (!conflicts.empty())
     return rejected();
-  if (source.id() != base.id())
-    next->recordMerge(source.id());
-  current = std::move(next);
-  return Object{{"ok", true},
+  Object result{{"ok", true},
                 {"base", base.id()},
                 {"source_commit", selected},
                 {"source", source.id()},
                 {"staged", changed.size()},
                 {"staging_stats", std::move(stats)}};
+  if (reviewed) {
+    const auto candidate = next->preview();
+    Array inputs{"graphc.merge-review/1",
+                 sourceBranch,
+                 selected,
+                 base.id(),
+                 options.policy.value(),
+                 static_cast<int64_t>(options.access),
+                 options.target.identity()};
+    Array priorParents;
+    for (auto parent : current->pendingMergeParents())
+      priorParents.emplace_back(parent);
+    inputs.emplace_back(std::move(priorParents));
+    Object priorSources;
+    for (const auto &[branch, commit] : current->reviewedMergeSources())
+      priorSources[branch] = commit;
+    inputs.emplace_back(std::move(priorSources));
+    auto draftChanges = target.changesFrom(current->base());
+    if (draftChanges.size() > 256)
+      throw Error("limit", "reviewed merge target exceeds 256 draft changes");
+    for (auto uuid : draftChanges) {
+      const auto *changedBinding = target.find(uuid);
+      auto metadata =
+          changedBinding
+              ? Value(hash("edit-metadata", encode(changedBinding->bindingData())).hex())
+              : Value{};
+      inputs.emplace_back(Array{uuid.str(), std::move(metadata)});
+    }
+    const auto review = reviewDigest(*current, candidate, changed, std::move(inputs));
+    result["format"] = "graphc.merge-review/1";
+    result["review"] = review.hex();
+    result["candidate"] = candidate.digest().hex();
+    result["staged"] = 0;
+    if (!preview && Digest::parse(args.at("if_review").string()) != review)
+      throw Error("conflict", "reviewed merge or target draft changed");
+    if (preview) {
+      result["diff"] =
+          api::diff(store, options, target, candidate, Object{}, DiffDetail::Impact);
+      return result;
+    }
+    next->checkClaims();
+    Engine engine(store, candidate, options.cache);
+    registerVerification(engine, options.target, options.runner, options.solver);
+    auto report = verify(engine, options.policy, options.jobs);
+    auto verification = report.value(engine).object();
+    api::boundReport(verification, Object{});
+    result["verification"] = std::move(verification);
+    if (!report.ok()) {
+      result["ok"] = false;
+      return result;
+    }
+    if (store.headID(sourceBranch) != source.id() ||
+        store.headID(current->branchName()) != current->base().id())
+      throw Error("conflict", "reviewed merge heads changed during verification");
+    next->checkClaims();
+    next->recordReviewedMerge(sourceBranch, source.id(), source.id() != base.id());
+    result["staged"] = changed.size();
+  } else {
+    next->checkClaims();
+    if (source.id() != base.id())
+      next->recordMerge(source.id());
+  }
+  current = std::move(next);
+  return result;
 }
 
 Value Session::publish(const Value &args) {
   auto &current = draft(args);
+  current->checkReviewedMerge();
+  current->checkClaims();
   auto snapshot = current->preview();
   detail::authorizeEdit(current->base(), snapshot, options.access,
                         options.cache == CacheMode::Persistent ? &store : nullptr);

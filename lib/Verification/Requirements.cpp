@@ -55,11 +55,12 @@ EvidencePolicy::EvidencePolicy(Policy base) : builtin(base) {
 
 EvidencePolicy EvidencePolicy::parse(const Value &document) {
   auto format = document.at("format").string();
-  if (format != Format && format != AnalysisFormat)
+  if (format != Format && format != AnalysisFormat && format != BudgetFormat)
     throw Error("policy", "unsupported policy format");
   for (const auto &[field, ignored] : document.object())
     if (field != "format" && field != "require" && field != "subjects" && field != "pins" &&
-        field != "public_interface" && !(format == AnalysisFormat && field == "analyses"))
+        field != "public_interface" && !(format != Format && field == "analyses") &&
+        !(format == BudgetFormat && field == "budgets"))
       throw Error("policy", "unknown policy field");
   EvidencePolicy result;
   auto coverage = parseChecks(document.at("require"), false);
@@ -72,8 +73,8 @@ EvidencePolicy EvidencePolicy::parse(const Value &document) {
       result.pinned.emplace(NodeID::parse(id), Digest::parse(revision.string()));
   if (auto *api = document.find("public_interface"))
     result.exports = Digest::parse(api->string());
-  if (format == AnalysisFormat) {
-    auto &list = document.at("analyses").array();
+  if (format == AnalysisFormat || document.find("analyses")) {
+    const auto &list = document.at("analyses").array();
     if (list.empty() || list.size() > 32)
       throw Error("policy", "expected 1..32 required analyses");
     std::map<std::string, AnalysisRule> sorted;
@@ -85,6 +86,19 @@ EvidencePolicy EvidencePolicy::parse(const Value &document) {
     }
     for (auto &[key, rule] : sorted)
       result.rules.push_back(std::move(rule));
+  }
+  if (format == BudgetFormat) {
+    const auto &list = document.at("budgets").array();
+    if (list.empty() || list.size() > 8)
+      throw Error("policy", "expected 1..8 engineering budgets");
+    std::map<Digest, EngineeringBudget> sorted;
+    for (const auto &item : list) {
+      auto rule = EngineeringBudget::parse(item);
+      if (!sorted.emplace(rule.digest(), std::move(rule)).second)
+        throw Error("policy", "duplicate engineering budget");
+    }
+    for (auto &[key, rule] : sorted)
+      result.engineering.push_back(std::move(rule));
   }
   result.identity = hash("policy", encode(result.value()));
   return result;
@@ -105,6 +119,12 @@ Object EvidencePolicy::value() const {
     for (auto &rule : rules)
       entries.emplace_back(rule.value());
     result["analyses"] = std::move(entries);
+  }
+  if (!engineering.empty()) {
+    Array entries;
+    for (const auto &rule : engineering)
+      entries.emplace_back(rule.value());
+    result["budgets"] = std::move(entries);
   }
   if (exports)
     result["public_interface"] = exports->hex();

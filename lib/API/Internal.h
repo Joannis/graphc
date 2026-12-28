@@ -29,6 +29,12 @@ Value inference(Store &, const Snapshot &, const SessionOptions &, const Value &
 Value repair(Store &, const Snapshot &, const SessionOptions &, const Value &);
 Value mutationTest(Store &, const Snapshot &, const SessionOptions &, const Value &);
 Value differentiation(Store &, const Snapshot &, const SessionOptions &, const Value &);
+Value verificationStage(Store &, const Snapshot &, const SessionOptions &, const Value &,
+                        const std::atomic<bool> *, std::chrono::steady_clock::time_point);
+Value engineeringBudget(Store &, const Snapshot &, const SessionOptions &, const Value &,
+                        InvocationControl);
+Value engineeringExperiment(Store &, const SessionOptions &, const Value &,
+                            const std::atomic<bool> *, std::chrono::steady_clock::time_point);
 Value tuning(Store &, const Snapshot &, const SessionOptions &, const Value &);
 Value optimization(Store &, const Snapshot &, const SessionOptions &, const Value &, bool);
 Value workspace(std::string_view operation, const SessionOptions &, const Value &args);

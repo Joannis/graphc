@@ -68,8 +68,7 @@ std::optional<Order> permutation(const Expression &base, const Expression &branc
   Order order;
   bool moved = false, missing = false;
   for (const auto &operand : branch.operands) {
-    auto it = std::lower_bound(sorted.begin(), sorted.end(),
-                               std::pair{operand.id, size_t{}});
+    auto it = std::lower_bound(sorted.begin(), sorted.end(), std::pair{operand.id, size_t{}});
     if (it == sorted.end() || it->first != operand.id) {
       missing = true;
       order.push_back(order.size());
@@ -419,5 +418,72 @@ std::optional<Object> guardedMove(Engine &engine, NodeID subject,
   std::vector<Type> locals;
   visit(node.payload.at("body"), fn.body, "", 0, locals, check);
   return conflict;
+}
+std::optional<Object> semanticMergeConflict(const Snapshot &base, const Snapshot &ours,
+                                            const Snapshot &theirs) {
+  auto changed = [&](const Snapshot &view) {
+    std::set<NodeID> ids;
+    const auto changes = view.changesFrom(base);
+    if (changes.size() > 256)
+      throw Error("limit", "reviewed merge exceeds 256 changed bindings per side");
+    for (auto id : changes)
+      if (view.revisionOf(id) != base.revisionOf(id))
+        ids.insert(id);
+    return ids;
+  };
+  auto left = changed(ours), right = changed(theirs);
+  if (left.empty() || right.empty())
+    return {};
+  size_t visits = 0;
+  auto lookup = [&](const Snapshot &view, NodeID id) -> std::optional<NodeID> {
+    const auto *node = view.find(id);
+    if (!node)
+      return {};
+    if (node->kind == NodeKind::Proof)
+      node = &view.at(NodeID::parse(node->payload.at("contract").string()));
+    if (node->kind != NodeKind::Contract)
+      return {};
+    return NodeID::parse(node->payload.at("subject").string());
+  };
+  auto conflict = [](std::string_view reason, NodeID our, NodeID their, NodeID dependency) {
+    return Object{{"id", their.str()},
+                  {"against", our.str()},
+                  {"reason", reason},
+                  {"dependency", dependency.str()}};
+  };
+  for (const auto *view : {&base, &ours, &theirs}) {
+    std::map<NodeID, std::set<NodeID>> requirements;
+    for (auto id : left)
+      if (auto subject = lookup(*view, id))
+        requirements[*subject].insert(id);
+    for (auto id : right)
+      if (auto subject = lookup(*view, id))
+        if (const auto existing = requirements.find(*subject); existing != requirements.end())
+          for (auto other : existing->second)
+            if (other != id)
+              return conflict("shared_requirement", other, id, *subject);
+    for (bool reverse : {false, true}) {
+      const auto &starting = reverse ? right : left, &opposite = reverse ? left : right;
+      for (auto start : starting) {
+        std::vector<NodeID> work{start};
+        std::set<NodeID> seen{start};
+        while (!work.empty()) {
+          auto next = work.back();
+          work.pop_back();
+          if (next != start && opposite.contains(next))
+            return reverse ? conflict("changed_dependency", next, start, next)
+                           : conflict("changed_dependency", start, next, next);
+          if (auto *node = view->find(next))
+            for (const auto &edge : node->dependencies) {
+              if (++visits > 32768)
+                throw Error("limit", "reviewed merge exceeds 32768 dependency visits");
+              if (seen.insert(edge.target).second)
+                work.push_back(edge.target);
+            }
+        }
+      }
+    }
+  }
+  return {};
 }
 } // namespace graphc::api

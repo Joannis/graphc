@@ -25,18 +25,36 @@ struct AnalysisRule {
   bool contract() const;
 };
 
+// Operator-owned per-function engineering requirements. Parsing validates the
+// complete document. Rules and empirical receipts have separate identities.
+struct EngineeringBudget {
+  static constexpr std::string_view Format = "graphc.engineering-budget/1";
+  NodeID id;
+  Value document;
+  static EngineeringBudget parse(const Value &);
+  Value value() const { return document; }
+  Digest digest() const;
+  bool required() const { return document.at("mode") == "required"; }
+};
+
 // A trusted launch decision, independent of graph contents and evidence.
 // Both built-in names and external declarations use the same resolver.
 class EvidencePolicy {
 public:
   static constexpr std::string_view Format = "graphc.policy/1";
   static constexpr std::string_view AnalysisFormat = "graphc.policy/2";
-  std::string_view format() const { return analyses().empty() ? Format : AnalysisFormat; }
+  static constexpr std::string_view BudgetFormat = "graphc.policy/3";
+  std::string_view format() const {
+    if (!engineering.empty())
+      return BudgetFormat;
+    return analyses().empty() ? Format : AnalysisFormat;
+  }
   EvidencePolicy(Policy builtin = Policy::Default);
   static EvidencePolicy parse(const Value &);
   Object value() const;
   void identify(Object &result, std::string key = "policy") const;
 
+  const std::vector<EngineeringBudget> &budgets() const { return engineering; }
   const std::vector<AnalysisRule> &analyses() const { return rules; }
   std::set<NodeID> analysisRoots() const;
   bool requiresTranslation(std::string_view stage = {}) const;
@@ -51,6 +69,7 @@ private:
   Policy builtin;
   Requirements checks{Requirement::Type, Requirement::Effects};
   std::vector<AnalysisRule> rules;
+  std::vector<EngineeringBudget> engineering;
   std::map<NodeID, Requirements> selected;
   std::map<NodeID, Digest> pinned;
   std::optional<Digest> exports, identity;

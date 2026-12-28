@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from pathlib import Path
@@ -114,3 +115,107 @@ with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(agents) as pool, 
     fresh = subprocess.run([cli, "verify", db, "--no-cache", "--policy", "critical"],
                            capture_output=True, check=True, timeout=30)
     assert json.loads(fresh.stdout)["stats"]["query_reused"] == 0
+
+# Scheduling is independent of branch-head CAS. Each cohort races one
+# persistent function claim and takes a distinct function independently.
+for concurrency in (1, 2, 4, 8):
+    with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+        db = Path(work) / "claims.sqlite"
+        peers = [stack.enter_context(Client(server, db, "--no-mutation-testing"))
+                 for _ in range(concurrency)]
+        call = peers[0].call
+        tx = call("begin")["tx"]
+        subjects = [call("create", tx=tx, kind="function", payload=function(ARG))["id"]
+                    for _ in range(concurrency + 1)]
+        base = call("commit", tx=tx)["committed"]
+        shared = subjects[0]
+        older = call("begin")["tx"]
+        call("mutate", tx=older, id=shared, body=["add", ARG, 1])
+        start = Barrier(concurrency, timeout=30)
+
+        def claim(i):
+            args = dict(id=shared, owner=f"agent-{i}", if_base=base,
+                        request_id=f"shared-{i}", ttl_ms=30_000)
+            start.wait()
+            result = peers[i].rpc("tools/call", {"name": "graph.claim", "arguments": args})
+            return args, result
+
+        with ThreadPoolExecutor(concurrency) as pool:
+            started = time.perf_counter_ns()
+            raced = list(pool.map(claim, range(concurrency)))
+            contention_ms = (time.perf_counter_ns() - started) / 1e6
+        print(json.dumps({"clients": concurrency, "samples": 1,
+                          "contending_claim_wall_ms": contention_ms}))
+        winners = [(args, result["structuredContent"]) for args, result in raced
+                   if not result["isError"]]
+        assert len(winners) == 1, raced
+        args, granted = winners[0]
+        assert granted == call("claim", **args) and granted["status"] == "active"
+        assert call("claim", error=True, **dict(args, ttl_ms=2))["error"] == "claim_conflict"
+
+        def disjoint(i):
+            return peers[i].call("claim", id=subjects[i + 1], owner=f"agent-{i}",
+                                 if_base=base, request_id=f"disjoint-{i}", ttl_ms=30_000)
+
+        with ThreadPoolExecutor(concurrency) as pool:
+            claimed = list(pool.map(disjoint, range(concurrency)))
+        assert len({receipt["claim"] for receipt in claimed}) == concurrency
+        for receipt in claimed:
+            call("claim_release", **{key: receipt[key] for key in ("id", "owner", "claim")})
+        owners = call("work", snapshot=base, ids=subjects)
+        assert len(owners["groups"]) == len(subjects)
+        entry = next(row for row in owners["items"] if row["id"] == shared)
+        assert entry["owner"] == granted["owner"] and "claim" not in entry
+
+        request = dict(id=shared, owner=granted["owner"], claim=granted["claim"])
+        assert call("commit", tx=older, error=True)["error"] == "claim_conflict"
+        assert call("history")["head"] == base
+        assert call("query", tx=older, id=shared)["payload"]["body"] == ["add", ARG, 1]
+        call("abort", tx=older)
+        protected = call("begin")["tx"]
+        write = dict(id=shared, body=["add", ARG, 1])
+        refused = call("mutate", tx=protected, error=True, **write)
+        assert refused["error"] == "claim_conflict", refused
+        call("abort", tx=protected)
+        fenced = call("begin", claims=[request])["tx"]
+        call("mutate", tx=fenced, **write)
+        refused = call("mutate", tx=fenced, id=subjects[1], body=0, error=True)
+        assert refused["error"] == "claim_scope", refused
+        renewal = dict(request, request_id="renew-shared", ttl_ms=30_000)
+        renewed = call("claim_renew", **renewal)
+        assert renewed == call("claim_renew", **renewal)
+        assert call("claim_release", **request) == call("claim_release", **request)
+        takeover = call("claim", id=shared, owner="replacement", if_base=base,
+                        request_id="replace", ttl_ms=30_000)
+        assert takeover["claim"] != request["claim"]
+        assert call("claim", **args)["status"] == "superseded"
+        assert call("commit", tx=fenced, error=True)["error"] == "claim_stale"
+        assert call("query", id=shared)["payload"]["body"] == ARG
+        call("abort", tx=fenced)
+
+        # A dead client leaves a bounded reservation, not a held DB lock.
+        orphan = Client(server, db, "--no-mutation-testing")
+        orphaned = orphan.call("claim", id=subjects[1], owner="crashed", if_base=base,
+                               request_id="orphan", ttl_ms=1000)
+        orphan.process.kill()
+        orphan.process.wait(timeout=10)
+        orphan.process.stdin.close()
+        orphan.process.stdout.close()
+        delay = orphaned["expires_at_ms"] / 1000 - time.time()
+        if delay > 0:
+            time.sleep(delay + 0.02)
+        orphan_request = {key: orphaned[key] for key in ("id", "owner", "claim")}
+        assert call("claim_renew", request_id="late", ttl_ms=1000, error=True,
+                    **orphan_request)["error"] == "claim_stale"
+        replacement = call("claim", id=subjects[1], owner="replacement", if_base=base,
+                           request_id="after-crash", ttl_ms=30_000)
+        new_fence = {key: replacement[key] for key in ("id", "owner", "claim")}
+        tx = call("begin", claims=[new_fence])["tx"]
+        call("mutate", tx=tx, id=subjects[1], body=["add", ARG, 1])
+        next_head = call("commit", tx=tx)["committed"]
+        assert call("execute", id=subjects[1], args=[2])["result"] == 3
+        assert call("begin", claims=[new_fence], error=True)["error"] == "claim_stale"
+        assert call("claim", id=subjects[1], owner="stale-base", if_base=base,
+                    request_id="stale-base", ttl_ms=1000, error=True)["error"] == "conflict"
+        surviving = {key: takeover[key] for key in ("id", "owner", "claim")}
+        assert call("begin", claims=[surviving])["base"] == next_head

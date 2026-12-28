@@ -74,6 +74,7 @@ struct SessionOptions {
   std::optional<ApplicationHost> application{};
   std::filesystem::path liveStore{};
   bool mutationTesting = true;
+  std::filesystem::path experimentStore{};
 };
 
 // Add bounded test-quality feedback to a successful authoring report. A
@@ -99,7 +100,8 @@ public:
     SnapshotID snapshot;
     std::optional<SnapshotID> from;
   };
-  static std::optional<SnapshotPins> pinnedSnapshots(std::string_view operation, const Value &args);
+  static std::optional<SnapshotPins> pinnedSnapshots(std::string_view operation,
+                                                     const Value &args);
   static std::optional<SnapshotID> pinnedRead(std::string_view operation, const Value &args);
   static bool workspaceOperation(std::string_view operation);
 
@@ -145,7 +147,11 @@ private:
   Snapshot view(const Value &args);
   Value edit(std::string_view operation, const Value &args);
   Value refactor(const Value &args);
-  Value merge(const Value &args);
+  Value merge(std::string_view operation, const Value &args);
   Value publish(const Value &args);
+  Value workflow(const Value &, const std::atomic<bool> *,
+                 std::chrono::steady_clock::time_point);
+  Value context(const Value &);
+  std::optional<NodeID> contextSalt;
 };
 } // namespace graphc

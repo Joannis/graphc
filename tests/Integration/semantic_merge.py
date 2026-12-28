@@ -465,6 +465,70 @@ def limits(call):
     call("abort", tx=tx)
 
 
+def reviewed_merge(server, db):
+    with Client(server, db) as reviewer:
+        call = reviewer.call
+        base = seed(call)
+        call("branch", name="candidate", snapshot=base)
+
+        def edit(branch, subject, body):
+            tx = call("begin", branch=branch)["tx"]
+            call("mutate", tx=tx, id=subject, body=body)
+            return call("commit", tx=tx)["committed"]
+
+        source = edit("candidate", RIGHT, ["mul", ARG, 8])
+        target = edit("main", LEFT, ["mul", ARG, 5])
+        assert call("work", ids=[LEFT, CALL, RIGHT], snapshot=target)["groups"] == [
+            [LEFT, CALL], [RIGHT]]
+
+        def pins(begin, source_commit):
+            return dict(tx=begin["tx"], source="candidate", if_source=source_commit,
+                        if_base=begin["base"], if_target=begin["snapshot"])
+
+        tools = "graph.begin,graph.merge_preview,graph.abort,graph.diff"
+        with Client(server, db, "--tools", tools) as author:
+            params = pins(author.call("begin"), source)
+            before = author.call("diff", tx=params["tx"])
+            review = author.call("merge_preview", **params)
+            assert review["staged"] == 0 and review["ok"]
+            assert author.call("diff", tx=params["tx"]) == before
+            assert "graph.merge_reviewed" not in {
+                tool["name"] for tool in author.rpc("tools/list", {})["tools"]}
+            try:
+                author.call("merge_reviewed", if_review=review["review"], **params)
+            except AssertionError as rejected:
+                assert rejected.args[0]["error"]["message"] == "Unknown tool: graph.merge_reviewed"
+            else:
+                raise AssertionError("author session unexpectedly accepted integration")
+            author.call("abort", tx=params["tx"])
+
+        params = pins(call("begin"), source)
+        staged = call("merge_reviewed", if_review=review["review"], **params)
+        assert staged["verification"]["ok"] and staged["staged"] == 1
+        source = edit("candidate", RIGHT, ["mul", ARG, 9])
+        stale = call("commit", tx=params["tx"], error=True)
+        assert stale["error"] == "conflict" and call("history")["head"] == target
+        call("abort", tx=params["tx"])
+        params = pins(call("begin"), source)
+        assert call("merge_reviewed", if_review=review["review"], error=True, **params)["error"] == "conflict"
+        review = call("merge_preview", **params)
+        call("merge_reviewed", if_review=review["review"], **params)
+        assert call("commit", tx=params["tx"])["snapshot"] == review["candidate"]
+        assert call("execute", id=LEFT, args=[3])["result"] == 15
+        assert call("execute", id=RIGHT, args=[3])["result"] == 27
+
+        call("branch", name="cross-edges")
+        source = edit("cross-edges", LEFT, ["mul", ARG, 6])
+        target = call("begin")
+        call("mutate", tx=target["tx"], id=CALL, body=["call", LEFT, ARG])
+        draft = call("diff", tx=target["tx"])
+        blocked = call("merge_preview", error=True, tx=target["tx"], source="cross-edges",
+                       if_source=source, if_base=target["base"], if_target=draft["snapshot"])
+        assert blocked["conflict_details"] == [dict(id=LEFT, against=CALL,
+                                                   reason="changed_dependency", dependency=LEFT)]
+        assert call("diff", tx=target["tx"]) == draft
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=Path("build/dev"))
@@ -487,6 +551,7 @@ def main():
             limits(agent.call)
         with Client(server, Path(work) / "guarded.sqlite", "--allow-spec-changes") as agent:
             guarded_move(agent.call)
+        reviewed_merge(server, Path(work) / "reviewed.sqlite")
 
 
 if __name__ == "__main__":

@@ -90,6 +90,7 @@ for embedding, protected interfaces and release evidence.
 
 | If you want to… | Start here |
 | --- | --- |
+| Explore a graph and review drafts locally | [GraphC Studio](studio/README.md) |
 | Integrate a coding agent | [MCP guide](#use-graphc-with-mcp), [agent API](docs/agents.md) |
 | Learn the language and standard library | [Language and verification](docs/language-and-verification.md), [stdlib](docs/stdlib.md) |
 | Build a checked application | [Construction guide](docs/construction.md), [examples below](#start-a-source-application) |

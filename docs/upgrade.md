@@ -1,7 +1,7 @@
 # Upgrading a GraphC workspace
 
 GraphC 0.2.0 is a development build. These instructions also apply to
-earlier development builds with schema 6. Keep the previous installation
+earlier development builds with schemas 1 through 7. Keep the previous installation
 and an untouched backup until you have checked your applications.
 
 ## Move a store
@@ -10,7 +10,7 @@ and an untouched backup until you have checked your applications.
    copy with SQLite's backup API. The example below opens the source read-only
    and creates a new file in a private directory. It includes committed WAL data.
 2. Open the copy with the new compiler. This upgrades recognized GraphC
-   schemas 1 through 6 to schema 7 automatically. A command that only inspects
+   schemas 1 through 7 to schema 8 automatically. A command that only inspects
    the program can still upgrade the database on open. The older compiler
    cannot open the migrated file.
 3. Compare the selected branch and snapshot digest with the old program.
@@ -202,7 +202,7 @@ Run `graphc version` to see the build's compatibility settings.
 | Field | 0.2.0 value | Meaning |
 | --- | --- | --- |
 | `llvm`, `mlir` | 22.1.8 | Exact upstream toolchain |
-| `store_schema` | 7 | SQLite schema after migration |
+| `store_schema` | 8 | SQLite schema after migration |
 | `semantics` | 15 | Typed operation and effect semantics |
 | `object_abi` | 9 | Generated code calling conventions |
 | `worker_protocol` | 11 | Compiler to execution worker messages |

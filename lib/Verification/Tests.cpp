@@ -1,6 +1,7 @@
 #include "../Packages/ObligationSummary.h"
 #include "../Semantics/Sites.h"
 #include "Analysis.h"
+#include "Engineering.h"
 #include "Evaluations.h"
 #include "Optimization.h"
 #include "Sampling.h"
@@ -417,6 +418,7 @@ void registerVerification(Engine &engine, const Target &target, const Runner &ru
   packages::obligations::registerQueries(engine);
   library::registerQueries(engine, target, solver);
   detail::pgo::registerQueries(engine, target, runner, solver);
+  detail::engineering::registerQueries(engine, target, runner);
   detail::registerBehavior(engine, solver);
   detail::registerAdequacy(engine, solver);
   detail::registerCertificates(engine);

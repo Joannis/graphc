@@ -18,6 +18,9 @@
   independently of which objects or evidence happen to be cached.
 - A merge requires a unique best common ancestor. Stage bindings and source
   parents together. Ambiguous changes and failed checks leave both untouched.
+  A [reviewed merge](rfcs/0161-agent-coordination.md) pins the staged bindings,
+  launch policy and source branch head through publication. Check function
+  claim fences again in the same writer transaction as the branch head.
 - Hash inputs have explicit domains and versions. Sort unordered collections and preserve
   order where it carries semantics. Keep paths, timestamps, allocation order and comments
   out of semantic identities.

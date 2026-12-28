@@ -475,8 +475,7 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
           *entryObject = object.bytes;
         return std::move(object.bytes);
       },
-      stream, profile, grid ? grid->deadline : deadline, cancel,
-      grid != nullptr);
+      stream, profile, grid ? grid->deadline : deadline, cancel, grid != nullptr);
 }
 } // namespace
 
@@ -490,7 +489,8 @@ Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,
                           std::string *entryObject, const Input *input,
                           std::vector<std::string> *outputs, const ObjectPins *verified,
                           ExternalCalls calls, std::vector<MemoryReport> *memory,
-                          const std::atomic<bool> *cancel, steady_clock::time_point deadline) const {
+                          const std::atomic<bool> *cancel,
+                          steady_clock::time_point deadline) const {
   return runChecked(*this, e, id, cases, entryObject, input, outputs, verified, calls, memory,
                     nullptr, nullptr, nullptr, cancel, deadline);
 }
@@ -498,8 +498,11 @@ Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,
 Array Runner::profileRows(Engine &engine, NodeID subject, std::span<const Row> rows,
                           size_t repetitions, std::vector<uint64_t> &nanoseconds) const {
   Measurement profile{repetitions};
-  auto results = runChecked(*this, engine, subject, rows, nullptr, nullptr, nullptr, nullptr,
-                            {}, nullptr, nullptr, &profile);
+  const auto &control = engine.invocation();
+  control.check();
+  auto results =
+      runChecked(*this, engine, subject, rows, nullptr, nullptr, nullptr, nullptr, {},
+                 nullptr, nullptr, &profile, nullptr, control.cancel, control.deadline);
   if (profile.samples.size() != ProfileSamples)
     throw Error("worker", "incomplete workload measurement", subject.str());
   nanoseconds = std::move(profile.samples);
@@ -532,11 +535,14 @@ StreamResult Runner::stream(Engine &e, NodeID id, const Value &state, StreamRead
 Array Runner::executeMany(Context &ctx, NodeID id, std::span<const Array> cases,
                           const Input *input, std::vector<std::string> *outputs,
                           const Value *replay, std::vector<MemoryReport> *memory) const {
+  const auto &control = ctx.invocation();
+  control.check();
   return executeClosure(
       *this, id, readSignature(ctx, id), borrowRows(id, cases), input, outputs,
       ExternalCalls{.replay = replay}, memory,
       [&](std::string_view name) { ctx.event(name); }, [&](NodeID n) { return ctx.read(n); },
       [&](NodeID n) { return readSignature(ctx, n, true); },
-      [&](NodeID n) { return ctx.query("compile", n); });
+      [&](NodeID n) { return ctx.query("compile", n); }, nullptr, nullptr, control.deadline,
+      control.cancel);
 }
 } // namespace graphc

@@ -1,5 +1,6 @@
 #include "../Library/Templates.h"
 #include "Analyses.h"
+#include "Coordination.h"
 #include "Internal.h"
 #include "Library.h"
 #include "Structural.h"
@@ -367,6 +368,10 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
   if (!options.tools.all() && !options.tools.includes(op))
     throw Error("operation", "graph operation unavailable in this session");
   api::validate(op, args);
+  if (op == "graph.workflow")
+    return workflow(args, cancel, deadline);
+  if (op == "graph.context")
+    return context(args);
   if (op.starts_with("graph.app_")) {
     if (op == "graph.app_run") {
       outputs.clear();
@@ -406,6 +411,11 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
       throw Error("output", "digest not present in the last execution of this session");
     return output->second.page(args.find("offset") ? args.at("offset").integer() : 0);
   }
+  if (op == "graph.experiment")
+    return api::engineeringExperiment(store, options, args, cancel, deadline);
+  if (op == "graph.claim" || op == "graph.claim_renew" || op == "graph.claim_release" ||
+      op == "graph.work")
+    return api::coordinate(store, op, args);
   if (op == "graph.describe")
     return api::describe(options, args);
   if (op == "graph.requirements") {
@@ -428,6 +438,9 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
     for (const auto &rule : policy.analyses())
       if (!filter || *filter == rule.id)
         page.append([&] { return rule.value(); });
+    for (const auto &rule : policy.budgets())
+      if (!filter || *filter == rule.id)
+        page.append([&] { return rule.document; });
     return std::move(page).finish(std::move(header));
   }
   if (op == "graph.begin") {
@@ -435,6 +448,7 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
       throw Error("limit", "at most 16 open transactions");
     auto branch = api::text(args, "branch", "main");
     auto tx = std::make_unique<Transaction>(store.begin(branch));
+    api::attachClaims(*tx, args);
     auto token = NodeID::random().str();
     Object result{{"tx", token},
                   {"branch", branch},
@@ -459,8 +473,8 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
     return refactor(args);
   if (op == "graph.commit")
     return publish(args);
-  if (op == "graph.merge")
-    return merge(args);
+  if (op == "graph.merge" || op == "graph.merge_preview" || op == "graph.merge_reviewed")
+    return merge(op, args);
   if (op == "graph.branches") {
     api::Page entries(args);
     for (const auto &head : store.branches()) {
@@ -514,6 +528,10 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
     return std::move(entries).finish(std::move(header));
   }
   auto snapshot = view(args);
+  if (op == "graph.verify_stage")
+    return api::verificationStage(store, snapshot, options, args, cancel, deadline);
+  if (op == "graph.budget")
+    return api::engineeringBudget(store, snapshot, options, args, {cancel, deadline});
   if (op == "graph.synthesize_spec" || op == "graph.generalize")
     return api::inference(store, snapshot, options, args, op == "graph.generalize");
   if (op == "graph.repair")
@@ -526,7 +544,8 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
       throw Error("operation", "staging mutation tests requires graph.batch");
     auto result = api::mutationTest(store, snapshot, options, args).object();
     if (stage && !result.at("changes").array().empty()) {
-      (void)call("graph.batch", Object{{"tx", args.at("tx")}, {"changes", result.at("changes")}});
+      (void)call("graph.batch",
+                 Object{{"tx", args.at("tx")}, {"changes", result.at("changes")}});
       result["staged"] = true;
     }
     return result;
@@ -606,7 +625,7 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
   }
   if (op == "graph.verify" && args.find("module")) {
     auto root = api::id(args, "module");
-    Engine engine(store, moduleSnapshot(snapshot, root), options.cache);
+    Engine engine(store, moduleSnapshot(snapshot, root), options.cache, {cancel, deadline});
     auto report = api::run(engine, options, op, args).object();
     auto baseline = store.predecessor(snapshot);
     reportMutationTests(report, engine.view(), baseline ? &*baseline : nullptr, options,
@@ -655,7 +674,7 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
   if (!api::analysisQuery(op).empty() || op == "graph.information_flow" ||
       op == "graph.adapter_plan" || op == "graph.compile" || op == "graph.verify" ||
       op == "graph.release_plan" || op == "graph.counterexamples" || op == "graph.smt") {
-    Engine engine(store, snapshot, options.cache);
+    Engine engine(store, snapshot, options.cache, {cancel, deadline});
     auto result = api::run(engine, options, op, args);
     if (op == "graph.verify") {
       auto baseline = store.predecessor(snapshot);

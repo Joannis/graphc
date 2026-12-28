@@ -80,6 +80,10 @@ def compare_packages(root, db, info):
         rebuilt = run("build", db, *opts, "--no-cache", "--library", fresh)
         assert rebuilt["archive_digest"] == built["archive_digest"]
         assert rebuilt["stats"]["compilation_executions"] == 2 and files(fresh) == package
+        repeated = root / ("repeat-" + triple)
+        warm = run("build", db, *opts, "--library", repeated)
+        assert warm["archive_executions"] == 0 and warm["archive_reused"] == 1, warm
+        assert warm["archive_digest"] == built["archive_digest"] and files(repeated) == package
         assert run("build", db, *opts, "--library", directory, status=1)["error"] == "file"
         assert files(directory) == package
         if triple != info["target"]:
@@ -92,6 +96,7 @@ def client_test(root, db, inc, policy):
     path = root / "reviewed library"
     result = run("build", db, *policy, "--entry", "twice", "--library", path)
     assert result["units"] == 2 and result["stats"]["query_executions"] == 0
+    assert result["archive_executions"] == 1 and not result["archive_reused"], result
     (path / "client.c").write_bytes((examples / "twice.c").read_bytes())
     assert native(build_client(path, cc, "c11", "client.c", "graphc_guards.c")) == "42"
     scoped = root / "inc"
@@ -99,6 +104,9 @@ def client_test(root, db, inc, policy):
     assert part["entry"] == inc and part["units"] == 1
     assert part["archive_digest"] != result["archive_digest"]
     assert part["public_interface"] == result["public_interface"]
+    unreviewed = run("build", db, "-O2", "--entry", "twice", "--library", root / "unreviewed-library")
+    assert unreviewed["archive_executions"] == 0 and unreviewed["archive_reused"] == 1, unreviewed
+    assert unreviewed["archive_digest"] == result["archive_digest"]
     source = (scoped / "graphc.h").read_text()
     assert "graphc_export_inc" in source and "graphc_export_twice" not in source
 

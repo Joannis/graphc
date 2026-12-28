@@ -92,8 +92,32 @@ with tempfile.TemporaryDirectory() as directory:
     changed = deepcopy(graph)
     changed["changes"][0]["args"]["payload"]["body"] = ["sub", ["arg", 0], -1]
     consume("transitive-callee", set(), changed)
+    changed = deepcopy(graph)
+    changed["changes"][0]["args"]["payload"]["interface"]["params"].append("i64")
+    changed["changes"][1]["args"]["payload"]["body"] = [
+        "call", increment, ["call", increment, ["arg", 0], 0], 0]
+    changed["changes"][2]["args"]["args"].append(0)
+    signature = consume("signature", set(), changed)
     consume("optimization", set(), options=["-O2"])
+    host = consume("host-cpu", set(), options=["-Ohost"])
     consume("runtime-limit", set(), options=["--timeout-ms", "12000"])
+
+    # Changes in the selected signature and CPU profile must agree with fresh
+    # processing, while a different coverage rule may reuse the same test data.
+    for db, options in [(signature, ()), (host, ("-Ohost",))]:
+        current = run("verify", db, *policy, *options, "--verbose")
+        assert current["stats"]["test_reused"] == len(tests), current
+        assert current["stats"]["test_executions"] == 0, current
+        fresh = run("verify", db, *policy, *options, "--verbose", "--no-cache")
+        assert fresh["results"] == current["results"], (current, fresh)
+        assert fresh["stats"]["test_executions"] == len(tests), fresh
+    tested = ("--policy", "tested", "--verbose")
+    changed_policy = run("verify", warm, *tested, status=2)
+    fresh_policy = run("verify", warm, *tested, "--no-cache", status=2)
+    assert changed_policy["stats"]["test_reused"] == len(tests), changed_policy
+    for field in ("diagnostics", "results"):
+        assert changed_policy[field] == fresh_policy[field]
+    assert any(row["error"] == "missing_test" for row in changed_policy["diagnostics"])
 
     # Passing empirical observations must not discharge failed or unresolved proofs.
     changed = deepcopy(graph)

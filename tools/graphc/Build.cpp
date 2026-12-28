@@ -60,10 +60,42 @@ Input readInput() {
 }
 
 namespace {
+std::pair<std::string, bool> libraryArchive(Store &store, const Engine &build,
+                                            const Target &target, const Value &policy,
+                                            std::span<const CompiledUnit> units,
+                                            std::string_view pin) {
+  constexpr size_t ArchiveLimit = 16 * 1024 * 1024;
+  if (build.cacheMode() != CacheMode::Persistent || units.size() > 4096 ||
+      pin.size() > ArchiveLimit)
+    return {staticLibrary(target, units, pin), false};
+  size_t remaining = ArchiveLimit - pin.size();
+  Array objects;
+  for (const auto &unit : units) {
+    if (unit.object.size() > remaining)
+      return {staticLibrary(target, units, pin), false};
+    remaining -= unit.object.size();
+    objects.emplace_back(Array{unit.id.str(), unit.digest.hex()});
+  }
+  Engine cache(store, build.view());
+  // The checked, materialized inputs are supplied by this build and pinned by
+  // digest. No paths, caller-provided bytes or host linker enter this recipe.
+  cache.define("native_archive", GRAPHC_NATIVE_ARCHIVE_VERSION,
+               Object{{"target", target.identity()}, {"policy", policy}},
+               [&](Context &ctx, NodeID, const Value &) {
+                 auto bytes = staticLibrary(target, units, pin);
+                 if (bytes.size() > ArchiveLimit)
+                   ctx.nonReusable();
+                 return bytes;
+               });
+  auto result = cache.run("native_archive", units.front().id,
+                          Array{std::move(objects), hash("blob", pin).hex()});
+  return {std::move(result.bytes), cache.stats("native_archive").reused > 0};
+}
+
 Object emit(const std::filesystem::path &directory, bool library,
             const std::vector<std::string> &languages, const std::vector<CompiledUnit> &units,
-            Engine &engine, const Target &target, Digest digest, const ExportTable &exports,
-            const Array &resolutions) {
+            Store &store, Engine &engine, const Target &target, const Value &policy,
+            Digest digest, const ExportTable &exports, const Array &resolutions) {
   const auto &snapshot = engine.view();
   // Validate all host adapters before creating any files or directories.
   auto declarations = cHeader(engine, units);
@@ -110,12 +142,13 @@ Object emit(const std::filesystem::path &directory, bool library,
       pin = interfacePin(target, binding.at("pin").string());
       header["binding"] = std::move(binding);
     }
-    auto archive = staticLibrary(target, units, pin);
+    auto [archive, reused] = libraryArchive(store, engine, target, policy, units, pin);
     packaged["archive_digest"] = hash("static-library", archive).hex();
     packaged["archive_bytes"] = archive.size();
     header.insert(packaged.begin(), packaged.end());
     header["archive"] = "libgraphc.a";
-    packaged["archive_executions"] = 1;
+    packaged["archive_executions"] = reused ? 0 : 1;
+    packaged["archive_reused"] = reused ? 1 : 0;
     files["libgraphc.a"] = std::move(archive);
   }
   std::map<NodeID, Array> aliases;
@@ -483,8 +516,10 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       result["tasks"] = describeTasks(tasks);
   }
   if (build.output)
-    result.merge(emit(*build.output, build.library, build.bindings, units, engine,
-                      options.target, digest, exports, resolutions));
+    result.merge(emit(*build.output, build.library, build.bindings, units, store, engine,
+                      options.target,
+                      read.requirePolicy ? Value(options.policy.value()) : Value{}, digest,
+                      exports, resolutions));
   if (!build.bindings.empty())
     result["bindings"] = Array(build.bindings.begin(), build.bindings.end());
   if (!resolutions.empty())

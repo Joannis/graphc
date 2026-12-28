@@ -175,7 +175,7 @@ add_library(graphc_verification lib/Verification/Observation.cpp
   lib/Packages/Manifest.cpp lib/Packages/Resolve.cpp lib/Packages/Package.cpp
   lib/Packages/AdapterTrust.cpp lib/Packages/Wrappers.cpp lib/Packages/NativeImports.cpp
   lib/Packages/Upgrade.cpp lib/Packages/Native.cpp lib/Packages/Lifetimes.cpp lib/Packages/Classifications.cpp lib/Packages/Obligations.cpp lib/Packages/ObligationSummary.cpp
-  lib/Verification/Policy.cpp lib/Verification/Requirements.cpp lib/Verification/AnalysisPolicy.cpp
+  lib/Verification/Policy.cpp lib/Verification/Engineering.cpp lib/Verification/Requirements.cpp lib/Verification/AnalysisPolicy.cpp
   lib/Verification/Assertions.cpp lib/Verification/Component.cpp
   lib/Verification/Tests.cpp lib/Verification/Sampling.cpp
   lib/Verification/Invariants.cpp
@@ -208,7 +208,7 @@ add_executable(graph-opt tools/graph-opt/main.cpp)
 target_link_libraries(graph-opt PRIVATE graphc_compiler)
 
 add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sources.cpp
-  lib/API/Session.cpp lib/API/Release.cpp lib/API/Differentiation.cpp lib/API/Optimization.cpp lib/API/Async.cpp lib/API/Tensor.cpp lib/API/Live.cpp lib/API/LiveStore.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
+  lib/API/Session.cpp lib/API/Workflow.cpp lib/API/Context.cpp lib/API/VerificationStage.cpp lib/API/Experiment.cpp lib/API/Release.cpp lib/API/Differentiation.cpp lib/API/Optimization.cpp lib/API/Async.cpp lib/API/Tensor.cpp lib/API/Live.cpp lib/API/LiveStore.cpp lib/API/Upload.cpp lib/API/Execute.cpp lib/API/Inspect.cpp lib/API/Edit.cpp
   lib/API/Packages.cpp lib/API/Workspace.cpp lib/API/WorkspaceGraph.cpp lib/API/WorkspaceFiles.cpp
   lib/Packages/Conformance.cpp
   lib/API/SourceBuild.cpp lib/API/Application.cpp lib/API/ApplicationSource.cpp lib/API/ApplicationBuild.cpp
