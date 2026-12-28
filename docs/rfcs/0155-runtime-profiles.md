@@ -1,4 +1,4 @@
-# RFC 0151 — CPU optimization at the session boundary
+# RFC 0155 — CPU optimization at the session boundary
 
 A trusted launcher selects -O3 (portable CPU) or -Ohost (current host only).
 The same MCP edits, checks and executions use that selection. Keep the existing
