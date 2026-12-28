@@ -1285,7 +1285,9 @@ Value describe(const SessionOptions &options, const Value &args) {
                   "Index bytes from zero, result 0..255."},
         {"expression",
          "Bare numbers infer i64, u64 above INT64_MAX, or f64 for decimal and exponent "
-         "forms. Use literal for other types. Booleans are bare. Index arguments from zero."},
+         "forms. Use literal for other types. Booleans are bare. Index arguments from zero. "
+         "Example i32 comparison: [\"eq\",[\"arg\",0],[\"literal\",\"i32\",1]]. "
+         "In graph.add_test args and graph.execute inputs pass plain numbers such as [1]."},
         {"forms",
          Array{Array{"arg", 0}, Array{"input_length"}, Array{"byte", "index"},
                Array{"emit", "byte"}, Array{"emit_text", "static UTF-8 string"},

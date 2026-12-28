@@ -470,8 +470,10 @@ struct Checker {
       arity(3);
       auto condition = check(a[1], depth + 1), yes = check(a[2], depth + 1),
            no = check(a[3], depth + 1);
-      expect(condition.type == Bool && yes.type == no.type,
-             "if requires a bool and matching branches");
+      expect(condition.type == Bool,
+             "if requires a bool condition, got " + std::string(name(condition.type)));
+      expect(yes.type == no.type,
+             "if branches must match: " + std::string(name(yes.type)) + " vs " + std::string(name(no.type)));
       return {Op::If, yes.type, 0, {}, {std::move(condition), std::move(yes), std::move(no)}};
     }
     if (op == "assert") {
@@ -494,7 +496,30 @@ struct Checker {
         continue;
       arity(2);
       auto lhs = check(a[1], depth + 1), rhs = check(a[2], depth + 1);
-      expect(lhs.type == rhs.type, "mismatched operand types for " + op);
+      if (lhs.type != rhs.type) {
+        std::string msg = "mismatched operand types for " + op + ": " +
+                          std::string(name(lhs.type)) + " vs " + std::string(name(rhs.type));
+        auto canRetypeLiteral = [](const Value &value, const Type &target) {
+          if (!target.numeric() ||
+              !(std::holds_alternative<int64_t>(value.data) ||
+                std::holds_alternative<uint64_t>(value.data) ||
+                std::holds_alternative<double>(value.data)))
+            return false;
+          try {
+            target.validate(value);
+            return true;
+          } catch (const Error &) {
+            return false;
+          }
+        };
+        if (tag >= Op::Eq && tag <= Op::Ge) {
+          if (canRetypeLiteral(a[1], rhs.type))
+            msg += "; use [\"literal\", \"" + std::string(name(rhs.type)) + "\", ...]";
+          else if (canRetypeLiteral(a[2], lhs.type))
+            msg += "; use [\"literal\", \"" + std::string(name(lhs.type)) + "\", ...]";
+        }
+        expect(false, msg);
+      }
       expect(!lhs.type.indirect(), "opaque descriptors cannot be compared as values");
       if (tag == Op::And || tag == Op::Or)
         expect(lhs.type == Bool, op + " requires bool");
