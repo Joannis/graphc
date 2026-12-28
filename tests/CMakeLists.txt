@@ -530,6 +530,12 @@ set_tests_properties(invalidation.semantic_merge PROPERTIES TIMEOUT 240)
 add_test(NAME invalidation.structured COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Invalidation/structured.py $<TARGET_FILE:graph-mcp> --paged --optimized)
 set_tests_properties(invalidation.programs invalidation.structured PROPERTIES TIMEOUT 240)
+add_test(NAME api.compact_mcp COMMAND ${Python3_EXECUTABLE} -B
+  ${PROJECT_SOURCE_DIR}/benchmarks/compact_mcp/run.py --bin $<TARGET_FILE_DIR:graph-mcp>)
+add_test(NAME api.compact_mcp_errors COMMAND ${Python3_EXECUTABLE} -B
+  ${PROJECT_SOURCE_DIR}/benchmarks/compact_mcp/test_channel.py --bin $<TARGET_FILE_DIR:graph-mcp>)
+set_tests_properties(api.compact_mcp api.compact_mcp_errors PROPERTIES TIMEOUT 180)
+
 add_test(NAME api.structured COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples/agent.py --bin $<TARGET_FILE_DIR:graph-mcp> --structured-only)
 set_tests_properties(api.structured PROPERTIES TIMEOUT 120)

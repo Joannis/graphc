@@ -1,6 +1,7 @@
 # GraphC benchmarks
 
 See [measured results](RESULTS.md) for the hardware, revision IDs and workload limits.
+See the [compact MCP fixture](compact_mcp/README.md) for scripted edits with fresh verification.
 
 Build the release preset with tests enabled, or set `GRAPHC_BUILD_BENCHMARKS=ON`.
 Each size, topology and worker count uses a fresh process, a temporary SQLite
