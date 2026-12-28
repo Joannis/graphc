@@ -515,6 +515,9 @@ set_tests_properties(invalidation.programs invalidation.structured PROPERTIES TI
 add_test(NAME api.structured COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples/agent.py --bin $<TARGET_FILE_DIR:graph-mcp> --structured-only)
 set_tests_properties(api.structured PROPERTIES TIMEOUT 120)
+add_test(NAME api.runtime_profiles COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/runtime_profiles.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.runtime_profiles PROPERTIES TIMEOUT 180)
 add_test(NAME api.tuning COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/tuning.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.tuning PROPERTIES TIMEOUT 180)

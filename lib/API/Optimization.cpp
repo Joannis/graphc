@@ -476,7 +476,33 @@ Value tuning(Store &store, const Snapshot &snapshot, const SessionOptions &optio
   registerVerification(engine, options.target, options.runner, options.solver);
   auto subject = id(args);
   (void)library::checkResolutions(engine, options.policy, subject);
-  auto result = cycle(store, engine, options, subject, args.at("request"));
+  // An ID-only request uses direct regression inputs, never live arguments.
+  // Leave the policy, equivalence proof, review and revision pinning intact.
+  Value request = args.find("request") ? args.at("request") : Value(Object{});
+  size_t examples = 0;
+  if (!request.find("windows") && !request.find("profiles") && !flag(request, "rollback")) {
+    auto sig = readSignature(snapshot, subject, true);
+    if (sig.effects != Effects{} || !sig.capabilities.empty())
+      throw Error("profile", "automatic tuning requires a pure function");
+    Array windows[2];
+    for (auto key : obligationsFor(snapshot, subject)) {
+      auto &node = snapshot.at(key);
+      if (node.kind != NodeKind::Test || !node.payload.find("expected") ||
+          !node.payload.find("args") || id(node.payload, "subject") != subject)
+        continue;
+      windows[examples % 2].push_back(node.payload.at("args"));
+      if (++examples == 64)
+        break;
+    }
+    if (examples < 2)
+      throw Error("profile", "add two direct examples or supply request.windows");
+    auto fields = request.object();
+    fields["windows"] = Array{std::move(windows[0]), std::move(windows[1])};
+    request = std::move(fields);
+  }
+  auto result = cycle(store, engine, options, subject, request);
+  if (examples)
+    result["test_examples"] = examples;
   result["stats"] = statistics(engine, flag(args, "verbose"));
   result["snapshot"] = snapshot.digest().hex();
   return result;

@@ -6,14 +6,14 @@
 #include "graphc/Lowering/Tensor.h"
 #include <algorithm>
 #include <array>
+#include <llvm/ADT/StringMap.h>
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
-#include <llvm/Passes/PassBuilder.h>
-#include <llvm/ADT/StringMap.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
+#include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Target/TargetMachine.h>
@@ -151,6 +151,10 @@ std::string emitObject(std::string_view text, NodeID id, const Target &target) {
       fail->addFnAttr(llvm::Attribute::NoReturn);
       fail->addFnAttr(llvm::Attribute::Cold);
     }
+    // The isolated worker has no ambient libc symbol resolution.
+    for (auto &fn : *module)
+      if (!fn.isDeclaration())
+        fn.addFnAttr("no-builtins");
     llvm::PipelineTuningOptions tuning;
     tuning.LoopVectorization = true;
     tuning.SLPVectorization = true;
@@ -196,7 +200,9 @@ void registerCompiler(Engine &engine, const Target &target) {
                   });
   engine.define("llvm_ir", GRAPHC_IR_VERSION, target.identity(),
                 [target](Context &ctx, NodeID id, const Value &) {
-                  return lowerMLIR(ctx.query(target.optimization >= 3 ? "runtime_mlir" : "mlir", id), id, target);
+                  return lowerMLIR(
+                      ctx.query(target.optimization >= 3 ? "runtime_mlir" : "mlir", id), id,
+                      target);
                 });
   engine.define("compile", GRAPHC_OBJECT_VERSION, target.identity(),
                 [target](Context &ctx, NodeID id, const Value &) {
@@ -204,14 +210,16 @@ void registerCompiler(Engine &engine, const Target &target) {
                 });
   if (target.optimization < 3)
     detail::ResultIndex::enable(
-      engine, "objects", "6",
-      {"type_layout", "constant_value", "type_check", "mlir", "llvm_ir", "compile"});
+        engine, "objects", "6",
+        {"type_layout", "constant_value", "type_check", "mlir", "llvm_ir", "compile"});
   engine.define(
       "reproduce", "1-" GRAPHC_MLIR_VERSION GRAPHC_IR_VERSION GRAPHC_OBJECT_VERSION,
       target.identity(), [target](Context &ctx, NodeID id, const Value &) {
         auto original = ctx.query("compile", id);
         // New compiler contexts, no reuse of IR or machine code for the replica.
-        auto ir = lowerMLIR(target.optimization >= 3 ? detail::runtimeModule(ctx, id) : detail::checkedModule(ctx, id), id, target);
+        auto ir = lowerMLIR(target.optimization >= 3 ? detail::runtimeModule(ctx, id)
+                                                     : detail::checkedModule(ctx, id),
+                            id, target);
         ctx.event("reproduction_compile");
         auto replica = emitObject(ir, id, target);
         if (replica != original)

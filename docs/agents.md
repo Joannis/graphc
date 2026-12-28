@@ -2063,3 +2063,22 @@ to obtain failing arguments, then `graph.execute` to replay them. See
 
 `graph.verify` with `policy: "release"` checks integration and object reproducibility. Use verbose results
 to inspect the evidence keys. See [release semantics](rfcs/0009-release.md).
+
+### CPU performance with ordinary MCP calls
+
+Start the server once with `graph-mcp --db graph.sqlite -O3` for portable CPU
+optimization or `-Ohost` for a binary restricted to the current CPU features.
+Keep the same profile when testing and exporting. Use `graph.describe` with
+`topic: "policy"` to check `runtime_profile` and `cpu`. Existing edit, verification,
+compile and execution calls automatically use that CPU profile. No graph hints
+are required. The default and `-O2` retain independent compilation of ordinary
+functions. A strict translation policy may reject unsupported optimized code.
+Do not bypass that policy.
+
+For a pure function with two or more direct example tests, call `graph.tune`
+with its `id` alone. It uses up to 64 examples in two batches and reports
+`test_examples`. Treat these as samples. Supply representative workload
+windows for deployment decisions. Review any proposed changes before using
+the ordinary transaction flow. After adopting a proposal, pin the current
+manifest revision in `request.if_revision` for the next cycle. See
+[RFC 0155](rfcs/0155-runtime-profiles.md).

@@ -962,11 +962,11 @@ const std::vector<Method> &methods() {
        {"id", "inputs"},
        view({"request", "verbose"})},
       {"graph.tune",
-       "Verify an optimization cycle on a stable entry. Supply request.windows with two to "
-       "four input batches, profiles for replay, or rollback. Pin if_revision after "
-       "adoption.",
-       {"id", "request"},
-       view({"verbose"})},
+       "Propose a verified optimization. An id alone profiles two batches from direct "
+       "pure-function tests. Or provide request.windows, profiles or rollback. Pin "
+       "if_revision after adoption.",
+       {"id"},
+       view({"request", "verbose"})},
       {"graph.optimize",
        "Resolve a profile without remeasuring. Supply request.profile and optional digest, "
        "objective and minimum_gain_percent. Only proven replacements produce changes.",

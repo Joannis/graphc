@@ -23,7 +23,9 @@ inline Array launchFlags(bool authoring) {
           "--memory-bytes 0..134217728",
           "--solver-ms 1..60000",
           "--solver-rlimit 1..100000000",
-          "-O2", "-O3", "-Ohost",
+          "-O2",
+          "-O3",
+          "-Ohost",
           "--no-cache",
           "--no-mutation-testing",
           authoring ? "--allow-spec-changes" : "--verbose"};

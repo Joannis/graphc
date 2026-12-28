@@ -389,7 +389,7 @@ Value describe(const SessionOptions &options, const Value &args) {
     return Object{
         {"format", "graphc.profile/1"},
         {"tune",
-         "Use graph.tune with request.windows containing two to four input batches. "
+         "Call graph.tune with just id for 2-64 direct pure test cases, or supply request.windows. "
          "Pass profile options in measure. Replay using profiles instead. After adoption "
          "pin the current manifest in request.if_revision. Set rollback to restore "
          "baseline."},
@@ -1229,6 +1229,10 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"target", options.target.triple},
         {"targets", Target::triples()},
         {"optimization", options.target.optimization},
+        {"cpu", options.target.cpu},
+        {"runtime_profile", options.target.optimization == 4   ? "host"
+                            : options.target.optimization == 3 ? "portable"
+                                                               : "baseline"},
         {"cache", options.cache == CacheMode::Persistent}};
     options.policy.identify(result, "publication");
     result["require"] = describeRequirements(options.policy.global());

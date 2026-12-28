@@ -23,8 +23,8 @@ using FPredicate = arith::CmpFPredicate;
 class Materializer {
 public:
   Materializer(mlir::MLIRContext &context, const Function &fn,
-               const std::map<NodeID, Function> &wrappers)
-      : function(fn), wrappers(wrappers), b(&context),
+               const std::map<NodeID, Function> &wrappers, bool optimize = false)
+      : function(fn), wrappers(wrappers), optimize(optimize), b(&context),
         loc(mlir::NameLoc::get(b.getStringAttr(fn.id.str()))),
         module(mlir::ModuleOp::create(loc)) {}
   mlir::ModuleOp build() {
@@ -91,6 +91,7 @@ public:
 private:
   const Function &function;
   const std::map<NodeID, Function> &wrappers;
+  bool optimize;
   const Function *active = &function;
   mlir::OpBuilder b;
   mlir::Location loc;
@@ -889,7 +890,48 @@ private:
     return dispatch(command(expr.op), args, expr.type, &expr);
   }
 
+  // Only speculate loads of already-bound scalar values. On insufficient
+  // capacity or any invalid byte, replay the original writes in order so
+  // the partial output, first failing guard and its site remain identical.
+  Values emitBlock(const Expr &expr) {
+    namespace L = mlir::LLVM;
+    Values bytes;
+    auto pos = L::LoadOp::create(b, loc, b.getI64Type(), written);
+    auto count = integer(expr.inputs.size());
+    auto left = arith::SubIOp::create(b, loc, capacity, pos);
+    V ok = arith::AndIOp::create(b, loc, compare(Predicate::ule, pos, capacity),
+                                 compare(Predicate::ule, count, left));
+    for (auto &item : expr.inputs) {
+      auto value = expression(item.inputs.front()).front();
+      bytes.push_back(value);
+      ok = arith::AndIOp::create(b, loc, ok, compare(Predicate::ule, value, integer(255)));
+    }
+    auto branch = scf::IfOp::create(b, loc, ok, true);
+    mlir::OpBuilder::InsertionGuard restore(b);
+    b.setInsertionPointToStart(branch.thenBlock());
+    for (size_t i = 0; i < bytes.size(); ++i) {
+      auto index = arith::AddIOp::create(b, loc, pos, integer(i));
+      auto ptr = L::GEPOp::create(b, loc, sink.getType(), b.getI8Type(), sink,
+                                  mlir::ValueRange{index});
+      auto byte = arith::TruncIOp::create(b, loc, b.getI8Type(), bytes[i]);
+      L::StoreOp::create(b, loc, byte, ptr, 1);
+    }
+    L::StoreOp::create(b, loc, arith::AddIOp::create(b, loc, pos, count), written);
+    b.setInsertionPointToStart(branch.elseBlock());
+    for (size_t i = 0; i < bytes.size(); ++i)
+      emit(bytes[i], expr.inputs[i]);
+    return bytes;
+  }
+
   Values expression(const Expr &expr) {
+    if (optimize && expr.op == Op::Array && expr.inputs.size() >= 2 &&
+        expr.inputs.size() <= 16 && std::ranges::all_of(expr.inputs, [](const Expr &e) {
+          if (e.op != Op::Emit)
+            return false;
+          auto op = e.inputs.front().op;
+          return op == Op::Integer || op == Op::Argument || op == Op::Local;
+        }))
+      return emitBlock(expr);
     if (expr.memoryOperation())
       return collection(expr);
     auto operand = [&](size_t i) { return expression(expr.inputs.at(i)); };
@@ -1305,7 +1347,8 @@ std::string detail::runtimeModule(Context &ctx, NodeID id) {
     if (calls > 4)
       return;
     for (auto &[key, sig] : fn.callees) {
-      if (key == id || imports.contains(key) || sig.effects.memory || !sig.capabilities.empty())
+      if (key == id || imports.contains(key) || sig.effects.memory ||
+          !sig.capabilities.empty())
         continue;
       auto bytes = ctx.query("type_check", key);
       if (bytes.size() > 32768)
@@ -1336,7 +1379,7 @@ std::string detail::runtimeModule(Context &ctx, NodeID id) {
   };
   visit(visit, root, 1);
   Session session;
-  Materializer materializer(session.context, root, imports);
+  Materializer materializer(session.context, root, imports, true);
   return session.checkedText(materializer.build(), id);
 }
 
