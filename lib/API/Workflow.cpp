@@ -175,13 +175,13 @@ Value Session::repairWorkflow(const Snapshot &source, const Value &args, Object 
 
   if (!options.tools.includes("graph.preview"))
     throw Error("operation", "preparing a repair requires graph.preview");
-  PreparedPreview prepared{control, repair.isNull() ? nullptr : &repair};
+  PreparedPreview prepared{repair.isNull() ? nullptr : &repair};
   control.check();
   auto preview = edit("graph.preview",
                       Object{{"tx", tx},
                              {"changes", std::move(changes)},
                              {"limit", args.find("limit") ? args.at("limit") : 8}},
-                      &prepared);
+                      control, &prepared);
   const auto &verification = preview.at("verification");
   result["work"] = repairWork(verification.at("stats"));
   result["candidate"] = preview.at("snapshot");

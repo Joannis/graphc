@@ -708,6 +708,34 @@ TEST(Session, ReadOnlyProbeAndPermissionBoundary) {
   EXPECT_EQ(failed.at("stats").at("test_executions").integer(), 1);
   EXPECT_EQ(store.head().at(NodeID::parse(a)).payload.at("body"), x);
 }
+TEST(Session, CancelledAndExpiredProofGatedReviewsKeepTheDraftAndReview) {
+  Store store(":memory:");
+  Session api(store, {.runner = runner, .proofGatedEdits = true});
+  auto tx = api.call("graph.begin").at("tx");
+  Object draft{{"tx", tx}};
+  auto before = api.call("graph.diff", draft);
+  auto preview =
+      api.call("graph.preview", Object{{"tx", tx}, {"changes", Array{create(a, x)}}});
+  Object review{{"tx", tx}, {"review", preview.at("review")}};
+  std::atomic<bool> cancelled{true};
+  using Clock = std::chrono::steady_clock;
+  auto reject = [&](const std::atomic<bool> *flag, Clock::time_point deadline,
+                    std::string_view code) {
+    try {
+      api.call("graph.stage_review", review, flag, deadline);
+      ADD_FAILURE() << "Expected " << code;
+    } catch (const Error &error) {
+      EXPECT_EQ(error.code, code);
+    }
+    EXPECT_EQ(api.call("graph.diff", draft), before);
+  };
+  reject(&cancelled, Clock::time_point::max(), "cancelled");
+  reject(nullptr, Clock::now(), "timeout");
+  auto staged = api.call("graph.stage_review", review);
+  EXPECT_TRUE(staged.at("staged").boolean());
+  EXPECT_EQ(staged.at("snapshot"), preview.at("snapshot"));
+}
+
 TEST(Session, UnexpectedArgumentErrorListsValidNames) {
   Store store(":memory:");
   Session api(store, {runner});

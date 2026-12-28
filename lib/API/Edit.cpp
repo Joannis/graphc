@@ -281,7 +281,59 @@ std::vector<NodeID> api::stageSources(Transaction &source, const Value &batch) {
   return nodes;
 }
 
-Value Session::stageReview(const Value &args) {
+Value Session::stageEdit(std::unique_ptr<Transaction> &current,
+                         std::unique_ptr<Transaction> next, Value result,
+                         const InvocationControl &control, bool verified) {
+  if (options.proofGatedEdits) {
+    control.check();
+    if (!verified) {
+      auto before = current->preview().digest();
+      Engine engine(store, next->preview(), options.cache);
+      auto candidate = engine.view().digest();
+      Value failure;
+      size_t checked = 0;
+      if (before != candidate) {
+        registerVerification(engine, options.target, options.runner, options.solver);
+        // The ordinary proof queries validate all recorded reads, including
+        // transitive and dynamic ones. An edit list alone cannot select them.
+        for (auto id : engine.view().select({NodeKind::Contract, NodeKind::Proof})) {
+          control.check();
+          ++checked;
+          try {
+            auto evidence = checkObligation(engine, id);
+            if (evidence.status == Status::Proven)
+              continue;
+            failure = evidence.value();
+          } catch (const Error &error) {
+            failure = Object{{"obligation", id.str()},
+                             {"diagnostic", diagnostic(error.atNode(id.str()))}};
+          }
+          break;
+        }
+      }
+      Object gate{{"checked", checked}, {"stats", statistics(engine)}};
+      if (!failure.isNull()) {
+        control.check();
+        gate["failure"] = std::move(failure);
+        return Object{{"ok", false},
+                      {"staged", false},
+                      {"snapshot", before.hex()},
+                      {"candidate", candidate.hex()},
+                      {"proof_gate", std::move(gate)}};
+      }
+      std::get<Object>(result.data)["proof_gate"] = std::move(gate);
+      if (json(result).size() > 1024 * 1024)
+        throw Error("limit", "staging response exceeds 1 MiB, use a smaller batch");
+    }
+  }
+  next->checkClaims();
+  if (options.proofGatedEdits)
+    control.check();
+  current = std::move(next);
+  return result;
+}
+
+Value Session::stageReview(const Value &args, const InvocationControl &control) {
   auto &token = args.at("tx").string();
   auto pin = Digest::parse(args.at("review").string());
   if (!lastReview || lastReview->digest != pin ||
@@ -294,7 +346,8 @@ Value Session::stageReview(const Value &args) {
   request["if_review"] = pin.hex();
   if (lastReview->operation == "graph.batch" || lastReview->operation == "graph.refactor")
     request["summary_only"] = true;
-  auto result = call(lastReview->operation, std::move(request));
+  auto result =
+      call(lastReview->operation, std::move(request), control.cancel, control.deadline);
   if (auto *ok = result.find("ok"); ok && !ok->boolean())
     return result;
   lastReview.reset();
@@ -304,7 +357,8 @@ Value Session::stageReview(const Value &args) {
   return result;
 }
 
-Value Session::edit(std::string_view op, const Value &args, const PreparedPreview *prepared) {
+Value Session::edit(std::string_view op, const Value &args, const InvocationControl &control,
+                    const PreparedPreview *prepared) {
   const bool previewBatch = op == "graph.preview";
   const bool summaryOnly = api::flag(args, "summary_only");
   const auto *expected = args.find("if_review");
@@ -406,8 +460,7 @@ Value Session::edit(std::string_view op, const Value &args, const PreparedPrevie
     next->checkClaims();
   Value stats;
   {
-    Engine staging(store, snapshot, options.cache,
-                   prepared ? prepared->control : InvocationControl{});
+    Engine staging(store, snapshot, options.cache, prepared ? control : InvocationControl{});
     validateStaged(store, options, current->preview(), staging, changed, prepared != nullptr);
     stats = statistics(staging);
   }
@@ -453,13 +506,13 @@ Value Session::edit(std::string_view op, const Value &args, const PreparedPrevie
           report["verification"] =
               Object{{"ok", true}, {"stats", prepared->repair->at("stats")}};
         } else {
-          Engine engine(store, snapshot, options.cache, prepared->control);
+          Engine engine(store, snapshot, options.cache, control);
           registerVerification(engine, options.target, options.runner, options.solver);
           auto checked = verify(engine, options.policy, options.jobs);
           auto evidence = checked.value(engine, checked.ok()).object();
           api::boundReport(evidence, args);
           report["verification"] = std::move(evidence);
-          prepared->control.check();
+          control.check();
           if (!checked.ok()) {
             report.erase("review");
             return report;
@@ -468,7 +521,7 @@ Value Session::edit(std::string_view op, const Value &args, const PreparedPrevie
         details = Object{{"preview", report}, {"changes", replay}};
         if (prepared->repair)
           std::get<Object>(details.data).emplace("repair", *prepared->repair);
-        prepared->control.check();
+        control.check();
       }
       Object request;
       request["changes"] = std::move(replay);
@@ -486,11 +539,10 @@ Value Session::edit(std::string_view op, const Value &args, const PreparedPrevie
     info.emplace("caller", std::move(results.at(1)));
     info.emplace("snapshot", snapshot.digest().hex());
     info.emplace("staging_stats", std::move(stats));
-    if (!preview)
-      current = std::move(next);
-    return info;
+    if (preview)
+      return info;
+    return stageEdit(current, std::move(next), std::move(info), control);
   }
-  current = std::move(next);
   if (op == "graph.batch") {
     Object result{{"snapshot", snapshot.digest().hex()}, {"staging_stats", std::move(stats)}};
     if (summaryOnly) {
@@ -502,12 +554,12 @@ Value Session::edit(std::string_view op, const Value &args, const PreparedPrevie
     }
     if (!refs.empty())
       result["refs"] = std::move(refs);
-    return result;
+    return stageEdit(current, std::move(next), std::move(result), control);
   }
-  return std::move(results.front());
+  return stageEdit(current, std::move(next), std::move(results.front()), control);
 }
 
-Value Session::refactor(const Value &args) {
+Value Session::refactor(const Value &args, const InvocationControl &control) {
   const bool preview = !args.find("preview") || flag(args, "preview");
   const bool check = !args.find("verify") || flag(args, "verify");
   const auto &steps = args.at("steps").array();
@@ -588,14 +640,13 @@ Value Session::refactor(const Value &args) {
     lastReview.emplace(
         ReviewedEdit{review, text(args, "tx"), "graph.refactor", std::move(replay)});
   }
-  if (ok && !preview) {
-    next->checkClaims();
-    current = std::move(next);
-  }
+  if (ok && !preview)
+    return stageEdit(current, std::move(next), std::move(response), control, check);
   return response;
 }
 
-Value Session::merge(std::string_view op, const Value &args) {
+Value Session::merge(std::string_view op, const Value &args,
+                     const InvocationControl &control) {
   auto &current = draft(args);
   const auto &sourceBranch = args.at("source").string();
   const bool reviewed = op != "graph.merge";
@@ -770,16 +821,12 @@ Value Session::merge(std::string_view op, const Value &args) {
     if (store.headID(sourceBranch) != source.id() ||
         store.headID(current->branchName()) != current->base().id())
       throw Error("conflict", "reviewed merge heads changed during verification");
-    next->checkClaims();
     next->recordReviewedMerge(sourceBranch, source.id(), source.id() != base.id());
     result["staged"] = changed.size();
-  } else {
-    next->checkClaims();
-    if (source.id() != base.id())
-      next->recordMerge(source.id());
+  } else if (source.id() != base.id()) {
+    next->recordMerge(source.id());
   }
-  current = std::move(next);
-  return result;
+  return stageEdit(current, std::move(next), std::move(result), control, reviewed);
 }
 
 Value Session::publish(const Value &args) {

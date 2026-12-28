@@ -31,6 +31,9 @@
   A review digest grants no authority.
 - A transaction can only advance the branch head it observed. Failed writes leave the
   previous head readable. Old snapshots retain their original resolution.
+- Under [proof-gated editing](rfcs/0158-proof-gated-edits.md), check attached
+  proofs on the exact candidate fork before replacing the draft. Inconclusive
+  proofs or cancelled checks leave the draft and its merge parents untouched.
 - A portable component resolves dependencies within its own binding set.
   Never fill gaps from the destination. Composition cannot overwrite a
   local UUID. A draft cannot gain signing authority by projecting a subset.

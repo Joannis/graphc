@@ -96,6 +96,8 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       mcp->structuredOnly = true;
     else if (flag == "--discard-on-eof" && mcp)
       mcp->discardOnEOF = true;
+    else if (flag == "--proof-gated-edits" && mcp)
+      options.proofGatedEdits = true;
     else if (flag == "--db" && mcp && mcp->database.empty() && i + 1 < argc)
       mcp->database = pathArgument(argv[++i]);
     else if (flag == "--project" && mcp && mcp->project.empty() && i + 1 < argc)

@@ -835,7 +835,8 @@ const std::vector<Method> &methods() {
         "summary_only", "limit", "offset"}},
       {"graph.batch",
        "Stage up to 256 changes atomically. Use an array of {op,args} and omit tx in each "
-       "entry. A create or add_test ID $name declares a batch reference.",
+       "entry. A create or add_test ID $name declares a batch reference. If the launcher "
+       "requires proofs at staging, inspect proof_gate.failure on rejection.",
        {"tx", "changes"},
        {"if_review", "refs", "summary_only"}},
       {"graph.stage_review",
