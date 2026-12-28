@@ -37,6 +37,9 @@ MCP. GraphC stores program and verification data locally.
   identities, inspect failed obligations, and
   [prove a rewrite preserves behavior](#prove-a-rewrite-preserves-behavior)
   where the proof is supported. GraphC tracks which results can be reused.
+- **Find gaps in your tests.** Verification and commits run bounded
+  [mutation checks](docs/agents.md#find-gaps-in-a-test-suite) by default and
+  suggest regression tests for review. Opt out with `--no-mutation-testing`.
 - **Turn a checked program into software you can run.** Build native executables
   and libraries, build a [standalone HTTP server](#build-a-standalone-http-server),
   or explore supported WebAssembly and device targets.

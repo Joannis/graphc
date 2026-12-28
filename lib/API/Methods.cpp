@@ -65,7 +65,7 @@ std::string_view fieldType(std::string_view key) {
   if (key == "rebind" || key == "webgpu" || key == "wasm" || key == "verbose" ||
       key == "preview" || key == "summary_only" || key == "live" || key == "verify" ||
       key == "include_lock" || key == "trust_external" || key == "locked" || key == "checked" ||
-      key == "stage")
+      key == "stage" || key == "mutation_testing")
     return "boolean";
   if (key == "state" || key == "event" || key == "body" || key == "expected" ||
       key == "predicate" || key == "input" || key == "expected_output" || key == "data" ||
@@ -634,23 +634,24 @@ const std::vector<Method> &methods() {
        "Inspect operations, release pins and native assumptions before applying. Use "
        "wasm=true or webgpu=true for a browser review.",
        {},
-       {"locked", "include_lock", "verbose", "wasm", "webgpu"}},
+       {"locked", "include_lock", "verbose", "wasm", "webgpu", "mutation_testing"}},
       {"graph.app_install",
        "Verify and install the application sources and exact dependencies into the project "
        "store. Requires specification access.",
        {},
-       {"if_review", "locked", "include_lock", "verbose"}},
+       {"if_review", "locked", "include_lock", "verbose", "mutation_testing"}},
       {"graph.app_test",
        "Check an application in a detached graph. Never loads a native adapter or opens a "
        "listener.",
        {},
-       {"locked", "include_lock", "verbose"}},
+       {"locked", "include_lock", "verbose", "mutation_testing"}},
       {"graph.app_build",
        "Verify, install and build a standalone executable in a private directory. Requires "
        "specification access. Only the launcher may supply native objects. Set wasm=true for "
        "a browser directory or webgpu=true for a checked browser kernel.",
        {},
-       {"if_review", "locked", "include_lock", "verbose", "wasm", "webgpu"}},
+       {"if_review", "locked", "include_lock", "verbose", "wasm", "webgpu",
+        "mutation_testing"}},
       {"graph.app_run",
        "Verify, then run a command or one service step in the worker. Use args, input and "
        "replay for deterministic execution. No native adapters or listeners.",
@@ -813,9 +814,10 @@ const std::vector<Method> &methods() {
        "function, type, typed constant or obligation. "
        "On ok:false, inspect results for failed or unproved obligations (details includes "
        "test arguments and expected/actual or a counterexample where available). "
-       "Diagnostics are separate. Use verbose to include successful results.",
+       "Diagnostics are separate. Use verbose to include successful results. Set "
+       "mutation_testing=false to skip automatic mutation testing.",
        {},
-       view({"id", "module", "policy", "verbose"}, true)},
+       view({"id", "module", "policy", "verbose", "mutation_testing"}, true)},
       {"graph.discover_invariants",
        "Discover and prove loop checkpoints or result facts for a function or contract. "
        "Inspect proposals before staging them. See topic invariants.",
@@ -1073,9 +1075,10 @@ const std::vector<Method> &methods() {
        "Verify and publish the draft if the branch head is unchanged. Failed checks keep the "
        "draft open. On ok:false, inspect results for failed or unproved obligations and "
        "diagnostics for separate errors; an empty diagnostics array does not imply success. "
-       "Repair the implementation and retry without weakening the obligations.",
+       "Repair the implementation and retry without weakening the obligations. Set "
+       "mutation_testing=false to skip automatic mutation testing.",
        {"tx"},
-       {}},
+       {"mutation_testing"}},
       {"graph.branch",
        "Create a branch from a committed branch or snapshot.",
        {"name"},

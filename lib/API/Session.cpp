@@ -608,6 +608,9 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
     auto root = api::id(args, "module");
     Engine engine(store, moduleSnapshot(snapshot, root), options.cache);
     auto report = api::run(engine, options, op, args).object();
+    auto baseline = store.predecessor(snapshot);
+    reportMutationTests(report, store, engine.view(), baseline ? &*baseline : nullptr, options,
+                        args);
     report["source_snapshot"] = snapshot.digest().hex();
     report["module"] = root.str();
     return report;
@@ -653,7 +656,13 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
       op == "graph.adapter_plan" || op == "graph.compile" || op == "graph.verify" ||
       op == "graph.release_plan" || op == "graph.counterexamples" || op == "graph.smt") {
     Engine engine(store, snapshot, options.cache);
-    return api::run(engine, options, op, args);
+    auto result = api::run(engine, options, op, args);
+    if (op == "graph.verify") {
+      auto baseline = store.predecessor(snapshot);
+      reportMutationTests(std::get<Object>(result.data), store, snapshot,
+                          baseline ? &*baseline : nullptr, options, args);
+    }
+    return result;
   }
   return api::inspect(op, snapshot, args);
 }

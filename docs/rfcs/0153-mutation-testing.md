@@ -1,8 +1,27 @@
 # RFC 0153 — Mutation testing and regression test generation
 
 `graph.mutation_test` evaluates a selected local function on a committed view
-or a transaction draft. It is an opt-in CLI and MCP operation. Built-in
-verification policies continue to evaluate declared obligations as usual.
+or a transaction draft. Verification, graph commits and native application
+authoring checks also give mutation feedback by default after successful
+ordinary verification.
+
+## Automatic checks
+
+Check up to four changed local functions in UUID order, with up to four
+candidates and one regression suggestion per function. Compare a draft with
+its base and a committed view with its first parent. A targeted
+`graph.verify` request checks the selected function. Application authoring
+compares the elaborated graph with the project store. Report the other changed
+functions in `remaining`, and use the explicit operation for deeper coverage.
+Automatic checks allow up to 16 affected tests per function and cap each
+solver call at 250 ms, subject to the launcher's lower limit.
+
+The `mutation_testing` report is advisory evidence about the suite. Commit and
+verification status still depend on the declared obligations and launch
+policy. Proposed tests go through normal authoring and review.
+Set `mutation_testing: false` on a verification, commit, or application
+verification request, or launch the CLI or MCP server with
+`--no-mutation-testing`. The explicit operation remains available.
 
 ## Search
 
@@ -30,8 +49,7 @@ original revision, snapshot digest and outcome of each inspected mutation.
 
 `request.requires` can restrict equivalence comparisons and witness generation
 to an explicit typed input domain. The existing suite still runs as declared.
-The counts describe the inspected mutations and selected tests. They do not
-measure general code coverage or establish completeness.
+The counts describe the inspected mutations and selected tests.
 
 ## Regression tests
 

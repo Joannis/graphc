@@ -11,14 +11,15 @@ constexpr size_t MaxMutations = 512;
 constexpr size_t MaxTests = 128;
 constexpr size_t MaxWitnessBytes = 4096;
 
-std::set<NodeID> relevantTests(const Snapshot &snapshot, NodeID subject) {
+std::set<NodeID> relevantTests(const Snapshot &snapshot, NodeID subject, size_t limit) {
   std::set<NodeID> tests;
   for (auto function : structural::affectedFunctions(snapshot, snapshot, {subject}))
     for (auto edge : snapshot.incoming(function))
       if (snapshot.at(edge.target).kind == NodeKind::Test) {
         tests.insert(edge.target);
-        if (tests.size() > MaxTests)
-          throw Error("limit", "mutation testing supports at most 128 affected tests");
+        if (tests.size() > limit)
+          throw Error("limit", "mutation testing supports at most " + std::to_string(limit) +
+                                   " affected tests");
       }
   return tests;
 }
@@ -66,10 +67,8 @@ std::optional<Node> regression(NodeID subject, const Value &example) {
   auto test = NodeID::named("mutation-test/1/" + identity);
   return makeTest(test, subject, args, *expected, Object{{"name", "Mutation regression"}});
 }
-} // namespace
-
-Value mutationTest(Store &store, const Snapshot &snapshot, const SessionOptions &options,
-                   const Value &args) {
+Value checkMutations(Store &store, const Snapshot &snapshot, const SessionOptions &options,
+                     const Value &args, size_t testLimit) {
   const auto subject = id(args);
   const auto &node = snapshot.at(subject);
   if (node.kind != NodeKind::Function)
@@ -108,7 +107,7 @@ Value mutationTest(Store &store, const Snapshot &snapshot, const SessionOptions 
     throw Error("limit", "mutation test body exceeds 32 KiB", subject.str());
   (void)checkPredicate(domain, fn.sig, false, "requires");
   auto edits = mutation::grammar(node, fn, request, {}, MaxMutations + 1);
-  const auto tests = relevantTests(snapshot, subject);
+  const auto tests = relevantTests(snapshot, subject, testLimit);
   Object result{{"id", subject.str()},
                 {"revision", node.revision.hex()},
                 {"snapshot", snapshot.digest().hex()},
@@ -238,4 +237,60 @@ Value mutationTest(Store &store, const Snapshot &snapshot, const SessionOptions 
   }
   return finish("completed");
 }
+} // namespace
+
+Value mutationTest(Store &store, const Snapshot &snapshot, const SessionOptions &options,
+                   const Value &args) {
+  return checkMutations(store, snapshot, options, args, MaxTests);
+}
 } // namespace graphc::api
+
+namespace graphc {
+void reportMutationTests(Object &report, Store &store, const Snapshot &snapshot,
+                         const Snapshot *baseline, const SessionOptions &options,
+                         const Value &request) {
+  const auto *enabled = request.find("mutation_testing");
+  if (!options.mutationTesting || (enabled && !enabled->boolean()) ||
+      !report.at("ok").boolean())
+    return;
+  if (!options.target.isNative()) {
+    report["mutation_testing"] = Object{{"status", "unsupported_target"}};
+    return;
+  }
+
+  constexpr size_t MaxSubjects = 4;
+  auto selected = request.find("id") ? std::vector{api::id(request)}
+                  : baseline         ? snapshot.changesFrom(*baseline)
+                                     : snapshot.select({NodeKind::Function});
+  auto installed = packages::installed(snapshot);
+  auto bounded = options;
+  bounded.solver.timeoutMs = std::min(bounded.solver.timeoutMs, 250u);
+  Array subjects;
+  size_t remaining = 0;
+  for (auto subject : selected) {
+    const auto *node = snapshot.find(subject);
+    if (!node || node->kind != NodeKind::Function ||
+        (installed && installed->owners.contains(subject)))
+      continue;
+    if (baseline && !request.find("id") && baseline->revisionOf(subject) == node->revision)
+      continue;
+    if (subjects.size() == MaxSubjects) {
+      ++remaining;
+      continue;
+    }
+    try {
+      subjects.emplace_back(api::checkMutations(
+          store, snapshot, bounded,
+          Object{
+              {"id", subject.str()},
+              {"request", Object{{"candidates", 4}, {"generate", true}, {"max_tests", 1}}}},
+          16));
+    } catch (const Error &error) {
+      subjects.emplace_back(Object{
+          {"id", subject.str()}, {"status", "skipped"}, {"diagnostic", diagnostic(error)}});
+    }
+  }
+  report["mutation_testing"] = Object{
+      {"status", "completed"}, {"subjects", std::move(subjects)}, {"remaining", remaining}};
+}
+} // namespace graphc

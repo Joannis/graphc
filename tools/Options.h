@@ -25,6 +25,7 @@ inline Array launchFlags(bool authoring) {
           "--solver-rlimit 1..100000000",
           "-O2",
           "--no-cache",
+          "--no-mutation-testing",
           authoring ? "--allow-spec-changes" : "--verbose"};
 }
 
@@ -115,6 +116,8 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       options.grants = CapabilityGrants::parse(optionDocument(argv[++i], "grant"));
     else if (flag == "--no-cache")
       options.cache = CacheMode::Disabled;
+    else if (flag == "--no-mutation-testing")
+      options.mutationTesting = false;
     else if ((flag == "--policy" || flag == "--policy-file") && i + 1 < argc) {
       if (std::exchange(selectedPolicy, true))
         throw Error("usage", "select only one policy");

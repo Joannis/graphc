@@ -449,6 +449,13 @@ See [hot reload](rfcs/0090-live.md) for pure migrations and failure behavior.
 
 ### Find gaps in a test suite
 
+GraphC includes a bounded `mutation_testing` report by default after successful
+verification, graph commits, and native application test and publication checks.
+It checks changed functions or the function selected by `graph.verify`.
+Regression suggestions are advisory. Pass `--no-mutation-testing` to the CLI or
+MCP launcher to disable automatic checks, or use `mutation_testing: false` on
+an MCP verification or commit request.
+
 Call `graph.mutation_test` with a local pure function `id`. GraphC checks the
 tests attached to that function and its transitive callers, then reruns them
 on bounded, single-expression mutations. Use `tx`, `snapshot` or `branch` to
@@ -463,7 +470,7 @@ Pass the returned `changes` to `graph.preview`, or call `graph.mutation_test`
 with `stage: true` and a `tx` to generate and stage the tests in one call.
 Verify and commit the draft through the usual workflow.
 
-From the CLI, supply the function UUID in `FUNCTION_ID` and run:
+The CLI accepts the same request. Set `FUNCTION_ID` to the function UUID.
 
 ```sh
 graphc call program.sqlite graph.mutation_test \

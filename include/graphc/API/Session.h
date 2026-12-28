@@ -73,7 +73,13 @@ struct SessionOptions {
   std::optional<PackageWorkspace> workspace{};
   std::optional<ApplicationHost> application{};
   std::filesystem::path liveStore{};
+  bool mutationTesting = true;
 };
+
+// Add bounded test-quality feedback to a successful authoring report. A
+// historical or draft baseline selects only new and changed implementations.
+void reportMutationTests(Object &report, Store &, const Snapshot &, const Snapshot *baseline,
+                         const SessionOptions &, const Value &request = Object{});
 
 // Handles are private to a Session. Closing it discards all open transactions.
 // Trusted launch configuration controls publication policy and privileges.

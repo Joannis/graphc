@@ -681,6 +681,7 @@ Value Session::publish(const Value &args) {
     api::boundReport(result, args);
     return result;
   }
+  reportMutationTests(result, store, snapshot, &current->base(), options, args);
   auto committed = current->commit();
   closeDraft(args.at("tx").string());
   result["committed"] = committed.id();
