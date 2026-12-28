@@ -589,6 +589,24 @@ def adapters(directory):
     binding["sha256"] = digest
     save(approval, config)
     linked = run(app, "build", "--locked", "--adapters", approval)
+    libraries = directory / "system-libraries"
+    relocated = directory / "relocated-libraries"
+    libraries.mkdir()
+    relocated.mkdir()
+    first = run(
+        app, "build", "--reproducible", "--adapters", approval, "--library-dir", libraries
+    )
+    receipt = read(Path(first["build_receipt"]))
+    assert receipt["link"]["adapters"] == [compiled["sha256"]]
+    verified = run(
+        app, "build", "--verify-build", first["build_receipt"],
+        "--adapters", approval, "--library-dir", relocated,
+    )
+    assert verified["native"]["digest"] != first["native"]["digest"]
+    assert verified["reproduction_verified"]
+    assert verified["build_digest"] == first["build_digest"]
+    assert verified["executable"] == first["executable"] == linked["executable"]
+    assert not verified["stats"]["query_reused"]
     denied = subprocess.run([linked["binary"]], capture_output=True, check=False, timeout=10)
     assert denied.returncode and json.loads(denied.stderr)["error"] == "capability_denied"
     captured = app / "recording.json"

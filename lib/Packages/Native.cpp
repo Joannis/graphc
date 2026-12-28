@@ -571,7 +571,8 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
                        std::span<const CompiledUnit> units, const Target &target,
                        const Value &links, const std::filesystem::path &destination,
                        bool service, size_t memoryBytes, bool application,
-                       const Value *policy, const Value &adapterPolicy, const Probe &probe) {
+                       const Value *policy, const Value &adapterPolicy, const Probe &probe,
+                       Object *linkReceipt) {
   const auto &program = engine.view();
   bool approved = links.at("format") == ObligationLinks;
   auto installation = installed(source);
@@ -743,7 +744,8 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
       probe(receipt, executable, path);
     };
   }
-  return {host::linkBound(program, entry, units, plan, destination, service, memoryBytes),
+  return {host::linkBound(program, entry, units, plan, destination, service, memoryBytes,
+                          linkReceipt),
           std::move(receipt), std::move(trust)};
 }
 } // namespace graphc::packages

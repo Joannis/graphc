@@ -582,7 +582,7 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
     } else {
       auto link = build.service ? linkService : linkExecutable;
       executable = link(engine.view(), *build.root, units, *build.executable,
-                        options.runner.memoryBytes);
+                        options.runner.memoryBytes, nullptr);
     }
     if (build.service)
       result["service"] = ServiceFormat;

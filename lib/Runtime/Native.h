@@ -73,5 +73,5 @@ Digest compileAdapter(std::string_view source, const std::filesystem::path &dest
                       const std::function<void(std::string_view)> &checkImports);
 NativeExecutable linkBound(const Snapshot &, NodeID entry, std::span<const CompiledUnit>,
                            const NativePlan &, const std::filesystem::path &destination,
-                           bool service, size_t memoryBytes);
+                           bool service, size_t memoryBytes, Object *receipt);
 } // namespace graphc::host

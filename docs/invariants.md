@@ -189,6 +189,10 @@
 - A publication policy comes from the launcher. Always check its required revisions
   on the selected snapshot, even after importing signed evidence. When reproduction
   is required, compare every emitted or executed object against its checked digest.
+- For a [native build receipt](rfcs/0169-reproducible-native-builds.md), require a
+  lockfile and rebuild with the query cache disabled. Derive link pins from the
+  bytes actually staged for linking. Compare the receipt before publishing a
+  verified result. A receipt grants no authority to link adapters or execute code.
 - Display names are metadata. A protected entry resolves through the checked
   export table of a pinned snapshot. Reject duplicate bindings and stale guarantees.
   A matching public interface does not certify the implementation.

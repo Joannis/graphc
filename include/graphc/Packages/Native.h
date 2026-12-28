@@ -70,5 +70,6 @@ NativeBuild linkNative(const Snapshot &source, Engine &engine, NodeID entry,
                        const Value &links, const std::filesystem::path &destination,
                        bool service = false, size_t memoryBytes = DefaultMemoryBytes,
                        bool application = false, const Value *policy = nullptr,
-                       const Value &adapterPolicy = {}, const Probe &probe = {});
+                       const Value &adapterPolicy = {}, const Probe &probe = {},
+                       Object *linkReceipt = nullptr);
 } // namespace graphc::packages

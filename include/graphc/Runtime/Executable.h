@@ -15,10 +15,12 @@ struct NativeExecutable {
   Digest digest;
   uint64_t bytes;
 };
+inline constexpr std::string_view NativeBuildReceipt = "graphc.native-build/1";
 NativeExecutable linkExecutable(const Snapshot &, NodeID entry,
                                 std::span<const CompiledUnit> units,
                                 const std::filesystem::path &destination,
-                                size_t memoryBytes = DefaultMemoryBytes);
+                                size_t memoryBytes = DefaultMemoryBytes,
+                                Object *receipt = nullptr);
 
 // The optional failure handler can be replaced by a host-specific noreturn handler.
 std::string cHeader(const Snapshot &, std::span<const CompiledUnit> units);

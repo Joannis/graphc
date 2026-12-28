@@ -243,6 +243,30 @@ Use [checked application contracts](docs/agents.md#check-application-obligations
 to catch unhandled errors, unjoined tasks, invalid protocol transitions,
 unsafe retries, classified data flows, unit mismatches and budget overruns.
 
+### Reproduce a native application build
+
+From a project with a committed `graphc.lock`, run:
+
+```sh
+graphc build --reproducible
+```
+
+The result includes the executable path in `binary` and the path to a portable
+JSON receipt in `build_receipt`. Keep that receipt with your release artifacts.
+On a clean checkout with the same target, options, toolchain, SDK and any
+operator-approved native bindings, rebuild against the original receipt:
+
+```sh
+graphc build --verify-build /path/to/build-receipt.json
+```
+
+Both commands require the lockfile and bypass the query cache. A verified
+rebuild reports `reproduction_verified: true` only when the sources, object
+digests, link inputs recorded in the receipt and final executable SHA-256
+match. Use the same policy and adapter options on both runners. The receipt
+assumes a pinned host environment for system libraries and runtime
+dependencies. See [native build receipts](docs/rfcs/0169-reproducible-native-builds.md).
+
 ### Run a parallel command
 
 In another empty directory, try a checked task group with two independent

@@ -26,5 +26,6 @@ Signature serviceSignature(const Type &state = Type::I64, bool memory = true);
 NativeExecutable linkService(const Snapshot &, NodeID entry,
                              std::span<const CompiledUnit> units,
                              const std::filesystem::path &destination,
-                             size_t memoryBytes = DefaultMemoryBytes);
+                             size_t memoryBytes = DefaultMemoryBytes,
+                             Object *receipt = nullptr);
 } // namespace graphc

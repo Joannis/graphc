@@ -1,6 +1,7 @@
 """Application projects use the same checked graph, worker and native host as explicit DB commands."""
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -61,6 +62,62 @@ def same(warm, fresh):
     for key in ("test_executions", "compilation_executions"):
         assert warm["stats"][key] == 0 and fresh["stats"][key] > 0
     assert warm["stats"]["external_calls"] == fresh["stats"]["external_calls"] == 0
+
+
+def reproducible(directory):
+    producer = directory / "producer"
+    producer.mkdir()
+    run(producer, "init", "--template", "command", "--checked")
+    run(producer, "build", "--reproducible", error="lockfile")
+    run(producer, "install")
+    warm = run(producer, "build", "--locked")
+    original = run(producer, "build", "--reproducible")
+    same(warm, original)
+    assert warm["executable"] == original["executable"]
+    assert not original["reproduction_verified"]
+    receipt = Path(original["build_receipt"])
+    program = Path(original["binary"]).read_bytes()
+    manifest = read(receipt)
+    assert manifest["format"] == "graphc.native-build/1"
+    assert manifest["inputs"]["lock"] == original["lock_digest"]
+    assert manifest["link"]["objects"][0]["id"] == original["entry"]
+    assert manifest["output"] == {
+        "sha256": hashlib.sha256(program).hexdigest(),
+        "object_set": original["artifact"],
+        "bytes": len(program),
+    }
+
+    consumer = directory / "other checkout" / "consumer"
+    shutil.copytree(producer, consumer, ignore=shutil.ignore_patterns(".graphc"))
+    assert not (consumer / ".graphc").exists()
+    portable = directory / "expected.json"
+    shutil.copyfile(receipt, portable)
+    rebuilt = run(consumer, "build", "--verify-build", portable, "--jobs", "2")
+    assert rebuilt["reproduction_verified"] and rebuilt["build_digest"] == original["build_digest"]
+    assert rebuilt["stats"]["query_reused"] == 0
+    assert rebuilt["stats"]["test_executions"] > 0
+    assert rebuilt["stats"]["compilation_executions"] > 0
+    assert Path(rebuilt["build_receipt"]).read_bytes() == receipt.read_bytes()
+    assert Path(rebuilt["binary"]).read_bytes() == program
+
+    with Client(mcp, None, "--project", consumer, allow, "--structured-only") as agent:
+        verified = agent.call("app_build", verify_build=manifest)
+        assert verified["reproduction_verified"]
+        assert verified["build_digest"] == rebuilt["build_digest"]
+
+    previous = set((consumer / ".graphc" / "app").glob("build-*"))
+    manifest["output"]["sha256"] = "0" * 64
+    save(portable, manifest)
+    rejected = run(consumer, "build", "--verify-build", portable, error="nonreproducible")
+    assert "output.sha256" in rejected["message"]
+    assert set((consumer / ".graphc" / "app").glob("build-*")) == previous
+    shutil.copyfile(receipt, portable)
+    source = consumer / "graph.json"
+    source.write_bytes(source.read_bytes() + b"\n")
+    rejected = run(consumer, "build", "--verify-build", portable, error="nonreproducible")
+    assert "inputs.sources" in rejected["message"]
+    assert set((consumer / ".graphc" / "app").glob("build-*")) == previous
+    run(consumer, "build", "--wasm", "--reproducible", error="build_receipt")
 
 
 def command(directory):
@@ -294,6 +351,6 @@ def service(directory):
 
 if __name__ == "__main__":
     os.environ.pop("GRAPHC_PACKAGES", None)
-    for check in (command, imports, byte_fixtures, service):
+    for check in (command, reproducible, imports, byte_fixtures, service):
         with tempfile.TemporaryDirectory() as work:
             check(Path(work))
