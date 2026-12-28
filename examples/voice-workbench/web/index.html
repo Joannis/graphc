@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GraphC Voice Workbench</title>
+  <link rel="stylesheet" href="/console.css">
+  <script type="module" src="/console.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div><span class="product">WendyOS / GraphC</span><h1>Voice Workbench</h1></div>
+    <div class="status" id="model" role="status">Connecting to Dory</div>
+  </header>
+  <main>
+    <section class="conversation" aria-labelledby="conversation-title">
+      <header class="section-head"><h2 id="conversation-title">Conversation</h2>
+        <label class="speech"><input type="checkbox" id="speech" checked> Spoken replies</label></header>
+      <div id="turns" aria-live="polite">
+        <p class="welcome">What would you like to build?</p>
+      </div>
+      <form class="composer" id="conversation">
+        <label for="message" class="sr-only">Message</label>
+        <textarea id="message" maxlength="2000" rows="2" placeholder="Describe an app or ask a question"></textarea>
+        <div class="actions">
+          <button type="button" class="secondary" id="microphone" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/>
+            </svg>
+            <span>Talk</span>
+          </button>
+          <button id="send" disabled>Send</button>
+        </div>
+      </form>
+      <p class="feedback" id="chat-status" role="status"></p>
+    </section>
+    <div class="workspace">
+      <section aria-labelledby="spec-title">
+        <header class="section-head"><h2 id="spec-title">App spec</h2><button class="secondary" type="button" id="reset">Start over</button></header>
+        <label for="spec" class="sr-only">App spec to approve</label>
+        <textarea id="spec" maxlength="8000" rows="10" placeholder="Your conversation will draft a spec here. You can also write or edit it directly."></textarea>
+        <div class="build-row">
+          <p class="feedback" id="build-status" role="status"></p>
+          <button type="button" id="build" disabled>Approve &amp; build</button>
+        </div>
+      </section>
+      <section class="preview" aria-labelledby="preview-title">
+        <header class="section-head"><h2 id="preview-title">Local preview</h2>
+          <a id="open-preview" target="_blank" rel="noopener" hidden>Open app ↗</a></header>
+        <p id="empty-preview">Your app will appear here after it passes its GraphC checks.</p>
+        <iframe title="Local GraphC application preview" id="app-preview" sandbox="allow-scripts allow-same-origin" hidden></iframe>
+      </section>
+    </div>
+  </main>
+  <footer>Models and compiler run on this device.</footer>
+</body>
+</html>

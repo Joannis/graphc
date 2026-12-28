@@ -1,0 +1,17 @@
+{
+  "$schema": "https://wendy.dev/schemas/wendy.json",
+  "appId": "sh.wendy.graphc.voice-workbench",
+  "version": "0.1.1",
+  "platform": "linux/arm64",
+  "isolation": "isolated",
+  "restartPolicy": "unless-stopped",
+  "entitlements": [
+    {"type": "admin"},
+    {"type": "gpu"},
+    {"type": "audio"},
+    {"type": "display"},
+    {"type": "network", "mode": "host"},
+    {"type": "persist", "name": "graphc-voice-workbench", "path": "/state"},
+    {"type": "build"}
+  ]
+}
