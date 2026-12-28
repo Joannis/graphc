@@ -2,12 +2,17 @@
 
 #include "HostProcess.h"
 #include "graphc/API/JSON.h"
+#include "graphc/Graph/Identity.h"
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
+#include <filesystem>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 namespace graphc::host {
 namespace executable_cache {
