@@ -458,6 +458,26 @@ TEST(Compiler, SymbolHexFormatting) {
   EXPECT_EQ(inputSymbol(id), "input_" + symbol(id));
 }
 
+TEST(Compiler, SymbolHexFormatting) {
+  constexpr std::string_view prefix = "graphc_fn_";
+  for (const auto label : {"", "a", "test-function", "with-dashes"}) {
+    const auto id = NodeID::named(label);
+    const auto rendered = symbol(id);
+    ASSERT_EQ(rendered.size(), prefix.size() + 2 * id.bytes.size());
+    ASSERT_TRUE(rendered.starts_with(prefix));
+    auto canonical = id.str();
+    std::erase(canonical, '-');
+    EXPECT_EQ(std::string_view(rendered).substr(prefix.size()), canonical);
+  }
+  const auto group = NodeID::named("group");
+  const auto id = NodeID::named("target");
+  EXPECT_NE(symbol(group), symbol(id));
+  EXPECT_EQ(entrySymbol(id), "entry_" + symbol(id));
+  EXPECT_EQ(taskSymbol(group, id), "task_" + symbol(group) + "_" + symbol(id));
+  EXPECT_EQ(frameSymbol(id), "frame_" + symbol(id));
+  EXPECT_EQ(inputSymbol(id), "input_" + symbol(id));
+}
+
 TEST(Compiler, RejectUnsupportedTargetOptionsBeforeLLVM) {
   EXPECT_THROW(Target::forTriple(""), Error);
   EXPECT_THROW(Target::forTriple("x86_64-pc-linux-gnu-extra"), Error);
