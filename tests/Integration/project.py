@@ -139,6 +139,7 @@ def bootstrap(base, root, inner):
     pins = lock.read_bytes()
     versions = {name: pin["manifest"]["version"] for name, pin in json.loads(pins)["packages"].items()}
     assert versions.pop("std.http") == "3.1.0"
+    assert versions.pop("std.encoding") == "3.1.0"
     assert set(versions.values()) == {"3.0.0"}
     assert (meta / ".gitignore").read_text().splitlines() == [
         "/graph.sqlite*",

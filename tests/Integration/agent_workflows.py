@@ -62,6 +62,8 @@ def compact_workflow(binary, project):
         assert no_match["status"] == "no_match" and "id" not in no_match, no_match
         denied = call("workflow", **dict(typed, request=dict(BASE64, effects=[])))
         assert denied["status"] == "no_match" and "forbidden_effect" in str(denied), denied
+        readonly = call("workflow", **dict(typed, request=dict(BASE64, effects=["memory.read"])))
+        assert readonly["status"] == "no_match" and "forbidden_effect" in str(readonly), readonly
         missing = call("workflow", **dict(typed, request={"capability": "encoding.base64_encode"}))
         assert missing["missing"] == ["input or params", "output"], missing
         evidence = call("workflow", intent="discover", request=BASE64, **pin)
