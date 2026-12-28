@@ -1,3 +1,8 @@
+"""Compare Python decoding strategies selected by a GraphC source pattern.
+
+This simulation does not time the C++ collection decoder.
+"""
+
 import sys, time, struct, re
 
 def main():

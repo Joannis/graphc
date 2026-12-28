@@ -5,6 +5,7 @@
 #include <bit>
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/ConvertUTF.h>
+#include <llvm/Support/Endian.h>
 #include <set>
 
 namespace graphc {
@@ -17,11 +18,8 @@ void appendWord(std::string &bytes, uint64_t word, size_t width) {
 }
 
 uint64_t read(std::string_view bytes) {
-  if (bytes.size() == 8) {
-    uint64_t val;
-    __builtin_memcpy(&val, bytes.data(), 8);
-    return __builtin_bswap64(val);
-  }
+  if (bytes.size() == 8)
+    return llvm::support::endian::read64be(bytes.data());
   uint64_t result = 0;
   for (unsigned char byte : bytes)
     result = (result << 8) | byte;
