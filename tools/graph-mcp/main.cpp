@@ -1,8 +1,14 @@
 #include "../Project.h"
 #include "graphc/API/JSON.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <iostream>
+#include <mutex>
+#include <thread>
 
 namespace {
 using namespace graphc;
@@ -10,6 +16,11 @@ constexpr std::string_view Modern = "2026-07-28";
 const Array Legacy{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
 const Object Server{{"name", "graph-mcp"}, {"version", GRAPHC_VERSION}};
 const Object Capabilities{{"tools", Object{}}};
+constexpr unsigned MaxCallsPerSecond = 256;
+constexpr auto MaxQueuedCalls = MaxCallsPerSecond;
+using RequestClock = std::chrono::steady_clock;
+constexpr auto NoDeadline = RequestClock::time_point::max();
+constexpr auto MaxRequestTimeout = std::chrono::milliseconds(60000);
 
 Array mcpTools(const ToolSelection &selection) {
   // Give Claude Code two small entry points even when it defers tool schemas.
@@ -35,6 +46,12 @@ Value error(Value id, int code, std::string message, Value data = {}) {
   return Object{{"jsonrpc", "2.0"}, {"id", std::move(id)}, {"error", std::move(body)}};
 }
 
+Value success(Value id, Object result, bool modern) {
+  if (modern)
+    result["resultType"] = "complete";
+  return Object{{"jsonrpc", "2.0"}, {"id", std::move(id)}, {"result", std::move(result)}};
+}
+
 Object toolResult(Value result, bool failed, bool structuredOnly) {
   auto text = json(result);
   if (text.size() > 1024 * 1024) {
@@ -51,6 +68,168 @@ Object toolResult(Value result, bool failed, bool structuredOnly) {
                 {"isError", failed}};
 }
 
+class ReplyWriter {
+public:
+  void write(Value reply) {
+    auto encoded = json(reply);
+    std::lock_guard lock(mutex);
+    std::cout << encoded << std::endl;
+  }
+
+private:
+  std::mutex mutex;
+};
+
+bool isRequestID(const Value &value) {
+  return std::holds_alternative<std::string>(value.data) ||
+         std::holds_alternative<int64_t>(value.data);
+}
+
+enum class CallLane { Ordered, Snapshot, ExpressionDiff };
+
+class SessionQueue {
+public:
+  using Call = std::function<std::optional<Value>(const std::atomic<bool> &)>;
+  struct Deadline {
+    RequestClock::time_point when;
+    Value reply;
+  };
+
+  explicit SessionQueue(ReplyWriter &writer) : writer(writer),
+      worker([this](std::stop_token stop) { drain(stop, pending); }),
+      snapshotWorker([this](std::stop_token stop) { drain(stop, snapshots); }),
+      diffWorker([this](std::stop_token stop) { drain(stop, diffs); }) {}
+
+  ~SessionQueue() {
+    {
+      std::lock_guard lock(mutex);
+      closing = true;
+    }
+    ready.notify_all();
+    deadlineChanged.notify_one();
+  }
+
+  bool push(Value id, Call call, CallLane lane, std::optional<Deadline> deadline) {
+    const bool timed = deadline.has_value();
+    {
+      std::lock_guard lock(mutex);
+      const auto queued = pending.waiting.size() + snapshots.waiting.size() + diffs.waiting.size();
+      // Keep one admission available for explicitly pinned search and query.
+      const auto limit = MaxQueuedCalls - (lane != CallLane::Snapshot && snapshots.waiting.empty() ? 1 : 0);
+      if (queued >= limit)
+        return false;
+      if (timed && !deadlineWorker.joinable())
+        deadlineWorker = std::jthread([this] { expireQueued(); });
+      switch (lane) {
+      case CallLane::Ordered:
+        pending.waiting.push_back({std::move(id), std::move(call), std::move(deadline)});
+        break;
+      case CallLane::Snapshot:
+        snapshots.waiting.push_back({std::move(id), std::move(call), std::move(deadline)});
+        break;
+      case CallLane::ExpressionDiff:
+        diffs.waiting.push_back({std::move(id), std::move(call), std::move(deadline)});
+        break;
+      }
+    }
+    ready.notify_all();
+    if (timed)
+      deadlineChanged.notify_one();
+    return true;
+  }
+
+  void cancel(const Value &id) {
+    std::lock_guard lock(mutex);
+    auto matches = [&](const Entry &entry) { return entry.id == id; };
+    for (auto *lane : {&pending, &snapshots, &diffs}) {
+      std::erase_if(lane->waiting, matches);
+      if (lane->active && lane->active->id == id)
+        lane->active->cancelled.store(true, std::memory_order_relaxed);
+    }
+  }
+
+private:
+  struct Entry {
+    Value id;
+    Call call;
+    std::optional<Deadline> deadline;
+  };
+
+  struct ActiveCall {
+    Value id;
+    std::atomic<bool> cancelled{false};
+  };
+
+  struct Lane {
+    std::deque<Entry> waiting;
+    ActiveCall *active = nullptr;
+  };
+
+  void expireQueued() {
+    std::unique_lock lock(mutex);
+    while (!closing) {
+      auto next = NoDeadline;
+      const auto now = RequestClock::now();
+      Array replies;
+      for (auto *lane : {&pending, &snapshots, &diffs}) {
+        std::erase_if(lane->waiting, [&](const Entry &entry) {
+          if (!entry.deadline)
+            return false;
+          if (entry.deadline->when > now) {
+            next = std::min(next, entry.deadline->when);
+            return false;
+          }
+          replies.push_back(entry.deadline->reply);
+          return true;
+        });
+      }
+      if (!replies.empty()) {
+        lock.unlock();
+        for (auto &reply : replies)
+          writer.write(std::move(reply));
+        lock.lock();
+      } else if (next == NoDeadline) {
+        deadlineChanged.wait(lock);
+      } else {
+        deadlineChanged.wait_until(lock, next);
+      }
+    }
+  }
+
+  void drain(std::stop_token stop, Lane &lane) {
+    while (true) {
+      std::unique_lock lock(mutex);
+      ready.wait(lock, stop, [&] { return closing || !lane.waiting.empty(); });
+      if (closing || stop.stop_requested())
+        return;
+      auto entry = std::move(lane.waiting.front());
+      lane.waiting.pop_front();
+      if (entry.deadline && entry.deadline->when <= RequestClock::now()) {
+        lock.unlock();
+        writer.write(std::move(entry.deadline->reply));
+        continue;
+      }
+      ActiveCall active{std::move(entry.id)};
+      lane.active = &active;
+      lock.unlock();
+      auto reply = entry.call(active.cancelled);
+      lock.lock();
+      lane.active = nullptr;
+      lock.unlock();
+      if (reply)
+        writer.write(std::move(*reply));
+    }
+  }
+
+  ReplyWriter &writer;
+  std::mutex mutex;
+  std::condition_variable_any ready;
+  std::condition_variable deadlineChanged;
+  bool closing = false;
+  Lane pending, snapshots, diffs;
+  std::jthread worker, snapshotWorker, diffWorker, deadlineWorker;
+};
+
 class ServerLoop {
 public:
   ServerLoop(Project project, SessionOptions options, bool structuredOnly)
@@ -58,8 +237,15 @@ public:
         structuredOnly(structuredOnly) {
     // Opening a store can create files or run a migration. A handshake
     // alone must leave a discovered workspace untouched.
-    if (!this->project.inferred)
+    if (!this->project.inferred) {
       (void)session();
+      try {
+        snapshotReader = store->openReadOnlyPeer();
+        expressionReader = store->openReadOnlyPeer();
+      } catch (const Error &) {
+        // The authoritative connection can still serve the serialized path.
+      }
+    }
   }
   std::string instructions() const {
     std::string guidance =
@@ -89,24 +275,25 @@ public:
                   "when registered as graphc.";
     return guidance;
   }
-  std::optional<Value> handle(const Value &request) {
+  std::optional<Value> handle(const Value &request, SessionQueue &queue) {
     if (!std::holds_alternative<Object>(request.data) || !request.find("jsonrpc") ||
         request.at("jsonrpc") != Value("2.0") || !request.find("method") ||
         !std::holds_alternative<std::string>(request.at("method").data))
       return error({}, -32600, "Invalid request");
+    auto &method = request.at("method").string();
     auto *requestID = request.find("id");
-    if (!requestID)
+    if (!requestID) {
+      if (method == "notifications/cancelled") {
+        const auto *params = request.find("params");
+        const auto *cancelled = params ? params->find("requestId") : nullptr;
+        if (cancelled && isRequestID(*cancelled))
+          queue.cancel(*cancelled);
+      }
       return std::nullopt;
-    if (!std::holds_alternative<std::string>(requestID->data) &&
-        !std::holds_alternative<int64_t>(requestID->data))
+    }
+    if (!isRequestID(*requestID))
       return error({}, -32600, "Invalid request ID");
     auto &id = *requestID;
-    auto &method = request.at("method").string();
-    auto success = [&](Object result, bool modern) {
-      if (modern)
-        result["resultType"] = "complete";
-      return Value(Object{{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}});
-    };
     try {
       Value empty = Object{};
       const Value &params = request.find("params") ? request.at("params") : empty;
@@ -116,7 +303,8 @@ public:
           version = Legacy.front().string();
         legacy = true;
         legacyHasStructuredResults = version == "2025-11-25" || version == "2025-06-18";
-        return success({{"protocolVersion", version},
+        return success(id,
+                       {{"protocolVersion", version},
                         {"capabilities", Capabilities},
                         {"serverInfo", Server},
                         {"instructions", instructions()}},
@@ -139,7 +327,7 @@ public:
           result["cacheScope"] = "private";
           result["ttlMs"] = options.tools.all() ? 60000 : 0;
         }
-        return success(std::move(result), modern);
+        return success(id, std::move(result), modern);
       };
       if (method == "server/discover")
         return catalogResult(
@@ -148,7 +336,7 @@ public:
              {"_meta", Object{{"io.modelcontextprotocol/serverInfo", Server}}},
              {"instructions", instructions()}});
       if (method == "ping")
-        return success({}, modern);
+        return success(id, {}, modern);
       if (method == "tools/list") {
         if (params.find("cursor"))
           return error(id, -32602, "Unknown cursor");
@@ -162,20 +350,26 @@ public:
       const Value &args = params.find("arguments") ? params.at("arguments") : empty;
       args.object();
       bool compact = structuredOnly && (modern || legacyHasStructuredResults);
-      try {
-        auto now = std::chrono::steady_clock::now();
-        if (now - window >= std::chrono::seconds(1)) {
-          window = now;
-          calls = 0;
-        }
-        if (++calls > 256)
-          throw Error("rate_limit", "retry after one second");
-        auto result = invoke(name, args);
-        bool failed = result.find("ok") && !result.at("ok").boolean();
-        return success(toolResult(std::move(result), failed, compact), modern);
-      } catch (const Error &e) {
-        return success(toolResult(diagnostic(e), true, compact), modern);
+      // Only a committed pin already present at arrival can pass a pending write.
+      // All draft, branch, live and output requests retain their original ordering.
+      auto deadline = NoDeadline;
+      std::optional<SessionQueue::Deadline> expiration;
+      if (const auto *timeout = meta ? meta->find("graphc/timeoutMs") : nullptr) {
+        const auto ms = timeout->integer();
+        if (ms < 1 || ms > MaxRequestTimeout.count())
+          return error(id, -32602, "graphc/timeoutMs must be an integer from 1 to 60000");
+        deadline = RequestClock::now() + std::chrono::milliseconds(ms);
+        expiration = SessionQueue::Deadline{
+            deadline, toolError(id, Error("timeout", "MCP request deadline elapsed before dispatch"),
+                                compact, modern)};
       }
+      const CallLane lane = dispatchLane(name, args);
+      if (!queue.push(id, [this, id, name, args, compact, modern, lane, deadline](const auto &cancel) {
+            return invokeTool(id, name, args, compact, modern, lane, cancel, deadline);
+          }, lane, std::move(expiration)))
+        return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
+                         modern);
+      return std::nullopt;
     } catch (const Error &e) {
       return error(id, -32602, e.what());
     } catch (const std::exception &) {
@@ -184,15 +378,72 @@ public:
   }
 
 private:
-  Value invoke(std::string_view name, const Value &args) {
+  static Value toolError(const Value &id, const Error &failure, bool compact, bool modern) {
+    return success(id, toolResult(diagnostic(failure), true, compact), modern);
+  }
+
+  CallLane dispatchLane(std::string_view name, const Value &args) const {
+    auto pins = Session::pinnedSnapshots(name, args);
+    if (!pins || !snapshotReader || (pins->from && !expressionReader))
+      return CallLane::Ordered;
+    try {
+      // Do not wait on a connection currently serving an expression traversal.
+      if (snapshotReader->containsSnapshot(pins->snapshot) &&
+          (!pins->from || snapshotReader->containsSnapshot(*pins->from)))
+        return pins->from ? CallLane::ExpressionDiff : CallLane::Snapshot;
+    } catch (const Error &) {
+      // Let the authoritative lane resolve an unreadable or unpublished pin.
+    }
+    return CallLane::Ordered;
+  }
+
+  std::optional<Value> invokeTool(const Value &id, std::string_view name, const Value &args,
+                                  bool compact, bool modern, CallLane lane,
+                                  const std::atomic<bool> &cancel,
+                                  RequestClock::time_point deadline) {
+    try {
+      {
+        std::lock_guard lock(rateMutex);
+        auto now = std::chrono::steady_clock::now();
+        if (now - window >= std::chrono::seconds(1)) {
+          window = now;
+          calls = 0;
+        }
+        if (++calls > MaxCallsPerSecond)
+          throw Error("rate_limit", "retry after one second");
+      }
+      Store *reader = nullptr;
+      if (lane == CallLane::Snapshot)
+        reader = snapshotReader.get();
+      if (lane == CallLane::ExpressionDiff)
+        reader = expressionReader.get();
+      auto result = reader ? Session(*reader, options).call(name, args, &cancel, deadline)
+                           : invoke(name, args, cancel, deadline);
+      bool failed = result.find("ok") && !result.at("ok").boolean();
+      return success(id, toolResult(std::move(result), failed, compact), modern);
+    } catch (const Error &failure) {
+      if (failure.code == "cancelled" && cancel.load(std::memory_order_relaxed))
+        return std::nullopt;
+      if ((failure.code == "timeout" || failure.code == "capability_timeout") &&
+          deadline <= RequestClock::now())
+        return toolError(id, Error("timeout", "MCP request deadline elapsed during execution"),
+                         compact, modern);
+      return toolError(id, failure, compact, modern);
+    } catch (const std::exception &) {
+      return error(id, -32603, "Internal error");
+    }
+  }
+
+  Value invoke(std::string_view name, const Value &args, const std::atomic<bool> &cancel,
+               RequestClock::time_point deadline) {
     // Executions retain one capture for graph.output on the agent session.
     if (Session::workspaceOperation(name) && name != "graph.app_run") {
       // Source workflows own their transactions. No active graph session
       // or open draft is required for application or package operations.
       Store memory(":memory:");
-      return Session(memory, options).call(name, args);
+      return Session(memory, options).call(name, args, &cancel, deadline);
     }
-    return session().call(name, args);
+    return session().call(name, args, &cancel, deadline);
   }
 
   Session &session() {
@@ -204,11 +455,12 @@ private:
   }
   Project project;
   SessionOptions options;
-  std::unique_ptr<Store> store;
+  std::unique_ptr<Store> store, snapshotReader, expressionReader;
   std::unique_ptr<Session> active;
   bool structuredOnly;
   bool legacy = false;
   bool legacyHasStructuredResults = false;
+  std::mutex rateMutex;
   unsigned calls = 0;
   std::chrono::steady_clock::time_point window{};
 };
@@ -269,16 +521,18 @@ int main(int argc, char **argv) {
       return 0;
     }
     ServerLoop server(std::move(project), std::move(options), settings.structuredOnly);
+    ReplyWriter writer;
+    SessionQueue queue(writer);
     std::string line;
     while (true) {
       try {
         if (!readFrame(std::cin, line))
           break;
-        auto reply = server.handle(parseJSON(line));
+        auto reply = server.handle(parseJSON(line), queue);
         if (reply)
-          std::cout << json(*reply) << std::endl;
+          writer.write(std::move(*reply));
       } catch (const Error &e) {
-        std::cout << json(error({}, -32700, e.what())) << std::endl;
+        writer.write(error({}, -32700, e.what()));
       }
     }
     return 0;

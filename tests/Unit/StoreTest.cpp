@@ -51,6 +51,26 @@ TEST(Store, RestartReverseEdgesAndBranches) {
   EXPECT_THROW(store.snapshot(9000), Error);
 }
 
+TEST(Store, ReadOnlyPeerSeesOnlyCommittedSnapshots) {
+  TemporaryStore tmp;
+  Store store(tmp.file);
+  const auto initial = store.headID();
+  auto peer = store.openReadOnlyPeer();
+  ASSERT_TRUE(peer);
+  EXPECT_TRUE(peer->containsSnapshot(initial));
+
+  auto tx = store.begin();
+  tx.put(make(A, 1));
+  EXPECT_FALSE(peer->containsSnapshot(initial + 1));
+  EXPECT_FALSE(peer->snapshot(initial).find(A));
+  auto committed = tx.commit();
+  EXPECT_TRUE(peer->containsSnapshot(committed.id()));
+  EXPECT_EQ(peer->snapshot(committed.id()).at(A).revision, committed.at(A).revision);
+  EXPECT_FALSE(peer->snapshot(initial).find(A));
+  EXPECT_THROW(peer->putBlob("not writable"), Error);
+  EXPECT_FALSE(Store(":memory:").openReadOnlyPeer());
+}
+
 TEST(Store, BindingHistoryFollowsOnlyTheSelectedBranchAndTracksDeletions) {
   TemporaryStore tmp;
   Store store(tmp.file);

@@ -2,6 +2,7 @@
 
 #include "graphc/Runtime/Output.h"
 #include "graphc/Verification/Verification.h"
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <set>
@@ -79,10 +80,19 @@ struct SessionOptions {
 class Session {
 public:
   Session(Store &store, SessionOptions options) : store(store), options(std::move(options)) {}
-  Value call(std::string_view operation, const Value &arguments = Object{});
+  Value call(std::string_view operation, const Value &arguments = Object{},
+             const std::atomic<bool> *cancel = nullptr,
+             std::chrono::steady_clock::time_point deadline =
+                 std::chrono::steady_clock::time_point::max());
   const ToolSelection &selection() const { return options.tools; }
   static Array tools();
   static bool supports(std::string_view operation);
+  struct SnapshotPins {
+    SnapshotID snapshot;
+    std::optional<SnapshotID> from;
+  };
+  static std::optional<SnapshotPins> pinnedSnapshots(std::string_view operation, const Value &args);
+  static std::optional<SnapshotID> pinnedRead(std::string_view operation, const Value &args);
   static bool workspaceOperation(std::string_view operation);
 
 private:
@@ -120,7 +130,8 @@ private:
   std::optional<ReadyInput> ready;
   Value receive(const Value &args);
   const ReadyInput &requireInput(const Value &digest) const;
-  Value execute(const Value &args);
+  Value execute(const Value &args, const std::atomic<bool> *cancel,
+                std::chrono::steady_clock::time_point deadline);
   Value package(std::string_view operation, const Value &args);
   std::unique_ptr<Transaction> &draft(const Value &args);
   Snapshot view(const Value &args);

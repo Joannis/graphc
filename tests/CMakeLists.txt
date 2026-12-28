@@ -51,6 +51,10 @@ if(GRAPHC_SECCOMP)
   add_test(NAME runner.seccomp_tasks COMMAND graphc_filter_probe tasks)
   set_tests_properties(runner.seccomp runner.seccomp_external runner.seccomp_tasks PROPERTIES TIMEOUT 5)
 endif()
+add_executable(graphc_broker_cancel_test Integration/BrokerCancellation.cpp)
+target_link_libraries(graphc_broker_cancel_test PRIVATE graphc_runtime graphc_wire)
+add_test(NAME runner.broker_cancellation COMMAND graphc_broker_cancel_test)
+set_tests_properties(runner.broker_cancellation PROPERTIES TIMEOUT 20)
 add_test(NAME runner.protocol COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/worker.py $<TARGET_FILE:graph-runner>)
 add_test(NAME cli.demo COMMAND ${Python3_EXECUTABLE}
@@ -379,6 +383,10 @@ set_tests_properties(api.application PROPERTIES TIMEOUT 300)
 add_test(NAME api.async_runtime COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/async_runtime.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.async_runtime PROPERTIES TIMEOUT 180)
+add_test(NAME api.dispatch COMMAND ${Python3_EXECUTABLE} -B
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/dispatch_probe.py
+  --bin $<TARGET_FILE_DIR:graphc> --expect concurrent)
+set_tests_properties(api.dispatch PROPERTIES TIMEOUT 45)
 add_test(NAME api.tasks COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/tasks.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.tasks PROPERTIES TIMEOUT 180)

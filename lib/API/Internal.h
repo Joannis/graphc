@@ -7,9 +7,11 @@ namespace graphc::api {
 inline constexpr std::array<std::string_view, 4> BatchActions{
     "graph.create", "graph.mutate", "graph.add_test", "graph.remove"};
 inline constexpr size_t MaxChunkBytes = 256 * 1024;
+enum class SnapshotAccess { Ordered, Single, ExpressionDiff };
 struct Method {
   std::string_view name, description;
   std::vector<std::string_view> required, optional;
+  SnapshotAccess snapshotAccess = SnapshotAccess::Ordered;
 };
 const std::vector<Method> &methods();
 Array topics();

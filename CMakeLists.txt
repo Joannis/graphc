@@ -219,7 +219,7 @@ add_library(graphc_api lib/API/Methods.cpp lib/API/Describe.cpp lib/Packages/Sou
 target_link_libraries(graphc_api PUBLIC graphc_verification graphc_wire PRIVATE GraphC::LLVM)
 
 add_executable(graph-mcp tools/graph-mcp/main.cpp tools/Project.cpp)
-target_link_libraries(graph-mcp PRIVATE graphc_api)
+target_link_libraries(graph-mcp PRIVATE graphc_api Threads::Threads)
 target_compile_definitions(graph-mcp PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
 set(graphc_standard "${PROJECT_BINARY_DIR}/generated/Standard.inc")

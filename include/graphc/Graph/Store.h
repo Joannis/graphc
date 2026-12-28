@@ -68,6 +68,9 @@ public:
   Store(const Store &) = delete;
   Store &operator=(const Store &) = delete;
 
+  // Reopen this persistent graph without creating or migrating a store.
+  std::unique_ptr<Store> openReadOnlyPeer() const;
+  bool containsSnapshot(SnapshotID number) const;
   SnapshotID headID(std::string_view branch = "main") const;
   Snapshot head(std::string_view branch = "main") const;
   Snapshot snapshot(SnapshotID number) const;

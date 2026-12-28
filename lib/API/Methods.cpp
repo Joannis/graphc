@@ -712,7 +712,7 @@ const std::vector<Method> &methods() {
        "payload, "
        "dependencies, obligations, metadata and fingerprints.",
        {"id"},
-       view({"fields"})},
+       view({"fields"}), SnapshotAccess::Single},
       {"graph.exports",
        "List protected public names and function IDs. Filter by module UUID or exact name. "
        "Use verbose for signatures, effects and contract pins.",
@@ -742,7 +742,7 @@ const std::vector<Method> &methods() {
        "Find a name substring or UUID prefix in text. Use match name for exact names, "
        "match id for UUID prefixes only. Optional kind filter.",
        {},
-       view({"text", "kind", "match"}, true)},
+       view({"text", "kind", "match"}, true), SnapshotAccess::Single},
       {"graph.dependencies", "List direct typed dependencies.", {"id"}, view({}, true)},
       {"graph.dependents",
        "List reverse dependencies and attached obligations.",
@@ -1061,7 +1061,7 @@ const std::vector<Method> &methods() {
        "without executing work. Supply a function id for a page of changed expression "
        "occurrences instead of the graph summary.",
        {},
-       view({"from", "id"}, true)},
+       view({"from", "id"}, true), SnapshotAccess::ExpressionDiff},
       {"graph.commit",
        "Verify and publish the draft if the branch head is unchanged. Failed checks keep the "
        "draft open. On ok:false, inspect results for failed or unproved obligations and "
@@ -1544,5 +1544,33 @@ Array ToolSelection::catalog() const { return api::toolList(*this); }
 Array Session::tools() { return ToolSelection{}.catalog(); }
 bool Session::supports(std::string_view op) {
   return std::ranges::find(api::methods(), op, &api::Method::name) != api::methods().end();
+}
+std::optional<Session::SnapshotPins> Session::pinnedSnapshots(std::string_view op,
+                                                             const Value &args) {
+  auto method = std::ranges::find(api::methods(), op, &api::Method::name);
+  auto *snapshot = args.find("snapshot");
+  if (method == api::methods().end() || method->snapshotAccess == api::SnapshotAccess::Ordered ||
+      !snapshot || !std::holds_alternative<int64_t>(snapshot->data) || args.find("tx") ||
+      args.find("branch"))
+    return {};
+  SnapshotPins pins{snapshot->integer(), {}};
+  if (method->snapshotAccess == api::SnapshotAccess::ExpressionDiff) {
+    auto *from = args.find("from");
+    if (!args.find("id") || !from || !std::holds_alternative<int64_t>(from->data))
+      return {};
+    pins.from = from->integer();
+  }
+  try {
+    api::validate(op, args);
+  } catch (const Error &) {
+    return {};
+  }
+  return pins;
+}
+std::optional<SnapshotID> Session::pinnedRead(std::string_view op, const Value &args) {
+  auto pins = pinnedSnapshots(op, args);
+  if (!pins || pins->from)
+    return {};
+  return pins->snapshot;
 }
 } // namespace graphc

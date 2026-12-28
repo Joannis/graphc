@@ -265,3 +265,29 @@ checks reuse after test edits, and compares the object-set digest with a
 cache-disabled build. It also changes the implementation outside the leaf's
 precondition and compares the updated catalog and evidence against fresh
 builds. Reserve space comparable to the full pipeline trial at the same size.
+
+
+## Serial MCP agent throughput
+
+Run with matched GraphC binaries in one directory and capture JSON Lines.
+
+```sh
+python3 -B benchmarks/throughput.py --self-test
+python3 -B benchmarks/throughput.py --bin build/dev --runs 3 --quick-calls 10 --commit-runs 5 --agents 2 --hold-ms 10 > build/throughput.jsonl
+```
+
+The latency workload uses `examples/sensor.json` and an offline FIFO provider.
+The provider acknowledges that it is blocking a live call. The client sends a
+quick query on that same connection and releases the provider after the
+configured hold. The p50 and p95 include the hold and the quick call's wait
+behind the slow request. The transport self-test checks ordering through
+acknowledgments and exercises a bounded missing-request failure.
+
+The publication workload uses the tracked `examples/release.json` and
+`examples/release-api.json` fixtures as a deterministic offline Wendy substitute.
+Each independent agent edits a separate temporary database under the release
+policy. The timer begins after setup and covers preview, staging, verification
+and commit. The aggregate verified changes per minute uses the shared wall
+interval across those agents. Warm runs prime caches. Fresh runs use
+`--no-cache`. Both workloads report request counts and request/response UTF-8
+wire bytes during measured operations.

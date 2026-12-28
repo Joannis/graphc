@@ -10,7 +10,8 @@ public:
   using Resolve = std::function<std::string(NodeID, size_t)>;
   using Event = std::function<void(std::string_view)>;
   Broker(const Capabilities &, ExternalCalls, size_t cases, Resolve, Event);
-  std::optional<std::string> accept(std::string_view bytes, Deadline);
+  std::optional<std::string> accept(std::string_view bytes, Deadline,
+                                    const std::atomic<bool> *cancel = nullptr);
   void finish(NodeID subject);
 
 private:

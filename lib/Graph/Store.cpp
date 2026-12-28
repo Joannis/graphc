@@ -131,6 +131,38 @@ Store::Store(std::unique_ptr<detail::Database> reader)
     : db(std::move(reader)), mutex(db->mutex) {}
 Store::~Store() = default;
 
+std::unique_ptr<Store> Store::openReadOnlyPeer() const {
+  std::lock_guard lock(mutex);
+  auto *handle = db->get();
+  auto *file = sqlite3_db_filename(handle, "main");
+  if (!file || !*file)
+    return {}; // In-memory databases have no independent file to reopen.
+  auto checkPath = [&] {
+    int moved = 0;
+    int rc = sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &moved);
+    if (rc == SQLITE_NOTFOUND)
+      return false;
+    if (rc != SQLITE_OK || moved)
+      throw Error("database", "cannot reopen a moved graph store");
+    return true;
+  };
+  if (!checkPath())
+    return {};
+  // Materialize the WAL and shared-memory index on the writable handle.
+  // A newly initialized database may not yet have performed a WAL read.
+  db->execute("PRAGMA user_version");
+  auto reader = std::make_unique<detail::Database>(file, detail::Database::Mode::CacheReader);
+  if (!checkPath())
+    return {};
+  return std::unique_ptr<Store>(new Store(std::move(reader)));
+}
+
+bool Store::containsSnapshot(SnapshotID number) const {
+  std::lock_guard lock(mutex);
+  Statement query(*db, "SELECT 1 FROM snapshots WHERE id=?");
+  return query.integer(1, number).step();
+}
+
 SnapshotID Store::root(std::string_view branch) const {
   Statement query(*db, "SELECT snapshot FROM roots WHERE name=?");
   if (!query.text(1, branch).step())
