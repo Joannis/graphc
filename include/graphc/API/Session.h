@@ -79,7 +79,8 @@ struct SessionOptions {
 class Session {
 public:
   Session(Store &store, SessionOptions options) : store(store), options(std::move(options)) {}
-  Value call(std::string_view operation, const Value &arguments = Object{});
+  Value call(std::string_view operation, const Value &arguments = Object{},
+             const std::atomic<bool> *cancel = nullptr);
   const ToolSelection &selection() const { return options.tools; }
   static Array tools();
   static bool supports(std::string_view operation);
@@ -126,7 +127,7 @@ private:
   std::optional<ReadyInput> ready;
   Value receive(const Value &args);
   const ReadyInput &requireInput(const Value &digest) const;
-  Value execute(const Value &args);
+  Value execute(const Value &args, const std::atomic<bool> *cancel);
   Value package(std::string_view operation, const Value &args);
   std::unique_ptr<Transaction> &draft(const Value &args);
   Snapshot view(const Value &args);

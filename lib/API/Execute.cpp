@@ -8,7 +8,7 @@
 #include "graphc/Verification/Library.h"
 
 namespace graphc {
-Value Session::execute(const Value &args) {
+Value Session::execute(const Value &args, const std::atomic<bool> *cancel) {
   outputs.clear();
   streamOutput.reset();
   auto graph = view(args);
@@ -169,7 +169,7 @@ Value Session::execute(const Value &args) {
   ExternalCalls calls{live ? &*options.grants : nullptr, args.find("replay"), &recording};
   std::vector<MemoryReport> memory;
   auto values = runner.executeRows(engine, subject, cases, nullptr, input, &captured,
-                                   verified, calls, &memory);
+                                   verified, calls, &memory, cancel);
   if (!memory.empty()) {
     if (inputs) {
       Array reports;

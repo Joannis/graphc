@@ -452,7 +452,8 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
                  const Input *input, std::vector<std::string> *outputs,
                  const Runner::ObjectPins *verified, ExternalCalls calls,
                  std::vector<MemoryReport> *memory, detail::StreamExchange *stream,
-                 Measurement *profile = nullptr, const Runner::Grid *grid = nullptr) {
+                 Measurement *profile = nullptr, const Runner::Grid *grid = nullptr,
+                 const std::atomic<bool> *cancel = nullptr) {
   return executeClosure(
       runner, id, readSignature(e.view(), id), cases, input, outputs, calls, memory,
       [&](std::string_view name) { e.event(name); },
@@ -470,7 +471,7 @@ Array runChecked(const Runner &runner, Engine &e, NodeID id,
           *entryObject = object.bytes;
         return std::move(object.bytes);
       },
-      stream, profile, grid ? grid->deadline : steady_clock::time_point::max(), nullptr,
+      stream, profile, grid ? grid->deadline : steady_clock::time_point::max(), cancel,
       grid != nullptr);
 }
 } // namespace
@@ -484,9 +485,10 @@ Array Runner::executeGrid(Engine &engine, NodeID subject, std::span<const Row> r
 Array Runner::executeRows(Engine &e, NodeID id, std::span<const Row> cases,
                           std::string *entryObject, const Input *input,
                           std::vector<std::string> *outputs, const ObjectPins *verified,
-                          ExternalCalls calls, std::vector<MemoryReport> *memory) const {
+                          ExternalCalls calls, std::vector<MemoryReport> *memory,
+                          const std::atomic<bool> *cancel) const {
   return runChecked(*this, e, id, cases, entryObject, input, outputs, verified, calls, memory,
-                    nullptr);
+                    nullptr, nullptr, nullptr, cancel);
 }
 
 Array Runner::profileRows(Engine &engine, NodeID subject, std::span<const Row> rows,

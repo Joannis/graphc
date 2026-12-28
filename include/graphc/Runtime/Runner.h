@@ -122,7 +122,8 @@ struct Runner {
                     std::string *entryObject = nullptr, const Input *input = nullptr,
                     std::vector<std::string> *outputs = nullptr,
                     const ObjectPins *verified = nullptr, ExternalCalls calls = {},
-                    std::vector<MemoryReport> *memory = nullptr) const;
+                    std::vector<MemoryReport> *memory = nullptr,
+                    const std::atomic<bool> *cancel = nullptr) const;
   Array executeMany(Context &context, NodeID subject, std::span<const Array> cases,
                     const Input *input = nullptr, std::vector<std::string> *outputs = nullptr,
                     const Value *replay = nullptr,

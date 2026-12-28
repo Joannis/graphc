@@ -1,6 +1,7 @@
 #include "../Project.h"
 #include "graphc/API/JSON.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -85,7 +86,7 @@ enum class CallLane { Ordered, Snapshot, ExpressionDiff };
 
 class SessionQueue {
 public:
-  using Call = std::function<Value()>;
+  using Call = std::function<std::optional<Value>(const std::atomic<bool> &)>;
 
   explicit SessionQueue(ReplyWriter &writer) : writer(writer),
       worker([this](std::stop_token stop) { drain(stop, pending); }),
@@ -101,20 +102,20 @@ public:
   bool push(Value id, Call call, CallLane lane) {
     {
       std::lock_guard lock(mutex);
-      const auto queued = pending.size() + snapshots.size() + diffs.size();
+      const auto queued = pending.waiting.size() + snapshots.waiting.size() + diffs.waiting.size();
       // Keep one admission available for explicitly pinned search and query.
-      const auto limit = MaxQueuedCalls - (lane != CallLane::Snapshot && snapshots.empty() ? 1 : 0);
+      const auto limit = MaxQueuedCalls - (lane != CallLane::Snapshot && snapshots.waiting.empty() ? 1 : 0);
       if (queued >= limit)
         return false;
       switch (lane) {
       case CallLane::Ordered:
-        pending.push_back({std::move(id), std::move(call)});
+        pending.waiting.push_back({std::move(id), std::move(call)});
         break;
       case CallLane::Snapshot:
-        snapshots.push_back({std::move(id), std::move(call)});
+        snapshots.waiting.push_back({std::move(id), std::move(call)});
         break;
       case CallLane::ExpressionDiff:
-        diffs.push_back({std::move(id), std::move(call)});
+        diffs.waiting.push_back({std::move(id), std::move(call)});
         break;
       }
     }
@@ -125,9 +126,11 @@ public:
   void cancel(const Value &id) {
     std::lock_guard lock(mutex);
     auto matches = [&](const Entry &entry) { return entry.id == id; };
-    std::erase_if(pending, matches);
-    std::erase_if(snapshots, matches);
-    std::erase_if(diffs, matches);
+    for (auto *lane : {&pending, &snapshots, &diffs}) {
+      std::erase_if(lane->waiting, matches);
+      if (lane->active && lane->active->id == id)
+        lane->active->cancelled.store(true, std::memory_order_relaxed);
+    }
   }
 
 private:
@@ -136,24 +139,39 @@ private:
     Call call;
   };
 
-  void drain(std::stop_token stop, std::deque<Entry> &lane) {
+  struct ActiveCall {
+    Value id;
+    std::atomic<bool> cancelled{false};
+  };
+
+  struct Lane {
+    std::deque<Entry> waiting;
+    ActiveCall *active = nullptr;
+  };
+
+  void drain(std::stop_token stop, Lane &lane) {
     while (true) {
-      Call call;
-      {
-        std::unique_lock lock(mutex);
-        if (!ready.wait(lock, stop, [&] { return !lane.empty(); }))
-          return;
-        call = std::move(lane.front().call);
-        lane.pop_front();
-      }
-      writer.write(call());
+      std::unique_lock lock(mutex);
+      if (!ready.wait(lock, stop, [&] { return !lane.waiting.empty(); }) || stop.stop_requested())
+        return;
+      ActiveCall active{std::move(lane.waiting.front().id)};
+      auto call = std::move(lane.waiting.front().call);
+      lane.waiting.pop_front();
+      lane.active = &active;
+      lock.unlock();
+      auto reply = call(active.cancelled);
+      lock.lock();
+      lane.active = nullptr;
+      lock.unlock();
+      if (reply)
+        writer.write(std::move(*reply));
     }
   }
 
   ReplyWriter &writer;
   std::mutex mutex;
   std::condition_variable_any ready;
-  std::deque<Entry> pending, snapshots, diffs;
+  Lane pending, snapshots, diffs;
   std::jthread worker, snapshotWorker, diffWorker;
 };
 
@@ -280,8 +298,8 @@ public:
       // Only a committed pin already present at arrival can pass a pending write.
       // All draft, branch, live and output requests retain their original ordering.
       const CallLane lane = dispatchLane(name, args);
-      if (!queue.push(id, [this, id, name, args, compact, modern, lane] {
-            return invokeTool(id, name, args, compact, modern, lane);
+      if (!queue.push(id, [this, id, name, args, compact, modern, lane](const auto &cancel) {
+            return invokeTool(id, name, args, compact, modern, lane, cancel);
           }, lane))
         return toolError(id, Error("rate_limit", "too many queued tool calls"), compact,
                          modern);
@@ -313,8 +331,9 @@ private:
     return CallLane::Ordered;
   }
 
-  Value invokeTool(const Value &id, std::string_view name, const Value &args, bool compact,
-                   bool modern, CallLane lane) {
+  std::optional<Value> invokeTool(const Value &id, std::string_view name, const Value &args,
+                                  bool compact, bool modern, CallLane lane,
+                                  const std::atomic<bool> &cancel) {
     try {
       {
         std::lock_guard lock(rateMutex);
@@ -331,25 +350,28 @@ private:
         reader = snapshotReader.get();
       if (lane == CallLane::ExpressionDiff)
         reader = expressionReader.get();
-      auto result = reader ? Session(*reader, options).call(name, args) : invoke(name, args);
+      auto result = reader ? Session(*reader, options).call(name, args, &cancel)
+                           : invoke(name, args, cancel);
       bool failed = result.find("ok") && !result.at("ok").boolean();
       return success(id, toolResult(std::move(result), failed, compact), modern);
     } catch (const Error &failure) {
+      if (failure.code == "cancelled" && cancel.load(std::memory_order_relaxed))
+        return std::nullopt;
       return toolError(id, failure, compact, modern);
     } catch (const std::exception &) {
       return error(id, -32603, "Internal error");
     }
   }
 
-  Value invoke(std::string_view name, const Value &args) {
+  Value invoke(std::string_view name, const Value &args, const std::atomic<bool> &cancel) {
     // Executions retain one capture for graph.output on the agent session.
     if (Session::workspaceOperation(name) && name != "graph.app_run") {
       // Source workflows own their transactions. No active graph session
       // or open draft is required for application or package operations.
       Store memory(":memory:");
-      return Session(memory, options).call(name, args);
+      return Session(memory, options).call(name, args, &cancel);
     }
-    return session().call(name, args);
+    return session().call(name, args, &cancel);
   }
 
   Session &session() {

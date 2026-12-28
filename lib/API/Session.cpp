@@ -362,7 +362,7 @@ Snapshot Session::view(const Value &args) {
   return store.head(api::text(args, "branch", "main"));
 }
 
-Value Session::call(std::string_view op, const Value &args) {
+Value Session::call(std::string_view op, const Value &args, const std::atomic<bool> *cancel) {
   if (!options.tools.all() && !options.tools.includes(op))
     throw Error("operation", "graph operation unavailable in this session");
   api::validate(op, args);
@@ -394,7 +394,7 @@ Value Session::call(std::string_view op, const Value &args) {
   if (op == "graph.tensor_plan")
     return api::runTensor(store, view(args), options, args, false);
   if (op == "graph.execute")
-    return execute(args);
+    return execute(args, cancel);
   if (op == "graph.output") {
     auto digest = Digest::parse(args.at("digest").string());
     if (streamOutput && streamOutput->outputDigest == digest)
