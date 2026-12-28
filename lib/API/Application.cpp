@@ -1,13 +1,15 @@
-#include "Application.h"
 #include "../Verification/Application.h"
 #include "../Verification/Assertions.h"
+#include "Application.h"
 #include "Internal.h"
 #include "graphc/API/JSON.h"
 #include "graphc/Packages/Native.h"
+#include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Tasks.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
+#include <llvm/ADT/ScopeExit.h>
 
 namespace graphc::api {
 namespace {
@@ -144,8 +146,13 @@ Object failReport(Object summary, Counts &counts) {
 }
 } // namespace
 
-Value application(std::string_view op, const SessionOptions &options, const Value &args,
+Value application(std::string_view op, const SessionOptions &launch, const Value &args,
                   std::map<Digest, Output> &outputs) try {
+  const auto *expected = args.find("verify_build");
+  const bool reproduce = expected || flag(args, "reproducible");
+  auto options = launch;
+  if (reproduce)
+    options.cache = CacheMode::Disabled;
   if (!options.workspace || !options.application)
     throw Error("application", "start in a project directory or use --project");
   const auto &host = *options.application;
@@ -158,6 +165,10 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
     throw Error(
         "protected",
         "writing application files, graph or executables requires specification access");
+  if (reproduce && (!buildApp || flag(args, "wasm") || flag(args, "webgpu")))
+    throw Error("build_receipt", "reproduction requires a native source application build");
+  if (expected && (!expected->find("format") || expected->at("format") != NativeBuildReceipt))
+    throw Error("build_receipt", "expected a graphc.native-build/1 receipt");
   if (args.find("if_review") && flag(args, "preview"))
     throw Error("field", "choose preview or if_review");
   auto root = options.workspace->root;
@@ -170,11 +181,15 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
   std::optional<Lockfile> pins;
   if (auto lock = files.document(app::Pins))
     pins = Lockfile::parse(*lock);
-  if (!pins && flag(args, "locked"))
+  if (!pins && (reproduce || flag(args, "locked")))
     throw Error("lockfile", "missing graphc.lock, run graphc install");
   if (pins && pins->root.value() != source.manifest.value())
     throw Error("lockfile",
                 "package.json differs from graphc.lock, use graphc add for new dependencies");
+  // Capture exact source bytes before reading any machine-local installation state.
+  std::optional<app::Reproduction> reproduction;
+  if (reproduce)
+    reproduction.emplace(files.identity(), expected);
   if (add) {
     auto &deps = args.at("packages").object();
     if (deps.empty())
@@ -401,6 +416,13 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
                   "browser applications cannot use native adapters, services or host grants");
     result["target"] = webgpu ? "webgpu" : "wasm32-unknown-unknown";
   }
+  fs::path reproducibleDirectory;
+  llvm::scope_exit discardBuild([&] {
+    if (!reproducibleDirectory.empty()) {
+      std::error_code ignored;
+      fs::remove_all(reproducibleDirectory, ignored);
+    }
+  });
   if (webgpu || (buildApp && browser)) {
     auto module = webgpu ? linkWebGPU(engine, entry) : linkWebAssembly(engine, entry);
     browserReview.check(module);
@@ -421,9 +443,13 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
       publishBrowserModule(module, directory);
       result["browser"] = directory.string();
     }
-  } else if (buildApp)
+  } else if (buildApp) {
     result.merge(app::build(engine, options, lock, entry, source.service, source.transport,
-                            files.output, evidence, rules));
+                            files.output, evidence, rules,
+                            reproduction ? &*reproduction : nullptr));
+    if (reproduction)
+      reproducibleDirectory = fs::path(result.at("binary").string()).parent_path();
+  }
   if (run) {
     auto bounded = options;
     if (rules && rules->find("deadline_ms"))
@@ -448,6 +474,7 @@ Value application(std::string_view op, const SessionOptions &options, const Valu
     result["committed"] = commit;
   } else
     files.validate();
+  discardBuild.release();
   return result;
 } catch (const std::filesystem::filesystem_error &e) {
   throw Error("application", e.what());

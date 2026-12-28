@@ -47,7 +47,8 @@ const std::vector<Method> &steps() {
 std::string_view fieldType(std::string_view key) {
   if (key == "payload" || key == "metadata" || key == "refs" || key == "replay" ||
       key == "stream" || key == "manifest" || key == "lock" || key == "request" ||
-      key == "constraints" || key == "bindings" || key == "sizes" || key == "packages")
+      key == "constraints" || key == "bindings" || key == "sizes" || key == "packages" ||
+      key == "verify_build")
     return "object";
   if (key == "args" || key == "inputs" || key == "devices" || key == "shapes" ||
       key == "dependencies" || key == "changes" || key == "fields" || key == "edits" ||
@@ -68,7 +69,7 @@ std::string_view fieldType(std::string_view key) {
       key == "preview" || key == "summary_only" || key == "live" || key == "verify" ||
       key == "include_lock" || key == "trust_external" || key == "locked" ||
       key == "checked" || key == "stage" || key == "mutation_testing" || key == "run" ||
-      key == "include_bodies" || key == "observe")
+      key == "include_bodies" || key == "observe" || key == "reproducible")
     return "boolean";
   if (key == "state" || key == "event" || key == "body" || key == "expected" ||
       key == "predicate" || key == "input" || key == "expected_output" || key == "data" ||
@@ -684,10 +685,12 @@ const std::vector<Method> &methods() {
       {"graph.app_build",
        "Verify, install and build a standalone executable in a private directory. Requires "
        "specification access. Only the launcher may supply native objects. Set wasm=true for "
-       "a browser directory or webgpu=true for a checked browser kernel.",
+       "a browser directory or webgpu=true for a checked browser kernel. Set reproducible "
+       "for a locked, cache-disabled native build receipt, or verify_build to compare a "
+       "receipt.",
        {},
        {"if_review", "locked", "include_lock", "verbose", "wasm", "webgpu",
-        "mutation_testing"}},
+        "mutation_testing", "reproducible", "verify_build"}},
       {"graph.app_run",
        "Verify, then run a command or one service step in the worker. Use args, input and "
        "replay for deterministic execution. No native adapters or listeners.",

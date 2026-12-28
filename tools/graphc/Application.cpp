@@ -155,6 +155,10 @@ Value runApplication(int argc, char **argv, std::optional<int> &childStatus) try
       preview = true;
     else if (flag == "--locked" && !init && op != "add")
       put("locked", true);
+    else if (flag == "--reproducible" && op == "build")
+      put("reproducible", true);
+    else if (flag == "--verify-build" && op == "build")
+      put("verify_build", optionDocument(next(), "build_receipt"));
     else if (flag == "--include-lock")
       put("include_lock", true);
     else if (flag == "--verbose")
@@ -206,6 +210,9 @@ Value runApplication(int argc, char **argv, std::optional<int> &childStatus) try
       put("preview", true);
   } else if (preview)
     op = "preview";
+  if ((args.contains("reproducible") || args.contains("verify_build")) &&
+      (op != "build" || args.contains("wasm") || args.contains("webgpu")))
+    throw Error("build_receipt", "reproduction requires a native source application build");
   if (!approvals.empty() && !links.empty())
     usage();
   if (approvals.empty() && (!includes.empty() || !libraries.empty()))

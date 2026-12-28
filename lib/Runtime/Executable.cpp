@@ -19,6 +19,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Program.h>
 #include <llvm/Support/SHA256.h>
 #include <llvm/TargetParser/Triple.h>
 #include <poll.h>
@@ -70,10 +71,26 @@ struct Workspace {
   }
 };
 
+void driverOptions(std::vector<std::string> &arguments, [[maybe_unused]] bool instrument,
+                   [[maybe_unused]] bool native) {
+#ifdef GRAPHC_SANITIZED
+  if (instrument) {
+    arguments.emplace_back("-fsanitize=address,undefined");
+    arguments.emplace_back("-fno-sanitize-recover=all");
+    arguments.emplace_back("-fno-omit-frame-pointer");
+  }
+#endif
+#ifdef __APPLE__
+  if (native)
+    arguments.emplace_back("-mmacosx-version-min=14.0");
+#endif
+  (void)arguments;
+}
+
 // Run a fixed host tool with a private working directory. No shell, user
 // scripts or flags from a graph, manifest or adapter declaration.
-void driver(const Workspace &work, std::vector<std::string> arguments,
-            [[maybe_unused]] bool instrument, [[maybe_unused]] bool native = true) {
+void driver(const Workspace &work, std::vector<std::string> arguments, bool instrument,
+            bool native = true, bool capture = false) {
   detail::posix::Spawn setup;
   check(setup.init());
   auto *files = &setup.files;
@@ -92,20 +109,12 @@ void driver(const Workspace &work, std::vector<std::string> arguments,
   check(posix_spawn_file_actions_addchdir_np(files, work.directory.c_str()));
 #endif
   check(posix_spawn_file_actions_addopen(files, STDIN_FILENO, "/dev/null", O_RDONLY, 0));
-  check(posix_spawn_file_actions_addopen(files, STDOUT_FILENO, "/dev/null", O_WRONLY, 0));
+  check(posix_spawn_file_actions_addopen(
+      files, STDOUT_FILENO, capture ? "stdout" : "/dev/null",
+      capture ? O_WRONLY | O_CREAT | O_EXCL : O_WRONLY, 0600));
   check(posix_spawn_file_actions_addopen(files, STDERR_FILENO, "diagnostics",
                                          O_WRONLY | O_CREAT | O_EXCL, 0600));
-#ifdef GRAPHC_SANITIZED
-  if (instrument) {
-    arguments.emplace_back("-fsanitize=address,undefined");
-    arguments.emplace_back("-fno-sanitize-recover=all");
-    arguments.emplace_back("-fno-omit-frame-pointer");
-  }
-#endif
-#ifdef __APPLE__
-  if (native)
-    arguments.emplace_back("-mmacosx-version-min=14.0");
-#endif
+  driverOptions(arguments, instrument, native);
   std::vector<char *> argv;
   for (auto &arg : arguments)
     argv.push_back(arg.data());
@@ -134,9 +143,75 @@ void driver(const Workspace &work, std::vector<std::string> arguments,
     throw Error("link", work.diagnostics());
 }
 
-void link(const Workspace &work, bool service, const host::NativePlan *plan) {
+Digest sha256(llvm::StringRef bytes) {
+  return {
+      llvm::SHA256::hash({reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()})};
+}
+
+std::string fingerprint(const Path &path) {
+  auto file = llvm::MemoryBuffer::getFile(path.string(), false, false);
+  if (!file)
+    throw Error("toolchain",
+                "cannot read native toolchain input: " + path.filename().string());
+  return sha256((*file)->getBuffer()).hex();
+}
+
+std::string probeTool(const Workspace &work, std::vector<std::string> args) {
+  Workspace probe(work.directory);
+  driver(probe, std::move(args), false, false, true);
+  auto file =
+      llvm::MemoryBuffer::getFile((probe.directory / "stdout").string(), false, false);
+  if (!file || (*file)->getBufferSize() > 4096)
+    throw Error("toolchain", "invalid native toolchain query output");
+  return (*file)->getBuffer().trim().str();
+}
+
+Object nativeToolchain(const Workspace &work) {
+  Object tools{{"cc", fingerprint("/usr/bin/cc")}};
+  auto identify = [&](std::string_view name, bool required) {
+    auto path = probeTool(work, {"/usr/bin/cc", "-print-prog-name=" + std::string(name)});
+    if (!Path(path).is_absolute()) {
+      auto resolved = llvm::sys::findProgramByName(path, {"/usr/bin", "/bin"});
+      if (!resolved && !required)
+        return;
+      if (!resolved)
+        throw Error("toolchain", "cannot locate native tool: " + std::string(name));
+      path = *resolved;
+    }
+    tools[std::string(name)] = fingerprint(path);
+  };
+  identify("ld", true);
+#ifdef __APPLE__
+  tools["clang"] = fingerprint(probeTool(work, {"/usr/bin/xcrun", "--find", "clang"}));
+  auto sdk = Path(probeTool(work, {"/usr/bin/xcrun", "--show-sdk-path"}));
+  tools["sdk"] = fingerprint(sdk / "SDKSettings.json");
+  tools["sdk_version"] = probeTool(work, {"/usr/bin/xcrun", "--show-sdk-version"});
+#else
+  identify("as", true);
+  identify("cc1", false);
+  identify("collect2", false);
+  for (const auto *name : {"crt1.o", "Scrt1.o", "crti.o", "crtn.o", "crtbeginS.o",
+                           "crtendS.o", "libc.so", "libgcc.a", "libgcc_s.so"}) {
+    auto path = probeTool(work, {"/usr/bin/cc", std::string("-print-file-name=") + name});
+    if (Path(path).is_absolute())
+      tools[name] = fingerprint(path);
+  }
+#endif
+  return tools;
+}
+
+void link(const Workspace &work, bool service, const host::NativePlan *plan,
+          Object *receipt) {
   std::vector<std::string> arguments{"/usr/bin/cc", "-std=c11",   "-O2", "-g0",
                                      "driver.c",    "@units.rsp", "-o",  "program"};
+  if (receipt) {
+    auto flags = arguments;
+    driverOptions(flags, service || plan, true);
+    (*receipt)["arguments"] = Array(flags.begin() + 1, flags.end());
+    (*receipt)["toolchain"] = nativeToolchain(work);
+    (*receipt)["libraries"] =
+        plan ? Array(plan->libraries.begin(), plan->libraries.end()) : Array{};
+  }
   if (plan) {
     for (const auto &directory : plan->libraryDirectories)
       arguments.push_back("-L" + directory);
@@ -505,7 +580,7 @@ std::string host::readAdapter(const std::string &path, Digest expected) {
 static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
                                     std::span<const CompiledUnit> units,
                                     const Path &destination, size_t memoryBytes, bool service,
-                                    const host::NativePlan *plan = nullptr) {
+                                    const host::NativePlan *plan, Object *receipt) {
   if (memoryBytes > MaxMemoryBytes)
     throw Error("limit", "memory budget exceeds 128 MiB");
   if (destination.empty() || destination.string().find('\0') != std::string::npos)
@@ -520,9 +595,11 @@ static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
   if (!tasks.isNull() && (service || plan))
     throw Error("task_group", "task entries cannot have native bindings or a service host",
                 entry.str());
-  work.write("driver.c", tasks.isNull() ? adapter(entry, sig, memoryBytes, plan)
-                                        : host::taskAdapter(entry, sig, tasks));
+  auto source = tasks.isNull() ? adapter(entry, sig, memoryBytes, plan)
+                               : host::taskAdapter(entry, sig, tasks);
+  work.write("driver.c", source);
   std::string list;
+  Array objects, adapters;
   for (auto &unit : units) {
     if (unit.object.empty() || unit.object.size() != unit.size ||
         hash("blob", unit.object) != unit.digest)
@@ -531,20 +608,31 @@ static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
     auto filename = symbol(unit.id) + ".o";
     work.write(filename, unit.object);
     list += filename + "\n";
+    if (receipt)
+      objects.emplace_back(
+          Object{{"id", unit.id.str()}, {"digest", unit.digest.hex()}, {"bytes", unit.size}});
   }
   if (plan)
     for (size_t i = 0; i < plan->objects.size(); ++i) {
       auto name = "adapter_" + std::to_string(i) + ".o";
       work.write(name, plan->objects[i]);
       list += name + "\n";
+      if (receipt)
+        adapters.emplace_back(sha256(plan->objects[i]).hex());
     }
   work.write("units.rsp", list);
-  link(work, service, plan);
+  link(work, service, plan, receipt);
   auto program = work.directory / "program";
   auto file = llvm::MemoryBuffer::getFile(program.string(), false, false);
   if (!file)
     throw Error("file", "cannot read linked executable");
   auto digest = hash("executable", (*file)->getBuffer());
+  if (receipt) {
+    (*receipt)["driver"] = sha256(source).hex();
+    (*receipt)["objects"] = std::move(objects);
+    (*receipt)["adapters"] = std::move(adapters);
+    (*receipt)["sha256"] = sha256((*file)->getBuffer()).hex();
+  }
   if (plan && plan->beforePublish) {
     auto size = (*file)->getBufferSize();
     plan->beforePublish(program, {digest, size});
@@ -562,20 +650,24 @@ static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
 
 NativeExecutable linkExecutable(const Snapshot &snapshot, NodeID entry,
                                 std::span<const CompiledUnit> units, const Path &destination,
-                                size_t memoryBytes) {
-  return linkProgram(snapshot, entry, units, destination, memoryBytes, false);
+                                size_t memoryBytes, Object *receipt) {
+  return linkProgram(snapshot, entry, units, destination, memoryBytes, false, nullptr,
+                     receipt);
 }
 
 NativeExecutable linkService(const Snapshot &snapshot, NodeID entry,
                              std::span<const CompiledUnit> units, const Path &destination,
-                             size_t memoryBytes) {
-  return linkProgram(snapshot, entry, units, destination, memoryBytes, true);
+                             size_t memoryBytes, Object *receipt) {
+  return linkProgram(snapshot, entry, units, destination, memoryBytes, true, nullptr,
+                     receipt);
 }
 
 NativeExecutable host::linkBound(const Snapshot &snapshot, NodeID entry,
                                  std::span<const CompiledUnit> units, const NativePlan &plan,
-                                 const Path &destination, bool service, size_t memoryBytes) {
-  return linkProgram(snapshot, entry, units, destination, memoryBytes, service, &plan);
+                                 const Path &destination, bool service, size_t memoryBytes,
+                                 Object *receipt) {
+  return linkProgram(snapshot, entry, units, destination, memoryBytes, service, &plan,
+                     receipt);
 }
 
 } // namespace graphc

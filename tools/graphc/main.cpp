@@ -155,6 +155,11 @@ Value help(std::string_view command = {}) {
                      "--root UUID --wasm NEW_DIR. Use --webgpu in place of --wasm for a "
                      "checked GPU batch. Supply --shapes JSON for a symbolic tensor root.";
   if (command == "build")
+    result["reproducible"] =
+        "Use graphc build --reproducible for a locked, cache-disabled native source build "
+        "and receipt. Use graphc build --verify-build FILE to rebuild and compare its "
+        "receipt.";
+  if (command == "build")
     result["service"] = "Use graphc build [DB] --service --exe NEW_FILE for a TCP event "
                         "handler. DB defaults to the current project in this mode. "
                         "The executable needs an explicit --listen IP:PORT grant.";
@@ -335,6 +340,7 @@ Value command(int argc, char **argv, std::optional<std::string> &raw) {
                   {"test_bytes_format", PackageWorkspace::BytesFormat},
                   {"application_format", ApplicationHost::Format},
                   {"checked_application_format", ApplicationHost::CheckedFormat},
+                  {"native_build_receipt_format", NativeBuildReceipt},
                   {"obligations_format", packages::Obligations},
                   {"application_adapters", ApplicationHost::Adapters},
                   {"checked_application_adapters", ApplicationHost::CheckedAdapters},

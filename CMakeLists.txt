@@ -249,6 +249,10 @@ target_link_libraries(graphc PRIVATE graphc_api graphc_bindings graphc_exchange 
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 
 include(cmake/QueryVersions.cmake)
+get_target_property(graphc_native_compiler_stamps graphc_compiler COMPILE_DEFINITIONS)
+list(FILTER graphc_native_compiler_stamps INCLUDE REGEX "^GRAPHC_(MLIR|IR|OBJECT)_VERSION=")
+set_property(SOURCE lib/API/ApplicationBuild.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+  GRAPHC_VERSION="${PROJECT_VERSION}" ${graphc_native_compiler_stamps})
 include(cmake/Install.cmake)
 
 if(BUILD_TESTING)

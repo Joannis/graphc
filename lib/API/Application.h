@@ -26,7 +26,12 @@ Array taskExample();
 Value startEvent();
 Object execute(Engine &, const SessionOptions &, const Value &, NodeID, bool service,
                const Runner::ObjectPins *, std::map<Digest, Output> &);
+struct Reproduction {
+  Digest sources;
+  const Value *expected;
+};
 Object build(Engine &, const SessionOptions &, const packages::Lockfile &, NodeID,
              bool service, const std::optional<std::string> &transport,
-             const fs::path &directory, const Runner::ObjectPins *, const Value *policy);
+             const fs::path &directory, const Runner::ObjectPins *, const Value *policy,
+             const Reproduction *);
 } // namespace graphc::api::app
