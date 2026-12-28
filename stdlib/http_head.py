@@ -185,7 +185,7 @@ def first_line():
     return let(each(a, split(), step), check)
 
 
-def scan_fields():
+def scan_fields(max_body=MAX_BODY):
     def state(req, start=0, host=False, fields=0):
         return record(request=req, start=start, host=host, fields=fields)
 
@@ -213,7 +213,7 @@ def scan_fields():
                 def content_length(count):
                     return when(
                         (either(chunked, ["ne", size, -1], ["lt", count, 0]), bad),
-                        (["gt", count, MAX_BODY], failure(413)),
+                        (["gt", count, max_body], failure(413)),
                         default=more(update(req, length=count)),
                     )
 
@@ -293,19 +293,19 @@ def scan_fields():
     )
 
 
-def decimal_length():
+def decimal_length(max_body=MAX_BODY):
     def step(n, ch, _):
         # Saturate before multiplying. Even a very long field cannot wrap.
         return choose(
             both(["ge", n, 0], digit(ch)),
-            choose(["gt", n, MAX_BODY], MAX_BODY + 1, add(mul(n, 10), sub(ch, 48))),
+            choose(["gt", n, max_body], max_body + 1, add(mul(n, 10), sub(ch, 48))),
             -1,
         )
 
     return choose(eq(length(a), 0), -1, each(a, 0, step))
 
 
-def head(package):
+def head(package, max_body=MAX_BODY):
     package.memory(
         "ipv6",
         [DATA],
@@ -333,12 +333,12 @@ def head(package):
         "decimal_length",
         [DATA],
         I64,
-        decimal_length(),
+        decimal_length(max_body),
         "Parse decimal body length with a saturating overflow marker.",
         case([binary("001")], 1),
         case([binary("")], -1),
         case([binary("+2")], -1),
-        case([binary("9" * 40)], MAX_BODY + 1),
+        case([binary("9" * 40)], max_body + 1),
         public=False,
     )
     package.memory(
@@ -359,7 +359,7 @@ def head(package):
         "scan_fields",
         [DATA],
         REQUEST,
-        scan_fields(),
+        scan_fields(max_body),
         "Validate the request line and fields before selecting a body framing.",
         case(
             [binary("GET / HTTP/1.1\r\nHost: x\r\n\r\n")],
