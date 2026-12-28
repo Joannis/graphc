@@ -1,36 +1,29 @@
 #include "Construction.h"
 #include "Library.h"
-#include "Traversal.h"
+#include "Mutation.h"
 #include <algorithm>
 #include <limits>
 
-namespace graphc::api {
-namespace {
-struct Mutation {
-  std::string path;
-  Value body;
-  Value edit() const { return Object{{"path", path}, {"body", body}}; }
-};
-
+namespace graphc::api::mutation {
 bool contains(std::string_view root, std::string_view path) {
   return path.starts_with(root) && (root.size() == path.size() || path[root.size()] == '/');
 }
 
 // Substitute only expression values. Argument indices, types, record field
 // names and loop ceilings are attributes and must never become literals.
-std::vector<Mutation> grammar(const Node &subject, const Function &fn, const Value &request,
-                              const std::vector<int64_t> &constants) {
+std::vector<Edit> grammar(const Node &subject, const Function &fn, const Value &request,
+                          const std::vector<int64_t> &constants, size_t limit) {
   auto focus = expressionPath(subject, request);
   bool found = false;
   std::vector<Type> locals;
-  std::vector<Mutation> result;
+  std::vector<Edit> result;
   auto offer = [&](Site<const Value> site) {
     found |= focus == site.path;
-    if (!contains(focus, site.path) || result.size() >= 512)
+    if (!contains(focus, site.path) || result.size() >= limit)
       return;
     auto &source = site.raw;
     auto add = [&](Value body) {
-      if (body != source && result.size() < 512)
+      if (body != source && result.size() < limit)
         result.push_back({std::string(site.path), std::move(body)});
     };
     if (site.expr.op == Op::Boolean)
@@ -82,11 +75,12 @@ std::vector<Mutation> grammar(const Node &subject, const Function &fn, const Val
   };
   visit(subject.payload.at("body"), fn.body, "", 0, locals, offer);
   if (!found)
-    throw Error("path", "repair focus not in function body", subject.id.str());
+    throw Error("path", "mutation focus not in function body", subject.id.str());
   return result;
 }
-} // namespace
+} // namespace graphc::api::mutation
 
+namespace graphc::api {
 Value repair(Store &store, const Snapshot &snapshot, const SessionOptions &options,
              const Value &args) {
   auto subject = id(args);
@@ -152,7 +146,7 @@ Value repair(Store &store, const Snapshot &snapshot, const SessionOptions &optio
                   : proven        ? "already_proven"
                                   : "no_concrete_witness");
 
-  auto mutations = grammar(node, fn, request, constants);
+  auto mutations = mutation::grammar(node, fn, request, constants);
   auto test = [&](Array patches) {
     return search.propose({Object{{"op", "graph.mutate"},
                                   {"args", Object{{"id", subject.str()},
@@ -160,14 +154,15 @@ Value repair(Store &store, const Snapshot &snapshot, const SessionOptions &optio
                                                   {"edits", std::move(patches)}}}}});
   };
   for (auto &item : mutations)
-    if (search.exhausted() || test({item.edit()}))
+    if (search.exhausted() || test({item.value()}))
       return finish("unresolved");
   if (edits == 2)
     for (size_t i = 0; i < mutations.size(); ++i)
       for (size_t j = i + 1; j < mutations.size(); ++j) {
         auto &first = mutations[i], &second = mutations[j];
-        if (!contains(first.path, second.path) && !contains(second.path, first.path) &&
-            (search.exhausted() || test({first.edit(), second.edit()})))
+        if (!mutation::contains(first.path, second.path) &&
+            !mutation::contains(second.path, first.path) &&
+            (search.exhausted() || test({first.value(), second.value()})))
           return finish("unresolved");
       }
   return finish("unresolved");

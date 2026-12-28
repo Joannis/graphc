@@ -527,6 +527,9 @@ set_tests_properties(api.inference PROPERTIES TIMEOUT 180)
 add_test(NAME api.repair COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/repair.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.repair PROPERTIES TIMEOUT 180)
+add_test(NAME api.mutation_test COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/mutation_test.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.mutation_test PROPERTIES TIMEOUT 180)
 add_test(NAME api.hierarchy COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/hierarchy.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.hierarchy PROPERTIES TIMEOUT 180)

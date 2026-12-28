@@ -447,6 +447,32 @@ To follow a branch in a running process, use
 time, for example `{"event":42}`, `{"status":true}` or `{"reload":{}}`.
 See [hot reload](rfcs/0090-live.md) for pure migrations and failure behavior.
 
+### Find gaps in a test suite
+
+Call `graph.mutation_test` with a local pure function `id`. GraphC checks the
+tests attached to that function and its transitive callers, then reruns them
+on bounded, single-expression mutations. Use `tx`, `snapshot` or `branch` to
+select the view. `request.path` or `request.expression_id` focuses the search.
+Use the returned `next_offset` as `request.offset` to continue a scan.
+
+Set `request.generate` to return a batch of regression tests. Each proposed
+test has a generated input and an expected result from the original function.
+GraphC checks that it passes on the original and fails on a surviving mutation
+in the test worker. Review the expected result against the intended behavior.
+Pass the returned `changes` to `graph.preview`, or call `graph.mutation_test`
+with `stage: true` and a `tx` to generate and stage the tests in one call.
+Verify and commit the draft through the usual workflow.
+
+From the CLI, supply the function UUID in `FUNCTION_ID` and run:
+
+```sh
+graphc call program.sqlite graph.mutation_test \
+  --args "{\"id\":\"$FUNCTION_ID\",\"request\":{\"generate\":true}}"
+```
+
+See [mutation testing](rfcs/0153-mutation-testing.md) for status meanings,
+search limits and the optional comparison domain.
+
 ### Challenge a specification
 
 Call `graph.adequacy` on a contract ID or on a function ID with
@@ -1572,6 +1598,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.output | Use a `digest` from the last execution in this session and its `next` as `offset` to read another byte window without rerunning the program. |
 | graph.verify | Check the whole snapshot, one `module`, or one `id`. Explicit `policy` is available for snapshots and modules. `verbose` includes successful evidence and query stats. Results and diagnostics paginate separately with the same offset. |
 | graph.adequacy | Check a [contract relation](#challenge-a-specification) against an optional `intent`. Inspect the admitted witnesses independently of body verification. |
+| graph.mutation_test | [Check for test gaps](#find-gaps-in-a-test-suite) and optionally generate regression tests that catch surviving mutations. |
 | graph.discover_invariants | Infer [loop or intermediate facts](#discover-inductive-or-intermediate-facts) for `id`. Inspect `established` before using any proposed changes. |
 | graph.release_plan | [Review a committed native program](#review-a-release) and return its exact artifact, evidence and transfer pins. |
 | graph.validate_translation | Compare [LLVM IR](#validate-the-lowering), [CPU objects](#require-a-reviewed-cpu-object), [linked WebAssembly](#check-linked-webassembly) and [device kernels](#check-gpu-code) with the graph for `id`. The CPU stages accept an optional `triple`. Inspect `modules` and any counterexample. |

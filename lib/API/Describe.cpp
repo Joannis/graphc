@@ -1495,6 +1495,11 @@ Value describe(const SessionOptions &options, const Value &args) {
          "Unit fields plus suite integration on a function calling another function."},
         {"property", makePropertyTest(test, fn, 42, 64, post).payload},
         {"fuzz", makeFuzzTest(test, fn, 42, 64).payload},
+        {"mutation_test",
+         "Call graph.mutation_test on a local pure function to check its tests against "
+         "candidate mutations. Set request.generate to propose regression tests or use "
+         "stage with tx to add them to a draft. Expected results describe the original "
+         "implementation and should be reviewed before commit."},
         {"replay", "Every suite for an external function requires a complete recording. "
                    "See topic capabilities. Tests never invoke live providers."},
         {"output", "Writers require expected_output in unit and integration tests. "
