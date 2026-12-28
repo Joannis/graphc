@@ -540,6 +540,51 @@ make the token counts vary. These figures measure transport and schema
 costs for one client, including a complete catalog fetch. A client that
 already has the schemas will see a different cost.
 
+## Compact coding loop
+
+Three trials per row ran [Demo F](../examples/agent.py) with the local `dev`
+build from the `85b52d5` checkout on macOS ARM64. Each run went from MCP
+initialization and tool discovery through inspection, a rejected edit,
+repair, verification and commit. All runs returned 42. The initial graph
+setup and independent restart check are outside the measured session.
+Commit reused prior query results without executing new queries.
+
+| Tools | Result format | Successful verification reply | Median request tokens | Median response tokens | Median total tokens |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 117 | Structured and text | Verbose | 1,358 | 52,939 | 54,321 |
+| 117 | Structured only | Verbose | 1,367 | 43,198 | 44,565 |
+| 16 | Structured and text | Verbose | 1,428 | 23,923 | 25,351 |
+| 16 | Structured only | Verbose | 1,436 | 13,901 | 15,337 |
+| 16 | Structured only | Default | 1,402 | 10,311 | 11,737 |
+
+These are `o200k_base` counts of JSON-RPC messages. Each column has its
+own median. In an instrumented run, the `tools/list` reply alone used
+32,934 tokens for 117 tools and 3,826 for 16. The successful verbose
+`graph.verify` reply used about 4,400 tokens. Its default reply used about
+740. The full-to-compact reduction was 78%. Clients that defer schemas or
+forward only one reply representation will have a smaller starting cost.
+
+```sh
+build/bench-venv/bin/python benchmarks/tokens.py --bin build/dev --runs 3 --compare-selection
+build/bench-venv/bin/python benchmarks/references.py --bin build/dev --functions 16 --runs 3
+```
+
+The first command reproduces the four verbose configurations. The fifth
+row used the same Demo F workflow with `verbose=True` omitted from the
+successful `graph.verify` call. The reference benchmark gave the following
+medians for the scoped preview and stage exchanges with named bindings.
+
+| Exchange | Median request tokens | Median response tokens | Median total tokens |
+| --- | ---: | ---: | ---: |
+| Preview and resend the named batch | 3,741 | 4,574 | 8,315 |
+| Preview and stage by review digest | 1,513 | 1,461 | 2,964 |
+
+The catalog and verification savings mostly reduce text that could enter
+the model's context. Staging by digest also reduces the work of generating
+tool arguments if the model issues the calls. These scripted counts provide
+a baseline for a [model usage trial](../docs/agents.md#move-routine-decisions-out-of-the-model-loop)
+that includes reasoning, retries and review.
+
 ## Previewing an edit after many compiled revisions
 
 The [history workload](history.py) compiled successive versions of a function
