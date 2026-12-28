@@ -167,7 +167,7 @@ struct Problem : Inputs {
 
   const char *logic() const { return Inputs::logic(translation.usesFloat(), writer); }
 
-  Term evaluate(const Function &fn, const Specification &spec) {
+  Term evaluate(const Function &fn, const Specification &spec, bool projectPost) {
     auto live = domain;
     auto body = translation.execute(fn, live);
     returned = live;
@@ -175,7 +175,7 @@ struct Problem : Inputs {
     // Distribute a postcondition over a bounded result decision tree. This
     // projects unused floating-point fields before bit-blasting. Every branch
     // keeps its original condition; failure and lifetime guards are untouched.
-    if (translation.usesFloat() && body.is_ite() && body.is_bv()) {
+    if (projectPost && translation.usesFloat() && body.is_ite() && body.is_bv()) {
       unsigned leaves = 16;
       z3::expr_vector from(z);
       from.push_back(body);
@@ -257,6 +257,7 @@ static Object composition() {
 Value smtIdentity() {
   return Object{{"format", 1},
                 {"emitter", "graphc-smtlib2"},
+                {"floating_bounds", 1},
                 {"composition", composition()},
                 {"version", Z3_get_full_version()},
                 {"semantics", SemanticsVersion},
@@ -270,7 +271,9 @@ Value smtIdentity() {
 Object renderSMT(const Function &fn, const Specification &spec, const Summaries &callees) {
   try {
     Problem problem(fn, spec, callees);
-    problem.evaluate(fn, spec);
+    // The portable printer accepts the translation's operations. Z3 simplification
+    // during projection can produce operators outside that portable subset.
+    problem.evaluate(fn, spec, false);
     auto logic = problem.logic();
     return Object{{"domain", script(problem.domain, logic)},
                   {"fresh_arena", problem.memoryBytes.has_value()},
@@ -290,6 +293,8 @@ Value solverIdentity(SolverOptions options) {
                 {"logic", "QF_BV"},
                 {"input_logic", "QF_AUFBV"},
                 {"floating_logic", "QF_BVFP"},
+                {"floating_bounds", 1},
+                {"floating_post_projection", 1},
                 {"floating_io_logic", "ALL"},
                 {"max_input", MaxInputBytes},
                 {"max_output", MaxOutputBytes},
@@ -325,7 +330,7 @@ SolverResult prove(Context &ctx, std::optional<NodeID> obligation, const Functio
         return {Status::Unsupported,
                 {{"solver", "unsat"}, {"reason", "empty precondition domain"}}};
     }
-    auto body = problem.evaluate(fn, spec);
+    auto body = problem.evaluate(fn, spec, true);
     const auto violation = translation.violation();
     bool retriedPartition = false;
     auto check = [&](const std::optional<Term> &partition) -> SolverResult {

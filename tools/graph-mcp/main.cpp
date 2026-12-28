@@ -95,7 +95,8 @@ public:
     Value reply;
   };
 
-  explicit SessionQueue(ReplyWriter &writer) : writer(writer),
+  SessionQueue(ReplyWriter &writer, bool discardOnEOF)
+      : writer(writer), discardOnEOF(discardOnEOF),
       worker([this](std::stop_token stop) { drain(stop, pending); }),
       snapshotWorker([this](std::stop_token stop) { drain(stop, snapshots); }),
       diffWorker([this](std::stop_token stop) { drain(stop, diffs); }) {}
@@ -107,6 +108,9 @@ public:
     }
     ready.notify_all();
     deadlineChanged.notify_one();
+    worker.join();
+    snapshotWorker.join();
+    diffWorker.join();
   }
 
   bool push(Value id, Call call, CallLane lane, std::optional<Deadline> deadline) {
@@ -200,7 +204,7 @@ private:
     while (true) {
       std::unique_lock lock(mutex);
       ready.wait(lock, stop, [&] { return closing || !lane.waiting.empty(); });
-      if (closing || stop.stop_requested())
+      if (stop.stop_requested() || (closing && (discardOnEOF || lane.waiting.empty())))
         return;
       auto entry = std::move(lane.waiting.front());
       lane.waiting.pop_front();
@@ -222,6 +226,7 @@ private:
   }
 
   ReplyWriter &writer;
+  const bool discardOnEOF;
   std::mutex mutex;
   std::condition_variable_any ready;
   std::condition_variable deadlineChanged;
@@ -480,6 +485,7 @@ int main(int argc, char **argv) {
       flags.emplace_back(
           "--live-store DB (allow durable state in a separate runtime journal)");
       flags.emplace_back("--structured-only");
+      flags.emplace_back("--discard-on-eof (discard pending calls when stdin closes)");
       flags.emplace_back("--tools NAME[,NAME...] (graph.* or stdlib.* methods)");
       std::cout
           << json(Object{
@@ -522,7 +528,7 @@ int main(int argc, char **argv) {
     }
     ServerLoop server(std::move(project), std::move(options), settings.structuredOnly);
     ReplyWriter writer;
-    SessionQueue queue(writer);
+    SessionQueue queue(writer, settings.discardOnEOF);
     std::string line;
     while (true) {
       try {

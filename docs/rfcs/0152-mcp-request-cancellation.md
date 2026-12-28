@@ -13,11 +13,12 @@ returns no tool result. Completed calls retain their result when cancellation
 arrives after completion. Committed GraphC changes and already completed
 external effects remain visible.
 
-On stdin EOF the dispatcher stops taking queued calls and joins its workers.
-An in-flight operation may finish before the session closes. Other operations,
-including already dispatched publications and operations without a cancellable
-supervisor, retain their existing completion behavior. This change uses the
-existing MCP cancellation notification and result encoding.
+On stdin EOF the dispatcher finishes accepted calls and joins its workers. This
+allows a batch client to close stdin after submitting requests and still read its
+replies. Operators can pass `--discard-on-eof` to drop calls still waiting in the
+queue when stdin closes. In-flight operations may finish before the session
+closes. Cancellation notifications and result encoding follow the existing MCP
+protocol.
 
 A tool caller can supply `_meta["graphc/timeoutMs"]` with an integer from
 1 through 60000. The server measures that interval from admission using its

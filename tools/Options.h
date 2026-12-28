@@ -68,7 +68,7 @@ struct ProjectOptions {
 };
 
 struct MCPOptions : ProjectOptions {
-  bool structuredOnly = false, showProject = false;
+  bool structuredOnly = false, showProject = false, discardOnEOF = false;
   std::filesystem::path applicationLinks, adapterPolicy;
 };
 
@@ -86,6 +86,8 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       options.liveStore = pathArgument(argv[++i]);
     else if (flag == "--structured-only" && mcp)
       mcp->structuredOnly = true;
+    else if (flag == "--discard-on-eof" && mcp)
+      mcp->discardOnEOF = true;
     else if (flag == "--db" && mcp && mcp->database.empty() && i + 1 < argc)
       mcp->database = pathArgument(argv[++i]);
     else if (flag == "--project" && mcp && mcp->project.empty() && i + 1 < argc)

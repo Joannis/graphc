@@ -40,8 +40,9 @@ def observe(bin_dir, work, expect_discarded):
         }},
     }))
     command = [bin_dir / "graph-mcp", "--db", db, "--structured-only"]
+    eof_options = ["--discard-on-eof"] if expect_discarded else []
     with (baseline.pipe(work / "ready") as ready, baseline.pipe(work / "release") as release,
-          baseline.PipelinedClient([*command, "--capabilities", grants]) as client):
+          baseline.PipelinedClient([*command, *eof_options, "--capabilities", grants]) as client):
         subject, = named(client, "fahrenheit")
         subject_id = subject["id"]
         tx = baseline.call(client, "begin")["tx"]

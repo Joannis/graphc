@@ -197,3 +197,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0149 — Require complete host I/O and process supervision](rfcs/0149-supervisor-errors.md)
 - [0151 — Opt-in language bindings for library builds](rfcs/0151-language-bindings.md)
 - [0152 — MCP request cancellation](rfcs/0152-mcp-request-cancellation.md)
+- [0153 — Finite floating-point proofs](rfcs/0153-finite-float-proofs.md)
