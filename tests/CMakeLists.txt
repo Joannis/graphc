@@ -140,10 +140,13 @@ set_tests_properties(acceptance.http PROPERTIES TIMEOUT 420)
 add_test(NAME api.preview COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/preview.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
+add_test(NAME api.proof_gated_edits COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/proof_gated_edits.py
+  $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
 add_test(NAME api.references COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/refs.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)
-set_tests_properties(api.preview api.references PROPERTIES TIMEOUT 120)
+set_tests_properties(api.preview api.proof_gated_edits api.references PROPERTIES TIMEOUT 120)
 add_test(NAME api.interface_diagnostics COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/interface_diagnostics.py $<TARGET_FILE:graphc>
   $<TARGET_FILE:graph-mcp> ${PROJECT_SOURCE_DIR}/examples)

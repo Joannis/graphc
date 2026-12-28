@@ -593,6 +593,7 @@ int main(int argc, char **argv) {
           "--live-store DB (allow durable state in a separate runtime journal)");
       flags.emplace_back("--structured-only");
       flags.emplace_back("--discard-on-eof (discard pending calls when stdin closes)");
+      flags.emplace_back("--proof-gated-edits (require attached proofs before staging)");
       flags.emplace_back("--tools NAME[,NAME...] (graph.* or stdlib.* methods)");
       std::cout
           << json(Object{

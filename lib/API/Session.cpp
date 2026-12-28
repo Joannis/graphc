@@ -367,6 +367,7 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
   if (!options.tools.all() && !options.tools.includes(op))
     throw Error("operation", "graph operation unavailable in this session");
   api::validate(op, args);
+  const EditRequest editRequest{cancel, deadline};
   if (op.starts_with("graph.app_")) {
     if (op == "graph.app_run") {
       outputs.clear();
@@ -385,7 +386,7 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
         .run(op, args);
   }
   if (op == "graph.packages" || op.starts_with("graph.package_"))
-    return package(op, args);
+    return package(op, args, editRequest);
   if (op == "graph.input")
     return receive(args);
   if (op.starts_with("graph.async_"))
@@ -452,15 +453,15 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
   if (op == "graph.create" || op == "graph.mutate" || op == "graph.add_test" ||
       op == "graph.remove" || op == "graph.batch" || op == "graph.extract" ||
       op == "graph.fixture" || op == "graph.preview")
-    return edit(op, args);
+    return edit(op, args, editRequest);
   if (op == "graph.stage_review")
-    return stageReview(args);
+    return stageReview(args, editRequest);
   if (op == "graph.refactor")
-    return refactor(args);
+    return refactor(args, editRequest);
   if (op == "graph.commit")
     return publish(args);
   if (op == "graph.merge")
-    return merge(args);
+    return merge(args, editRequest);
   if (op == "graph.branches") {
     api::Page entries(args);
     for (const auto &head : store.branches()) {
@@ -526,7 +527,11 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
       throw Error("operation", "staging mutation tests requires graph.batch");
     auto result = api::mutationTest(store, snapshot, options, args).object();
     if (stage && !result.at("changes").array().empty()) {
-      (void)call("graph.batch", Object{{"tx", args.at("tx")}, {"changes", result.at("changes")}});
+      auto staged = call("graph.batch",
+                         Object{{"tx", args.at("tx")}, {"changes", result.at("changes")}},
+                         cancel, deadline);
+      if (auto *ok = staged.find("ok"); ok && !ok->boolean())
+        return staged;
       result["staged"] = true;
     }
     return result;
