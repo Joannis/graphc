@@ -87,12 +87,12 @@ TEST(NativePackage, EffectProfileTracksNativeCleanupAndReusesReplay) {
                   {"library", "db"},
                   {"version", "1"},
                   {"assumptions", Array{"Trust the adapter."}},
-                  {"targets", Target::triples()},
+                  {"targets", packages::adapterTargets()},
                   {"operations", Object{{"db.open", open}, {"db.close", close}}}};
     return library::bindings(subject, sig,
                              Object{{"key", "db.open"},
                                     {"description", "Open a database."},
-                                    {"targets", Target::triples()},
+                                    {"targets", packages::adapterTargets()},
                                     {"external", native}},
                              std::array{fixture}, nullptr);
   };

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <llvm/Object/Archive.h>
+#include <llvm/Object/MachO.h>
 #include <llvm/Support/Error.h>
 #include <llvm/TargetParser/Triple.h>
 
@@ -65,6 +66,42 @@ TEST(StaticLibrary, DeterministicMembersAndIndexOnEveryTarget) {
     EXPECT_EQ(i, units.size());
     std::reverse(units.begin(), units.end());
     EXPECT_EQ(staticLibrary(target, units), bytes);
+  }
+}
+
+TEST(StaticLibrary, ApplePlatformsKeepDistinctObjects) {
+  struct Platform {
+    const char *triple;
+    uint32_t platform, minimum;
+  };
+  constexpr Platform platforms[] = {
+      {"arm64-apple-macosx14.0.0", llvm::MachO::PLATFORM_MACOS, 14 << 16},
+      {"arm64-apple-ios17.0.0", llvm::MachO::PLATFORM_IOS, 17 << 16},
+      {"arm64-apple-ios17.0.0-simulator", llvm::MachO::PLATFORM_IOSSIMULATOR, 17 << 16}};
+  for (const auto &expected : platforms) {
+    SCOPED_TRACE(expected.triple);
+    auto units = compile(Target::forTriple(expected.triple, 2));
+    for (const auto &unit : units) {
+      auto parsed = llvm::object::ObjectFile::createMachOObjectFile(
+          llvm::MemoryBufferRef(unit.object, "unit.o"));
+      ASSERT_TRUE(static_cast<bool>(parsed)) << llvm::toString(parsed.takeError());
+      size_t versions = 0;
+      for (const auto &command : (*parsed)->load_commands())
+        if (command.C.cmd == llvm::MachO::LC_BUILD_VERSION) {
+          auto build = (*parsed)->getBuildVersionLoadCommand(command);
+          EXPECT_EQ(build.platform, expected.platform);
+          EXPECT_EQ(build.minos, expected.minimum);
+          ++versions;
+        }
+      EXPECT_EQ(versions, 1u);
+    }
+    for (const auto &other : platforms) {
+      auto target = Target::forTriple(other.triple, 2);
+      if (other.platform == expected.platform)
+        EXPECT_NO_THROW(staticLibrary(target, units));
+      else
+        EXPECT_THROW(staticLibrary(target, units), Error) << other.triple;
+    }
   }
 }
 

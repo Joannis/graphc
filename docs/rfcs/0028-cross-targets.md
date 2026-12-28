@@ -1,9 +1,11 @@
 # 0028 — Cross-compilation and target evidence
 
-GraphC can generate relocatable code for all three baseline targets from
+GraphC can generate relocatable code for all five baseline targets from
 one process. The supported Linux triples are `x86_64-pc-linux-gnu` and
 `aarch64-unknown-linux-gnu`. Apple Silicon uses `arm64-apple-macosx14.0.0`
-with an explicit minimum deployment version. All three are little-endian
+with an explicit minimum deployment version. iOS devices use
+`arm64-apple-ios17.0.0` and the simulator on Apple Silicon uses
+`arm64-apple-ios17.0.0-simulator`. All five are little-endian
 with 64-bit pointers. The LLVM installation must include X86 and AArch64.
 The allowed list keeps unchecked platform, feature and data layout strings
 out of LLVM.
@@ -47,8 +49,17 @@ be evaluated for a foreign target entirely on the build machine.
 
 `run` and `build --exe` require the native target. The C++ worker and
 linker adapters check the object format and machine fields before
-dispatch. This is a compatibility check. It cannot authenticate an object
+dispatch. Mach-O checks include the platform in the build version, since
+macOS, iOS and the simulator share a format and architecture. This is a
+compatibility check. It cannot authenticate an object
 or authorize a worker to supply executable code.
+
+The iOS triples only produce objects and static libraries. No GraphC worker
+runs on iOS, so a test for either triple always reports `unsupported`.
+A simulator run by the host application is not GraphC evidence. Executables
+and services fail with `target`, and an adapter contract naming an iOS
+triple fails with `native_contract`. Translation validation uses the same
+AArch64 Mach-O model as macOS.
 
 ## Deployment
 

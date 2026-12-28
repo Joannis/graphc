@@ -61,14 +61,13 @@ Input readInput() {
 
 namespace {
 Object emit(const std::filesystem::path &directory, bool library,
-            const std::vector<CompiledUnit> &units, Engine &engine, const Target &target,
-            Digest digest, const ExportTable &exports, const Array &resolutions) {
+            const std::vector<std::string> &languages, const std::vector<CompiledUnit> &units,
+            Engine &engine, const Target &target, Digest digest, const ExportTable &exports,
+            const Array &resolutions) {
   const auto &snapshot = engine.view();
   // Validate all host adapters before creating any files or directories.
   auto declarations = cHeader(engine, units);
-  std::error_code ec;
-  if (!std::filesystem::create_directory(directory, ec))
-    throw Error("file", ec ? ec.message() : "output directory already exists");
+  bindings::Files files;
   Object header{{"format", 1},
                 {"kind", library ? "graphc-static-library" : "graphc-object-set"},
                 {"digest", digest.hex()},
@@ -98,16 +97,26 @@ Object emit(const std::filesystem::path &directory, bool library,
                              {"manifest", snapshot.at(id).payload}}) +
                  "\n";
     }
-    writeExclusive(directory / "resolutions.jsonl", records);
+    files["resolutions.jsonl"] = std::move(records);
   }
   if (library) {
-    auto archive = staticLibrary(target, units);
-    writeExclusive(directory / "libgraphc.a", archive);
+    std::string pin;
+    if (!languages.empty()) {
+      if (exports.names.empty())
+        throw Error("bind", "--bind requires public exports, declare a graphc.exports/1 "
+                            "module");
+      header["format"] = 4;
+      auto binding = bindingInterface(snapshot, exports, units, target);
+      pin = interfacePin(target, binding.at("pin").string());
+      header["binding"] = std::move(binding);
+    }
+    auto archive = staticLibrary(target, units, pin);
     packaged["archive_digest"] = hash("static-library", archive).hex();
     packaged["archive_bytes"] = archive.size();
     header.insert(packaged.begin(), packaged.end());
     header["archive"] = "libgraphc.a";
     packaged["archive_executions"] = 1;
+    files["libgraphc.a"] = std::move(archive);
   }
   std::map<NodeID, Array> aliases;
   if (!exports.names.empty()) {
@@ -118,11 +127,9 @@ Object emit(const std::filesystem::path &directory, bool library,
                                                   {"module", binding.module.str()},
                                                   {"default", exports.entry == label}});
   }
-  std::string manifest = json(header) + "\n";
+  Array manifest{std::move(header)};
   for (const auto &unit : units) {
     auto filename = objectFilename(unit.id);
-    if (!library)
-      writeExclusive(directory / filename, unit.object);
     auto signature = readSignature(snapshot, unit.id);
     Array parameters;
     if (signature.effects.memory)
@@ -146,14 +153,37 @@ Object emit(const std::filesystem::path &directory, bool library,
                 {"size", unit.object.size()}};
     if (auto it = aliases.find(unit.id); it != aliases.end())
       item["exports"] = std::move(it->second);
-    manifest += json(item) + "\n";
+    manifest.emplace_back(std::move(item));
   }
-  writeExclusive(directory / "graphc.h", declarations);
-  writeExclusive(directory / "graphc_guards.c", cFailureHandler());
+  files["graphc.h"] = std::move(declarations);
+  files["graphc_guards.c"] = cFailureHandler();
   if (memory)
-    writeExclusive(directory / "graphc_memory.c", cMemoryRuntime());
+    files["graphc_memory.c"] = cMemoryRuntime();
+  std::map<std::string, bindings::Files> generated;
+  for (const auto &language : languages)
+    generated[language] = bindings::generate(language, manifest, files);
+
+  std::error_code ec;
+  if (!std::filesystem::create_directory(directory, ec))
+    throw Error("file", ec ? ec.message() : "output directory already exists");
+  for (const auto &[name, bytes] : files)
+    writeExclusive(directory / name, bytes);
+  if (!library)
+    for (const auto &unit : units)
+      writeExclusive(directory / objectFilename(unit.id), unit.object);
+  for (const auto &[language, sources] : generated)
+    for (const auto &[name, bytes] : sources) {
+      auto path = directory / language / name;
+      std::filesystem::create_directories(path.parent_path(), ec);
+      if (ec)
+        throw Error("file", "cannot create output: " + ec.message());
+      writeExclusive(path, bytes);
+    }
+  std::string records;
+  for (const auto &record : manifest)
+    records += json(record) + "\n";
   // An interrupted export does not have a complete manifest.
-  writeExclusive(directory / "manifest.jsonl", manifest);
+  writeExclusive(directory / "manifest.jsonl", records);
   return packaged;
 }
 } // namespace
@@ -188,6 +218,8 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
   BuildSelection build;
   bool project = !run && argv[2][0] == '-';
   auto options = read.parse(argc, argv, project ? 2 : 3, &build);
+  if (!build.bindings.empty() && (run || !build.library))
+    throw Error("usage", "--bind requires build --library NEW_DIR");
   if (build.service && (run || !build.executable))
     throw Error("usage", "--service requires build --exe NEW_FILE");
   if ((build.probe || build.adapterPolicy) && !build.native)
@@ -451,8 +483,10 @@ Value buildCommand(int argc, char **argv, std::optional<std::string> &raw) {
       result["tasks"] = describeTasks(tasks);
   }
   if (build.output)
-    result.merge(emit(*build.output, build.library, units, engine, options.target, digest,
-                      exports, resolutions));
+    result.merge(emit(*build.output, build.library, build.bindings, units, engine,
+                      options.target, digest, exports, resolutions));
+  if (!build.bindings.empty())
+    result["bindings"] = Array(build.bindings.begin(), build.bindings.end());
   if (!resolutions.empty())
     result["resolutions"] = std::move(resolutions);
   if (build.executable) {

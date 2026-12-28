@@ -46,7 +46,8 @@ For example, the following contract imports a value operation.
   1–32 operations has a dot-separated capability name, a canonical
   concrete interface, an explicit list of permitted effects and an
   ownership mode. The normal inline value limits apply. No owner, view,
-  address or C layout crosses this boundary.
+  address or C layout crosses this boundary. Targets can name any platform
+  with a GraphC host, which excludes [the iOS triples](0028-cross-targets.md).
 * The package must contain a direct call site for each operation and cover
   all its own direct sites, with the same resolved signatures. Recheck
   this while deriving the package artifact and validating installation.

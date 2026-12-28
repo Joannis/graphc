@@ -7,6 +7,7 @@
 #include "graphc/Runtime/Protocol.h"
 #include "graphc/Verification/Library.h"
 #include <algorithm>
+#include <llvm/TargetParser/Triple.h>
 #include <set>
 
 namespace graphc::packages {
@@ -58,9 +59,11 @@ void boundary(const Value &contract) {
   require(Type::validLabel(contract.at("library").string()) &&
               version(contract.at("version").string()),
           "invalid adapter library or version");
-  auto targets = Target::triples();
+  auto targets = adapterTargets();
   labels(contract.at("targets"), false, [&](const std::string &name) {
-    return std::ranges::find(targets, Value(name)) != targets.end();
+    require(std::ranges::find(targets, Value(name)) != targets.end(),
+            "target does not support native adapters: " + name);
+    return true;
   });
   labels(contract.at("assumptions"), false, [](const std::string &text) {
     return !text.empty() && text.size() <= 256 && text.find('\0') == std::string::npos;
@@ -405,6 +408,13 @@ void checkProviderExecution(const Snapshot &snapshot, NodeID entry) {
       if (edge.kind == DependencyKind::Implementation)
         work.push_back(edge.target);
   }
+}
+
+Array adapterTargets() {
+  auto targets = Target::triples();
+  std::erase_if(targets,
+                [](const Value &name) { return llvm::Triple(name.string()).isiOS(); });
+  return targets;
 }
 
 void validateNativeContract(const Value &contract) { (void)imports(contract); }

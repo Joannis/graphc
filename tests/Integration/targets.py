@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as work:
     info = run("version")
     native = info["target"]
     targets = info["targets"]
-    assert native in targets and len(set(targets)) == 3
+    assert native in targets and len(set(targets)) == 5
     assert run("build", "--help")["targets"] == targets
     assert run("tools", "graph.compile")["inputSchema"]["properties"]["triple"]["enum"] == targets
     assert run("describe", "graph.execute") == run("tools", "graph.execute")

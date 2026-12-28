@@ -5,7 +5,7 @@ add_executable(graphc_tests Unit/ArchiveTest.cpp Unit/CacheTest.cpp Unit/Toolcha
 target_sources(graphc_tests PRIVATE Unit/ValuesTest.cpp Verification/ExtendedValues.cpp)
 target_sources(graphc_tests PRIVATE Unit/CapabilitiesTest.cpp Verification/Capabilities.cpp)
 target_sources(graphc_tests PRIVATE Unit/ServiceTest.cpp Unit/NativeTest.cpp Unit/TasksTest.cpp Unit/AsyncTest.cpp ../lib/Runtime/Tasks.c)
-target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp)
+target_sources(graphc_tests PRIVATE Unit/RefactorTest.cpp Unit/BindingsTest.cpp)
 target_sources(graphc_tests PRIVATE Unit/PackageTest.cpp)
 target_sources(graphc_tests PRIVATE Invalidation/SemanticLibrary.cpp Invalidation/Bounds.cpp)
 target_sources(graphc_tests PRIVATE Unit/MemoryTest.cpp Verification/Memory.cpp)
@@ -13,7 +13,7 @@ target_link_libraries(graphc_tests PRIVATE graphc_memory)
 target_sources(graphc_tests PRIVATE Verification/Composition.cpp Verification/Equivalence.cpp
   Verification/Translation.cpp Verification/DeviceTranslation.cpp
   Verification/Temporal.cpp Verification/Certificates.cpp)
-target_link_libraries(graphc_tests PRIVATE graphc_api graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
+target_link_libraries(graphc_tests PRIVATE graphc_api graphc_bindings graphc_exchange GraphC::MLIR GraphC::Z3 SQLite::SQLite3 GTest::gtest_main)
 set(graphc_unit_timeout 90)
 if(GRAPHC_SANITIZE)
   # The paged catalog and deep contract tests run full uncached comparisons.
@@ -69,6 +69,9 @@ add_test(NAME cli.library COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/library.py $<TARGET_FILE:graphc>
   ${PROJECT_SOURCE_DIR}/examples ${CMAKE_C_COMPILER} ${CMAKE_CXX_COMPILER})
 set_tests_properties(cli.targets cli.library PROPERTIES TIMEOUT 180)
+add_test(NAME cli.bindings COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/bindings.py $<TARGET_FILE:graphc>)
+set_tests_properties(cli.bindings PROPERTIES TIMEOUT 300)
 add_test(NAME acceptance.completion COMMAND ${Python3_EXECUTABLE}
   ${PROJECT_SOURCE_DIR}/examples/completion.py --bin $<TARGET_FILE_DIR:graph-mcp>)
 set_tests_properties(acceptance.completion PROPERTIES TIMEOUT 180)

@@ -117,10 +117,13 @@ file(READ lib/Runtime/BrowserWorker.mjs GRAPHC_BROWSER_WORKER)
 configure_file(cmake/Hosts.h.in generated/Hosts.h @ONLY)
 add_library(graphc_wire lib/API/JSON.cpp lib/API/Parse.cpp)
 target_link_libraries(graphc_wire PUBLIC graphc_graph PRIVATE GraphC::LLVM)
+# Generators see the library manifest only, never the graph or the compiler.
+add_library(graphc_bindings lib/Bindings/Bindings.cpp lib/Bindings/Swift.cpp)
+target_link_libraries(graphc_bindings PUBLIC graphc_graph PRIVATE graphc_wire)
 add_library(graphc_runtime lib/Runtime/Tensor.cpp lib/Runtime/Accelerator.cpp lib/Runtime/Input.cpp lib/Runtime/Output.cpp lib/Runtime/Fixture.cpp
   lib/Runtime/Capabilities.cpp lib/Runtime/Broker.cpp lib/Runtime/Process.cpp
   lib/Runtime/AsyncPlan.cpp lib/Runtime/Async.cpp lib/Runtime/Runner.cpp lib/Runtime/Stream.cpp lib/Runtime/Reply.cpp lib/Runtime/Executable.cpp lib/Runtime/Hosts.cpp
-  lib/Runtime/Library.cpp)
+  lib/Runtime/Library.cpp lib/Runtime/Interface.cpp)
 target_include_directories(graphc_runtime PRIVATE "${PROJECT_BINARY_DIR}/generated")
 if(GRAPHC_WASM_LD)
   file(SHA256 "${GRAPHC_WASM_LD}" wasm_linker_identity)
@@ -239,7 +242,7 @@ add_executable(graphc tools/graphc/main.cpp tools/graphc/Session.cpp tools/graph
   tools/graphc/Standard.cpp tools/graphc/Application.cpp tools/Project.cpp
   tools/graphc/Build.cpp tools/graphc/Snapshot.cpp tools/graphc/SMT.cpp tools/graphc/Certificate.cpp tools/graphc/Packages.cpp)
 target_include_directories(graphc PRIVATE "${PROJECT_BINARY_DIR}/generated")
-target_link_libraries(graphc PRIVATE graphc_api graphc_exchange GraphC::LLVM SQLite::SQLite3
+target_link_libraries(graphc PRIVATE graphc_api graphc_bindings graphc_exchange GraphC::LLVM SQLite::SQLite3
   GraphC::Z3 GraphC::Sodium)
 target_compile_definitions(graphc PRIVATE GRAPHC_VERSION="${PROJECT_VERSION}")
 

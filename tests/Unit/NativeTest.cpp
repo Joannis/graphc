@@ -23,7 +23,7 @@ Object contract(Object operations) {
           {"library", "example"},
           {"version", "1.0-rc.2"},
           {"assumptions", Array{"Trust the operator's adapter."}},
-          {"targets", Target::triples()},
+          {"targets", adapterTargets()},
           {"operations", std::move(operations)}};
 }
 
@@ -54,7 +54,7 @@ TEST(NativePackage, TransportTrustIsVersionedAndContainsNoLaunchValues) {
                   {"options", Array{"identity", "config"}},
                   {"effects", Array{"filesystem.read", "network.receive"}},
                   {"assumptions", Array{"Trust the stream implementation."}},
-                  {"targets", Target::triples()}};
+                  {"targets", adapterTargets()}};
   Object doc{{"format", Manifest::TransportFormat},
              {"module", NodeID::named("stream").str()},
              {"name", "example.stream"},
@@ -70,7 +70,7 @@ TEST(NativePackage, TransportTrustIsVersionedAndContainsNoLaunchValues) {
                                    {"capability", "stream.\"bogus"},
                                    {"effects", Array{}},
                                    {"assumptions", Array{}},
-                                   {"targets", Array{"mystery-cpu"}},
+                                   {"targets", Array{"arm64-apple-ios17.0.0-simulator"}},
                                    {"version", "bad\""}}) {
     auto invalid = boundary;
     invalid[key] = value;
@@ -152,7 +152,7 @@ TEST(NativePackage, IndependentBindingsCanShareAResourceContract) {
     for (auto &node : library::bindings(subject, sig,
                                         Object{{"key", name},
                                                {"description", name},
-                                               {"targets", Target::triples()},
+                                               {"targets", adapterTargets()},
                                                {"external", boundary}},
                                         std::array{test}, nullptr))
       tx.put(node);

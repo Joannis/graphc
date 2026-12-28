@@ -375,6 +375,41 @@ compile the package's `graphc_memory.c` as C11 too. Supply a memory region
 to `graphc_init`. The generated wrappers pass descriptors and check their
 arena, bounds and aliases. Release returned owners with `graphc_release`.
 
+### Call the program from Swift
+
+On a Mac, add `--bind swift` to generate a SwiftPM package next to the library.
+
+```sh
+app="$work/app"
+build/dev/graphc build "$work/program.sqlite" --policy-file "$policy" \
+  --library "$work/bound" --bind swift
+mkdir -p "$app/Sources/App"
+cat > "$app/Package.swift" <<'SWIFT'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(
+  name: "App", platforms: [.macOS(.v14)],
+  dependencies: [.package(path: "../bound/swift/GraphCProgram")],
+  targets: [.executableTarget(name: "App", dependencies: ["GraphCProgram"])])
+SWIFT
+cat > "$app/Sources/App/main.swift" <<'SWIFT'
+import GraphCProgram
+print(GraphC.twice(40))
+SWIFT
+swift run --package-path "$app"
+```
+
+This prints `42`. Each public export becomes a static function on `GraphC`.
+Records become structs, enums and variants become enums, and a graph Result
+becomes a `Swift.Result`. Name your shared types to get readable Swift names.
+Linking an archive built for another interface fails.
+
+The generated code is not covered by the graph's tests or proofs. A guard failure
+still ends the process, so return expected errors as Results. Owned maps, sets
+and nested collections are rejected with the name of the export. See
+[the type mapping, ownership rules and how to combine archives for several Apple
+platforms](docs/rfcs/0151-language-bindings.md).
+
 ## Build a data processing application through MCP
 
 [The telemetry example](docs/telemetry.md) creates a parser, a four-channel
@@ -1294,7 +1329,8 @@ objects, a C header, a failure handler and a manifest for the selected target.
 
 ```sh
 build/dev/graphc version
-for triple in x86_64-pc-linux-gnu aarch64-unknown-linux-gnu arm64-apple-macosx14.0.0
+for triple in x86_64-pc-linux-gnu aarch64-unknown-linux-gnu arm64-apple-macosx14.0.0 \
+  arm64-apple-ios17.0.0 arm64-apple-ios17.0.0-simulator
 do
   build/dev/graphc build "$work/program.sqlite" --target "$triple" -O2 --out "$work/$triple"
 done
@@ -1302,7 +1338,18 @@ done
 
 Changing the target preserves type checks and semantic MLIR. The LLVM IR and
 objects have separate cache entries. You can also use `--library` for any
-of these targets. Link with the destination C toolchain.
+of these targets. Link with the destination C toolchain. For iOS, compile
+the package's C sources and your application with the matching Xcode SDK.
+
+```sh
+sim=arm64-apple-ios17.0.0-simulator
+build/dev/graphc build "$work/program.sqlite" --target "$sim" -O2 --library "$work/ios-sim"
+xcrun --sdk iphonesimulator clang -target "$sim" -std=c11 -I"$work/ios-sim" \
+  client.c "$work/ios-sim/graphc_guards.c" "$work/ios-sim/libgraphc.a" -o "$work/client"
+xcrun simctl spawn booted "$work/client"
+```
+
+Use `arm64-apple-ios17.0.0` and the `iphoneos` SDK for devices.
 `--exe` and worker execution require a matching platform. An uncached foreign
 test remains unsupported until a matching worker checks it. See
 [cross-compilation and target evidence](docs/rfcs/0028-cross-targets.md)

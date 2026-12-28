@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Options.h"
+#include "graphc/Bindings/Bindings.h"
 #include "graphc/Verification/Component.h"
 
 namespace graphc {
@@ -68,6 +69,7 @@ struct BuildSelection {
   std::optional<size_t> chunkBytes;
   bool standardOutput = false;
   bool library = false;
+  std::vector<std::string> bindings;
   bool wasm = false;
   bool webgpu = false;
   const char *shapes = nullptr, *device = nullptr, *plan = nullptr;
@@ -113,6 +115,8 @@ struct ReadOptions {
         build->adapterPolicy = pathArgument(argv[++i]);
       else if (build && flag == "--native" && i + 1 < argc && !build->native)
         build->native = pathArgument(argv[++i]);
+      else if (build && flag == "--bind" && build->bindings.empty() && i + 1 < argc)
+        build->bindings = bindings::languages(argv[++i]);
       else if (build && flag == "--stdin" && !build->standardInput)
         build->standardInput = true;
       else if (build && flag == "--stream" && !build->streaming)

@@ -776,15 +776,18 @@ def standalone(root, cli, cc, app):
     program(mismatch, *flags, "42", error="native_abi")
     wrong = {"sensors.temperature": operation({"params": ["i32"], "result": "f64"})}
     run(root, *command, links(wrong, grants), "--exe", root / "wrong", error="capability_denied")
-    foreign = next(t for t in kv.graph(cli, "version")["targets"] if t != target)
-    run(
-        root,
-        *command,
-        links(op, grants, targets=[foreign]),
-        "--exe",
-        root / "foreign",
-        error="target",
-    )
+    known = kv.graph(cli, "version")["targets"]
+    foreign = next(t for t in known if t != target and "-ios" not in t)
+    for triple, code in [(foreign, "target"), ("arm64-apple-ios17.0.0", "native_contract")]:
+        assert triple in known
+        run(
+            root,
+            *command,
+            links(op, grants, targets=[triple]),
+            "--exe",
+            root / "foreign",
+            error=code,
+        )
 
     # A local import can coexist with a locked package in one executable.
     # The grants are checked against the exact caller for each operation.
