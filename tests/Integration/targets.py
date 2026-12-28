@@ -35,6 +35,10 @@ with tempfile.TemporaryDirectory() as work:
     assert native in targets and len(set(targets)) == 3
     assert run("build", "--help")["targets"] == targets
     assert run("tools", "graph.compile")["inputSchema"]["properties"]["triple"]["enum"] == targets
+    assert run("describe", "graph.execute") == run("tools", "graph.execute")
+    assert run("describe", "--help")["usage"] == "graphc describe TOPIC|graph.METHOD|stdlib.METHOD"
+    assert run("describe", "graph.does_not_exist", status=1)["error"] == "operation"
+    assert run("describe", "does_not_exist", status=1)["error"] == "topic"
     unknown = "x86_64-pc-linux-gnu-extra"
     for extra in [[], ["--no-cache"], [""], [native, "--target", native]]:
         assert run("build", db, "--target", *extra, status=1)["error"] == "usage"
@@ -59,6 +63,7 @@ with tempfile.TemporaryDirectory() as work:
     with Client(mcp, db, "-O2", "--structured-only") as agent:
         call = agent.call
         assert call("describe", topic="policy")["targets"] == targets
+        assert run("describe", "overview") == call("describe", topic="overview")
         assert call("compile", triple=unknown, error=True)["error"] == "target"
         assert (
             call("execute", entry="twice", args=[40], triple=native, error=True)["error"] == "field"
