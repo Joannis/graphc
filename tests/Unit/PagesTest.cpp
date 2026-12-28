@@ -213,13 +213,24 @@ TEST(Pages, LogicalByteThresholdCountsCopiesAndMetadataAcrossDrafts) {
   EXPECT_EQ(small.revisionOf(key(2)), first.revision);
   EXPECT_EQ(sql(tmp, "SELECT count(*) FROM binding_pages"), 0);
   auto edit = store.begin();
-  edit.put(node(2, std::string(32 * 1024, 'y')));
+  auto named = node(2, std::string(32 * 1024, 'y'));
+  edit.put(named);
   auto large = edit.commit();
   EXPECT_EQ(large.digest(), small.digest());
   EXPECT_EQ(sql(tmp, "SELECT count(*) FROM binding_pages"), 1);
   EXPECT_EQ(sql(tmp, "SELECT count(*) FROM revisions"), 1);
+  ASSERT_EQ(sql(tmp, "SELECT count(*) FROM page_notes"), 1);
+  const auto left = encode((first.id < named.id ? first : named).bindingData()).size();
+  const auto right = encode((first.id < named.id ? named : first).bindingData()).size();
+  EXPECT_EQ(sql(tmp, "SELECT length(data) FROM page_notes"), left + right + 8);
+  const auto prefixes = "SELECT count(*) FROM page_notes WHERE hex(substr(data,1,4))="
+      "printf('%08X'," + std::to_string(left) + ") AND hex(substr(data,"
+      + std::to_string(5 + left) + ",4))=printf('%08X'," + std::to_string(right) + ")";
+  EXPECT_EQ(sql(tmp, prefixes.c_str()), 1);
   Store again(tmp.file);
   auto view = again.head();
+  EXPECT_EQ(view.at(key(1)).metadata, first.metadata);
+  EXPECT_EQ(view.at(key(2)).metadata, named.metadata);
   EXPECT_EQ(view.revisionOf(key(1)), first.revision);
   EXPECT_EQ(view.revisionOf(key(2)), first.revision);
   EXPECT_FALSE(view.revisionOf(key(3)));
