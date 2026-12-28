@@ -92,7 +92,7 @@ bool Session::workspaceOperation(std::string_view op) {
          op == "graph.package_upgrade" || op == "graph.package_audit";
 }
 
-Value Session::package(std::string_view op, const Value &args) {
+Value Session::package(std::string_view op, const Value &args, const EditRequest &request) {
   if (op == "graph.packages")
     return listInstalled(view(args), args);
   if (workspaceOperation(op))
@@ -147,8 +147,9 @@ Value Session::package(std::string_view op, const Value &args) {
     lastReview.emplace(ReviewedEdit{proposed.review, api::text(args, "tx"), std::string(op),
                                     Object{{"lock", lock.value()}, {"preview", false}}});
   } else if (proposed.transaction) {
-    current = std::move(proposed.transaction);
     result["staged"] = true;
+    return stageEdit(current, std::move(proposed.transaction), std::move(result), request,
+                     true);
   }
   return std::move(result);
 }

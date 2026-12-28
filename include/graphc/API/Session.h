@@ -74,6 +74,7 @@ struct SessionOptions {
   std::optional<ApplicationHost> application{};
   std::filesystem::path liveStore{};
   bool mutationTesting = true;
+  bool proofGatedEdits = false;
 };
 
 // Add bounded test-quality feedback to a successful authoring report. A
@@ -123,7 +124,6 @@ private:
   };
   std::optional<ReviewedEdit> lastReview;
   void closeDraft(const std::string &token);
-  Value stageReview(const Value &args);
   struct Upload {
     NodeID handle;
     size_t size;
@@ -140,12 +140,20 @@ private:
   const ReadyInput &requireInput(const Value &digest) const;
   Value execute(const Value &args, const std::atomic<bool> *cancel,
                 std::chrono::steady_clock::time_point deadline);
-  Value package(std::string_view operation, const Value &args);
+  struct EditRequest {
+    const std::atomic<bool> *cancel;
+    std::chrono::steady_clock::time_point deadline;
+    void check() const;
+  };
+  Value stageReview(const Value &args, const EditRequest &request);
+  Value package(std::string_view operation, const Value &args, const EditRequest &request);
   std::unique_ptr<Transaction> &draft(const Value &args);
   Snapshot view(const Value &args);
-  Value edit(std::string_view operation, const Value &args);
-  Value refactor(const Value &args);
-  Value merge(const Value &args);
+  Value edit(std::string_view operation, const Value &args, const EditRequest &request);
+  Value refactor(const Value &args, const EditRequest &request);
+  Value merge(const Value &args, const EditRequest &request);
+  Value stageEdit(std::unique_ptr<Transaction> &current, std::unique_ptr<Transaction> next,
+                  Value result, const EditRequest &request, bool verified = false);
   Value publish(const Value &args);
 };
 } // namespace graphc

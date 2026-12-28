@@ -1225,6 +1225,7 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"worker_isolation", Runner::isolation()},
         {"solver_timeout_ms", options.solver.timeoutMs},
         {"solver_resource_limit", options.solver.resourceLimit},
+        {"proof_gated_edits", options.proofGatedEdits},
         {"jobs", options.jobs},
         {"target", options.target.triple},
         {"targets", Target::triples()},
