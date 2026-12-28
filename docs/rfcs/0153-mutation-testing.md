@@ -1,0 +1,59 @@
+# RFC 0153 — Mutation testing and regression test generation
+
+`graph.mutation_test` evaluates a selected local function on a committed view
+or a transaction draft. It is an opt-in CLI and MCP operation. Built-in
+verification policies continue to evaluate declared obligations as usual.
+
+## Search
+
+Use a pure function with inline values and a matching native test worker.
+Enumerate single-expression replacements with the same typed grammar as
+[repair](0115-counterexample-guided-repair.md). Use a path or expression UUID
+to focus on a subtree. Mutations can change a comparison, arithmetic or
+Boolean operator, a literal, a same-typed argument, or the order of branches.
+Each trial changes the function on a detached graph. The bounds are 32 KiB of
+body, 512 candidates per focus and 128 tests on the function and its transitive
+callers. Each call examines up to 16 candidates by default and up to 64 by
+request. `next_offset` resumes the same candidate enumeration on the same view
+and focus. `grammar_truncated` indicates candidates beyond the enumeration limit.
+
+The baseline suite must pass before starting trials. The result records the
+original revision, snapshot digest and outcome of each inspected mutation.
+
+| Status | Meaning |
+| --- | --- |
+| `killed` | An existing test failed on the mutant. |
+| `survived` | The existing tests passed and the comparison found a difference, or a proposed test already demonstrated the difference. |
+| `equivalent` | The canonical revision is identical or equivalence was proved on the selected domain. |
+| `inconclusive` | A test or comparison did not settle the outcome. |
+| `rejected` | Graph construction or checking raised the reported diagnostic. |
+
+`request.requires` can restrict equivalence comparisons and witness generation
+to an explicit typed input domain. The existing suite still runs as declared.
+The counts describe the inspected mutations and selected tests. They do not
+measure general code coverage or establish completeness.
+
+## Regression tests
+
+With `request.generate`, use concrete canonical equivalence witnesses whose
+original outcome is a successful return. Replay the proposed unit test on both
+views through the ordinary verification worker. Offer it only after observing
+a pass on the original and a failure on the mutant. Include up to four tests
+by default and up to eight by request. Additional mutants can be caught by an
+already proposed test. `generated_kills` counts these mutants separately from
+those caught by existing tests. The witness and its expected return must fit
+within a 4 KiB test identity. Unsupported witnesses remain in the report.
+
+Expected results characterize the original implementation. A passing generated
+test provides evidence of the observed behavior. Review it against the intended
+behavior before committing, since it can also capture an existing bug.
+
+Return stable test identities derived from the subject, arguments and expected
+result. With `stage: true`, require a transaction and stage those same test
+creations through `graph.batch`. The regular draft checks and publication
+policy apply. Mutant bodies never become draft edits or committed revisions.
+
+All native execution follows the existing isolated worker path. The operation
+can populate the ordinary test, compiler and equivalence caches. It uses
+existing query identities and graph encodings. Execution and cache reuse are
+reported separately.

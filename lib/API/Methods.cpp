@@ -64,7 +64,8 @@ std::string_view fieldType(std::string_view key) {
     return "integer";
   if (key == "rebind" || key == "webgpu" || key == "wasm" || key == "verbose" ||
       key == "preview" || key == "summary_only" || key == "live" || key == "verify" ||
-      key == "include_lock" || key == "trust_external" || key == "locked" || key == "checked")
+      key == "include_lock" || key == "trust_external" || key == "locked" || key == "checked" ||
+      key == "stage")
     return "boolean";
   if (key == "state" || key == "event" || key == "body" || key == "expected" ||
       key == "predicate" || key == "input" || key == "expected_output" || key == "data" ||
@@ -984,6 +985,12 @@ const std::vector<Method> &methods() {
        "Optional request.path or expression_id, candidates, attempts, edits (1 or 2).",
        {"id"},
        view({"request", "verbose"})},
+      {"graph.mutation_test",
+       "Run existing tests against bounded mutations of a pure function. Set "
+       "request.generate to propose regression tests, or stage with tx to add them to a "
+       "draft. See graph.describe topic test.",
+       {"id"},
+       view({"request", "stage", "verbose"})},
       {"graph.differentiate",
        "Derive forward or reverse gradients, partials and Jacobian products (JVP or VJP). "
        "Returns ordinary graph changes. See graph.describe topic differentiation.",
@@ -1465,6 +1472,20 @@ Array toolList(const ToolSelection &selection) {
                                              {"minimum", 1},
                                              {"maximum", 64},
                                              {"default", 12}}}}}};
+    else if (method.name == "graph.mutation_test")
+      fields["request"] = Object{
+          {"type", "object"},
+          {"additionalProperties", false},
+          {"properties",
+           Object{{"path", Object{{"type", "string"}}},
+                  {"expression_id", Object{{"type", "string"}, {"format", "uuid"}}},
+                  {"offset", Object{{"type", "integer"}, {"minimum", 0}, {"maximum", 511}}},
+                  {"candidates", Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 64},
+                                        {"default", 16}}},
+                  {"max_tests", Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 8},
+                                       {"default", 4}}},
+                  {"generate", Object{{"type", "boolean"}, {"default", false}}},
+                  {"requires", Object{{"description", "Typed domain for mutant comparison."}}}}}};
     else if (method.name == "graph.differentiate")
       fields["request"] =
           Object{{"type", "object"},

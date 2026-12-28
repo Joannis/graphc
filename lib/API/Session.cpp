@@ -518,6 +518,19 @@ Value Session::call(std::string_view op, const Value &args, const std::atomic<bo
     return api::inference(store, snapshot, options, args, op == "graph.generalize");
   if (op == "graph.repair")
     return api::repair(store, snapshot, options, args);
+  if (op == "graph.mutation_test") {
+    const bool stage = api::flag(args, "stage");
+    if (stage && !args.find("tx"))
+      throw Error("field", "staging mutation tests requires a transaction");
+    if (stage && !options.tools.all() && !options.tools.includes("graph.batch"))
+      throw Error("operation", "staging mutation tests requires graph.batch");
+    auto result = api::mutationTest(store, snapshot, options, args).object();
+    if (stage && !result.at("changes").array().empty()) {
+      (void)call("graph.batch", Object{{"tx", args.at("tx")}, {"changes", result.at("changes")}});
+      result["staged"] = true;
+    }
+    return result;
+  }
   if (op == "graph.tune")
     return api::tuning(store, snapshot, options, args);
   if (op == "graph.profile" || op == "graph.optimize")
