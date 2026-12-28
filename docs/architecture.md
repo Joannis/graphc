@@ -196,3 +196,4 @@ The following boundaries describe the design. The README tracks implemented feat
 - [0148 — Account for expanded application analysis work](rfcs/0148-obligation-visit-budgets.md)
 - [0149 — Require complete host I/O and process supervision](rfcs/0149-supervisor-errors.md)
 - [0151 — Opt-in language bindings for library builds](rfcs/0151-language-bindings.md)
+- [0152 — MCP request cancellation](rfcs/0152-mcp-request-cancellation.md)

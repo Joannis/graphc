@@ -214,7 +214,7 @@ TEST(ValueShapes, ConstructorAttributesAndLiteralDataDoNotBecomeExpressions) {
 
 TEST(ValueShapes, EightByteCollectionRoundTripPreservesWordOrder) {
   auto collection = Type::vector(Type::U64);
-  Value first = int64_t{0x0102030405060708};
+  Value first = uint64_t{0x0102030405060708};
   Value second = uint64_t{0xAABBCCDDEEFF0011};
   std::string firstBytes("\x01\x02\x03\x04\x05\x06\x07\x08", 8);
   std::string secondBytes("\xAA\xBB\xCC\xDD\xEE\xFF\x00\x11", 8);
