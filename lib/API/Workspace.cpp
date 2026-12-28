@@ -163,6 +163,7 @@ struct Build {
 
   Object assemblePackages(Lockfile &solution, const Value &args) {
     const bool verbose = flag(args, "verbose");
+    size_t mutationBudget = MutationSubjectLimit;
     std::vector<Release> catalog;
     std::set<std::string> done;
     for (const auto &[name, r] : solution.packages)
@@ -209,9 +210,11 @@ struct Build {
           summary["classification_checks"] = std::move(checked);
         auto artifact = pack(snapshot, m);
         auto &release = artifact.release;
-        if (selection == name || !pins || !pins->packages.contains(name) ||
-            pins->packages.at(name).digest != release.digest)
-          reportMutationTests(summary, snapshot, &dependencies, options, args);
+        if (selection == name ||
+            (selection.empty() && (!pins || !pins->packages.contains(name) ||
+                                   pins->packages.at(name).digest != release.digest)))
+          mutationBudget -= reportMutationTests(summary, snapshot, &dependencies, options,
+                                                args, mutationBudget);
         solution.packages.at(name) = release;
         catalog.push_back(release);
         summary["version"] = m.version.str();

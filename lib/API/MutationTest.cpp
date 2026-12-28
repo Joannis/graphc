@@ -246,19 +246,18 @@ Value mutationTest(Store &store, const Snapshot &snapshot, const SessionOptions 
 } // namespace graphc::api
 
 namespace graphc {
-void reportMutationTests(Object &report, const Snapshot &snapshot,
-                         const Snapshot *baseline, const SessionOptions &options,
-                         const Value &request) {
+size_t reportMutationTests(Object &report, const Snapshot &snapshot, const Snapshot *baseline,
+                           const SessionOptions &options, const Value &request,
+                           size_t subjectLimit) {
   const auto *enabled = request.find("mutation_testing");
   if (!options.mutationTesting || (enabled && !enabled->boolean()) ||
       !report.at("ok").boolean())
-    return;
+    return 0;
   if (!options.target.isNative()) {
     report["mutation_testing"] = Object{{"status", "unsupported_target"}};
-    return;
+    return 0;
   }
 
-  constexpr size_t MaxSubjects = 4;
   auto selected = request.find("id") ? std::vector{api::id(request)}
                   : baseline         ? snapshot.changesFrom(*baseline)
                                      : snapshot.select({NodeKind::Function});
@@ -277,25 +276,32 @@ void reportMutationTests(Object &report, const Snapshot &snapshot,
       continue;
     if (baseline && !request.find("id") && baseline->revisionOf(subject) == node->revision)
       continue;
-    if (subjects.size() == MaxSubjects) {
+    if (subjects.size() >= subjectLimit) {
       ++remaining;
       continue;
     }
     try {
       if (!cache)
         cache.emplace(":memory:");
-      subjects.emplace_back(api::checkMutations(
-          *cache, snapshot, bounded,
-          Object{
-              {"id", subject.str()},
-              {"request", Object{{"candidates", 4}, {"generate", true}, {"max_tests", 1}}}},
-          16));
+      auto assessment =
+          api::checkMutations(
+              *cache, snapshot, bounded,
+              Object{{"id", subject.str()},
+                     {"request",
+                      Object{{"candidates", 4}, {"generate", true}, {"max_tests", 1}}}},
+              16)
+              .object();
+      assessment.erase("stats");
+      assessment.erase("equivalence_stats");
+      subjects.emplace_back(std::move(assessment));
     } catch (const Error &error) {
       subjects.emplace_back(Object{
           {"id", subject.str()}, {"status", "skipped"}, {"diagnostic", diagnostic(error)}});
     }
   }
+  const auto assessed = subjects.size();
   report["mutation_testing"] = Object{
       {"status", "completed"}, {"subjects", std::move(subjects)}, {"remaining", remaining}};
+  return assessed;
 }
 } // namespace graphc

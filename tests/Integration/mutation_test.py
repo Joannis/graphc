@@ -73,6 +73,12 @@ def run(folder, db):
         assert [row["id"] for row in draft["mutation_testing"]["subjects"]] == [uid("new")]
         assert "mutation_testing" not in call("commit", tx=tx, mutation_testing=False)
 
+        tx = call("begin")["tx"]
+        call("batch", tx=tx, changes=[function(f"scope{i}", ["add", ARG, 1]) for i in range(5)])
+        summary = call("verify", tx=tx)["mutation_testing"]
+        assert len(summary["subjects"]) == 4 and summary["remaining"] == 1
+        call("abort", tx=tx)
+
         partition = call("mutation_test", id=ROOT, request={"path": "/1", "candidates": 1})
         assert partition["next_offset"] == 1 and not partition["changes"]
         next_page = call("mutation_test", id=ROOT, request={"path": "/1", "offset": 1})
