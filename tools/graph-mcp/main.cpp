@@ -1,4 +1,5 @@
 #include "../Project.h"
+#include "task_store.h"
 #include "graphc/API/JSON.h"
 #include <algorithm>
 #include <atomic>
@@ -13,6 +14,7 @@
 namespace {
 using namespace graphc;
 constexpr std::string_view Modern = "2026-07-28";
+constexpr auto TasksExtension = "io.modelcontextprotocol/tasks";
 const Array Legacy{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
 const Object Server{{"name", "graph-mcp"}, {"version", GRAPHC_VERSION}};
 const Object Capabilities{{"tools", Object{}}};
@@ -48,7 +50,7 @@ Value error(Value id, int code, std::string message, Value data = {}) {
 
 Value success(Value id, Object result, bool modern) {
   if (modern)
-    result["resultType"] = "complete";
+    result.try_emplace("resultType", "complete");
   return Object{{"jsonrpc", "2.0"}, {"id", std::move(id)}, {"result", std::move(result)}};
 }
 
@@ -138,14 +140,16 @@ public:
     return true;
   }
 
-  void cancel(const Value &id) {
+  bool cancel(const Value &id) {
     std::lock_guard lock(mutex);
     auto matches = [&](const Entry &entry) { return entry.id == id; };
+    size_t removed = 0;
     for (auto *lane : {&pending, &snapshots, &diffs}) {
-      std::erase_if(lane->waiting, matches);
+      removed += std::erase_if(lane->waiting, matches);
       if (lane->active && lane->active->id == id)
         lane->active->cancelled.store(true, std::memory_order_relaxed);
     }
+    return removed != 0;
   }
 
 private:
@@ -316,10 +320,17 @@ public:
       if (modern && version->string() != Modern)
         return error(id, -32022, "Unsupported protocol version",
                      Object{{"supported", supported()}, {"requested", *version}});
-      if (modern)
-        meta->at("io.modelcontextprotocol/clientCapabilities").object();
-      else if (!legacy || method == "server/discover")
+      const Value *clientCapabilities = nullptr;
+      if (modern) {
+        clientCapabilities = &meta->at("io.modelcontextprotocol/clientCapabilities");
+        clientCapabilities->object();
+      } else if (!legacy || method == "server/discover") {
         return error(id, -32602, "Missing protocol metadata or initialize handshake");
+      }
+      const auto *extensions = clientCapabilities ? clientCapabilities->find("extensions") : nullptr;
+      const auto *tasksExtension = extensions ? extensions->find(TasksExtension) : nullptr;
+      const bool taskClient = tasksExtension && std::holds_alternative<Object>(tasksExtension->data) &&
+                              tasksExtension->object().empty();
       auto catalogResult = [&](Object result) {
         if (modern) {
           // Both discovery instructions and tool schemas depend on --tools.
@@ -329,12 +340,18 @@ public:
         }
         return success(id, std::move(result), modern);
       };
-      if (method == "server/discover")
+      if (method == "server/discover") {
+        auto capabilities = Capabilities;
+        if (options.tools.includes("graph.execute") || options.tools.includes("graph.verify"))
+          capabilities["extensions"] = Object{{TasksExtension, Object{}}};
         return catalogResult(
             {{"supportedVersions", supported()},
-             {"capabilities", Capabilities},
+             {"capabilities", std::move(capabilities)},
              {"_meta", Object{{"io.modelcontextprotocol/serverInfo", Server}}},
              {"instructions", instructions()}});
+      }
+      if (modern && (method == "tasks/get" || method == "tasks/cancel" || method == "tasks/update"))
+        return taskRequest(id, method, params, taskClient, queue);
       if (method == "ping")
         return success(id, {}, modern);
       if (method == "tools/list") {
@@ -364,6 +381,20 @@ public:
                                 compact, modern)};
       }
       const CallLane lane = dispatchLane(name, args);
+      if (taskClient && deadline == NoDeadline && (name == "graph.execute" || name == "graph.verify")) {
+        if (auto task = tasks.create()) {
+          auto taskId = task->id;
+          if (!queue.push(taskQueueID(taskId), [this, id, name, args, compact, lane, taskId](const auto &cancel) {
+                tasks.settle(taskId, invokeTool(id, name, args, compact, true, lane, cancel, NoDeadline));
+                return std::nullopt;
+              }, lane, std::nullopt)) {
+            tasks.discard(taskId);
+            return toolError(id, Error("rate_limit", "too many queued tool calls"), compact, modern);
+          }
+          task->seed["resultType"] = "task";
+          return success(id, std::move(task->seed), true);
+        }
+      }
       if (!queue.push(id, [this, id, name, args, compact, modern, lane, deadline](const auto &cancel) {
             return invokeTool(id, name, args, compact, modern, lane, cancel, deadline);
           }, lane, std::move(expiration)))
@@ -378,6 +409,29 @@ public:
   }
 
 private:
+  static Value taskQueueID(const std::string &id) {
+    return Array{TasksExtension, id};
+  }
+
+  Value taskRequest(const Value &id, std::string_view method, const Value &params,
+                    bool taskClient, SessionQueue &queue) {
+    if (!taskClient)
+      return error(id, -32021, "Missing required client capability",
+                   Object{{"requiredCapabilities", Object{{"extensions", Object{{TasksExtension, Object{}}}}}}});
+    const auto &taskId = params.at("taskId").string();
+    if (method == "tasks/get") {
+      if (auto result = tasks.get(taskId))
+        return success(id, std::move(*result), true);
+    } else if (tasks.contains(taskId)) {
+      if (method == "tasks/update")
+        params.at("inputResponses").object();
+      else if (queue.cancel(taskQueueID(taskId)))
+        tasks.settle(taskId, std::nullopt);
+      return success(id, {}, true);
+    }
+    return error(id, -32602, "Unknown or expired task");
+  }
+
   static Value toolError(const Value &id, const Error &failure, bool compact, bool modern) {
     return success(id, toolResult(diagnostic(failure), true, compact), modern);
   }
@@ -457,6 +511,7 @@ private:
   SessionOptions options;
   std::unique_ptr<Store> store, snapshotReader, expressionReader;
   std::unique_ptr<Session> active;
+  mcp::TaskStore tasks;
   bool structuredOnly;
   bool legacy = false;
   bool legacyHasStructuredResults = false;
