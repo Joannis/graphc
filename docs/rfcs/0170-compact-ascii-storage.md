@@ -29,3 +29,15 @@ outside the symbolic arena model retain their existing restrictions.
 Artifacts and observations use revisioned build stamps that include the
 runtime implementation and semantic accounting. The canonical wire format
 and package recipes remain compatible.
+
+## Borrowing validated input
+
+Converting a nonempty ASCII slice of the invocation's immutable input takes
+a descriptor but reserves no payload. Conversion scans the entire slice
+before it may return a text owner. This preserves UTF-8 validation when
+later consumers take a smaller window. The ticket is still an owner.
+Any operation that modifies the payload first reserves independent arena
+storage and copies the original contents. A mutation that does not fit
+fails before the original contents change. Clearing an owner discards its
+logical contents and retains its scalar capacity. Non-ASCII input
+continues through strict UTF-8 decoding into the arena.

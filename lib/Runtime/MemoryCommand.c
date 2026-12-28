@@ -153,7 +153,7 @@ static int collection_result(const struct spec *type, uint64_t owner, FILE *out)
   for (uint64_t i = 0; i < count; ++i) {
     int64_t words[GC_MAX_LANES];
     for (unsigned j = 0; j < item->width; ++j) {
-      uint64_t word = gc_lane(gc_item(&arena, &block, i), block.format, j);
+      uint64_t word = gc_lane(gc_read_items(&arena, &block, i), block.format, j);
       memcpy(words + j, &word, 8);
     }
     if (!out && !valid_item(item, words))

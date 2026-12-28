@@ -107,6 +107,18 @@ def seed(call):
             "utf8_input_slice", ["i64", "i64"], "string",
             ["utf8", ["slice", ["input_view"], a, b]], ["input", "memory"],
         ),
+        function(
+            "edit_utf8_input", ["i64"], "string",
+            ["let", ["utf8", ["input_view"]],
+             ["let", ["mut", m, ["put", m, 1, a]], ["move", item]]],
+            ["input", "memory"],
+        ),
+        function(
+            "check_utf8_before_emit", ["i64"], "i64",
+            ["let", ["emit", 33],
+             ["let", ["utf8", ["input_view"]], ["emit_bytes", ["slice", m, 0, a]]]],
+            io,
+        ),
         function("replace", ["bytes", "i64", "i64"], "bytes", changed(["put", m, b, c])),
         function("range", ["i64", "i64"], "i64", ["each", ["range", a, b], 0, ["add", m, item]]),
         function("collect", ["i64"], "bytes", ["each", ["range", 0, a], allocation, append]),
@@ -329,7 +341,14 @@ def valid(call, ids):
     assert value("try_promote", 2, memory_bytes=55) == "A"
     promoted = execute("try_promote", 2, memory_bytes=56)
     assert promoted["result"] == "\0🦊" and promoted["memory"]["peak_bytes"] == 56
-    assert value("utf8_input_slice", 1, 4, input="!a\0bc!") == "a\0bc"
+    ascii_slice = execute("utf8_input_slice", 1, 4, input="!a\0bc!", memory_bytes=48)
+    assert ascii_slice["result"] == "a\0bc" and ascii_slice["memory"]["peak_bytes"] == 48
+    assert value("edit_utf8_input", 88, input="abcd", memory_bytes=52) == "aXcd"
+    assert execute("edit_utf8_input", 88, input="abcd", memory_bytes=51,
+                   error=True)["error"] == "allocation"
+    assert value("edit_utf8_input", 0x1F98A, input="abcd", memory_bytes=64) == "a🦊cd"
+    assert execute("check_utf8_before_emit", 1, input=buffer(b"A\xff"),
+                   error=True)["error"] == "unicode"
     assert value("utf8_input_slice", 1, 7, input="!e\u0301🦊!") == "e\u0301🦊"
     assert value("utf8_input_slice", 0, 0, input="") == ""
     assert execute("utf8_input_slice", 0, 2, input=buffer(b"\xc0\x80"),
