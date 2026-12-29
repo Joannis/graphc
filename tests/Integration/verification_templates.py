@@ -28,7 +28,7 @@ def case(number, argument, input_bytes, expected=None):
 
 
 def verify(cli, db, *flags):
-    result = subprocess.run([cli, "verify", db, "--no-mutation-testing", *flags],
+    result = subprocess.run([cli, "verify", db, "--no-mutation-testing", "--verbose", *flags],
                             capture_output=True, timeout=30)
     assert result.returncode == 0, (result.stdout, result.stderr)
     return json.loads(result.stdout)
@@ -40,7 +40,8 @@ STAGE_TIMINGS = ("test_worker_setup_nanos", "test_worker_response_nanos",
 
 def compare_fresh(cli, db, warm, count):
     fresh = verify(cli, db, "--no-cache", "--jobs", "2")
-    assert fresh["ok"] and fresh["results"] == warm["results"], fresh
+    assert fresh["ok"] and len(fresh["results"]) == count, fresh
+    assert fresh["results"] == warm["results"], fresh
     stats = fresh["stats"]
     assert stats["test_executions"] == stats["test_activations"] == count, stats
     assert stats["test_reused"] == 0, stats
@@ -73,7 +74,7 @@ def test(cli, mcp, root):
         assert stats["test_worker_processes"] == len(rows) + fallback, stats
         assert stats["test_fixture_bytes"] == sum(map(len, rows)), stats
         assert all(stats[key] > 0 for key in STAGE_TIMINGS), stats
-        warm = call("verify")
+        warm = call("verify", verbose=True, limit=64)
         assert warm["ok"] and warm["stats"]["test_reused"] == len(rows)
         assert warm["stats"]["test_executions"] == warm["stats"]["jit_links"] == 0
         assert all(warm["stats"][key] == 0 for key in STAGE_TIMINGS), warm
@@ -88,7 +89,7 @@ def test(cli, mcp, root):
         assert one["test_executions"] == one["test_activations"] == 1, one
         assert one["jit_links"] == 1 + one["test_template_startup_failures"], one
         assert one["test_reused"] == len(rows) - 1, one
-        compare_fresh(cli, db, call("verify"), len(rows))
+        compare_fresh(cli, db, call("verify", verbose=True, limit=64), len(rows))
         tx = call("begin")["tx"]
         call("mutate", tx=tx, id=id_for(1), payload={**helper, "body": ["add", ["arg", 0], 0]})
         edited = call("commit", tx=tx)["stats"]
