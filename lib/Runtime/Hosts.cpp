@@ -773,6 +773,8 @@ std::string host::adapter(NodeID id, const Signature &signature, size_t memoryBy
       prefix += "#define GRAPHC_MAX_OUTPUT " + std::to_string(MaxOutputBytes) + "\n";
     if (signature.effects.memory)
       prefix += "#define GRAPHC_MEMORY_BYTES " + std::to_string(memoryBytes) + "\n";
+    if (signature.effects.memory && signature.effects.output && !bindings)
+      prefix += "#define GRAPHC_STANDALONE_OUTPUT 1\n";
     auto bridge = nativeBridge(bindings, types);
     if (bindings) {
       prefix.insert(0, Platform);

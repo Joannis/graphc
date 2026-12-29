@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#define GRAPHC_STANDALONE_OUTPUT 1
 #include "../../lib/Runtime/Memory.c"
 
 _Noreturn void graphc_fail(int64_t code, uint64_t high, uint64_t low, uint64_t site) {
@@ -11,10 +12,142 @@ _Noreturn void graphc_fail(int64_t code, uint64_t high, uint64_t low, uint64_t s
   abort();
 }
 
+static int maximum(void) {
+  const uint64_t budget = UINT64_C(32) * 1024 * 1024;
+  const uint64_t wireSize = GC_MAX_IO_BYTES, rawSize = wireSize / 4 * 3;
+  uint8_t *input = calloc(1, rawSize + 1), *wire = malloc(wireSize + 1);
+  uint8_t *arena = malloc(budget), *output = malloc(rawSize + 1);
+  if (!input || !wire || !arena || !output)
+    return 125;
+  uint64_t bytes = gc_format(GC_BYTES, 1, 0), written, size;
+  GCMemory m;
+  if (graphc_init(&m, arena, budget, input + 1, rawSize, wire + 1, wireSize, &written))
+    return 125;
+  uint64_t frame[GC_FRAME_WORDS] = {bytes, UINT64_MAX, 0, rawSize, GC_BYTES};
+  if (graphc_dispatch(&m, GC_BASE64_ENCODE, frame) ||
+      m.peak != wireSize + GC_DESCRIPTOR_BYTES ||
+      graphc_export(&m, bytes, frame[0], wire + 1, wireSize, &size) || size != wireSize ||
+      graphc_release(&m, frame[0]) || graphc_used(&m))
+    return 125;
+  for (uint64_t i = 1; i <= wireSize; ++i)
+    if (wire[i] != 'A')
+      return 125;
+  if (graphc_init(&m, arena, budget, wire + 1, wireSize, output + 1, rawSize, &written))
+    return 125;
+  wire[wireSize] = '!';
+  uint64_t decode[GC_FRAME_WORDS] = {bytes, UINT64_MAX, 0, wireSize};
+  if (graphc_dispatch(&m, GC_BASE64_DECODE, decode) != GC_ASSERTION || m.peak || written)
+    return 125;
+  wire[wireSize] = 'A';
+  if (graphc_dispatch(&m, GC_BASE64_DECODE, decode) ||
+      m.peak != rawSize + GC_DESCRIPTOR_BYTES ||
+      graphc_export(&m, bytes, decode[0], output + 1, rawSize, &size) || size != rawSize ||
+      memcmp(input + 1, output + 1, rawSize) || graphc_release(&m, decode[0]) ||
+      graphc_used(&m))
+    return 125;
+  free(output);
+  free(arena);
+  free(wire);
+  free(input);
+  return 0;
+}
+
+static int view(const uint8_t *input, size_t size, uint8_t *output, size_t capacity,
+                int wide) {
+  uint8_t arena[8192], bounded[1026];
+  uint64_t format = gc_format(wide ? GC_TEXT : GC_BYTES, 1, 0), owner, written;
+  GCMemory m;
+  if (graphc_init(&m, arena, sizeof arena, NULL, 0, output, capacity, &written))
+    return 125;
+  // Invalid digits outside the selected view and an unaligned start.
+  bounded[0] = '!';
+  memcpy(bounded + 1, input, size);
+  bounded[size + 1] = '!';
+  uint64_t count = size;
+  if (wide) {
+    if (gc_utf8(&m, bounded, size + 2, &owner, 0, 0, 0))
+      return 125;
+    GCBlock b;
+    gc_load(&m, 0, &b);
+    count = b.count - 2;
+  } else if (graphc_import(&m, format, bounded, size + 2, &owner)) {
+    return 125;
+  }
+  uint64_t peak = m.peak;
+  uint64_t used = graphc_used(&m);
+  uint64_t frame[GC_FRAME_WORDS] = {format, owner, 1, count};
+  int status = graphc_dispatch(&m, GC_BASE64_DECODE, frame);
+  if (status)
+    return m.peak == peak && graphc_used(&m) == used && !written && status == GC_ASSERTION
+               ? 2
+               : 125;
+  uint64_t result;
+  if (graphc_export(&m, gc_format(GC_BYTES, 1, 0), frame[0], output, capacity, &result))
+    return 125;
+  return fwrite(output, 1, result, stdout) == result ? 0 : 125;
+}
+
+static int deferred_output(void) {
+  uint8_t arena[512], sink[16];
+  GCMemory m;
+  uint64_t bytes = gc_format(GC_BYTES, 1, 0), first, second, written;
+  if (graphc_init(&m, arena, sizeof arena, NULL, 0, sink, sizeof sink, &written))
+    return 125;
+  memset(sink, 0xcc, sizeof sink);
+  gc_output_memory = &m;
+  if (graphc_import(&m, bytes, (const uint8_t *)"first", 5, &first) ||
+      graphc_import(&m, bytes, (const uint8_t *)"second", 6, &second))
+    return 125;
+  uint64_t frame[GC_FRAME_WORDS] = {bytes, second, 0, UINT64_MAX};
+  if (graphc_dispatch(&m, GC_EMIT, frame) || written != 6 || sink[0] != 0xcc ||
+      gc_deferred.size != 6 || memcmp(gc_deferred.data, "second", 6))
+    return 125;
+  // Removing the leading owner relocates the staged payload.
+  if (graphc_release(&m, first) || gc_deferred.data || memcmp(sink, "second", 6))
+    return 125;
+  uint64_t slice[GC_FRAME_WORDS] = {bytes, second, 1, 3};
+  if (graphc_dispatch(&m, GC_EMIT, slice) || written != 9 || sink[6] != 0xcc ||
+      gc_deferred.start != 6 || gc_deferred.size != 3 || memcmp(gc_deferred.data, "eco", 3))
+    return 125;
+  // Last-owner cleanup leaves the staged bytes readable until reuse.
+  uint64_t drop[GC_FRAME_WORDS] = {bytes, second, 0, UINT64_MAX};
+  if (graphc_dispatch(&m, GC_DROP, drop) || graphc_used(&m) || !gc_deferred.data ||
+      memcmp(gc_deferred.data, "eco", 3))
+    return 125;
+  if (graphc_import(&m, bytes, (const uint8_t *)"changed", 7, &first) || gc_deferred.data ||
+      memcmp(sink, "secondeco", 9))
+    return 125;
+  uint64_t emit[GC_FRAME_WORDS] = {bytes, first, 0, UINT64_MAX};
+  if (graphc_dispatch(&m, GC_EMIT, emit) || written != 16 || !gc_deferred.data)
+    return 125;
+  uint64_t put[GC_FRAME_WORDS] = {bytes, first, 0, UINT64_MAX, 0, 'X'};
+  if (graphc_dispatch(&m, GC_PUT, put) || gc_deferred.data ||
+      memcmp(sink, "secondecochanged", 16))
+    return 125;
+  uint64_t shortOutput[GC_FRAME_WORDS] = {bytes, first, 0, UINT64_MAX};
+  if (graphc_dispatch(&m, GC_EMIT, shortOutput) != GC_OUTPUT_LIMIT || written != 16 ||
+      gc_deferred.data || memcmp(sink, "secondecochanged", 16) || graphc_release(&m, first))
+    return 125;
+  return 0;
+}
+
 int main(int argc, char **argv) {
-  uint8_t input[1025], output[1370], arena[512];
+  if (argc == 2 && !strcmp(argv[1], "maximum"))
+    return maximum();
+  if (argc == 2 && !strcmp(argv[1], "deferred"))
+    return deferred_output();
+  if (argc == 2 && !strcmp(argv[1], "paths")) {
+#ifdef GC_BASE64_NEON
+    return puts("neon") < 0 ? 125 : 0;
+#elif defined(GC_BASE64_SSSE3)
+    return puts(gc_base64_has_ssse3() ? "ssse3" : "scalar") < 0 ? 125 : 0;
+#else
+    return puts("scalar") < 0 ? 125 : 0;
+#endif
+  }
+  uint8_t input[1026], output[1370], arena[512];
   size_t size = fread(input + 1, 1, sizeof input - 1, stdin);
-  if (argc != 2 || !feof(stdin) || ferror(stdin))
+  if (argc != 2 || size > 1024 || !feof(stdin) || ferror(stdin))
     return 125;
   memset(output, 0xCD, sizeof output);
   uint8_t *unaligned = output + 1;
@@ -28,6 +161,8 @@ int main(int argc, char **argv) {
       return -status;
     gc_base64_decode(input + 1, 1, unaligned, decoded);
     size = decoded;
+  } else if (!strcmp(argv[1], "slice") || !strcmp(argv[1], "wide")) {
+    return view(input + 1, size, unaligned, sizeof output - 1, !strcmp(argv[1], "wide"));
   } else if (!strcmp(argv[1], "append")) {
     GCMemory m;
     uint64_t budget = 55, written, owner;
@@ -37,11 +172,14 @@ int main(int argc, char **argv) {
       return 125;
     uint64_t frame[GC_FRAME_WORDS] = {bytes, owner,      0, UINT64_MAX,
                                       bytes, UINT64_MAX, 0, size};
+    uint64_t used = graphc_used(&m), peak = m.peak;
     if (graphc_dispatch(&m, GC_BASE64_DECODE_INTO, frame))
       return 125;
     if (frame[0] > 1 || (frame[0] ? frame[2] != 0 : frame[1] != 0 || frame[2] > 3))
       return 125;
     int status = frame[0] ? 0 : (int)(frame[2] + 1);
+    if (status && (graphc_used(&m) != used || m.peak != peak || written))
+      return 125;
     uint64_t result;
     if (graphc_export(&m, bytes, owner, unaligned, sizeof output - 1, &result))
       return 125;

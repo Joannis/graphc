@@ -1,29 +1,18 @@
 #ifdef GRAPHC_MAX_INPUT
 static int read_snapshot(uint8_t **bytes, uint64_t *length) {
-  size_t capacity = 8192, size = 0;
-  uint8_t *data = NULL;
-  for (;;) {
-    uint8_t *next = (uint8_t *)realloc(data, capacity);
-    if (!next) {
-      free(data);
-      return gc_report(3, "{\"error\":\"memory\"}\n");
-    }
-    data = next;
-    size_t n = fread(data + size, 1, capacity - size, stdin);
-    if (ferror(stdin) || (!n && !feof(stdin))) {
-      free(data);
-      return gc_report(3, "{\"error\":\"input\"}\n");
-    }
-    size += n;
-    if (size > GRAPHC_MAX_INPUT) {
-      free(data);
-      return gc_report(1, "{\"error\":\"limit\",\"message\":\"input exceeds 16 MiB\"}\n");
-    }
-    if (feof(stdin))
-      break;
-    capacity *= 2;
-    if (capacity > GRAPHC_MAX_INPUT)
-      capacity = GRAPHC_MAX_INPUT + 1;
+  // The host never touches unused pages. Read one extra byte to distinguish
+  // an exact-limit input from an over-limit stream without reallocating.
+  uint8_t *data = malloc((size_t)GRAPHC_MAX_INPUT + 1);
+  if (!data)
+    return gc_report(3, "{\"error\":\"memory\"}\n");
+  size_t size = fread(data, 1, (size_t)GRAPHC_MAX_INPUT + 1, stdin);
+  if (ferror(stdin)) {
+    free(data);
+    return gc_report(3, "{\"error\":\"input\"}\n");
+  }
+  if (size > GRAPHC_MAX_INPUT) {
+    free(data);
+    return gc_report(1, "{\"error\":\"limit\",\"message\":\"input exceeds 16 MiB\"}\n");
   }
   *bytes = data;
   *length = size;
@@ -34,6 +23,21 @@ static int read_snapshot(uint8_t **bytes, uint64_t *length) {
 // The caller owns all buffers. No partial output reaches stdout on a guard failure.
 #ifdef GRAPHC_MAX_OUTPUT
 static uint8_t sink[GRAPHC_MAX_OUTPUT];
+
+static int write_output(uint64_t written) {
+#ifdef GRAPHC_STANDALONE_OUTPUT
+  if (gc_deferred.data) {
+    uint64_t start = gc_deferred.start, size = gc_deferred.size;
+    if (start > written || size > written - start)
+      return 0;
+    uint64_t end = start + size;
+    return fwrite(sink, 1, start, stdout) == start &&
+           fwrite(gc_deferred.data, 1, size, stdout) == size &&
+           fwrite(sink + end, 1, written - end, stdout) == written - end;
+  }
+#endif
+  return fwrite(sink, 1, written, stdout) == written;
+}
 #endif
 
 #ifdef GRAPHC_MEMORY_BYTES
@@ -119,6 +123,9 @@ int main(int argc, char **argv) {
 #ifdef GRAPHC_MAX_OUTPUT
   arena.sink = sink;
   arena.capacity = sizeof sink;
+#ifdef GRAPHC_STANDALONE_OUTPUT
+  gc_output_memory = &arena;
+#endif
 #endif
   GRAPHC_ENTRY(inputs, outputs, arena.input, arena.length, arena.sink, arena.capacity,
                &written, &arena);
@@ -171,7 +178,7 @@ int main(int argc, char **argv) {
   record_finish();
 #endif
 #ifdef GRAPHC_MAX_OUTPUT
-  int ok = fwrite(sink, 1, written, stdout) == written;
+  int ok = write_output(written);
 #else
   int ok = write_item(stdout, result, outputs) && putchar('\n') != EOF;
 #endif
