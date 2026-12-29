@@ -19,6 +19,10 @@
 #endif
 
 namespace graphc::detail {
+struct Sockets {
+  posix::Descriptor local, remote;
+};
+
 namespace {
 using namespace std::chrono;
 using Clock = steady_clock;
@@ -99,9 +103,6 @@ constexpr int SendFlags = 0;
 constexpr int SendFlags = MSG_NOSIGNAL;
 #endif
 
-struct Sockets {
-  posix::Descriptor local, remote;
-};
 Sockets sockets() {
   int pair[2];
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) < 0)
