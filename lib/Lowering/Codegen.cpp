@@ -1,4 +1,5 @@
 #include "../Query/Index.h"
+#include "FrameSIMD.h"
 #include "Materialize.h"
 #include "WebAssembly.h"
 #include "graphc/Lowering/Accelerator.h"
@@ -131,7 +132,9 @@ Value Target::identity() const {
                 {"lto", false}};
 }
 
-std::string emitObject(std::string_view text, NodeID id, const Target &target) {
+static std::string generate(std::string_view text, NodeID id, const Target &target,
+                            Object *report) {
+  detail::FrameSIMD simd;
   target.validate();
   llvm::SMDiagnostic diag;
   llvm::LLVMContext ctx;
@@ -168,10 +171,43 @@ std::string emitObject(std::string_view text, NodeID id, const Target &target) {
     builder.registerFunctionAnalyses(functions);
     builder.registerLoopAnalyses(loops);
     builder.crossRegisterProxies(loops, functions, scc, modules);
+    auto *frame = module->getFunction(frameSymbol(id));
+    auto *scalar = module->getFunction(symbol(id));
+    if (frame && scalar && !scalar->isDeclaration()) {
+      // Only host profiles include detected CPU features. Keep portable
+      // frames within the x86-64 SSE2 or AArch64 Advanced SIMD baseline.
+      llvm::StringRef features(target.features);
+      simd.width = features.contains("+avx512f,") ? 512
+                   : features.contains("+avx2,")  ? 256
+                                                  : 128;
+      simd.run(*frame, *scalar, functions);
+    }
     auto pipeline = builder.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O3);
     pipeline.run(*module, modules);
     if (llvm::verifyModule(*module, &os))
       throw Error("llvm_ir", diagnostics, id.str());
+  }
+  if (report) {
+    Object operations;
+    std::map<std::string, unsigned> counts;
+    if (auto *frame = module->getFunction(frameSymbol(id)))
+      for (auto &block : *frame)
+        for (auto &inst : block)
+          if (auto *type = llvm::dyn_cast<llvm::FixedVectorType>(inst.getType()))
+            ++counts[std::string(inst.getOpcodeName()) + "x" +
+                     std::to_string(type->getNumElements())];
+    for (auto &[key, count] : counts)
+      operations.emplace(key, count);
+    *report = {{"format", "graphc.simd/1"},
+               {"cpu", target.cpu},
+               {"max_bits", simd.width},
+               {"packed_lanes", simd.lanes},
+               {"groups", simd.groups},
+               {"result_slots", simd.outputs},
+               {"selection", simd.groups               ? "packed"
+                             : target.optimization < 3 ? "disabled"
+                                                       : "fallback"},
+               {"optimized_vector_ir", std::move(operations)}};
   }
   llvm::SmallVector<char, 0> bytes;
   llvm::raw_svector_ostream stream(bytes);
@@ -181,6 +217,10 @@ std::string emitObject(std::string_view text, NodeID id, const Target &target) {
     throw Error("target", "cannot emit native object", id.str());
   passes.run(*module);
   return std::string(bytes.begin(), bytes.end());
+}
+
+std::string emitObject(std::string_view text, NodeID id, const Target &target) {
+  return generate(text, id, target, nullptr);
 }
 
 void registerCompiler(Engine &engine, const Target &target) {
@@ -208,6 +248,13 @@ void registerCompiler(Engine &engine, const Target &target) {
   engine.define("compile", GRAPHC_OBJECT_VERSION, target.identity(),
                 [target](Context &ctx, NodeID id, const Value &) {
                   return emitObject(ctx.query("llvm_ir", id), id, target);
+                });
+  engine.define("simd", "1-" GRAPHC_OBJECT_VERSION, target.identity(),
+                [target](Context &ctx, NodeID id, const Value &) {
+                  Object report;
+                  auto bytes = generate(ctx.query("llvm_ir", id), id, target, &report);
+                  report["object"] = hash("blob", bytes).hex();
+                  return encode(report);
                 });
   if (target.optimization < 3)
     detail::ResultIndex::enable(

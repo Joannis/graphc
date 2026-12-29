@@ -183,8 +183,8 @@ Value statistics(const Engine &engine, bool verbose) {
     hits += s.memoryHits;
     if (name == "run_test")
       testsReused = s.reused;
-    if (name == "compile" || name == "wasm_object" || name == "wasm_bridge" ||
-        name == "metal" || name == "wgsl")
+    if (name == "compile" || name == "simd" || name == "wasm_object" ||
+        name == "wasm_bridge" || name == "metal" || name == "wgsl")
       compilations += s.executions;
     if (name == "type_check" || name == "type_layout" || name == "constant_value" ||
         name == "check_module" || name == "verify_contract" || name == "verify_proof" ||

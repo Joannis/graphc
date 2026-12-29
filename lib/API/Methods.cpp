@@ -348,8 +348,9 @@ Object property(std::string_view key, const ToolSelection &selection) {
     result["description"] = "Pin public_interface from graph.exports when using entry.";
   }
   if (key == "emit")
-    result["enum"] = Array{"object", "mlir",   "llvm_ir", "gpu_mlir", "metal", "wgsl",
-                           "wasm",   "webgpu", "adreno",  "cuda",     "rocm",  "qnn"};
+    result["enum"] =
+        Array{"object", "mlir",   "simd",   "llvm_ir", "gpu_mlir", "metal", "wgsl",
+              "wasm",   "webgpu", "adreno", "cuda",    "rocm",     "qnn"};
   if (key == "device")
     result["enum"] =
         Array{"cpu", "metal", "metal_checked", "auto", "adreno", "cuda", "rocm", "qnn"};
@@ -1088,7 +1089,8 @@ const std::vector<Method> &methods() {
        view({"id"}, true)},
       {"graph.compile",
        "Compile one function and its dependencies or all functions. Return object hashes "
-       "and task schedule identities. For one id or public entry also accept mlir, llvm_ir, "
+       "and task schedule identities. Use emit=simd for automatic CPU packing diagnostics. "
+       "For one id or public entry also accept mlir, llvm_ir, "
        "gpu_mlir, metal, wgsl, wasm, webgpu, adreno, cuda, rocm or qnn. Tensor ids accept "
        "wasm "
        "or webgpu with concrete shapes.",

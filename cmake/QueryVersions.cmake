@@ -52,7 +52,8 @@ graphc_query_version(graphc_compiler MLIR 15 ${sites} ${types} ${abi} ${dialect}
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
 graphc_query_version(graphc_compiler WASM 1 ${abi} ${types} ${dialect}
   lib/Lowering/Lower.cpp lib/Lowering/WebAssembly.cpp lib/Lowering/WebAssembly.h)
-graphc_query_version(graphc_compiler OBJECT 7 ${abi} lib/Lowering/Codegen.cpp)
+graphc_query_version(graphc_compiler OBJECT 8 ${abi} lib/Lowering/Codegen.cpp
+  lib/Lowering/FrameSIMD.h lib/Lowering/FrameSIMD.cpp)
 set(symbolic ${sites} ${graph} ${types} ${evidence}
   lib/Semantics/Check.cpp lib/Semantics/Invariant.h lib/Verification/Slots.h
   lib/Verification/SymbolicOutput.h lib/Verification/Symbolic.h lib/Verification/Symbolic.cpp

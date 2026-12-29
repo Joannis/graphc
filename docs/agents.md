@@ -1759,7 +1759,7 @@ Page results use `limit` (1–100, default 25) and zero-based `offset`. Pass the
 | graph.instantiate | Supply a template `id` and [semantic bindings](#instantiate-a-semantic-template). Inspect `laws` and preview the proposed changes. |
 | graph.differentiate | Supply a function `id` and [derivative request](#differentiate-a-numerical-function). Preview the changes and use the returned `entry` after staging. |
 | graph.profile, graph.optimize | [Measure a workload](#select-or-specialize-from-an-observed-workload) with `id` and `inputs`. Pass the profile and digest to the optimizer in `request`. |
-| graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. For a single GPU kernel use [`gpu_mlir`, `metal` or `wgsl`](#run-a-gpu-kernel). For a browser module use [`wasm`](#run-a-graphc-application-in-the-browser) or [`webgpu`](#check-webgpu-against-webassembly). |
+| graph.compile | Optional `id` or public `entry` compiles the call closure. Default compiles all functions. Object digest and size per unit. Use `emit="simd"` for [CPU packing diagnostics](#cpu-performance-with-ordinary-mcp-calls). Set `emit` to `mlir` or `llvm_ir` for one function, up to 512 KiB. Optional `triple` selects a [compilation target](rfcs/0028-cross-targets.md) for this call. For a single GPU kernel use [`gpu_mlir`, `metal` or `wgsl`](#run-a-gpu-kernel). For a browser module use [`wasm`](#run-a-graphc-application-in-the-browser) or [`webgpu`](#check-webgpu-against-webassembly). |
 | graph.input | Start with total `bytes` and `data` up to 256 KiB. Continue with `upload`, `offset` and `data`. Or pass `output_digest` to copy a previous output. Optionally pin `expect_digest` at the start. |
 | graph.fixture | Stage the completed upload by `tx` and `input_digest`. Optional root `id`, `name`, `metadata`. Returns a durable `reference` with fixture UUID and byte digest. |
 | graph.execute | Select `id` or public `entry`. Supply one `args` array for one typed `result`, or 1–256 `inputs` arrays for ordered `results`. External calls require `replay` or `live: true` with host grants. A batch shares a worker and deadline. On macOS, [GPU batches](#run-a-gpu-kernel) accept `device` set to `metal` or `metal_checked`. For [streams](rfcs/0048-nested-storage.md#session-protocol), use `args: [initial_state]` with `stream` and either inline input, `input_digest` or `stream.fixtures`. Optional `memory_bytes` limits the fresh arena for each case. A guard diagnostic includes the zero-based `case`. Writers return `output` or `outputs`, each with `bytes`, `digest` and a UTF-8 or hex `data` window. |
@@ -2239,6 +2239,15 @@ compile and execution calls automatically use that CPU profile. No graph hints
 are required. The default and `-O2` retain independent compilation of ordinary
 functions. A strict translation policy may reject unsupported optimized code.
 Do not bypass that policy.
+
+Ordinary fixed-size integer results are eligible for automatic SIMD packing
+in these optimized profiles. Ask `graph.compile` for one function with
+`emit="simd"` to see the CPU, vector width limit, packed lanes, number of
+groups and optimized vector IR counts. Compare `object` with the normal
+compile digest. This inspection compiles independently on a cache miss.
+It does not run code or authorize an executable. A fallback leaves LLVM
+free to perform its usual optimizations. Use `graph.profile` on representative
+inputs for actual latency. See [RFC 0181](rfcs/0181-automatic-frame-simd.md).
 
 For a pure function with two or more direct example tests, call `graph.tune`
 with its `id` alone. It uses up to 64 examples in two batches and reports

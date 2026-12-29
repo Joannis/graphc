@@ -149,12 +149,21 @@ Value compile(Engine &engine, const Target &target, const SessionOptions &option
                   {"resolutions", std::move(selected)},
                   {"stats", statistics(engine, verbose)}};
   }
+  if (emit == "simd") {
+    auto subject = *root;
+    Object report = decode(engine.run("simd", subject).bytes).object();
+    report["id"] = subject.str();
+    report["target"] = target.triple;
+    report["resolutions"] = std::move(selected);
+    report["stats"] = statistics(engine, verbose);
+    return report;
+  }
   if (emit != "object") {
     bool gpu = acceleratorFormat(emit);
     if (gpu && args.find("triple"))
       throw Error("target", "CPU triple does not select a GPU architecture");
     if (emit != "mlir" && emit != "llvm_ir" && !gpu)
-      throw Error("emit", "expected object, mlir, llvm_ir, gpu_mlir, metal, wgsl, wasm, "
+      throw Error("emit", "expected object, mlir, llvm_ir, simd, gpu_mlir, metal, wgsl, wasm, "
                           "webgpu, adreno, cuda, rocm or qnn");
     auto subject = root ? *root : selectedFunction(engine, args);
     auto result = engine.run(emit, subject);

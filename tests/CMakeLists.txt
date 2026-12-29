@@ -567,6 +567,9 @@ set_tests_properties(api.structured PROPERTIES TIMEOUT 120)
 add_test(NAME api.runtime_profiles COMMAND ${Python3_EXECUTABLE}
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/runtime_profiles.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.runtime_profiles PROPERTIES TIMEOUT 180)
+add_test(NAME api.frame_simd COMMAND ${Python3_EXECUTABLE}
+  ${CMAKE_CURRENT_SOURCE_DIR}/Integration/frame_simd.py --bin $<TARGET_FILE_DIR:graphc>)
+set_tests_properties(api.frame_simd PROPERTIES TIMEOUT 180)
 add_test(NAME api.local_byte_buffers COMMAND ${Python3_EXECUTABLE} -B
   ${CMAKE_CURRENT_SOURCE_DIR}/Integration/local_byte_buffers.py --bin $<TARGET_FILE_DIR:graphc>)
 set_tests_properties(api.local_byte_buffers PROPERTIES TIMEOUT 180)
