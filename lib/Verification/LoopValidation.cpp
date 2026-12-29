@@ -70,6 +70,14 @@ Term RuntimeReference::iterate(const Expr &expr, const Terms &args, Term &live) 
   auto n = cut.count, i = cut.index;
   graph.require(live, z3::ule(n, word(cut.limit())), "bounds", true, expr);
   auto seed = child(1, live);
+  if (!frame->buffers.empty())
+    eachExpression(expr.inputs[2], [&](const Expr &use) {
+      if (use.op != Op::Push && use.op != Op::Put && use.op != Op::Clear)
+        return;
+      auto owner = frame->plan.owners.find(&use);
+      if (owner != frame->plan.owners.end() && frame->buffers.contains(owner->second))
+        throw Error("unsupported", "mutable byte buffer crosses a loop induction boundary");
+    });
   cut.initial = slots::pack(seed);
   for (auto &event : *graph.trace)
     cut.prefix = cut.prefix + z3::ite(event.active, z.bv_val(1, 16), z.bv_val(0, 16));

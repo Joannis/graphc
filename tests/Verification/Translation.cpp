@@ -1,3 +1,4 @@
+#include "../../lib/Lowering/Materialize.h"
 #include "../../lib/Verification/Analysis.h"
 #include <bit>
 #include <gtest/gtest.h>
@@ -6,6 +7,13 @@ namespace graphc::test {
 namespace {
 const NodeID subject = NodeID::named("translation.entry");
 const Value a = Array{"arg", 0}, b = Array{"arg", 1};
+
+std::string testIR(Context &ctx, NodeID id, const Target &target) {
+  if (target.optimization == 5)
+    return lowerMLIR(detail::runtimeModule(ctx, id, true), id, target);
+  auto typed = Function::deserialize(ctx.query("type_check", id));
+  return lowerMLIR(materialize(typed), id, target);
+}
 
 Value checkIR(const Target &target, std::string before = {}, std::string after = {},
               Value body = Array{"add", a, b},
@@ -19,13 +27,14 @@ Value checkIR(const Target &target, std::string before = {}, std::string after =
   // symbolic semantics changes. Never link the mutated module.
   engine.define("llvm_ir", "mutation", Array{target.identity(), before, after},
                 [&](Context &ctx, NodeID id, const Value &) {
-                  auto typed = Function::deserialize(ctx.query("type_check", id));
-                  auto ir = lowerMLIR(materialize(typed), id, target);
+                  auto ir = testIR(ctx, id, target);
                   if (!before.empty()) {
                     auto start = ir.find(before);
                     if (start == std::string::npos)
                       throw Error("test", "instruction missing from compiler output");
-                    ir.replace(start, before.size(), after);
+                    auto length =
+                        after.empty() ? ir.find('\n', start) - start : before.size();
+                    ir.replace(start, length, after);
                   }
                   return ir;
                 });
@@ -33,6 +42,29 @@ Value checkIR(const Target &target, std::string before = {}, std::string after =
   auto proof = engine.run("validate_translation", subject);
   EXPECT_EQ(engine.events("jit_link"), 0u);
   return decode(proof.bytes);
+}
+
+Value localByteBody() {
+  const Value local = Array{"local", 0};
+  const Value push =
+      Array{"let", Array{"push", local, 65}, Array{"push", Array{"local", 1}, 66}};
+  return Array{"let", Array{"alloc", "bytes", 4},
+               Array{"let", Array{"mut", local, push}, Array{"at", Array{"local", 1}, a}}};
+}
+
+TEST(Translation, VerifiesLocalByteStackAndRejectsBadMemoryAccesses) {
+  Signature sig{{Type::I64}, Type::I64};
+  sig.effects.memory = true;
+  auto body = localByteBody();
+  auto target = Target::native(5);
+  EXPECT_EQ(checkIR(target, {}, {}, body, sig).at("status"), Value("proven"));
+  EXPECT_EQ(checkIR(target, "store i8 65", "store i8 67", body, sig).at("status"),
+            Value("unknown"));
+  EXPECT_EQ(checkIR(target, "store i8 65", "", body, sig).at("status"), Value("unknown"));
+  EXPECT_EQ(checkIR(target, "alloca i8, i64 4", "alloca i8, i64 1", body, sig).at("status"),
+            Value("unknown"));
+  EXPECT_EQ(checkIR(target, "load i8", "load volatile i8", body, sig).at("status"),
+            Value("unsupported"));
 }
 
 TEST(Translation, ChecksRealLoweringsAndCatchesAnArithmeticMutation) {
@@ -111,11 +143,9 @@ Value checkMachine(const Target &target, std::string before = {}, std::string af
   tx.put(makeFunction(subject, sig, body));
   Engine engine(store, tx.preview());
   registerSemantics(engine);
-  engine.define("llvm_ir", "test_ir", target.identity(),
-                [&](Context &ctx, NodeID id, const Value &) {
-                  auto typed = Function::deserialize(ctx.query("type_check", id));
-                  return lowerMLIR(materialize(typed), id, target);
-                });
+  engine.define(
+      "llvm_ir", "test_ir", target.identity(),
+      [&](Context &ctx, NodeID id, const Value &) { return testIR(ctx, id, target); });
   engine.define("compile", "test_object", Array{target.identity(), before, after},
                 [&](Context &ctx, NodeID id, const Value &) {
                   auto ir = ctx.query("llvm_ir", id);
@@ -136,6 +166,16 @@ Value checkMachine(const Target &target, std::string before = {}, std::string af
   EXPECT_EQ(proof.at("checks").array()[0].at("status"), Value("proven"));
   EXPECT_EQ(proof.at("checks").array().size(), 2u);
   return proof;
+}
+
+TEST(Translation, ChecksLocalByteStackAtTheObjectBoundary) {
+  Signature sig{{Type::I64}, Type::I64};
+  sig.effects.memory = true;
+  auto target = Target::forTriple("x86_64-pc-linux-gnu", 5);
+  auto body = localByteBody();
+  EXPECT_EQ(checkMachine(target, {}, {}, body, sig).at("status"), Value("proven"));
+  EXPECT_EQ(checkMachine(target, "store i8 65", "store i8 67", body, sig).at("status"),
+            Value("unknown"));
 }
 
 TEST(Translation, InductionRequiresInitiationStepGuardAndExit) {

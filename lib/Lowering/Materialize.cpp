@@ -1,4 +1,5 @@
 #include "Materialize.h"
+#include "../Semantics/LocalBytes.h"
 #include "../Semantics/Ownership.h"
 #include "../Semantics/Sites.h"
 #include "MLIR.h"
@@ -10,7 +11,6 @@
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/Support/SaveAndRestore.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
-#include <optional>
 
 namespace graphc {
 namespace {
@@ -20,62 +20,6 @@ namespace scf = mlir::scf;
 using V = mlir::Value;
 using Predicate = arith::CmpIPredicate;
 using FPredicate = arith::CmpFPredicate;
-
-constexpr int64_t MaxLocalByteCapacity = 32;
-constexpr int64_t MaxLocalByteStorage = 256;
-constexpr size_t MaxLocalByteVisits = 8192;
-
-bool localByteOperation(Op op) {
-  switch (op) {
-  case Op::At:
-  case Op::Capacity:
-  case Op::Clear:
-  case Op::Length:
-  case Op::Push:
-  case Op::Put:
-    return true;
-  default:
-    return false;
-  }
-}
-
-// The candidate is binding 0 relative to its let body. Track a direct mut loan
-// as a second name for the same buffer. Reject every other use, including a
-// view, call, transfer or explicit drop. Count both arms as an upper bound;
-// appends to this owner in a loop body have no bound in this analysis.
-bool localByteUses(const Expr &expr, int64_t depth, std::optional<int64_t> loan,
-                   bool repeated, int64_t &pushesLeft, size_t &visitsLeft) {
-  if (visitsLeft == 0)
-    return false;
-  --visitsLeft;
-  auto namesBuffer = [&](const Expr &e) {
-    if (e.op != Op::Local)
-      return false;
-    int64_t slot = depth - 1 - e.number;
-    return slot == 0 || slot == loan;
-  };
-  if (namesBuffer(expr))
-    return false;
-  bool receiver = !expr.inputs.empty() && namesBuffer(expr.inputs.front());
-  if (receiver && expr.op != Op::Mut && !localByteOperation(expr.op))
-    return false;
-  if (receiver && expr.op == Op::Push && (repeated || --pushesLeft < 0))
-    return false;
-
-  for (size_t i = receiver ? 1 : 0; i < expr.inputs.size(); ++i) {
-    int64_t bindings = 0;
-    bool loopBody = i == 2 && (expr.op == Op::Fold || expr.op == Op::Each);
-    if (i == 1 && (expr.op == Op::Let || expr.op == Op::Mut || expr.op == Op::TryAllocate))
-      bindings = 1;
-    if (loopBody)
-      bindings = expr.op == Op::Each ? 3 : 2;
-    if (!localByteUses(expr.inputs[i], depth + bindings,
-                       receiver && expr.op == Op::Mut ? std::optional{depth} : loan,
-                       repeated || loopBody, pushesLeft, visitsLeft))
-      return false;
-  }
-  return true;
-}
 
 class Materializer {
 public:
@@ -169,9 +113,8 @@ private:
     V data, count;
     int64_t capacity;
   };
-  llvm::DenseMap<V, LocalBytes> localBytes;
-  int64_t localByteStorage = MaxLocalByteStorage;
-  size_t localByteVisits = MaxLocalByteVisits;
+  detail::LocalBytePlan bytePlan;
+  llvm::DenseMap<const Expr *, LocalBytes> localBytes;
   llvm::DenseMap<const Expr *, size_t> sites;
 
   // Evaluate the caller's arguments first. Each wrapper gets its own
@@ -198,6 +141,9 @@ private:
     llvm::SaveAndRestore origins(sites, decltype(sites){});
     llvm::SaveAndRestore plan(cleanup, fn.sig.effects.memory ? detail::checkOwnership(fn)
                                                              : detail::Cleanup{});
+    llvm::SaveAndRestore planBytes(bytePlan, promoteByteBuffers
+                                                 ? detail::planLocalBytes(fn, cleanup)
+                                                 : detail::LocalBytePlan{});
     llvm::SaveAndRestore<mlir::Location> location(
         loc, mlir::NameLoc::get(b.getStringAttr(fn.id.str())));
     guard(compare(Predicate::sgt, depth, integer(0)), "depth");
@@ -707,25 +653,10 @@ private:
       args.append({integer(0), integer(-1)});
   }
 
-  void placeLocalBytes(const Expr &binding, V owner) {
+  void placeLocalBytes(const Expr &binding, int64_t size) {
     namespace L = mlir::LLVM;
-    const auto &allocation = binding.inputs[0];
-    if (!promoteByteBuffers || !cleanup.locals.contains(&binding) ||
-        allocation.op != Op::Allocate || allocation.type.kind() != Type::Kind::Bytes ||
-        allocation.inputs[0].op != Op::Integer)
-      return;
-    auto size = allocation.inputs[0].number;
-    if (size <= 0 || size > MaxLocalByteCapacity || size + 8 > localByteStorage)
-      return;
-    auto pushesLeft = size;
-    if (!localByteUses(binding.inputs[1], 1, std::nullopt, false, pushesLeft,
-                       localByteVisits) ||
-        pushesLeft == size)
-      return;
-
-    // Keep the arena reservation and ticket (and thus the same accounting,
-    // failure and cleanup). The arena payload and length stay unused.
-    localByteStorage -= size + 8;
+    // Keep the reservation and ticket so accounting, failure and cleanup follow
+    // the same worker protocol. The arena payload and length stay unused.
     LocalBytes bytes;
     {
       mlir::OpBuilder::InsertionGuard restore(b);
@@ -736,7 +667,7 @@ private:
     }
     // A site can run more than once in an enclosing loop.
     L::StoreOp::create(b, loc, integer(0), bytes.count, 8);
-    localBytes.try_emplace(owner, bytes);
+    localBytes.try_emplace(&binding, bytes);
   }
 
   Values accessLocalBytes(const Expr &expr, LocalBytes bytes) {
@@ -978,11 +909,10 @@ private:
     default:
       break;
     }
+    if (auto found = bytePlan.owners.find(&expr); found != bytePlan.owners.end())
+      return accessLocalBytes(expr, localBytes.find(found->second)->second);
     const auto &type = expr.inputs.at(0).type;
     auto source = operand(0);
-    if (localByteOperation(expr.op))
-      if (auto found = localBytes.find(source.front()); found != localBytes.end())
-        return accessLocalBytes(expr, found->second);
     if (type.kind() == Type::Kind::Range) {
       if (expr.op == Op::Length)
         return {source[1]};
@@ -1181,11 +1111,11 @@ private:
       return locals.at(locals.size() - 1 - expr.number);
     case Op::Let: {
       locals.push_back(operand(0));
-      if (expr.inputs[0].op == Op::Allocate)
-        placeLocalBytes(expr, locals.back().front());
+      if (auto found = bytePlan.capacities.find(&expr); found != bytePlan.capacities.end())
+        placeLocalBytes(expr, found->second);
       auto body = operand(1);
       if (cleanup.locals.contains(&expr)) {
-        localBytes.erase(locals.back().front());
+        localBytes.erase(&expr);
         drop(expr.inputs[0].type, locals.back().front(), &expr);
       }
       locals.pop_back();

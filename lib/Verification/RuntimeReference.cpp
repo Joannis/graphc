@@ -1,6 +1,7 @@
 #include "RuntimeReference.h"
 #include "../Semantics/Sites.h"
 #include "graphc/Semantics/Storage.h"
+#include <llvm/Support/SaveAndRestore.h>
 
 namespace graphc::detail::symbolic {
 namespace {
@@ -90,6 +91,8 @@ void append(Terms &args, const Term &value, bool descriptor = false) {
 
 Term RuntimeReference::invoke(const Function &fn, const Terms &arguments, Term &live) {
   auto ownership = fn.sig.effects.memory ? checkOwnership(fn) : Cleanup{};
+  LocalFrame activation{localBytes ? planLocalBytes(fn, ownership) : LocalBytePlan{}, {}};
+  llvm::SaveAndRestore active(frame, &activation);
   auto *parent = function;
   auto *outer = plan;
   auto *previous = graph.runtime;
@@ -105,8 +108,14 @@ Term RuntimeReference::invoke(const Function &fn, const Terms &arguments, Term &
   return result;
 }
 
+void RuntimeReference::enterLocal(const Expr &binding) {
+  if (auto it = frame->plan.capacities.find(&binding); it != frame->plan.capacities.end())
+    frame->buffers.emplace(&binding, Buffer{word(0), Terms(it->second, word(0))});
+}
+
 void RuntimeReference::releaseLocal(const Expr &expr, const Type &type, const Term &owner,
                                     Term &live) {
+  frame->buffers.erase(&expr);
   if (plan->locals.contains(&expr))
     drop(&expr, type, owner, live);
 }
@@ -197,6 +206,8 @@ Term RuntimeReference::allocate(const Expr &expr, const Terms &args, Term &live,
 }
 
 Term RuntimeReference::eval(const Expr &expr, const Terms &args, Term &live) {
+  if (auto it = frame->plan.owners.find(&expr); it != frame->plan.owners.end())
+    return accessLocal(expr, args, live, frame->buffers.at(it->second));
   auto child = [&](size_t i) { return graph.eval(expr.inputs.at(i), args, nullptr, live); };
   switch (expr.op) {
   case Op::InputView:
@@ -270,5 +281,45 @@ Term RuntimeReference::eval(const Expr &expr, const Terms &args, Term &live) {
   for (size_t i = 1; i < expr.inputs.size(); ++i)
     append(words, child(i), i == 1 && view);
   return command(&expr, code, std::move(words), expr.type, live);
+}
+
+// For this closed class, the only observable arena actions are the original
+// allocation and release. A direct operation can inspect only the local
+// sequence, and the lexical push bound rules out growth of its reservation.
+Term RuntimeReference::accessLocal(const Expr &expr, const Terms &args, Term &live,
+                                   Buffer &buffer) {
+  if (expr.op == Op::Capacity)
+    return word(buffer.data.size());
+  if (expr.op == Op::Length)
+    return buffer.length;
+  if (expr.op == Op::Clear) {
+    buffer.length = z3::ite(live, word(0), buffer.length);
+    return word(0);
+  }
+  bool push = expr.op == Op::Push;
+  auto operand = [&](size_t i) { return graph.eval(expr.inputs[i], args, nullptr, live); };
+  auto index = push ? word(0) : operand(1);
+  auto value = expr.op == Op::At ? word(0) : operand(expr.inputs.size() - 1);
+  auto count = buffer.length;
+  if (push)
+    index = count;
+  else
+    graph.require(live, z3::ult(index, count), "bounds", true, expr);
+  if (expr.op == Op::At) {
+    auto answer = word(0);
+    for (size_t i = 0; i < buffer.data.size(); ++i)
+      answer = z3::ite(index == word(i), buffer.data[i], answer);
+    return answer;
+  }
+  graph.require(live, z3::ule(value, word(255)), "byte_range", true, expr);
+  // The admissibility analysis guarantees this even when both branches and
+  // nested operands append. The reservation cannot need to grow.
+  for (size_t i = 0; i < buffer.data.size(); ++i)
+    buffer.data[i] = z3::ite(live && index == word(i), value, buffer.data[i]);
+  if (!push)
+    return count;
+  auto next = count + word(1);
+  buffer.length = z3::ite(live, next, count);
+  return next;
 }
 } // namespace graphc::detail::symbolic

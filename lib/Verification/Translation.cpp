@@ -412,7 +412,9 @@ std::string validate(Context &ctx, NodeID id, const Value &request, const Target
     ExternalTrace trace;
     graph.observe(trace);
     live = domain;
-    RuntimeReference runtime(graph);
+    const bool localBytes =
+        !browser && kernel.empty() && (target.optimization == 5 || target.optimization == 6);
+    RuntimeReference runtime(graph, localBytes);
     std::optional<LoopValidation> loop;
     CPUEntry abi(translated.functions, candidate, group);
     machine::Objects modules;

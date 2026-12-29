@@ -8,10 +8,10 @@ implementation covers `let`-bound `alloc bytes` with a literal capacity of
 or view passed to another operation uses ordinary arena lowering.
 
 Count every append in the lexical body, including both arms of conditionals.
-Reject an append to that owner inside a loop body or a count above capacity.
-A buffer scoped inside a loop can be promoted independently of the enclosing
-loop's trip count. Reserve the slots in the entry block and reset the logical
-length at each allocation site execution. A function can request at most 256
+Use the arena if the bound exceeds capacity or an enclosing owner is mutated
+in a loop. A buffer scoped inside a loop can be promoted independently of the
+enclosing loop's trip count. Reserve the slots in the entry block and reset the
+logical length at each allocation site execution. A function can request at most 256
 bytes of extra fixed local storage, including length slots. Stop attempting
 promotion after 8,192 visited expressions in that function. LLVM can further
 scalarize the slots during object emission.
@@ -28,27 +28,54 @@ Task groups and functions with native capabilities use ordinary arena
 operations, as do CPU profiles without the preview flag and other backends.
 The preview profiles are 5 for portable CPUs and 6 for the current host.
 Their target identity binds the runtime lowering, reproductions and cached
-artifacts. The MLIR recipe advances to 14 and dependent IR and object keys
-follow the versioned lowering dependency. The implementation uses the existing
-graph format, arena layout and worker protocol.
+artifacts. The MLIR and translation recipes advance to 15 and 14 respectively.
+Dependent IR and object keys follow the versioned lowering dependency. The
+implementation uses the existing graph format, arena layout and worker protocol.
 
-The existing LLVM translation checker accepts the ABI scratch frame. It
-reports `unsupported` for the extra local storage in preview artifacts, so
-proof-required launches should use the existing profiles. Differential worker
-execution provides the initial validation for the preview.
+## Translation validation
+
+Lowering and the source reference use the same lexical eligibility plan.
+The source reference models each selected buffer as a bounded sequence and
+interprets its reads, writes and guards directly. Allocation, release and
+other operations still have to match the ordered worker trace. This relies
+on the arena granting a private buffer with the requested capacity on a
+successful allocation and on eligible operations staying within that charge.
+
+The LLVM interpreter independently checks allocation provenance, alignment,
+bounds and initialization for every private stack access. The ABI scratch
+frame has a separate provenance. Stores through private pointers and calls
+that consume scalar values leave the worker trace checks in force. At an
+induction boundary, slots written by the loop need to be initialized within
+each step. An invariant byte table can retain its preheader values.
+
+The object checker also models byte loads and stores through a bounded,
+variable displacement within the current machine stack frame. A write to an
+unused byte initializes it on the selected path. Reads require initialization.
+The checker excludes spilled addresses, indexed stack accesses during machine
+induction, and accesses outside the bounded window. Unsupported native
+instruction and loop shapes keep the preview opt-in, even when the LLVM check
+succeeds. On x86-64 Linux, both stages prove the indexed edit in the worker
+differential suite. The read-only table loop has an LLVM proof with either
+lowering and an object proof with arena lowering. The preview object contains
+multiple machine loops, which the current induction checker cannot cover.
 
 Use the [worker differential test](../../tests/Integration/local_byte_buffers.py)
 to compare results, failure sites and arena accounting against arena lowering
 and recompile independently to compare warm and fresh objects. Use
-`benchmarks/local_byte_buffers.py --bin build/dev`
-for interleaved `-O3` measurements on a fixed-width decimal parser. The script
-checks each sum against a Python reference and reports elapsed time, CPU time
-and peak RSS. The retained reservation means this is an optimization of
-access cost.
+`benchmarks/local_byte_buffers.py --bin build/dev --workload WORKLOAD` for
+interleaved `-O3` measurements. Each execution is checked against a Python
+reference and the arena accounting is compared between profiles.
 
-On an Apple M4 Max with LLVM 22.1.8, 11 interleaved worker runs per profile
-parsed 500,000 records (2.5 MB) with the same `dev` build. Median wall time
-went from 657 to 363 ms and CPU time from 410 to 190 ms. Median peak RSS was
-38.9 and 38.6 MiB, respectively. Both profiles reported 500,000 allocations
-and a 52-byte arena peak. The emitted parser activation used 720 bytes of
-stack with arena lowering and 736 bytes with the preview.
+An Apple M4 Max with LLVM 22.1.8 ran 11 interleaved samples per arm from the
+same `dev` build, at 500,000 records per workload. Peak RSS differed by less
+than 0.1 MiB between profiles for each workload. Both profiles reported a
+52-byte arena peak for every workload. The scanners allocated one buffer
+per record for `decimal` and `packets`, and one table per input for `markers`.
+
+The parser frame sizes below come from the emitted AArch64 prologues.
+
+| Workload | Input | Median wall time, arena → stack | Median CPU time, arena → stack | Parser frame, arena → stack |
+| --- | ---: | ---: | ---: | ---: |
+| `decimal` parses fixed-width decimal telemetry | 2.5 MB | 330 → 156 ms | 320 → 140 ms | 720 → 736 B |
+| `packets` checksums binary payloads with conditional width and a byte edit | 3 MB | 356 → 167 ms | 340 → 150 ms | 736 → 720 B |
+| `markers` scans a stream with one read-only delimiter table | 2 MB | 181 → 100 ms | 160 → 80 ms | 704 → 672 B |

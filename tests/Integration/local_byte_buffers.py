@@ -39,6 +39,13 @@ PROGRAMS = {
                       ["let", ["alloc", "bytes", 4],
                        ["let", ["mut", local(), ["push", local(), 65]],
                         ["let", ["drop", local(2)], ["at", local(2), 0]]]]]),
+    "read-loop": (["i64"], ["let", ["alloc", "bytes", 4],
+                            ["let", ["mut", local(), ["let", ["push", local(), 65], ["push", local(1), 66]]],
+                             ["fold", 65536, arg(0), 0,
+                              ["add", local(), ["at", local(3), ["rem", local(1), 2]]]]]]),
+    "write-loop": (["i64"], ["let", ["alloc", "bytes", 4],
+                             ["mut", local(), ["let", ["push", local(), 65],
+                              ["fold", 65536, arg(0), 0, ["put", local(3), 0, 66]]]]]),
     "grow": (["i64"], ["let", ["alloc", "bytes", 1],
                        ["mut", local(), ["fold", 16, arg(0), 0, ["push", local(2), 65]]]]),
     "view": ([], ["let", ["alloc", "bytes", 4],
@@ -66,6 +73,8 @@ CASES = [
     ("view", [], 52, 1),
     ("call", [], 52, 1),
     ("relocate", [], 103, 65),
+    ("read-loop", [16], 52, 1048),
+    ("write-loop", [16], 52, 1),
 ]
 
 
@@ -110,27 +119,42 @@ def run(binary, db):
         assert "alloca i8" not in portable.call("compile", id=entry, emit="llvm_ir")["ir"]
         assert portable.call("validate_translation", id=entry)["status"] == "proven"
         reference_object = portable.call("compile", id=entry)["items"]
+        backend = {"triple": "x86_64-pc-linux-gnu", "request": {"stage": "backend"}}
+        assert portable.call("validate_translation", id=entry, **backend)["status"] == "proven"
 
     for profile in ("-O3", "-Ohost"):
         preview = (*options, profile, "--local-byte-buffers")
+        promoted = ("edit", "reset", "clear", "relocate", "read-loop")
         with Client(binary, db, *preview) as fast:
             expected_profile = "host" if profile == "-Ohost" else "portable"
             assert fast.call("describe", topic="policy")["runtime_profile"] == expected_profile + "-local-byte-buffers"
             for name in PROGRAMS:
-                result = fast.call("compile", id=uid("local-bytes-" + name), emit="llvm_ir")
-                assert ("alloca i8" in result["ir"]) == (name in ("edit", "reset", "clear", "relocate")), name
+                subject = uid("local-bytes-" + name)
+                result = fast.call("compile", id=subject, emit="llvm_ir")
+                assert ("alloca i8" in result["ir"]) == (name in promoted), name
+                if name in promoted:
+                    proof = fast.call("validate_translation", id=subject)
+                    assert proof["status"] == "proven", (name, proof)
                 if name == "clear":
                     # The normal reservation and release still call the runtime.
                     assert result["ir"].count("call void @graphc_memory(") == 2, result["ir"]
             assert observations(fast) == reference
+            if profile == "-O3":
+                proof = fast.call("validate_translation", id=entry, **backend)
+                assert proof["status"] == "proven" and proof["machine_code_checked"], proof
             warm = fast.call("compile", id=entry)
             assert warm["stats"]["compilation_executions"] == 0
             assert warm["items"] != reference_object
+            warm_proof = fast.call("validate_translation", id=entry)
+            assert warm_proof["status"] == "proven" and not warm_proof["stats"]["solver_checks"]
         with Client(binary, db, *preview, "--no-cache") as fresh:
             rebuilt = fresh.call("compile", id=entry)
             assert rebuilt["stats"]["compilation_executions"] == 1
             assert rebuilt["items"] == warm["items"]
             assert observations(fresh) == reference
+            fresh_proof = fresh.call("validate_translation", id=entry)
+            assert fresh_proof["status"] == "proven" and fresh_proof["stats"]["solver_checks"]
+            assert fresh_proof["modules"] == warm_proof["modules"]
 
 
 if __name__ == "__main__":

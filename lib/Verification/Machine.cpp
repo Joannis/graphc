@@ -1,10 +1,12 @@
 #include "Machine.h"
+#include "../Semantics/LocalBytes.h"
 #include "MachineLoop.h"
 #include "ScalarFP.h"
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Semantics/Storage.h"
 #include <algorithm>
 #include <deque>
+#include <iterator>
 
 namespace graphc::detail::machine {
 using symbolic::ByteEffects;
@@ -95,6 +97,14 @@ Address CPU::offset(const Word &base, int64_t delta) const {
 Address CPU::indexed(const Word &base, const Term &delta) const {
   auto a = pointer(base);
   require(width(delta) == 64, "invalid index width");
+  if (a.region == Region::Stack) {
+    int64_t n = 0;
+    if (delta.simplify().is_numeral_i64(n))
+      return offset(base, n);
+    a.region = Region::StackByte;
+    a.index = delta;
+    return a;
+  }
   if (a.region != Region::Source && a.region != Region::Sink) {
     int64_t n = 0;
     require(delta.simplify().is_numeral_i64(n), "variable index outside byte storage");
@@ -135,8 +145,11 @@ void CPU::write(const std::string &name, Word value) {
     require(a.region == Region::Stack && a.offset >= -StackBudget && a.offset <= 0 &&
                 !(a.offset % (run.arm ? 16 : 8)),
             "stack bounds or alignment");
-    if (s.registers.contains("SP") && a.offset > sp())
+    if (s.registers.contains("SP") && a.offset > sp()) {
       s.stack.erase(s.stack.begin(), s.stack.lower_bound(a.offset));
+      s.conditionalStack.erase(s.conditionalStack.begin(),
+                               s.conditionalStack.lower_bound(a.offset));
+    }
     run.peak = std::max(run.peak, static_cast<size_t>(-a.offset));
   }
   if (auto *v = std::get_if<Term>(&value))
@@ -149,8 +162,54 @@ void CPU::write(const std::string &name, Word value) {
     s.definedRegisters.insert(name);
   s.registers.insert_or_assign(name, std::move(value));
 }
+Term CPU::stackByte(const Address &address, unsigned n, const std::optional<Term> &value) {
+  require(n == 8 && address.index && !s.iteration, "unsupported indexed stack byte access");
+  require((run.memoryWork += MaxLocalByteCapacity) <= 2 * 1024 * 1024,
+          "machine memory work limit");
+  auto end = s.frames.empty() ? int64_t(0) : s.frames.back().sp - (run.arm ? 0 : 8);
+  auto begin = std::max(sp(), address.offset);
+  end = std::min(end, address.offset + MaxLocalByteCapacity);
+  auto valid = z.bool_val(false);
+  auto result = immediate(0, 8);
+  // A saved pointer and its remaining bytes are indivisible. A conditional
+  // write to an empty byte initializes it only when its index is selected.
+  for (auto slot = begin; slot < end; ++slot) {
+    auto it = s.stack.upper_bound(slot);
+    if (it != s.stack.begin()) {
+      auto prior = std::prev(it);
+      if (slot - prior->first < 8 && std::holds_alternative<Address>(prior->second))
+        continue;
+    }
+    auto old = s.stack.find(slot);
+    auto selected = *address.index == immediate(slot - address.offset);
+    if (old == s.stack.end()) {
+      if (value) {
+        s.stack.emplace(slot, *value);
+        s.conditionalStack.emplace(slot, selected);
+        valid = valid || selected;
+      }
+      continue;
+    }
+    auto byte = number(old->second);
+    auto condition = s.conditionalStack.find(slot);
+    auto defined =
+        condition == s.conditionalStack.end() ? z.bool_val(true) : condition->second;
+    valid = valid || (selected && (value ? z.bool_val(true) : defined));
+    if (value) {
+      old->second = choose(selected, *value, byte);
+      if (condition != s.conditionalStack.end())
+        condition->second = selected || defined;
+    } else
+      result = choose(selected, byte, result);
+  }
+  unsafe(!valid);
+  return result;
+}
+
 Word CPU::load(Address where, unsigned n) {
   scalarSize(n);
+  if (where.region == Region::StackByte)
+    return stackByte(where, n, std::nullopt);
   auto base = where.offset, bytes = int64_t(n / 8);
   require((run.memoryWork += bytes) <= 2 * 1024 * 1024, "machine memory work limit");
   if (where.region == Region::Literal) {
@@ -194,11 +253,18 @@ Word CPU::load(Address where, unsigned n) {
   return little(bytes, [&](int64_t i) {
     auto it = s.stack.find(base + i);
     require(it != s.stack.end(), "uninitialized stack read");
+    if (auto condition = s.conditionalStack.find(base + i);
+        condition != s.conditionalStack.end())
+      unsafe(!condition->second);
     return number(it->second);
   });
 }
 void CPU::store(Address where, unsigned n, const Word &value) {
   scalarSize(n);
+  if (where.region == Region::StackByte) {
+    (void)stackByte(where, n, lowBits(value, n));
+    return;
+  }
   auto base = where.offset, bytes = int64_t(n / 8);
   require((run.memoryWork += bytes) <= 2 * 1024 * 1024, "machine memory work limit");
   if (where.region == Region::Cursor) {
@@ -227,6 +293,8 @@ void CPU::store(Address where, unsigned n, const Word &value) {
   if (s.iteration)
     for (int64_t at = base; at < base + bytes; ++at)
       s.definedStack.insert(at);
+  s.conditionalStack.erase(s.conditionalStack.lower_bound(base),
+                           s.conditionalStack.lower_bound(base + bytes));
   // A partial overwrite invalidates an entire spilled pointer.
   for (auto it = s.stack.lower_bound(base - 7);
        it != s.stack.end() && it->first < base + bytes;) {
@@ -300,6 +368,9 @@ void CPU::helper(const std::string &name) {
       // Only result words are specified after a storage command.
       s.stack.erase(s.stack.lower_bound(frame.offset),
                     s.stack.lower_bound(frame.offset + 8 * GC_FRAME_WORDS));
+      s.conditionalStack.erase(
+          s.conditionalStack.lower_bound(frame.offset),
+          s.conditionalStack.lower_bound(frame.offset + 8 * GC_FRAME_WORDS));
     }
     for (size_t j = 0; j < ep.outputs; ++j)
       store(offset(frame, 8 * j), 64, results[j]);

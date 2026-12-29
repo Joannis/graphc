@@ -45,7 +45,8 @@ set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/A
 graphc_query_version(graphc_compiler GPU 2 ${gpu})
 graphc_query_version(graphc_compiler SHADER 2 ${gpu})
 graphc_query_version(graphc_compiler VENDOR_SHADER 1 ${gpu})
-graphc_query_version(graphc_compiler MLIR 14 ${sites} ${types} ${abi} ${dialect}
+graphc_query_version(graphc_compiler MLIR 15 ${sites} ${types} ${abi} ${dialect}
+  lib/Semantics/LocalBytes.h
   lib/Lowering/Materialize.h lib/Lowering/Materialize.cpp lib/Lowering/Codegen.cpp
   lib/Semantics/Functions.h lib/Semantics/Functions.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)
@@ -83,7 +84,8 @@ graphc_query_version(graphc_verification TEMPORAL 1 ${symbolic} ${finite} lib/Ve
 set(machine lib/Verification/Machine.h lib/Verification/Machine.cpp lib/Verification/MachineLoop.h
   lib/Verification/MachineLoop.cpp lib/Verification/ObjectReader.cpp
   lib/Verification/AArch64.cpp lib/Verification/X86.cpp)
-graphc_query_version(graphc_verification TRANSLATION 13 ${machine} ${symbolic} ${abi}
+graphc_query_version(graphc_verification TRANSLATION 14 ${machine} ${symbolic} ${abi}
+  lib/Semantics/LocalBytes.h
   lib/Verification/RuntimeReference.cpp lib/Verification/RuntimeReference.h
   lib/Verification/LoopValidation.cpp lib/Verification/LoopValidation.h
   lib/Verification/TaskValidation.cpp lib/Verification/TaskValidation.h

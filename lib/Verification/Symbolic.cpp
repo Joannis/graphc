@@ -339,6 +339,8 @@ Term Translation::eval(const Expr &expr, const Terms &args, const Term *result, 
   case Op::Let: {
     auto value = child(0);
     locals.push_back(value);
+    if (runtime)
+      runtime->enterLocal(expr);
     auto body = child(1);
     locals.pop_back();
     if (runtime)

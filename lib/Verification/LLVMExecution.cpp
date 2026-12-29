@@ -4,6 +4,7 @@
 #include "graphc/Lowering/GuardCodes.h"
 #include "graphc/Semantics/Storage.h"
 #include <llvm/ADT/PostOrderIterator.h>
+#include <llvm/Analysis/LoopInfo.h>
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/Dominators.h>
@@ -13,6 +14,7 @@
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/SourceMgr.h>
 #include <map>
+#include <set>
 #include <unordered_map>
 
 namespace graphc::detail::symbolic {
@@ -25,18 +27,35 @@ using Block = llvm::BasicBlock;
 // Every active use of a scalar, including a return, needs a defined lane.
 using Datum = std::vector<std::optional<Term>>;
 using Bindings = std::unordered_map<const V *, Datum>;
-enum class Region { Arguments, Result, Source, Sink, Cursor, Literal, Scratch, Memory };
+enum class Region {
+  Arguments,
+  Result,
+  Source,
+  Sink,
+  Cursor,
+  Literal,
+  Scratch,
+  Memory,
+  Local
+};
 struct Address {
   Region region;
   Term offset;
   const llvm::GlobalVariable *global = nullptr;
+  const llvm::AllocaInst *local = nullptr;
 };
 using Addresses = std::unordered_map<const V *, Address>;
+struct LocalStorage {
+  unsigned bits;
+  Terms values, initialized;
+};
 struct State {
   Term path;
   Bindings values;
   Addresses pointers{};
   Datum scratch{};
+  std::map<const llvm::AllocaInst *, LocalStorage> locals{};
+  size_t localBytes = 0;
 };
 [[noreturn]] void reject(std::string message) {
   throw Error("unsupported", "LLVM validation: " + message);
@@ -142,6 +161,7 @@ struct Interpreter {
   std::map<const llvm::GlobalVariable *, std::string> literals;
 
   CallEffects &calls;
+  size_t localAccessBudget = 128 * 1024;
   const std::function<bool(const Term &)> &unreachable;
   Interpreter(Inputs &frame, CallEffects &calls,
               const std::function<bool(const Term &)> &unreachable)
@@ -347,8 +367,34 @@ struct Interpreter {
            "invalid alignment, width or memory ordering");
   }
 
+  LocalStorage &localAccess(State &s, const Address &p, llvm::Type *type, unsigned alignment,
+                            bool simple) {
+    auto &local = s.locals.at(p.local);
+    expect(simple && type->isIntegerTy(local.bits) && alignment <= local.bits / 8,
+           "invalid private stack access type, alignment or ordering");
+    expect(localAccessBudget >= local.values.size(), "private stack access budget exceeded");
+    localAccessBudget -= local.values.size();
+    if (local.bits == 64)
+      expect(fixed(p) == 0, "invalid private length address");
+    else
+      require(s, z3::ult(p.offset, z.bv_val(uint64_t(local.values.size()), 64)));
+    return local;
+  }
+
   Term load(const llvm::LoadInst &op, State &s) {
     auto p = address(s, op.getPointerOperand());
+    if (p.region == Region::Local) {
+      auto &local = localAccess(s, p, op.getType(), op.getAlign().value(), op.isSimple());
+      auto defined = z.bool_val(false);
+      auto value = z.bv_val(0, local.bits);
+      for (size_t i = 0; i < local.values.size(); ++i) {
+        auto here = p.offset == z.bv_val(uint64_t(i), 64);
+        defined = defined || (here && local.initialized[i]);
+        value = z3::ite(here, local.values[i], value);
+      }
+      require(s, defined);
+      return value;
+    }
     access(p, op.getType(), op.getAlign().value(), op.isSimple());
     unsigned bytes = width(op.getType()) / 8;
     switch (p.region) {
@@ -381,6 +427,16 @@ struct Interpreter {
   void store(const llvm::StoreInst &op, State &s) {
     auto p = address(s, op.getPointerOperand());
     auto *v = op.getValueOperand();
+    if (p.region == Region::Local) {
+      auto &local = localAccess(s, p, v->getType(), op.getAlign().value(), op.isSimple());
+      auto value = lane(read(z, s, v));
+      for (size_t i = 0; i < local.values.size(); ++i) {
+        auto here = p.offset == z.bv_val(uint64_t(i), 64);
+        local.values[i] = z3::ite(here, value, local.values[i]);
+        local.initialized[i] = here || local.initialized[i];
+      }
+      return;
+    }
     access(p, v->getType(), op.getAlign().value(), op.isSimple());
     auto value = lane(read(z, s, v));
     switch (p.region) {
@@ -478,12 +534,28 @@ struct Interpreter {
     auto word = [&](size_t i) { return lane(arg(i)); };
     if (auto *alloc = llvm::dyn_cast<llvm::AllocaInst>(&op)) {
       auto *count = llvm::dyn_cast<llvm::ConstantInt>(alloc->getArraySize());
-      expect(s.scratch.empty() && alloc->isStaticAlloca() && !alloc->isUsedWithInAlloca() &&
-                 !alloc->isSwiftError() && alloc->getAllocatedType()->isIntegerTy(64) &&
-                 alloc->getAlign().value() == 8 && count && count->equalsInt(GC_FRAME_WORDS),
-             "expected one fixed scratch frame");
-      s.scratch.resize(GC_FRAME_WORDS);
-      s.pointers.emplace(alloc, Address{Region::Scratch, z.bv_val(0, 64)});
+      expect(alloc->isStaticAlloca() && !alloc->isUsedWithInAlloca() &&
+                 !alloc->isSwiftError() && !alloc->getAddressSpace() && count,
+             "expected an entry-block stack allocation");
+      auto *type = alloc->getAllocatedType();
+      auto alignment = alloc->getAlign().value();
+      if (type->isIntegerTy(64) && alignment == 8 && count->equalsInt(GC_FRAME_WORDS)) {
+        expect(s.scratch.empty(), "expected one fixed scratch frame");
+        s.scratch.resize(GC_FRAME_WORDS);
+        s.pointers.emplace(alloc, Address{Region::Scratch, z.bv_val(0, 64)});
+        return {};
+      }
+      auto lanes = count->getValue().getLimitedValue(MaxLocalByteCapacity + 1);
+      expect((type->isIntegerTy(8) && alignment == 1 && lanes &&
+              lanes <= MaxLocalByteCapacity) ||
+                 (type->isIntegerTy(64) && alignment == 8 && lanes == 1),
+             "unsupported private stack allocation");
+      auto bits = width(type);
+      s.localBytes += lanes * bits / 8;
+      expect(s.localBytes <= MaxLocalByteStorage, "private stack storage exceeds its limit");
+      s.locals.emplace(alloc, LocalStorage{bits, Terms(lanes, z.bv_val(0, bits)),
+                                           Terms(lanes, z.bool_val(false))});
+      s.pointers.emplace(alloc, Address{Region::Local, z.bv_val(0, 64), nullptr, alloc});
       return {};
     }
     if (auto *gep = llvm::dyn_cast<llvm::GetElementPtrInst>(&op)) {
@@ -491,6 +563,10 @@ struct Interpreter {
       auto *type = gep->getSourceElementType();
       expect(gep->getNumIndices() == 1 && (type->isIntegerTy(8) || type->isIntegerTy(64)),
              "unsupported pointer calculation");
+      if (p.region == Region::Local)
+        expect(type->isIntegerTy(8) && s.locals.at(p.local).bits == 8 &&
+                   gep->getPointerOperand() == p.local,
+               "expected a byte displacement from the start of private storage");
       auto index = word(1);
       unsigned bits = index.get_sort().bv_size();
       expect(bits <= 64, "oversized GEP index");
@@ -540,7 +616,8 @@ struct Interpreter {
       for (auto &a : call->args()) {
         if (a->getType()->isPointerTy()) {
           auto p = address(s, a);
-          expect(p.region != Region::Scratch, "scratch passed to a graph function");
+          expect(p.region != Region::Scratch && p.region != Region::Local,
+                 "private stack address passed to a graph function");
           bindings.emplace(body->getArg(args.size()), std::move(p));
           args.push_back(z.bv_val(0, 64));
         } else {
@@ -621,6 +698,7 @@ struct Interpreter {
       blocks.push_back(b);
     }
     Block *header = nullptr;
+    std::set<const llvm::AllocaInst *> loopWrites;
     auto *cut = calls.loop;
     if (cut && fn.getName() == symbol(cut->function)) {
       expect(!inducted && depth == 1, "expected one direct loop entry");
@@ -636,6 +714,18 @@ struct Interpreter {
             header = to;
           }
       expect(header, "missing loop header");
+      llvm::LoopInfo loops(tree);
+      auto *loop = loops.getLoopFor(header);
+      expect(loop && loop->getHeader() == header, "missing natural loop");
+      for (auto *block : loop->blocks())
+        for (auto &instruction : *block)
+          if (auto *store = llvm::dyn_cast<llvm::StoreInst>(&instruction)) {
+            auto *base = store->getPointerOperand();
+            if (auto *gep = llvm::dyn_cast<llvm::GetElementPtrInst>(base))
+              base = gep->getPointerOperand();
+            if (auto *alloc = llvm::dyn_cast<llvm::AllocaInst>(base))
+              loopWrites.insert(alloc);
+          }
     }
     State entry{live, {}, addresses};
     for (auto &a : fn.args()) {
@@ -679,7 +769,8 @@ struct Interpreter {
           cutoff = cutoff || next.path;
           return;
         }
-        transfers += next.values.size() + next.pointers.size() + next.scratch.size();
+        transfers += next.values.size() + next.pointers.size() + next.scratch.size() +
+                     2 * next.localBytes;
         expect(transfers <= 2 * 1024 * 1024, "state merge budget exceeded");
         Bindings incoming;
         for (auto &phi : to->phis()) {
@@ -722,6 +813,12 @@ struct Interpreter {
           // All LLVM live-ins are SSA definitions dominating the header.
           // The private transfer frame must be written before being read.
           next.scratch.assign(next.scratch.size(), std::nullopt);
+          // A stack slot can be a live-in only when the loop cannot write it.
+          // Modified slots have to be initialized again in the current step.
+          for (auto &[alloc, local] : next.locals)
+            if (loopWrites.contains(alloc))
+              std::fill(local.initialized.begin(), local.initialized.end(),
+                        z.bool_val(false));
         }
         for (auto &[key, val] : incoming)
           next.values.insert_or_assign(key, std::move(val));
@@ -730,6 +827,16 @@ struct Interpreter {
           return;
         auto &old = it->second;
         merge(old.scratch, next.scratch, next.path);
+        for (auto &[alloc, prior] : old.locals) {
+          auto &incoming = next.locals.at(alloc);
+          for (size_t i = 0; i < prior.values.size(); ++i) {
+            if (!z3::eq(incoming.values[i], prior.values[i]))
+              prior.values[i] = z3::ite(next.path, incoming.values[i], prior.values[i]);
+            if (!z3::eq(incoming.initialized[i], prior.initialized[i]))
+              prior.initialized[i] =
+                  z3::ite(next.path, incoming.initialized[i], prior.initialized[i]);
+          }
+        }
         for (auto ptr = old.pointers.begin(); ptr != old.pointers.end();) {
           auto found = next.pointers.find(ptr->first);
           if (found == next.pointers.end()) {
@@ -738,7 +845,8 @@ struct Interpreter {
           }
           auto &p = ptr->second;
           auto &q = found->second;
-          expect(p.region == q.region && p.global == q.global, "ambiguous pointer origin");
+          expect(p.region == q.region && p.global == q.global && p.local == q.local,
+                 "ambiguous pointer origin");
           if (!z3::eq(p.offset, q.offset))
             p.offset = z3::ite(next.path, q.offset, p.offset);
           ++ptr;

@@ -1,4 +1,5 @@
 #pragma once
+#include "../Semantics/LocalBytes.h"
 #include "Symbolic.h"
 
 namespace graphc::detail::symbolic {
@@ -13,11 +14,13 @@ public:
     uint64_t site, command;
     std::optional<Term> emitted;
   };
-  explicit RuntimeReference(Translation &graph) : graph(graph), z(graph.z) {}
+  explicit RuntimeReference(Translation &graph, bool localBytes)
+      : graph(graph), z(graph.z), localBytes(localBytes) {}
   LoopValidation *loop = nullptr;
   Term iterate(const Expr &, const Terms &, Term &live);
   Term invoke(const Function &, const Terms &, Term &live);
   Term eval(const Expr &, const Terms &, Term &live);
+  void enterLocal(const Expr &);
   void releaseLocal(const Expr &, const Type &, const Term &, Term &live);
   Term reply(const Type &, const Term &live);
   static std::string literal(uint64_t kind, std::string_view data);
@@ -31,6 +34,17 @@ private:
   z3::context &z;
   const Function *function = nullptr;
   const Cleanup *plan = nullptr;
+  const bool localBytes;
+  struct Buffer {
+    Term length;
+    Terms data;
+  };
+  struct LocalFrame {
+    LocalBytePlan plan;
+    std::map<const Expr *, Buffer> buffers;
+  };
+  LocalFrame *frame = nullptr;
+  Term accessLocal(const Expr &, const Terms &, Term &live, Buffer &);
   Term word(uint64_t n) const { return z.bv_val(n, 64); }
   void drop(const Expr *, const Type &, const Term &, Term &);
   Term allocate(const Expr &, const Terms &, Term &, bool recover);

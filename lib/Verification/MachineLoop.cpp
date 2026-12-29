@@ -293,6 +293,8 @@ void locateLoop(LoopValidation &loop, const Procedure &function) {
 }
 
 void LoopFrame::start(Execution &run, State &state) {
+  require(state.conditionalStack.empty(),
+          "conditional stack initialization at induction entry");
   auto &loop = *run.calls.loop;
   require(state.frames.size() == 2 && state.output.empty(),
           "expected a direct loop before the result");

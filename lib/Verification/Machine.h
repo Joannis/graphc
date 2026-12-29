@@ -57,7 +57,19 @@ Image readImage(const Target &, const Objects &, const symbolic::CPUEntry &);
 
 // Pointers may be copied and spilled, but never observed as integers.
 // Only bounded byte regions permit symbolic address calculations.
-enum class Region { Input, Output, Stack, Link, Source, Sink, Cursor, Page, Literal, Memory };
+enum class Region {
+  Input,
+  Output,
+  Stack,
+  StackByte,
+  Link,
+  Source,
+  Sink,
+  Cursor,
+  Page,
+  Literal,
+  Memory
+};
 struct Address {
   Region region;
   int64_t offset;
@@ -101,6 +113,7 @@ struct State {
   int64_t pc;
   Registers registers{};
   std::map<int64_t, Word> stack{};
+  std::map<int64_t, Term> conditionalStack{};
   std::map<int64_t, Term> output{};
   Flags flags{};
   std::optional<Division> division{};
@@ -183,6 +196,7 @@ struct CPU {
   Term bits(const std::string &name, unsigned n = 64);
   void write(const std::string &name, Word word);
   int64_t sp() const;
+  Term stackByte(const Address &, unsigned bits, const std::optional<Term> &value);
   Word load(Address, unsigned bits);
   void store(Address, unsigned bits, const Word &);
   void enter(const std::string &target);
