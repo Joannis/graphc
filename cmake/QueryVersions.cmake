@@ -45,7 +45,7 @@ set(gpu ${types} ${dialect} include/graphc/Lowering/Accelerator.h lib/Lowering/A
 graphc_query_version(graphc_compiler GPU 2 ${gpu})
 graphc_query_version(graphc_compiler SHADER 2 ${gpu})
 graphc_query_version(graphc_compiler VENDOR_SHADER 1 ${gpu})
-graphc_query_version(graphc_compiler MLIR 13 ${sites} ${types} ${abi} ${dialect}
+graphc_query_version(graphc_compiler MLIR 14 ${sites} ${types} ${abi} ${dialect}
   lib/Lowering/Materialize.h lib/Lowering/Materialize.cpp lib/Lowering/Codegen.cpp
   lib/Semantics/Functions.h lib/Semantics/Functions.cpp)
 graphc_query_version(graphc_compiler IR 6 ${abi} ${types} ${dialect} lib/Lowering/Lower.cpp)

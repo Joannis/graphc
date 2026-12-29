@@ -26,6 +26,7 @@ inline Array launchFlags(bool authoring) {
           "-O2",
           "-O3",
           "-Ohost",
+          "--local-byte-buffers (preview, requires -O3 or -Ohost)",
           "--no-cache",
           "--no-mutation-testing",
           authoring ? "--allow-spec-changes" : "--verbose"};
@@ -79,7 +80,7 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
                                     MCPOptions *mcp = nullptr, bool allowGrants = false,
                                     bool allowPackages = false, bool allowLive = false) {
   SessionOptions options{Runner::sibling(argv[0])};
-  bool selectedPolicy = false;
+  bool selectedPolicy = false, localByteBuffers = false;
   for (int i = first; i < argc; ++i) {
     std::string_view flag(argv[i]);
     if (flag == "--verbose" && verbose)
@@ -137,6 +138,8 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
       options.target = Target::native(2);
     else if (flag == "-O3" || flag == "-Ohost")
       options.target = Target::native(flag == "-O3" ? 3 : 4);
+    else if (flag == "--local-byte-buffers")
+      localByteBuffers = true;
     else if (numericOption(flag) && i + 1 < argc) {
       std::string_view number(argv[++i]);
       unsigned value = 0;
@@ -162,6 +165,12 @@ inline SessionOptions launchOptions(int argc, char **argv, int first, bool *verb
         options.solver.timeoutMs = value;
     } else
       throw Error("usage", "unknown or incomplete option: " + std::string(flag));
+  }
+  if (localByteBuffers) {
+    auto optimization = options.target.optimization;
+    if (optimization != 3 && optimization != 4)
+      throw Error("options", "--local-byte-buffers requires -O3 or -Ohost");
+    options.target = Target::native(optimization == 3 ? 5 : 6);
   }
   if (!options.liveStore.empty() && !options.experimentStore.empty()) {
     namespace fs = std::filesystem;

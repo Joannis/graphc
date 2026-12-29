@@ -1235,7 +1235,9 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"targets", Target::triples()},
         {"optimization", options.target.optimization},
         {"cpu", options.target.cpu},
-        {"runtime_profile", options.target.optimization == 4   ? "host"
+        {"runtime_profile", options.target.optimization == 6   ? "host-local-byte-buffers"
+                            : options.target.optimization == 5 ? "portable-local-byte-buffers"
+                            : options.target.optimization == 4 ? "host"
                             : options.target.optimization == 3 ? "portable"
                                                                : "baseline"},
         {"cache", options.cache == CacheMode::Persistent}};

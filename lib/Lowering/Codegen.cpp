@@ -81,13 +81,13 @@ const auto &baselines() {
 Array Target::triples() { return Array(Triples.begin(), Triples.end()); }
 
 Target Target::forTriple(std::string_view triple, unsigned optimization) {
-  if (optimization != 0 && optimization != 2 && optimization != 3 && optimization != 4)
+  if (optimization != 0 && (optimization < 2 || optimization > 6))
     throw Error("options", "unsupported CPU optimization profile");
   auto entry = baselines().find(triple);
   if (entry == baselines().end())
     throw Error("target", "unsupported target triple, see graphc version");
   auto target = entry->second;
-  if (optimization == 4) {
+  if (optimization == 4 || optimization == 6) {
     if (triple != hostTriple())
       throw Error("target", "host optimization cannot cross-compile");
     static const auto host = [] {
@@ -193,10 +193,11 @@ void registerCompiler(Engine &engine, const Target &target) {
       "mlir", GRAPHC_MLIR_VERSION,
       Object{{"mlir", LLVM_VERSION_STRING}, {"abi", 11}, {"inline", "graphc.wrapper/1"}},
       [](Context &ctx, NodeID id, const Value &) { return detail::checkedModule(ctx, id); });
+  const bool localByteBuffers = target.optimization == 5 || target.optimization == 6;
   if (target.optimization >= 3)
     engine.define("runtime_mlir", GRAPHC_MLIR_VERSION, target.identity(),
-                  [](Context &ctx, NodeID id, const Value &) {
-                    return detail::runtimeModule(ctx, id);
+                  [localByteBuffers](Context &ctx, NodeID id, const Value &) {
+                    return detail::runtimeModule(ctx, id, localByteBuffers);
                   });
   engine.define("llvm_ir", GRAPHC_IR_VERSION, target.identity(),
                 [target](Context &ctx, NodeID id, const Value &) {
@@ -214,11 +215,12 @@ void registerCompiler(Engine &engine, const Target &target) {
         {"type_layout", "constant_value", "type_check", "mlir", "llvm_ir", "compile"});
   engine.define(
       "reproduce", "1-" GRAPHC_MLIR_VERSION GRAPHC_IR_VERSION GRAPHC_OBJECT_VERSION,
-      target.identity(), [target](Context &ctx, NodeID id, const Value &) {
+      target.identity(), [target, localByteBuffers](Context &ctx, NodeID id, const Value &) {
         auto original = ctx.query("compile", id);
         // New compiler contexts, no reuse of IR or machine code for the replica.
-        auto ir = lowerMLIR(target.optimization >= 3 ? detail::runtimeModule(ctx, id)
-                                                     : detail::checkedModule(ctx, id),
+        auto ir = lowerMLIR(target.optimization >= 3
+                                ? detail::runtimeModule(ctx, id, localByteBuffers)
+                                : detail::checkedModule(ctx, id),
                             id, target);
         ctx.event("reproduction_compile");
         auto replica = emitObject(ir, id, target);
