@@ -14,6 +14,7 @@
 #include "graphc/Runtime/WebAssembly.h"
 #include "graphc/Semantics/Module.h"
 #include "graphc/Semantics/Tasks.h"
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -21,6 +22,9 @@
 #include <fcntl.h>
 #include <fstream>
 #include <llvm/ADT/ScopeExit.h>
+#ifdef __linux__
+#include <llvm/Object/ELF.h>
+#endif
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/SHA256.h>
@@ -166,12 +170,13 @@ std::string fingerprint(const Path &path) {
   return sha256((*file)->getBuffer()).hex();
 }
 
-std::string probeTool(const Workspace &work, std::vector<std::string> args) {
+std::string probeTool(const Workspace &work, std::vector<std::string> args,
+                      const InvocationControl *control = nullptr, size_t limit = 4096) {
   Workspace probe(work.directory);
-  driver(probe, std::move(args), false, false, true);
+  driver(probe, std::move(args), false, false, true, {}, control);
   auto file =
       llvm::MemoryBuffer::getFile((probe.directory / "stdout").string(), false, false);
-  if (!file || (*file)->getBufferSize() > 4096)
+  if (!file || (*file)->getBufferSize() > limit)
     throw Error("toolchain", "invalid native toolchain query output");
   return (*file)->getBuffer().trim().str();
 }
@@ -607,6 +612,7 @@ struct HostToolchain {
   Object inputs;
 };
 
+#ifndef __linux__
 // Apple's default cc shim selects the active developer installation. Only the
 // standard Xcode driver and SDK layout is covered by this local recipe. Tool
 // variants and affected system libraries must be identified before reuse.
@@ -702,6 +708,322 @@ std::optional<Object> linkedInputs(const Workspace &work, const HostToolchain &t
   return {};
 }
 
+#endif
+
+#ifdef __linux__
+bool linuxSystemPath(llvm::StringRef path) {
+  return (path.starts_with("/usr/") || path.starts_with("/lib/") ||
+          path.starts_with("/lib64/") || path.starts_with("/lib32/") || path == "/lib" ||
+          path == "/lib64" || path == "/lib32") &&
+         path.find_first_of(" \t\n\r\\$#") == llvm::StringRef::npos;
+}
+
+bool pinBefore(Object &inputs, const Path &path, timespec started, bool required = true) {
+  auto pin = cache::localIdentity(path);
+  if (!pin.isNull()) {
+    const auto &fields = pin.array();
+    if (fields[4].integer() > started.tv_sec ||
+        (fields[4].integer() == started.tv_sec && fields[5].integer() >= started.tv_nsec))
+      return false;
+  } else if (required) {
+    return false;
+  }
+  inputs.insert_or_assign(path.string(), std::move(pin));
+  return true;
+}
+
+bool pinSearchPath(Object &inputs, llvm::StringRef paths, timespec started) {
+  while (!paths.empty()) {
+    auto [path, rest] = paths.split(':');
+    if (!linuxSystemPath(path) || !pinBefore(inputs, path.str(), started, false))
+      return false;
+    paths = rest;
+  }
+  return true;
+}
+
+bool systemELF(const Path &path) {
+  std::error_code ec;
+  auto canonical = std::filesystem::canonical(path, ec);
+  if (ec || !linuxSystemPath(canonical.string()))
+    return false;
+  struct stat st{};
+  if (stat(canonical.c_str(), &st) || st.st_uid != 0 || !S_ISREG(st.st_mode) ||
+      (st.st_mode & 022))
+    return false;
+  auto bytes = llvm::MemoryBuffer::getFile(canonical.string(), false, false);
+  if (!bytes)
+    return false;
+  auto elf = llvm::object::ELFFile<llvm::object::ELF64LE>::create((*bytes)->getBuffer());
+  if (!elf) {
+    llvm::consumeError(elf.takeError());
+    return false;
+  }
+  auto dynamic = elf->dynamicEntries();
+  if (!dynamic) {
+    llvm::consumeError(dynamic.takeError());
+    return false;
+  }
+  // Restrict the loader search to built-in locations and the system
+  // loader cache. A local RPATH could introduce an unobserved shadow.
+  return std::none_of(dynamic->begin(), dynamic->end(), [](const auto &entry) {
+    switch (entry.getTag()) {
+    case llvm::ELF::DT_RPATH:
+    case llvm::ELF::DT_RUNPATH:
+    case llvm::ELF::DT_AUDIT:
+    case llvm::ELF::DT_DEPAUDIT:
+    case llvm::ELF::DT_FILTER:
+    case llvm::ELF::DT_AUXILIARY:
+      return true;
+    default:
+      return false;
+    }
+  });
+}
+
+bool pinLoaderDirectories(Object &, const Path &, timespec);
+
+bool pinLinuxLoader(Object &inputs, const Workspace &work, const Path &tool, timespec started,
+                    const InvocationControl &control, std::set<std::string> &sonames,
+                    std::set<std::string> &checked) {
+  auto listing = probeTool(work, {"/usr/bin/ldd", tool.string()}, &control, 32768);
+  bool loader = false;
+  for (llvm::StringRef rows(listing); !rows.empty();) {
+    auto [row, rest] = rows.split('\n');
+    rows = rest;
+    row = row.trim();
+    auto [name, selected] = row.split(" => ");
+    auto pseudo = name.split(" (").first;
+    if (selected.empty() && (pseudo == "linux-vdso.so.1" || pseudo == "linux-gate.so.1"))
+      continue;
+    auto path = (selected.empty() ? name : selected).split(" (").first;
+    if (!linuxSystemPath(path) || !pinBefore(inputs, path.str(), started))
+      return false;
+    if (checked.insert(path.str()).second &&
+        (!systemELF(path.str()) ||
+         !pinLoaderDirectories(inputs, Path(path.str()).parent_path(), started)))
+      return false;
+    if (!selected.empty())
+      sonames.insert(name.str());
+    loader |=
+        selected.empty() && Path(path.str()).filename().string().starts_with("ld-linux");
+  }
+  return loader;
+}
+
+bool pinLoaderDirectories(Object &inputs, const Path &directory, timespec started) {
+  if (!pinBefore(inputs, directory, started, false))
+    return false;
+  // A new glibc-hwcaps directory or its contents can shadow a resolved DSO
+  // without rewriting ld.so.cache.
+  auto caps = directory / "glibc-hwcaps";
+  if (!pinBefore(inputs, caps, started, false))
+    return false;
+  if (inputs.at(caps.string()).isNull())
+    return true;
+  std::error_code ec;
+  std::filesystem::directory_iterator entries(caps, ec), end;
+  while (!ec && entries != end) {
+    if (!pinBefore(inputs, entries->path(), started))
+      return false;
+    entries.increment(ec);
+  }
+  return !ec;
+}
+
+bool pinLoaderCache(Object &inputs, const Workspace &work, timespec started,
+                    const InvocationControl &control, const std::set<std::string> &sonames) {
+  constexpr auto tool = "/sbin/ldconfig";
+  if (!pinBefore(inputs, tool, started))
+    return false;
+  auto listing = probeTool(work, {tool, "-p"}, &control, 1024 * 1024);
+  if (!llvm::StringRef(listing).split('\n').first.contains(" libs found in cache "))
+    return false;
+  for (llvm::StringRef rows = llvm::StringRef(listing).split('\n').second; !rows.empty();) {
+    auto [row, rest] = rows.split('\n');
+    rows = rest;
+    auto name = row.trim().split(' ').first;
+    if (!sonames.contains(name.str()))
+      continue;
+    auto path = row.split(" => ").second;
+    if (!linuxSystemPath(path) || !pinBefore(inputs, path.str(), started, false))
+      return false;
+  }
+  return true;
+}
+
+std::optional<HostToolchain> linuxToolchain(const Workspace &work,
+                                            const cache::Cache &storage,
+                                            llvm::StringRef diagnostics, timespec started,
+                                            const InvocationControl &control) try {
+  if (!diagnostics.starts_with("Using built-in specs.\n") ||
+      diagnostics.contains("\nReading specs from ") ||
+      !cache::localIdentity("/etc/ld.so.preload").isNull())
+    return {};
+  auto line = [&](llvm::StringRef prefix) {
+    auto offset = diagnostics.find(prefix);
+    return offset == llvm::StringRef::npos
+               ? llvm::StringRef{}
+               : diagnostics.substr(offset + prefix.size()).split('\n').first;
+  };
+  auto target = line("\nTarget: ");
+  auto compilerPath = line("\nCOMPILER_PATH=");
+  auto libraryPath = line("\nLIBRARY_PATH=");
+  if ((target != "x86_64-linux-gnu" && target != "aarch64-linux-gnu") ||
+      compilerPath.empty() || libraryPath.empty())
+    return {};
+  Object selected;
+  if (!pinBefore(selected, "/usr/bin/cc", started) ||
+      !pinBefore(selected, "/etc/ld.so.cache", started) ||
+      !pinBefore(selected, "/etc/ld.so.preload", started, false))
+    return {};
+  auto key =
+      "linux-tools-" + hash("graphc.native-cache-linux-toolchain/1",
+                            encode(Array{selected, Target::native(4).identity(), target.str(),
+                                         compilerPath.str(), libraryPath.str()}))
+                           .hex();
+  auto observedCompiler = [&](const std::string &cc1) {
+    return linuxSystemPath(cc1) && diagnostics.contains("\n " + cc1 + " -E ");
+  };
+  if (auto hit = storage.get(key);
+      hit && !hit->inputs.empty() && observedCompiler(hit->bytes))
+    return HostToolchain{{}, {}, {}, {}, std::move(hit->inputs)};
+
+  if (!pinSearchPath(selected, compilerPath, started) ||
+      !pinSearchPath(selected, libraryPath, started) ||
+      !pinBefore(selected, "/usr/bin", started) || !pinBefore(selected, "/bin", started) ||
+      !pinBefore(selected, "/usr/bin/ldd", started))
+    return {};
+  for (llvm::StringRef directories = compilerPath; !directories.empty();) {
+    auto [directory, rest] = directories.split(':');
+    directories = rest;
+    for (const auto *name : {"real-ld", "collect-ld"}) {
+      auto override = Path(directory.str()) / name;
+      if (!pinBefore(selected, override, started, false) ||
+          !selected.at(override.string()).isNull())
+        return {};
+    }
+  }
+  for (const auto *path : {"/usr/bin/real-ld", "/usr/bin/collect-ld"}) {
+    if (!pinBefore(selected, path, started, false) || !selected.at(path).isNull())
+      return {};
+  }
+  auto multiarch = target.str();
+  for (const Path &directory :
+       {Path("/lib"), Path("/lib64"), Path("/usr/lib"), Path("/usr/lib64"),
+        Path("/usr/local/lib"), Path("/lib") / multiarch, Path("/usr/lib") / multiarch,
+        Path("/usr/local/lib") / multiarch}) {
+    if (!pinLoaderDirectories(selected, directory, started))
+      return {};
+  }
+  Path cc = "/usr/bin/cc";
+  std::set<std::string> sonames, checked;
+  // Run ldd only on identified system ELF binaries. Its report includes
+  // transitively loaded shared objects under the same fixed environment.
+  if (!systemELF(cc) ||
+      !pinLinuxLoader(selected, work, cc, started, control, sonames, checked))
+    return {};
+  Path cc1, ld;
+  for (llvm::StringRef name :
+       {"cc1", "as", "ld", "collect2", "lto-wrapper", "liblto_plugin.so"}) {
+    const auto query = name.ends_with(".so") ? "-print-file-name=" : "-print-prog-name=";
+    auto resolved = probeTool(work, {cc.string(), query + name.str()}, &control);
+    Path file = resolved == name && (name == "as" || name == "ld")
+                    ? Path("/usr/bin") / name.str()
+                    : Path(resolved);
+    if (!linuxSystemPath(file.string()) || !systemELF(file) ||
+        !pinBefore(selected, file, started) ||
+        !pinLoaderDirectories(selected, file.parent_path(), started) ||
+        !pinLinuxLoader(selected, work, file, started, control, sonames, checked))
+      return {};
+    if (name == "cc1")
+      cc1 = file;
+    if (name == "ld")
+      ld = file;
+  }
+  if (!observedCompiler(cc1.string()) ||
+      !probeTool(work, {ld.string(), "--version"}, &control).starts_with("GNU ld ") ||
+      probeTool(work, {ld.string(), "--help"}, &control, 128 * 1024)
+              .find("--dependency-file") == std::string::npos ||
+      !pinLoaderCache(selected, work, started, control, sonames) ||
+      !cache::unchanged(selected))
+    return {};
+  storage.put(key, cc1.string(), selected);
+  return HostToolchain{{}, {}, {}, {}, std::move(selected)};
+} catch (const Error &error) {
+  if (error.code == "cancelled" || error.code == "timeout")
+    throw;
+  return {};
+}
+
+bool stagedLinuxInput(llvm::StringRef path) {
+  return path == "driver.o" ||
+         (path.starts_with("graphc_fn_") && path.ends_with(".o") && !path.contains('/'));
+}
+
+std::optional<Object> linkedLinuxInputs(const Workspace &work, timespec started) try {
+  auto deps = readStaged(work, "link-inputs.d", 256 * 1024);
+  auto trace = readStaged(work, "link-stdout", 256 * 1024);
+  llvm::StringRef rows(deps);
+  if (!rows.consume_front("program: \\\n") || !llvm::StringRef(trace).starts_with("GNU ld "))
+    return {};
+  Object inputs;
+  bool libc = false, loader = false, driver = false, complete = false;
+  while (!rows.empty()) {
+    auto [row, rest] = rows.split('\n');
+    rows = rest;
+    row = row.trim();
+    bool continued = row.consume_back(" \\");
+    if (row.empty())
+      return {};
+    if (stagedLinuxInput(row)) {
+      driver |= row == "driver.o";
+    } else {
+      if (!linuxSystemPath(row) || !pinBefore(inputs, row.str(), started))
+        return {};
+      auto name = Path(row.str()).filename().string();
+      libc |= name == "libc.so.6";
+      loader |= name.starts_with("ld-linux");
+    }
+    if (!continued) {
+      complete = true;
+      break;
+    }
+  }
+  if (!complete || !libc || !loader || !driver)
+    return {};
+  // The dependency manifest identifies actual reads. The linker's failed
+  // searches and default directories account for a new shadowing input.
+  for (llvm::StringRef lines(trace); !lines.empty();) {
+    auto [line, rest] = lines.split('\n');
+    lines = rest;
+    if (line.consume_front("attempt to open ")) {
+      auto [path, outcome] = line.rsplit(' ');
+      if (outcome != "succeeded" && outcome != "failed")
+        return {};
+      if (path.starts_with('/')) {
+        if (!linuxSystemPath(path) ||
+            !pinBefore(inputs, path.str(), started, outcome == "succeeded"))
+          return {};
+      } else if (!stagedLinuxInput(path) && (outcome == "succeeded" || path.contains('/')))
+        return {};
+    }
+    while (line.consume_front("SEARCH_DIR(\"=")) {
+      auto [path, suffix] = line.split("\");");
+      if (suffix == line || !linuxSystemPath(path) ||
+          !pinBefore(inputs, path.str(), started, false))
+        return {};
+      line = suffix.ltrim();
+    }
+    if (line.contains("SEARCH_DIR"))
+      return {};
+  }
+  return inputs;
+} catch (const Error &) {
+  return {};
+}
+#endif
+
 struct LocalLink {
   std::optional<cache::Cache> storage;
   std::optional<HostToolchain> toolchain;
@@ -713,9 +1035,15 @@ struct LocalLink {
                size_t memoryBytes, const Array &objects, std::string_view source) {
     auto started = Clock::now();
     llvm::scope_exit account([&] { result.lookupNanos += elapsed(started); });
+#ifdef __linux__
+    timespec observed{};
+    if (!systemELF("/usr/bin/cc") || clock_gettime(CLOCK_REALTIME, &observed))
+      return false;
+#else
     toolchain = cacheToolchain();
     if (!toolchain)
       return false;
+#endif
     storage.emplace(request.database);
     if (!*storage)
       return false;
@@ -733,17 +1061,28 @@ struct LocalLink {
     }
     auto diagnostics = readStaged(work, "preprocess-diagnostics", 128 * 1024);
     auto input = readStaged(work, "driver.i", cache::MaxBinary);
-    if (input.empty() || !cache::unchanged(toolchain->inputs) ||
-        !printedPath(diagnostics, "-isysroot", toolchain->sdk) ||
+#ifdef __linux__
+    toolchain = linuxToolchain(work, *storage, diagnostics, observed, request.invocation);
+    constexpr auto driverDomain = "graphc.native-cache-linux-driver/1";
+    constexpr auto programDomain = "graphc.native-cache-linux-program/1";
+    Array compileProfile{"/usr/bin/cc", "-std=c11",           "-O2",      "-g0",
+                         "-c",          "PATH=/usr/bin:/bin", "LC_ALL=C", "TMPDIR=."};
+#else
+    if (!printedPath(diagnostics, "-isysroot", toolchain->sdk) ||
         diagnostics.find("\n \"" + toolchain->clang.string() + "\" -cc1 ") ==
-            std::string::npos) {
-      toolchain.reset();
+            std::string::npos)
       return false;
-    }
-    driverKey = "driver-" + hash("graphc.native-cache-driver/1",
-                                 encode(Array{toolchain->inputs, sha256(input).hex()}))
-                                .hex();
-    programKey = "program-" + hash("graphc.native-cache-program/1",
+    constexpr auto driverDomain = "graphc.native-cache-driver/1";
+    constexpr auto programDomain = "graphc.native-cache-program/1";
+#endif
+    if (input.empty() || !toolchain || !cache::unchanged(toolchain->inputs))
+      return false;
+    Array driverInputs{toolchain->inputs, sha256(input).hex()};
+#ifdef __linux__
+    driverInputs.emplace_back(std::move(compileProfile));
+#endif
+    driverKey = "driver-" + hash(driverDomain, encode(driverInputs)).hex();
+    programKey = "program-" + hash(programDomain,
                                    encode(Array{request.pins.hex(), entry.str(), memoryBytes,
                                                 sha256(source).hex(), driverKey, objects}))
                                   .hex();
@@ -792,13 +1131,27 @@ struct LocalLink {
     timespec beforeLink{};
     bool timed = !clock_gettime(CLOCK_REALTIME, &beforeLink);
     started = Clock::now();
+#ifdef __linux__
+    driver(work,
+           {"/usr/bin/cc", "-std=c11", "-O2", "-g0", "-v",
+            "-Wl,--verbose,--dependency-file=link-inputs.d", "driver.o", "@units.rsp", "-o",
+            "program"},
+           false, true, true, "link-", &control);
+#else
     driver(work,
            {"/usr/bin/cc", "-std=c11", "-O2", "-g0", "-v", "-Wl,-t", "driver.o", "@units.rsp",
             "-o", "program"},
            false, true, true, "link-", &control);
+#endif
     result.linkNanos = elapsed(started);
+    if (!cache::unchanged(toolchain->inputs))
+      throw Error("toolchain", "native toolchain changed during cached build");
     if (timed)
+#ifdef __linux__
+      linkInputs = linkedLinuxInputs(work, beforeLink);
+#else
       linkInputs = linkedInputs(work, *toolchain, beforeLink);
+#endif
   }
 };
 } // namespace
@@ -808,6 +1161,8 @@ static NativeExecutable linkProgram(const Snapshot &snapshot, NodeID entry,
                                     const Path &destination, size_t memoryBytes, bool service,
                                     const host::NativePlan *plan, Object *receipt,
                                     const NativeCacheRequest *request = nullptr) {
+  if (request)
+    request->invocation.check();
   if (memoryBytes > MaxMemoryBytes)
     throw Error("limit", "memory budget exceeds 128 MiB");
   if (destination.empty() || destination.string().find('\0') != std::string::npos)
