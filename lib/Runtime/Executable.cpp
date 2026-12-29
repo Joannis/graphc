@@ -767,11 +767,14 @@ bool systemELF(const Path &path) {
   // Restrict the loader search to built-in locations and the system
   // loader cache. A local RPATH could introduce an unobserved shadow.
   return std::none_of(dynamic->begin(), dynamic->end(), [](const auto &entry) {
+    // GNU audit tags are absent from LLVM's dynamic tag table.
+    constexpr auto GnuAudit = 0x6ffffefc;
+    constexpr auto GnuDependencyAudit = 0x6ffffefb;
     switch (entry.getTag()) {
     case llvm::ELF::DT_RPATH:
     case llvm::ELF::DT_RUNPATH:
-    case llvm::ELF::DT_AUDIT:
-    case llvm::ELF::DT_DEPAUDIT:
+    case GnuAudit:
+    case GnuDependencyAudit:
     case llvm::ELF::DT_FILTER:
     case llvm::ELF::DT_AUXILIARY:
       return true;
