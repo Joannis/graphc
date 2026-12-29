@@ -11,14 +11,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", required=True)
     parser.add_argument("--sanitize", action="store_true")
-    parser.add_argument("--expect-path", choices=("neon", "ssse3", "scalar"))
+    parser.add_argument("--expect-path", choices=("neon", "ssse3", "scalar", "avx2", "vbmi"))
     args = parser.parse_args()
     source = Path(__file__).with_suffix(".c")
     include = source.resolve().parents[2] / "include"
     with tempfile.TemporaryDirectory() as work:
-        for forced in (False, True):
-            executable = Path(work) / ("scalar" if forced else "default")
-            flags = ["-DGRAPHC_BASE64_FORCE_SCALAR"] if forced else []
+        variants = [("default", [], args.expect_path),
+                    ("scalar", ["-DGRAPHC_BASE64_FORCE_SCALAR"], "scalar")]
+        for forced, flags, selected in variants:
+            executable = Path(work) / forced
             if args.sanitize:
                 flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
             subprocess.run([args.cc, "-std=c11", "-O2", "-I", include, *flags, source,
@@ -29,7 +30,13 @@ def main():
                 assert (result.returncode, result.stdout) == (code, expected), (
                     forced, name, len(data), result.returncode, result.stderr)
 
-            selected = "scalar" if forced else args.expect_path
+            if forced == "default":
+                tier = subprocess.check_output([executable, "paths"]).strip()
+                if tier == b"vbmi":
+                    variants.append(("avx2", ["-DGRAPHC_BASE64_NO_AVX512"], "avx2"))
+                if tier in (b"vbmi", b"avx2"):
+                    variants.append(("ssse3", ["-DGRAPHC_BASE64_NO_AVX2"], "ssse3"))
+            check("domain", b"", b"")
             if selected:
                 check("paths", b"", (selected + "\n").encode())
             check("maximum", b"", b"")

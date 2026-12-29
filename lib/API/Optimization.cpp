@@ -95,9 +95,9 @@ void add(Transaction &staging, const Node &node, Array &changes) {
 }
 
 Object observe(Store &store, Engine &engine, const SessionOptions &options, NodeID subject,
-               const Value &request, const Value &values) {
-  allowed(request,
-          {"candidates", "specialize", "minimum_percent", "argument", "repetitions"});
+               const Value &request, const Value &values, bool discover = false) {
+  allowed(request, {"candidates", "discover", "specialize", "minimum_percent", "argument",
+                    "repetitions"});
   auto &snapshot = engine.view();
   auto sig = readSignature(snapshot, subject, true);
   std::vector<Runner::Row> inputs;
@@ -111,6 +111,8 @@ Object observe(Store &store, Engine &engine, const SessionOptions &options, Node
     throw Error("limit", "expected 1..1048576 invocations per sample");
   std::vector<NodeID> candidates;
   std::set<NodeID> seen{subject};
+  if (request.find("discover"))
+    discover = flag(request, "discover");
   if (auto *list = request.find("candidates")) {
     if (list->array().size() > pgo::MaxAlternatives)
       throw Error("limit", "expected at most four alternatives");
@@ -119,6 +121,21 @@ Object observe(Store &store, Engine &engine, const SessionOptions &options, Node
       if (!seen.insert(candidate).second)
         throw Error("profile", "duplicate source or alternative", candidate.str());
       candidates.push_back(candidate);
+    }
+  } else if (discover && sig.effects == Effects{} && sig.capabilities.empty() &&
+             !sig.hasCollections()) {
+    // UUID order is stable across snapshots. Bound both search and proof work.
+    // Matching the interface is only a filter. evaluate() still proves each body.
+    size_t scanned = 0;
+    for (const auto &[key, node] : snapshot.nodes()) {
+      if (++scanned > 512 || candidates.size() == pgo::MaxAlternatives)
+        break;
+      if (key == subject || key == pgo::tunedEntry(subject) ||
+          node->kind != NodeKind::Function || node->payload.find("tasks") ||
+          !node->payload.find("body"))
+        continue;
+      if (readSignature(snapshot, key, true) == sig)
+        candidates.push_back(key);
     }
   }
   auto binding = engine.run("profile_binding", subject);
@@ -384,9 +401,9 @@ Object cycle(Store &store, Engine &engine, const SessionOptions &options, NodeID
       throw Error("range", "expected two to four windows");
     for (auto &row : windows) {
       if (samples) {
-        auto measured =
-            observe(store, engine, options, subject,
-                    request.find("measure") ? request.at("measure") : Value(Object{}), row);
+        auto measured = observe(
+            store, engine, options, subject,
+            request.find("measure") ? request.at("measure") : Value(Object{}), row, true);
         profiles.push_back(measured.at("profile"));
         excluded.push_back(measured.at("excluded"));
         calls += measured.at("timed_calls").unsignedInteger();

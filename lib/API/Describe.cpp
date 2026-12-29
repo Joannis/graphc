@@ -390,7 +390,9 @@ Value describe(const SessionOptions &options, const Value &args) {
         {"format", "graphc.profile/1"},
         {"tune",
          "Call graph.tune with just id for 2-64 direct pure test cases, or supply "
-         "request.windows. "
+         "request.windows. Tuning discovers up to four same-signature alternatives among "
+         "the first 512 nodes and proves equivalence before timing. Use measure.discover "
+         "false to disable or pass measure.candidates to choose the list. "
          "Pass profile options in measure. Replay using profiles instead. After adoption "
          "pin the current manifest in request.if_revision. Set rollback to restore "
          "baseline."},
@@ -400,7 +402,7 @@ Value describe(const SessionOptions &options, const Value &args) {
                 {"body", Array{"mul", Array{"arg", 0}, Array{"arg", 1}}}}},
         {"inputs", Array{Array{9, 3}, Array{7, 3}, Array{8, 3}, Array{4, -2}}},
         {"request", Object{{"argument", 1},
-                           {"candidates", Array{}},
+                           {"discover", true},
                            {"minimum_percent", 60},
                            {"repetitions", 4096}}},
         {"workflow",

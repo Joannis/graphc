@@ -1011,13 +1011,15 @@ const std::vector<Method> &methods() {
        {"instance", "generation", "sequence"},
        {"verbose"}},
       {"graph.profile",
-       "Measure pure inputs in a worker. Optional request.candidates, argument, specialize, "
+       "Measure pure inputs in a worker. Optional request.discover, candidates, argument, "
+       "specialize, "
        "minimum_percent and repetitions. See topic pgo. Returns empirical samples.",
        {"id", "inputs"},
        view({"request", "verbose"})},
       {"graph.tune",
        "Propose a verified optimization. An id alone profiles two batches from direct "
-       "pure-function tests. Or provide request.windows, profiles or rollback. Pin "
+       "pure-function tests. Discovers alternatives unless measure.candidates is set or "
+       "measure.discover is false. Or provide request.windows, profiles or rollback. Pin "
        "if_revision after adoption.",
        {"id"},
        view({"request", "verbose"})},
@@ -1527,18 +1529,23 @@ Array toolList(const ToolSelection &selection) {
           {"type", "object"},
           {"additionalProperties", false},
           {"properties",
-           Object{{"candidates",
-                   Object{{"type", "array"},
-                          {"maxItems", 4},
-                          {"items", Object{{"type", "string"}, {"format", "uuid"}}}}},
-                  {"argument", Object{{"type", "integer"}, {"minimum", 0}}},
-                  {"specialize", Object{{"type", "boolean"}, {"default", true}}},
-                  {"minimum_percent", Object{{"type", "integer"},
-                                             {"minimum", 1},
-                                             {"maximum", 100},
-                                             {"default", 60}}},
-                  {"repetitions",
-                   Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 1048576}}}}}};
+           Object{
+               {"discover",
+                Object{{"type", "boolean"},
+                       {"default", false},
+                       {"description", "Try up to four same-signature alternatives when "
+                                       "candidates is omitted. Tuning defaults to true."}}},
+               {"candidates",
+                Object{{"type", "array"},
+                       {"maxItems", 4},
+                       {"items", Object{{"type", "string"}, {"format", "uuid"}}}}},
+               {"argument", Object{{"type", "integer"}, {"minimum", 0}}},
+               {"specialize", Object{{"type", "boolean"}, {"default", true}}},
+               {"minimum_percent",
+                Object{
+                    {"type", "integer"}, {"minimum", 1}, {"maximum", 100}, {"default", 60}}},
+               {"repetitions",
+                Object{{"type", "integer"}, {"minimum", 1}, {"maximum", 1048576}}}}}};
     else if (method.name == "graph.tune")
       fields["request"] =
           Object{{"type", "object"},

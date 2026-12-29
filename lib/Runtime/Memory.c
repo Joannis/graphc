@@ -9,7 +9,7 @@
 #define GC_BASE64_NEON 1
 #elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) &&                    \
     !defined(GRAPHC_BASE64_FORCE_SCALAR)
-#include <tmmintrin.h>
+#include <immintrin.h>
 #define GC_BASE64_SSSE3 1
 #endif
 
@@ -949,6 +949,74 @@ static uint8x16_t gc_neon_decode(uint8x16_t value) {
 }
 #endif
 
+#ifdef GC_BASE64_SSSE3
+#define GC_AVX2 __attribute__((target("avx2")))
+#define GC_VBMI __attribute__((target("avx512f,avx512bw,avx512vbmi")))
+
+static int gc_has_avx2(void) {
+#ifdef GRAPHC_BASE64_NO_AVX2
+  return 0;
+#else
+  return __builtin_cpu_supports("avx2");
+#endif
+}
+static int gc_has_vbmi(void) {
+#if defined(GRAPHC_BASE64_NO_AVX512) || defined(GRAPHC_BASE64_NO_AVX2)
+  return 0;
+#else
+  return __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
+         __builtin_cpu_supports("avx512vbmi");
+#endif
+}
+
+// Each shuffled triple (b,a,c,b) gives two overlapping 16-bit windows.
+// Mask and shift each sextet into its own byte using parallel multiplies.
+static GC_AVX2 uint64_t gc_encode256(const uint8_t *p, uint8_t *out, uint64_t n) {
+  const __m256i order = _mm256_broadcastsi128_si256(
+      _mm_setr_epi8(1, 0, 2, 1, 4, 3, 5, 4, 7, 6, 8, 7, 10, 9, 11, 10));
+  const __m256i offsets = _mm256_broadcastsi128_si256(
+      _mm_setr_epi8(71, -4, -4, -4, -4, -4, -4, -4, -4, -4, -4, -19, -16, 65, 0, 0));
+  uint64_t i = 0;
+  // The second load reads four bytes ahead of the consumed block.
+  for (; n - i >= 28; i += 24, out += 32) {
+    __m256i x = _mm256_set_m128i(_mm_loadu_si128((const __m128i *)(p + i + 12)),
+                                 _mm_loadu_si128((const __m128i *)(p + i)));
+    x = _mm256_shuffle_epi8(x, order);
+    __m256i s =
+        _mm256_or_si256(_mm256_mulhi_epu16(_mm256_and_si256(x, _mm256_set1_epi32(0x0fc0fc00)),
+                                           _mm256_set1_epi32(0x04000040)),
+                        _mm256_mullo_epi16(_mm256_and_si256(x, _mm256_set1_epi32(0x003f03f0)),
+                                           _mm256_set1_epi32(0x01000010)));
+    __m256i index = _mm256_or_si256(
+        _mm256_subs_epu8(s, _mm256_set1_epi8(51)),
+        _mm256_and_si256(_mm256_cmpgt_epi8(_mm256_set1_epi8(26), s), _mm256_set1_epi8(13)));
+    _mm256_storeu_si256((__m256i *)out,
+                        _mm256_add_epi8(s, _mm256_shuffle_epi8(offsets, index)));
+  }
+  return i;
+}
+
+static GC_VBMI uint64_t gc_encode512(const uint8_t *p, uint8_t *out, uint64_t n) {
+  static const uint8_t order[64] = {
+      1,  0,  2,  1,  4,  3,  5,  4,  7,  6,  8,  7,  10, 9,  11, 10, 13, 12, 14, 13, 16, 15,
+      17, 16, 19, 18, 20, 19, 22, 21, 23, 22, 25, 24, 26, 25, 28, 27, 29, 28, 31, 30, 32, 31,
+      34, 33, 35, 34, 37, 36, 38, 37, 40, 39, 41, 40, 43, 42, 44, 43, 46, 45, 47, 46};
+  uint64_t i = 0;
+  for (; n - i >= 48; i += 48, out += 64) {
+    __m512i x = _mm512_permutexvar_epi8(_mm512_loadu_si512(order),
+                                        _mm512_maskz_loadu_epi8(0xffffffffffffULL, p + i));
+    __m512i s =
+        _mm512_or_si512(_mm512_mulhi_epu16(_mm512_and_si512(x, _mm512_set1_epi32(0x0fc0fc00)),
+                                           _mm512_set1_epi32(0x04000040)),
+                        _mm512_mullo_epi16(_mm512_and_si512(x, _mm512_set1_epi32(0x003f03f0)),
+                                           _mm512_set1_epi32(0x01000010)));
+    _mm512_storeu_si512(out,
+                        _mm512_permutexvar_epi8(s, _mm512_loadu_si512(gc_base64_alphabet)));
+  }
+  return i;
+}
+#endif
+
 static void gc_base64_encode(const uint8_t *input, uint64_t size, uint8_t *out) {
 #ifdef GC_BASE64_NEON
   while (size >= 48) {
@@ -965,6 +1033,14 @@ static void gc_base64_encode(const uint8_t *input, uint64_t size, uint8_t *out) 
     input += 48;
     out += 64;
     size -= 48;
+  }
+#elif defined(GC_BASE64_SSSE3)
+  if (size >= 28 && gc_has_avx2()) {
+    uint64_t done = size >= 48 && gc_has_vbmi() ? gc_encode512(input, out, size)
+                                                : gc_encode256(input, out, size);
+    input += done;
+    out += done / 3 * 4;
+    size -= done;
   }
 #endif
   while (size >= 3) {
@@ -999,6 +1075,100 @@ static const uint8_t gc_base64_values[256] = {
     ['4'] = 57, ['5'] = 58, ['6'] = 59, ['7'] = 60, ['8'] = 61, ['9'] = 62, ['+'] = 63,
     ['/'] = 64,
 };
+
+#ifdef GC_BASE64_SSSE3
+static GC_AVX2 __m256i gc_high_nibbles(__m256i x) {
+  return _mm256_and_si256(_mm256_srli_epi16(x, 4), _mm256_set1_epi8(15));
+}
+
+// Bit k in low[l] admits the character with high nibble k+2 and low nibble l.
+// On failure replay from the beginning of the batch to preserve error order.
+static GC_AVX2 uint64_t gc_valid256(const uint8_t *p, uint64_t n) {
+  const __m256i high = _mm256_broadcastsi128_si256(
+      _mm_setr_epi8(0, 0, 1, 2, 4, 8, 16, 32, 0, 0, 0, 0, 0, 0, 0, 0));
+  const __m256i low = _mm256_broadcastsi128_si256(
+      _mm_setr_epi8(42, 62, 62, 62, 62, 62, 62, 62, 62, 62, 60, 21, 20, 20, 20, 21));
+  uint64_t i = 0;
+  while (n - i >= 32) {
+    uint64_t batch = n - i >= 128 ? 128 : 32;
+    __m256i bad = _mm256_setzero_si256();
+    for (uint64_t j = 0; j < batch; j += 32) {
+      __m256i x = _mm256_loadu_si256((const __m256i *)(p + i + j));
+      __m256i bits = _mm256_and_si256(_mm256_shuffle_epi8(high, gc_high_nibbles(x)),
+                                      _mm256_shuffle_epi8(low, x));
+      bad = _mm256_or_si256(bad, _mm256_cmpeq_epi8(bits, _mm256_setzero_si256()));
+    }
+    if (_mm256_movemask_epi8(bad))
+      break;
+    i += batch;
+  }
+  return i;
+}
+
+static GC_AVX2 uint64_t gc_decode256(const uint8_t *p, uint8_t *out, uint64_t n) {
+  const __m256i offsets = _mm256_broadcastsi128_si256(
+      _mm_setr_epi8(0, 0, 19, 4, -65, -65, -71, -71, 0, 0, 0, 0, 0, 0, 0, 0));
+  const __m256i order = _mm256_broadcastsi128_si256(
+      _mm_setr_epi8(2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1, -1, -1));
+  uint64_t i = 0;
+  for (; n - i >= 24; i += 24, p += 32) {
+    __m256i x = _mm256_loadu_si256((const __m256i *)p);
+    __m256i s = _mm256_add_epi8(x, _mm256_shuffle_epi8(offsets, gc_high_nibbles(x)));
+    s = _mm256_sub_epi8(s, _mm256_and_si256(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('/')),
+                                            _mm256_set1_epi8(3)));
+    __m256i pairs = _mm256_maddubs_epi16(s, _mm256_set1_epi16(0x0140));
+    __m256i triples = _mm256_madd_epi16(pairs, _mm256_set1_epi32(0x00011000));
+    __m256i packed = _mm256_permutevar8x32_epi32(_mm256_shuffle_epi8(triples, order),
+                                                 _mm256_setr_epi32(0, 1, 2, 4, 5, 6, 0, 0));
+    _mm_storeu_si128((__m128i *)(out + i), _mm256_castsi256_si128(packed));
+    _mm_storel_epi64((__m128i *)(out + i + 16), _mm256_extracti128_si256(packed, 1));
+  }
+  return i;
+}
+
+static GC_VBMI __m512i gc_lookup512(__m512i wire) {
+  return _mm512_permutex2var_epi8(_mm512_loadu_si512(gc_base64_values), wire,
+                                  _mm512_loadu_si512(gc_base64_values + 64));
+}
+static GC_VBMI uint64_t gc_valid512(const uint8_t *p, uint64_t n) {
+  uint64_t i = 0;
+  while (n - i >= 64) {
+    uint64_t batch = n - i >= 256 ? 256 : 64;
+    __mmask64 bad = 0;
+    for (uint64_t j = 0; j < batch; j += 64) {
+      __m512i x = _mm512_loadu_si512(p + i + j);
+      // The permutation ignores bit 7. Reject non-ASCII explicitly.
+      bad |= _mm512_movepi8_mask(x) |
+             _mm512_cmpeq_epi8_mask(gc_lookup512(x), _mm512_setzero_si512());
+    }
+    if (bad)
+      break;
+    i += batch;
+  }
+  return i;
+}
+static GC_VBMI uint64_t gc_decode512(const uint8_t *p, uint8_t *out, uint64_t n,
+                                     int validate) {
+  static const uint8_t order[64] = {2,  1,  0,  6,  5,  4,  10, 9,  8,  14, 13, 12,
+                                    18, 17, 16, 22, 21, 20, 26, 25, 24, 30, 29, 28,
+                                    34, 33, 32, 38, 37, 36, 42, 41, 40, 46, 45, 44,
+                                    50, 49, 48, 54, 53, 52, 58, 57, 56, 62, 61, 60};
+  uint64_t i = 0;
+  for (; n - i >= 48; i += 48, p += 64) {
+    __m512i x = _mm512_loadu_si512(p);
+    __m512i digits = gc_lookup512(x);
+    if (validate &&
+        (_mm512_movepi8_mask(x) | _mm512_cmpeq_epi8_mask(digits, _mm512_setzero_si512())))
+      break;
+    __m512i s = _mm512_sub_epi8(digits, _mm512_set1_epi8(1));
+    __m512i pairs = _mm512_maddubs_epi16(s, _mm512_set1_epi16(0x0140));
+    __m512i triples = _mm512_madd_epi16(pairs, _mm512_set1_epi32(0x00011000));
+    _mm512_mask_storeu_epi8(out + i, 0xffffffffffffULL,
+                            _mm512_permutexvar_epi8(_mm512_loadu_si512(order), triples));
+  }
+  return i;
+}
+#endif
 
 static int gc_base64_digit(uint32_t c) {
   return c < sizeof gc_base64_values ? (int)gc_base64_values[c] - 1 : -1;
@@ -1080,7 +1250,11 @@ static int gc_base64_size(const uint8_t *input, uint64_t size, uint64_t stride,
     if (vmaxvq_u8(gc_neon_decode(vld1q_u8(input + i))) >= 128)
       break;
 #elif defined(GC_BASE64_SSSE3)
-  if (stride == 1 && digits >= 16 && gc_base64_has_ssse3())
+  if (stride == 1 && digits >= 64 && gc_has_vbmi())
+    i = gc_valid512(input, digits);
+  else if (stride == 1 && digits >= 32 && gc_has_avx2())
+    i = gc_valid256(input, digits);
+  else if (stride == 1 && digits >= 16 && gc_base64_has_ssse3())
     i = gc_ssse3_valid_prefix(input, digits);
 #endif
   for (; i < digits; ++i) {
@@ -1118,7 +1292,9 @@ static void gc_base64_decode(const uint8_t *input, uint64_t stride, uint8_t *out
   }
 #elif defined(GC_BASE64_SSSE3)
   if (stride == 1 && size >= 12 && gc_base64_has_ssse3()) {
-    uint64_t written = gc_ssse3_decode(input, out, size);
+    uint64_t written = size >= 48 && gc_has_vbmi()   ? gc_decode512(input, out, size, 0)
+                       : size >= 24 && gc_has_avx2() ? gc_decode256(input, out, size)
+                                                     : gc_ssse3_decode(input, out, size);
     input += written / 3 * 4;
     out += written;
     size -= written;
@@ -1178,7 +1354,7 @@ static int gc_base64(GCMemory *m, uint64_t command, GCView *view, uint64_t *fram
       return result;
   }
 
-  uint64_t size = source->count, count = 0;
+  uint64_t size = source->count, count = 0, staged = 0;
   uint64_t stride = source->input ? 1 : gc_block_stride(source->block.format);
   if (encode) {
     // Dividing before rounding up bounds the arithmetic even if the
@@ -1188,7 +1364,27 @@ static int gc_base64(GCMemory *m, uint64_t command, GCView *view, uint64_t *fram
       return GC_ALLOCATION;
     count = quanta * 4;
   } else {
-    int result = gc_base64_size(gc_data(m, source), size, stride, &count);
+    const uint8_t *wire = gc_data(m, source);
+    uint64_t consumed = 0;
+#if defined(GRAPHC_STANDALONE_OUTPUT) && defined(GC_BASE64_SSSE3)
+    // Only the standalone host owns disjoint immutable input and private arena.
+    // Stage into unused payload without publishing a ticket or touching staged
+    // output. Leave the last quantum for canonical padding checks. Non-append
+    // decode reports one assertion for all malformed input.
+    if (!append && source->input && m == gc_output_memory && !gc_deferred.data &&
+        size >= 68 && size % 4 == 0 && gc_has_vbmi()) {
+      uint64_t blocks = (size - 4) / 64;
+      if (blocks * 48 + sizeof(GCBlock) <= m->budget - graphc_used(m)) {
+        staged = gc_decode512(wire, m->region + m->payload, blocks * 48, 1);
+        if (staged != blocks * 48)
+          return GC_ASSERTION;
+        consumed = blocks * 64;
+      }
+    }
+#endif
+    int result =
+        gc_base64_size(consumed ? wire + consumed : wire, size - consumed, stride, &count);
+    count += staged;
     if (result) {
       if (!append)
         return GC_ASSERTION;
@@ -1224,8 +1420,8 @@ static int gc_base64(GCMemory *m, uint64_t command, GCView *view, uint64_t *fram
   uint8_t *output = gc_item(m, destination, destination->count);
   if (encode)
     gc_base64_encode(gc_data(m, source), size, output);
-  else
-    gc_base64_decode(gc_data(m, source), stride, output, count);
+  else if (count)
+    gc_base64_decode(gc_data(m, source) + staged / 3 * 4, stride, output + staged, count - staged);
   destination->count += count;
   gc_save(m, index, destination);
   if (append)

@@ -63,7 +63,19 @@ def run(binary, db):
         call = agent.call
         setup(call)
         spec = dict(objective="hot_path")
-        initial = tuned(call, 3)
+        initial = call("tune", id=SOURCE, request=dict(windows=inputs(3), **spec,
+                       measure=dict(argument=1, repetitions=128)))
+        for window in initial["profiles"]:
+            assert window["measurements"][-1]["source"] == OTHER
+        # WRONG agrees on every row here. Only the universal proof rejects it.
+        discovered = call("profile", id=SOURCE, inputs=inputs(3)[0],
+                          request=dict(discover=True, specialize=False, repetitions=8))
+        assert discovered["excluded"][0]["source"] == WRONG
+        assert discovered["excluded"][0]["verification"]["status"] == "disproven"
+        for options in (dict(discover=False), dict(discover=True, candidates=[])):
+            alone = call("profile", id=SOURCE, inputs=inputs(3)[0],
+                         request=dict(**options, specialize=False, repetitions=8))
+            assert not alone["excluded"] and len(alone["profile"]["measurements"]) == 1
         assert initial["status"] == "created" and initial["epoch"] == 1
         assert initial["timed_calls"] == 3 * 7 * 128 * 5 and initial["stats"]["jit_links"] >= 6
         assert initial["observation"] == "empirical" and len(initial["profiles"]) == 2

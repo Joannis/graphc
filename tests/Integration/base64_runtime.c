@@ -34,8 +34,14 @@ static int maximum(void) {
       return 125;
   if (graphc_init(&m, arena, budget, wire + 1, wireSize, output + 1, rawSize, &written))
     return 125;
-  wire[wireSize] = '!';
+  gc_output_memory = &m;
   uint64_t decode[GC_FRAME_WORDS] = {bytes, UINT64_MAX, 0, wireSize};
+  wire[100] = 0xc1;
+  if (graphc_dispatch(&m, GC_BASE64_DECODE, decode) != GC_ASSERTION || m.peak || written ||
+      m.allocations || graphc_used(&m))
+    return 125;
+  wire[100] = 'A';
+  wire[wireSize] = '!';
   if (graphc_dispatch(&m, GC_BASE64_DECODE, decode) != GC_ASSERTION || m.peak || written)
     return 125;
   wire[wireSize] = 'A';
@@ -45,6 +51,7 @@ static int maximum(void) {
       memcmp(input + 1, output + 1, rawSize) || graphc_release(&m, decode[0]) ||
       graphc_used(&m))
     return 125;
+  gc_output_memory = NULL;
   free(output);
   free(arena);
   free(wire);
@@ -131,7 +138,53 @@ static int deferred_output(void) {
   return 0;
 }
 
+// Compare every possible 24-bit input against direct bit extraction.
+static int all_triples(void) {
+  enum { Batch = 4096 };
+  uint8_t raw[Batch * 3], wire[Batch * 4], decoded[Batch * 3];
+  for (uint32_t base = 0; base < (1u << 24); base += Batch) {
+    for (unsigned i = 0; i < Batch; ++i) {
+      raw[3 * i] = (uint8_t)((base + i) >> 16);
+      raw[3 * i + 1] = (uint8_t)((base + i) >> 8);
+      raw[3 * i + 2] = (uint8_t)(base + i);
+    }
+    gc_base64_encode(raw, sizeof raw, wire);
+    for (unsigned i = 0; i < Batch; ++i)
+      for (unsigned j = 0; j < 4; ++j)
+        if (wire[4 * i + j] != gc_base64_alphabet[((base + i) >> (18 - 6 * j)) & 63])
+          return 1;
+    uint64_t size;
+    if (gc_base64_size(wire, sizeof wire, 1, &size) || size != sizeof raw)
+      return 1;
+    gc_base64_decode(wire, 1, decoded, size);
+    if (memcmp(decoded, raw, sizeof raw))
+      return 1;
+  }
+  return 0;
+}
+
+// Exercise every byte in every position across four validation blocks.
+static int byte_domain(void) {
+  uint8_t wire[256];
+  memset(wire, 'A', sizeof wire);
+  for (size_t i = 0; i < sizeof wire; ++i) {
+    for (unsigned c = 0; c < 256; ++c) {
+      wire[i] = (uint8_t)c;
+      uint64_t count;
+      int expected = gc_base64_digit(c) >= 0 ? 0 : GC_B64_DIGIT;
+      if (c == '=')
+        expected = i == sizeof wire - 1 ? 0 : GC_B64_PADDING;
+      if (gc_base64_size(wire, sizeof wire, 1, &count) != expected)
+        return 1;
+    }
+    wire[i] = 'A';
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "domain"))
+    return byte_domain() || all_triples();
   if (argc == 2 && !strcmp(argv[1], "maximum"))
     return maximum();
   if (argc == 2 && !strcmp(argv[1], "deferred"))
@@ -140,6 +193,10 @@ int main(int argc, char **argv) {
 #ifdef GC_BASE64_NEON
     return puts("neon") < 0 ? 125 : 0;
 #elif defined(GC_BASE64_SSSE3)
+    if (gc_has_vbmi())
+      return puts("vbmi") < 0 ? 125 : 0;
+    if (gc_has_avx2())
+      return puts("avx2") < 0 ? 125 : 0;
     return puts(gc_base64_has_ssse3() ? "ssse3" : "scalar") < 0 ? 125 : 0;
 #else
     return puts("scalar") < 0 ? 125 : 0;
