@@ -10,6 +10,7 @@
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/Support/SaveAndRestore.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
+#include <optional>
 
 namespace graphc {
 namespace {
@@ -20,11 +21,69 @@ using V = mlir::Value;
 using Predicate = arith::CmpIPredicate;
 using FPredicate = arith::CmpFPredicate;
 
+constexpr int64_t MaxLocalByteCapacity = 32;
+constexpr int64_t MaxLocalByteStorage = 256;
+constexpr size_t MaxLocalByteVisits = 8192;
+
+bool localByteOperation(Op op) {
+  switch (op) {
+  case Op::At:
+  case Op::Capacity:
+  case Op::Clear:
+  case Op::Length:
+  case Op::Push:
+  case Op::Put:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// The candidate is binding 0 relative to its let body. Track a direct mut loan
+// as a second name for the same buffer. Reject every other use, including a
+// view, call, transfer or explicit drop. Count both arms as an upper bound;
+// appends to this owner in a loop body have no bound in this analysis.
+bool localByteUses(const Expr &expr, int64_t depth, std::optional<int64_t> loan,
+                   bool repeated, int64_t &pushesLeft, size_t &visitsLeft) {
+  if (visitsLeft == 0)
+    return false;
+  --visitsLeft;
+  auto namesBuffer = [&](const Expr &e) {
+    if (e.op != Op::Local)
+      return false;
+    int64_t slot = depth - 1 - e.number;
+    return slot == 0 || slot == loan;
+  };
+  if (namesBuffer(expr))
+    return false;
+  bool receiver = !expr.inputs.empty() && namesBuffer(expr.inputs.front());
+  if (receiver && expr.op != Op::Mut && !localByteOperation(expr.op))
+    return false;
+  if (receiver && expr.op == Op::Push && (repeated || --pushesLeft < 0))
+    return false;
+
+  for (size_t i = receiver ? 1 : 0; i < expr.inputs.size(); ++i) {
+    int64_t bindings = 0;
+    bool loopBody = i == 2 && (expr.op == Op::Fold || expr.op == Op::Each);
+    if (i == 1 && (expr.op == Op::Let || expr.op == Op::Mut || expr.op == Op::TryAllocate))
+      bindings = 1;
+    if (loopBody)
+      bindings = expr.op == Op::Each ? 3 : 2;
+    if (!localByteUses(expr.inputs[i], depth + bindings,
+                       receiver && expr.op == Op::Mut ? std::optional{depth} : loan,
+                       repeated || loopBody, pushesLeft, visitsLeft))
+      return false;
+  }
+  return true;
+}
+
 class Materializer {
 public:
   Materializer(mlir::MLIRContext &context, const Function &fn,
-               const std::map<NodeID, Function> &wrappers, bool optimize = false)
-      : function(fn), wrappers(wrappers), optimize(optimize), b(&context),
+               const std::map<NodeID, Function> &wrappers, bool optimize = false,
+               bool promoteByteBuffers = false)
+      : function(fn), wrappers(wrappers), optimize(optimize),
+        promoteByteBuffers(promoteByteBuffers), b(&context),
         loc(mlir::NameLoc::get(b.getStringAttr(fn.id.str()))),
         module(mlir::ModuleOp::create(loc)) {}
   mlir::ModuleOp build() {
@@ -91,7 +150,7 @@ public:
 private:
   const Function &function;
   const std::map<NodeID, Function> &wrappers;
-  bool optimize;
+  bool optimize, promoteByteBuffers;
   const Function *active = &function;
   mlir::OpBuilder b;
   mlir::Location loc;
@@ -106,6 +165,13 @@ private:
   using Values = llvm::SmallVector<V, 4>;
   using Types = llvm::SmallVector<mlir::Type, 4>;
   std::vector<Values> locals;
+  struct LocalBytes {
+    V data, count;
+    int64_t capacity;
+  };
+  llvm::DenseMap<V, LocalBytes> localBytes;
+  int64_t localByteStorage = MaxLocalByteStorage;
+  size_t localByteVisits = MaxLocalByteVisits;
   llvm::DenseMap<const Expr *, size_t> sites;
 
   // Evaluate the caller's arguments first. Each wrapper gets its own
@@ -641,6 +707,76 @@ private:
       args.append({integer(0), integer(-1)});
   }
 
+  void placeLocalBytes(const Expr &binding, V owner) {
+    namespace L = mlir::LLVM;
+    const auto &allocation = binding.inputs[0];
+    if (!promoteByteBuffers || !cleanup.locals.contains(&binding) ||
+        allocation.op != Op::Allocate || allocation.type.kind() != Type::Kind::Bytes ||
+        allocation.inputs[0].op != Op::Integer)
+      return;
+    auto size = allocation.inputs[0].number;
+    if (size <= 0 || size > MaxLocalByteCapacity || size + 8 > localByteStorage)
+      return;
+    auto pushesLeft = size;
+    if (!localByteUses(binding.inputs[1], 1, std::nullopt, false, pushesLeft,
+                       localByteVisits) ||
+        pushesLeft == size)
+      return;
+
+    // Keep the arena reservation and ticket (and thus the same accounting,
+    // failure and cleanup). The arena payload and length stay unused.
+    localByteStorage -= size + 8;
+    LocalBytes bytes;
+    {
+      mlir::OpBuilder::InsertionGuard restore(b);
+      b.setInsertionPointToStart(&impl.getBody().front());
+      auto pointer = L::LLVMPointerType::get(b.getContext());
+      bytes = {L::AllocaOp::create(b, loc, pointer, b.getI8Type(), integer(size), 1),
+               L::AllocaOp::create(b, loc, pointer, b.getI64Type(), integer(1), 8), size};
+    }
+    // A site can run more than once in an enclosing loop.
+    L::StoreOp::create(b, loc, integer(0), bytes.count, 8);
+    localBytes.try_emplace(owner, bytes);
+  }
+
+  Values accessLocalBytes(const Expr &expr, LocalBytes bytes) {
+    namespace L = mlir::LLVM;
+    if (expr.op == Op::Capacity)
+      return {integer(bytes.capacity)};
+    if (expr.op == Op::Clear) {
+      auto zero = integer(0);
+      L::StoreOp::create(b, loc, zero, bytes.count, 8);
+      return {zero};
+    }
+    // Evaluate the operands before checking bounds or byte values, as in
+    // graphc_memory. An index or value expression can itself read the buffer.
+    V index, value;
+    if (expr.op == Op::At || expr.op == Op::Put)
+      index = expression(expr.inputs[1]).front();
+    if (expr.op == Op::Push || expr.op == Op::Put)
+      value = expression(expr.inputs.back()).front();
+    V count = L::LoadOp::create(b, loc, b.getI64Type(), bytes.count, 8);
+    if (expr.op == Op::Length)
+      return {count};
+    if (expr.op == Op::Push)
+      index = count; // The lexical use bound proves count < capacity here.
+    else
+      guard(compare(Predicate::ult, index, count), "bounds", &expr);
+    auto address = L::GEPOp::create(b, loc, bytes.data.getType(), b.getI8Type(), bytes.data,
+                                    llvm::ArrayRef<L::GEPArg>{index});
+    if (expr.op == Op::At)
+      return {extend(L::LoadOp::create(b, loc, b.getI8Type(), address, 1), false)};
+    guard(compare(Predicate::ule, value, integer(255)), "byte_range", &expr);
+    if (expr.op == Op::Push)
+      guard(compare(Predicate::ult, index, integer(bytes.capacity)), "allocation", &expr);
+    L::StoreOp::create(b, loc, narrow(value, 8), address, 1);
+    if (expr.op == Op::Push) {
+      count = arith::AddIOp::create(b, loc, count, integer(1));
+      L::StoreOp::create(b, loc, count, bytes.count, 8);
+    }
+    return {count};
+  }
+
   Values iterate(const Expr &expr) {
     auto source = expression(expr.inputs[0]);
     const auto &type = expr.inputs[0].type;
@@ -844,6 +980,9 @@ private:
     }
     const auto &type = expr.inputs.at(0).type;
     auto source = operand(0);
+    if (localByteOperation(expr.op))
+      if (auto found = localBytes.find(source.front()); found != localBytes.end())
+        return accessLocalBytes(expr, found->second);
     if (type.kind() == Type::Kind::Range) {
       if (expr.op == Op::Length)
         return {source[1]};
@@ -1042,9 +1181,13 @@ private:
       return locals.at(locals.size() - 1 - expr.number);
     case Op::Let: {
       locals.push_back(operand(0));
+      if (expr.inputs[0].op == Op::Allocate)
+        placeLocalBytes(expr, locals.back().front());
       auto body = operand(1);
-      if (cleanup.locals.contains(&expr))
+      if (cleanup.locals.contains(&expr)) {
+        localBytes.erase(locals.back().front());
         drop(expr.inputs[0].type, locals.back().front(), &expr);
+      }
       locals.pop_back();
       return body;
     }
@@ -1344,12 +1487,13 @@ std::string detail::checkedModule(Context &ctx, NodeID id) {
 
 // Keep the expansion small even for hostile DAGs. Only consider up to four
 // call sites per level, two levels deep. Do not mix in native wrappers.
-std::string detail::runtimeModule(Context &ctx, NodeID id) {
+std::string detail::runtimeModule(Context &ctx, NodeID id, bool localByteBuffers) {
   auto root = Function::deserialize(ctx.query("type_check", id));
   auto eligible = [](const Function &fn) {
     return !fn.taskGroup && !fn.sig.effects.memory && fn.sig.capabilities.empty();
   };
-  if (!eligible(root))
+  if (root.taskGroup || !root.sig.capabilities.empty() ||
+      (root.sig.effects.memory && !localByteBuffers))
     return checkedModule(ctx, id);
   std::map<NodeID, Function> imports;
   auto visit = [&](auto &self, const Function &fn, unsigned depth) -> void {
@@ -1388,9 +1532,10 @@ std::string detail::runtimeModule(Context &ctx, NodeID id) {
         self(self, saved, 2);
     }
   };
-  visit(visit, root, 1);
+  if (eligible(root))
+    visit(visit, root, 1);
   Session session;
-  Materializer materializer(session.context, root, imports, true);
+  Materializer materializer(session.context, root, imports, eligible(root), localByteBuffers);
   return session.checkedText(materializer.build(), id);
 }
 
