@@ -13,6 +13,7 @@
 #include "graphc/Verification/Library.h"
 #include "graphc/Verification/Verification.h"
 #include <algorithm>
+#include <chrono>
 
 namespace graphc {
 namespace {
@@ -320,6 +321,7 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native,
     auto results = runner.verifyCases(ctx, subject, cases,
                                       test.input ? &*test.input : nullptr, &captured, replay,
                                       &reports, attachments >= 2 ? templates : nullptr);
+    const auto validationStart = std::chrono::steady_clock::now();
     if (!reports.empty()) {
       Array memory;
       for (const auto &report : reports)
@@ -333,6 +335,10 @@ std::string runTest(Context &ctx, NodeID id, const Runner &runner, bool native,
     status = checkResults(test, sig, payload, cases, results, outputs, details)
                  ? Status::Passed
                  : Status::Failed;
+    ctx.event("test_result_validation_nanos",
+              std::chrono::duration_cast<std::chrono::nanoseconds>(
+                  std::chrono::steady_clock::now() - validationStart)
+                  .count());
   } catch (const GuardFailure &failure) {
     ctx.event("test_case", failure.index + 1);
     details["diagnostic"] = diagnostic(failure);

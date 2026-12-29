@@ -467,9 +467,14 @@ std::unique_ptr<llvm::orc::LLJIT> linkObjects(const Array &sizes, bool memory,
                               uint8_t *, uint64_t, uint64_t *, GCMemory *);
   // No result or captured output is sent before the entire batch succeeds.
   // Give every case the full semantic capacity even near the batch limit.
-  std::unique_ptr<uint8_t[]> buffer;
-  if (writes)
-    buffer = std::make_unique<uint8_t[]>(MaxOutputBytes);
+  // Let the allocator use demand-zero pages for this fixed-size buffer.
+  // Value-initializing an array eagerly touches every page for tiny fixtures.
+  std::unique_ptr<uint8_t, decltype(&std::free)> buffer(nullptr, &std::free);
+  if (writes) {
+    buffer.reset(static_cast<uint8_t *>(std::calloc(MaxOutputBytes, 1)));
+    if (!buffer)
+      throw Error("allocation", "cannot reserve worker output", entry.str());
+  }
   size_t available = MaxOutputBytes;
   size_t collectionBytes = MaxCollectionBytes;
   auto require = [&](int code) noexcept {
@@ -700,11 +705,49 @@ void configureSignal(int number, void (*handler)(int)) {
     throw Error("isolation", "cannot configure test template signal handler");
 }
 
+void wakeTemplate(int) noexcept {}
+
+std::optional<int> collectActivation(graphc::detail::posix::Child &child) {
+  // Block both signals before checking the child and stop flag. sigsuspend
+  // releases them atomically with the wait, including exit between syscalls.
+  struct SignalMask {
+    sigset_t previous{};
+    bool active = false;
+    ~SignalMask() {
+      if (active)
+        (void)sigprocmask(SIG_SETMASK, &previous, nullptr);
+    }
+  } mask;
+  sigset_t notifications{};
+  if (sigemptyset(&notifications) < 0 || sigaddset(&notifications, SIGCHLD) < 0 ||
+      sigaddset(&notifications, SIGTERM) < 0 ||
+      sigprocmask(SIG_BLOCK, &notifications, &mask.previous) < 0)
+    throw Error("isolation", "cannot block test template notifications");
+  mask.active = true;
+  auto waiting = mask.previous;
+  if (sigdelset(&waiting, SIGCHLD) < 0 || sigdelset(&waiting, SIGTERM) < 0)
+    throw Error("isolation", "cannot configure test template notifications");
+  int status;
+  while (!stopped) {
+    int rc = child.collect(status, WNOHANG);
+    if (rc == EINTR)
+      continue;
+    if (rc)
+      throw Error("worker", "cannot reap isolated test activation");
+    if (child.pid <= 0)
+      return status;
+    if (sigsuspend(&waiting) < 0 && errno != EINTR)
+      throw Error("worker", "cannot wait for isolated test exit");
+  }
+  return std::nullopt;
+}
+
 [[noreturn]] void activate(int fd, const TestCode &code) {
   if (dup2(fd, STDIN_FILENO) < 0 || dup2(fd, STDOUT_FILENO) < 0 || close(fd) < 0)
     std::_Exit(2);
   configureSignal(SIGTERM, SIG_DFL);
   configureSignal(SIGPIPE, SIG_DFL);
+  configureSignal(SIGCHLD, SIG_DFL);
   execute(false, false, &code);
 }
 
@@ -727,6 +770,7 @@ void configureSignal(int number, void (*handler)(int)) {
                           plan.entry, plan.framed, {plan.reads, plan.writes, plan.memory})))};
   configureSignal(SIGTERM, stopTemplate);
   configureSignal(SIGPIPE, SIG_IGN);
+  configureSignal(SIGCHLD, wakeTemplate);
   reportLink(elapsed(started), true);
 
   namespace posix = graphc::detail::posix;
@@ -752,24 +796,10 @@ void configureSignal(int number, void (*handler)(int)) {
     } while (readCount < 0 && errno == EINTR && !stopped);
     if (stopped || readCount != 1 || complete != TemplateComplete)
       break;
-    bool ready = false;
-    int rc;
-    do {
-      rc = child.observe(ready);
-      if (rc && rc != EINTR)
-        throw Error("worker", "cannot observe isolated test exit");
-      if (!ready && posix::delay(1))
-        throw Error("worker", "cannot wait for isolated test exit");
-    } while (!ready && !stopped);
-    if (stopped)
+    auto status = collectActivation(child);
+    if (!status || stopped)
       break;
-    int status;
-    do {
-      rc = child.collect(status, 0);
-    } while (rc == EINTR);
-    if (rc)
-      throw Error("worker", "cannot reap isolated test activation");
-    reportNumber(static_cast<unsigned>(status));
+    reportNumber(static_cast<unsigned>(*status));
   }
   std::_Exit(0);
 }

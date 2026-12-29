@@ -729,6 +729,9 @@ Array Runner::verifyCases(Context &ctx, NodeID id, std::span<const Array> cases,
     ctx.event("test_link_nanos", timings.link);
     ctx.event("test_worker_start_nanos", timings.startup);
     ctx.event("test_transfer_nanos", timings.transfer);
+    ctx.event("test_worker_setup_nanos", timings.setup);
+    ctx.event("test_worker_response_nanos", timings.response);
+    ctx.event("test_worker_exit_nanos", timings.exit);
     ctx.event("test_worker_processes", timings.processes);
     ctx.event("test_activations", timings.activated);
     ctx.event("test_template_hits",

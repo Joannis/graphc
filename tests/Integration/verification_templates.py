@@ -34,6 +34,20 @@ def verify(cli, db, *flags):
     return json.loads(result.stdout)
 
 
+STAGE_TIMINGS = ("test_worker_setup_nanos", "test_worker_response_nanos",
+                 "test_worker_exit_nanos", "test_result_validation_nanos")
+
+
+def compare_fresh(cli, db, warm, count):
+    fresh = verify(cli, db, "--no-cache", "--jobs", "2")
+    assert fresh["ok"] and fresh["results"] == warm["results"], fresh
+    stats = fresh["stats"]
+    assert stats["test_executions"] == stats["test_activations"] == count, stats
+    assert stats["test_reused"] == 0, stats
+    assert 0 < stats["jit_links"] <= 2 + 2 * stats["test_template_startup_failures"], stats
+    assert all(stats[key] > 0 for key in STAGE_TIMINGS), stats
+
+
 def test(cli, mcp, root):
     db = root / "templates.sqlite"
     helper = {"interface": {"params": ["i64"], "result": "i64"}, "effects": [], "body": ["arg", 0]}
@@ -58,22 +72,27 @@ def test(cli, mcp, root):
         assert stats["test_activations"] == len(rows), stats
         assert stats["test_worker_processes"] == len(rows) + fallback, stats
         assert stats["test_fixture_bytes"] == sum(map(len, rows)), stats
+        assert all(stats[key] > 0 for key in STAGE_TIMINGS), stats
         warm = call("verify")
         assert warm["ok"] and warm["stats"]["test_reused"] == len(rows)
         assert warm["stats"]["test_executions"] == warm["stats"]["jit_links"] == 0
+        assert all(warm["stats"][key] == 0 for key in STAGE_TIMINGS), warm
+        compare_fresh(cli, db, warm, len(rows))
         stronger = call("verify", policy="tested", error=True)
         assert stronger["stats"]["test_executions"] == stronger["stats"]["jit_links"] == 0
         assert any(row["error"] == "missing_test" for row in stronger["diagnostics"])
         tx = call("begin")["tx"]
-        call("batch", tx=tx, changes=[case(150, 100, b"new")])
+        call("batch", tx=tx, changes=[{"op": "graph.remove", "args": {"id": id_for(100)}},
+                                       case(100, 0, b"new")])
         one = call("commit", tx=tx)["stats"]
         assert one["test_executions"] == one["test_activations"] == 1, one
         assert one["jit_links"] == 1 + one["test_template_startup_failures"], one
-        assert one["test_reused"] == len(rows), one
+        assert one["test_reused"] == len(rows) - 1, one
+        compare_fresh(cli, db, call("verify"), len(rows))
         tx = call("begin")["tx"]
         call("mutate", tx=tx, id=id_for(1), payload={**helper, "body": ["add", ["arg", 0], 0]})
         edited = call("commit", tx=tx)["stats"]
-        assert edited["test_executions"] == edited["test_activations"] == len(rows) + 1, edited
+        assert edited["test_executions"] == edited["test_activations"] == len(rows), edited
         assert 1 <= edited["jit_links"] <= 1 + 2 * edited["test_template_startup_failures"], edited
         tx = call("begin")["tx"]
         call("batch", tx=tx, changes=[case(151, 101, b"actual", b"wrong"), case(152, -1, b"guard"),
@@ -90,14 +109,9 @@ def test(cli, mcp, root):
     warm = verify(cli, db)
     assert warm["stats"]["test_executions"] == 0
     with concurrent.futures.ThreadPoolExecutor(2) as workers:
-        futures = [workers.submit(verify, cli, db, "--no-cache", "--jobs", "2") for _ in range(2)]
+        futures = [workers.submit(compare_fresh, cli, db, warm, len(rows)) for _ in range(2)]
         for future in futures:
-            fresh = future.result()
-            assert fresh["ok"] and fresh["results"] == warm["results"], fresh
-            assert fresh["stats"]["test_executions"] == len(rows) + 1, fresh["stats"]
-            stats = fresh["stats"]
-            assert stats["test_activations"] == len(rows) + 1, stats
-            assert 0 < stats["jit_links"] <= 2 + 2 * stats["test_template_startup_failures"], stats
+            future.result()
 
 
 def main():
