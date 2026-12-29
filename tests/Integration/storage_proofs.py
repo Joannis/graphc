@@ -87,7 +87,7 @@ def main(tools, root):
 
         def check(name, pre, post, status="proven", **opts):
             r = call("verify_behavior", id=ids[name], request={"requires":pre, "ensures":post}, **opts)
-            assert r["status"] == status, r
+            assert r["status"] == status, (name, post, r)
             return r
 
         verified = check("copy", enough, exact)
@@ -142,7 +142,13 @@ def main(tools, root):
         for name, item, size, stride in [("copy", {"hex":"0001ff"}, 3, 1),
                                        ("points", "㍿🦔", 2, 4), ("values", [1,-2,3], 3, 8)]:
             required = ["add", 96, ["mul", 2*stride, n]]
-            check(name, ["ge", limit, required], ["and", contents(old), ["eq", used, required]])
+            # Prove each conjunct under the same budget assumption so the
+            # solver can check indexed Unicode contents independently.
+            enough_space = ["ge", limit, required]
+            _, length_check, item_check = contents(old)
+            check(name, enough_space, length_check)
+            check(name, enough_space, item_check)
+            check(name, enough_space, ["eq", used, required])
             cost = 96 + 2*stride*size
             actual = call("execute", id=ids[name], args=[item], memory_bytes=cost)
             if name == "copy":
