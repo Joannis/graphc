@@ -7,6 +7,10 @@
 #if defined(__aarch64__) && defined(__ARM_NEON) && !defined(GRAPHC_BASE64_FORCE_SCALAR)
 #include <arm_neon.h>
 #define GC_BASE64_NEON 1
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) &&                    \
+    !defined(GRAPHC_BASE64_FORCE_SCALAR)
+#include <tmmintrin.h>
+#define GC_BASE64_SSSE3 1
 #endif
 
 _Static_assert(sizeof(GCBlock) == GC_DESCRIPTOR_BYTES,
@@ -136,6 +140,27 @@ static int gc_find(const GCMemory *m, uint64_t ticket, GCBlock *b, uint64_t *ind
   return 0;
 }
 
+#ifdef GRAPHC_STANDALONE_OUTPUT
+// Only the generated one-shot host opts in. Its input, arena and sink
+// outlive the invocation and the final fwrite. Public arena layout stays fixed.
+static GCMemory *gc_output_memory;
+static struct {
+  const uint8_t *data;
+  uint64_t start, size;
+} gc_deferred;
+#endif
+
+static void gc_flush_deferred(GCMemory *m) {
+#ifdef GRAPHC_STANDALONE_OUTPUT
+  if (m == gc_output_memory && gc_deferred.data) {
+    memcpy(m->sink + gc_deferred.start, gc_deferred.data, gc_deferred.size);
+    gc_deferred.data = NULL;
+  }
+#else
+  (void)m;
+#endif
+}
+
 static int gc_alloc(GCMemory *m, uint64_t format, uint64_t capacity, uint64_t *ticket) {
   *ticket = 0;
   if (!gc_valid_format(gc_plain_format(format)))
@@ -146,6 +171,8 @@ static int gc_alloc(GCMemory *m, uint64_t format, uint64_t capacity, uint64_t *t
        capacity > (freeBytes - sizeof(GCBlock)) / gc_block_cost(format)) ||
       m->allocations >= INT64_MAX)
     return GC_ALLOCATION;
+  // Payload or descriptor reuse may overwrite bytes staged by a dropped owner.
+  gc_flush_deferred(m);
   GCBlock b = {++m->allocations, format, m->payload, 0, capacity, gc_owners(format)};
   if (gc_keys(format))
     memset(m->region + b.offset + gc_stride(format) * capacity, 0,
@@ -204,8 +231,10 @@ static void gc_sweep(GCMemory *m, uint64_t first) {
     if (!b.format)
       continue;
     uint64_t size = gc_block_size(&b);
-    if (size && b.offset != offset)
+    if (size && b.offset != offset) {
+      gc_flush_deferred(m);
       memmove(m->region + offset, m->region + b.offset, size);
+    }
     b.offset = offset;
     gc_save(m, next++, &b);
     offset += size;
@@ -956,17 +985,83 @@ static void gc_base64_encode(const uint8_t *input, uint64_t size, uint8_t *out) 
   }
 }
 
+// Zero denotes an invalid byte. The offset leaves the whole table in .rodata
+// and lets byte input use one indexed load. Wide text must check before indexing.
+static const uint8_t gc_base64_values[256] = {
+    ['A'] = 1,  ['B'] = 2,  ['C'] = 3,  ['D'] = 4,  ['E'] = 5,  ['F'] = 6,  ['G'] = 7,
+    ['H'] = 8,  ['I'] = 9,  ['J'] = 10, ['K'] = 11, ['L'] = 12, ['M'] = 13, ['N'] = 14,
+    ['O'] = 15, ['P'] = 16, ['Q'] = 17, ['R'] = 18, ['S'] = 19, ['T'] = 20, ['U'] = 21,
+    ['V'] = 22, ['W'] = 23, ['X'] = 24, ['Y'] = 25, ['Z'] = 26, ['a'] = 27, ['b'] = 28,
+    ['c'] = 29, ['d'] = 30, ['e'] = 31, ['f'] = 32, ['g'] = 33, ['h'] = 34, ['i'] = 35,
+    ['j'] = 36, ['k'] = 37, ['l'] = 38, ['m'] = 39, ['n'] = 40, ['o'] = 41, ['p'] = 42,
+    ['q'] = 43, ['r'] = 44, ['s'] = 45, ['t'] = 46, ['u'] = 47, ['v'] = 48, ['w'] = 49,
+    ['x'] = 50, ['y'] = 51, ['z'] = 52, ['0'] = 53, ['1'] = 54, ['2'] = 55, ['3'] = 56,
+    ['4'] = 57, ['5'] = 58, ['6'] = 59, ['7'] = 60, ['8'] = 61, ['9'] = 62, ['+'] = 63,
+    ['/'] = 64,
+};
+
 static int gc_base64_digit(uint32_t c) {
-  if (c >= 'A' && c <= 'Z')
-    return (int)c - 'A';
-  if (c >= 'a' && c <= 'z')
-    return (int)c - 'a' + 26;
-  if (c >= '0' && c <= '9')
-    return (int)c - '0' + 52;
-  if (c == '+')
-    return 62;
-  return c == '/' ? 63 : GC_B64_DIGIT;
+  return c < sizeof gc_base64_values ? (int)gc_base64_values[c] - 1 : -1;
 }
+
+#ifdef GC_BASE64_SSSE3
+#define GC_SSSE3 __attribute__((target("ssse3")))
+
+static int gc_base64_has_ssse3(void) { return __builtin_cpu_supports("ssse3"); }
+
+static GC_SSSE3 __m128i gc_ssse3_between(__m128i value, char first, char last) {
+  return _mm_and_si128(_mm_cmpgt_epi8(value, _mm_set1_epi8(first - 1)),
+                       _mm_cmpgt_epi8(_mm_set1_epi8(last + 1), value));
+}
+
+static GC_SSSE3 __m128i gc_ssse3_digits(__m128i wire, __m128i *valid) {
+  // Signed byte comparisons also reject high bytes because every lower bound
+  // is positive. The character classes are disjoint.
+  __m128i upper = gc_ssse3_between(wire, 'A', 'Z');
+  __m128i lower = gc_ssse3_between(wire, 'a', 'z');
+  __m128i digit = gc_ssse3_between(wire, '0', '9');
+  __m128i plus = _mm_cmpeq_epi8(wire, _mm_set1_epi8('+'));
+  __m128i slash = _mm_cmpeq_epi8(wire, _mm_set1_epi8('/'));
+  *valid = _mm_or_si128(_mm_or_si128(upper, lower),
+                        _mm_or_si128(digit, _mm_or_si128(plus, slash)));
+  __m128i adjust = _mm_or_si128(_mm_and_si128(upper, _mm_set1_epi8(-'A')),
+                                _mm_and_si128(lower, _mm_set1_epi8(26 - 'a')));
+  adjust = _mm_or_si128(adjust, _mm_and_si128(digit, _mm_set1_epi8(52 - '0')));
+  adjust = _mm_or_si128(adjust, _mm_and_si128(plus, _mm_set1_epi8(62 - '+')));
+  adjust = _mm_or_si128(adjust, _mm_and_si128(slash, _mm_set1_epi8(63 - '/')));
+  return _mm_add_epi8(wire, adjust);
+}
+
+static GC_SSSE3 uint64_t gc_ssse3_valid_prefix(const uint8_t *input, uint64_t digits) {
+  uint64_t i = 0;
+  for (; digits - i >= 16; i += 16) {
+    __m128i valid;
+    gc_ssse3_digits(_mm_loadu_si128((const __m128i_u *)(input + i)), &valid);
+    if (_mm_movemask_epi8(valid) != 0xffff)
+      break;
+  }
+  return i;
+}
+
+static GC_SSSE3 uint64_t gc_ssse3_decode(const uint8_t *input, uint8_t *out, uint64_t size) {
+  uint64_t written = 0;
+  for (; size - written >= 12; written += 12, input += 16) {
+    __m128i unused;
+    __m128i digits = gc_ssse3_digits(_mm_loadu_si128((const __m128i_u *)input), &unused);
+    // Combine adjacent sextets into twelve-bit words and then into twenty-four-
+    // bit words. The shuffle extracts three bytes from each little-endian word.
+    __m128i pairs = _mm_maddubs_epi16(digits, _mm_set1_epi16(0x0140));
+    __m128i words = _mm_madd_epi16(pairs, _mm_set1_epi32(0x00011000));
+    __m128i bytes = _mm_shuffle_epi8(
+        words, _mm_setr_epi8(2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1, -1, -1));
+    uint64_t low = (uint64_t)_mm_cvtsi128_si64(bytes);
+    uint32_t high = (uint32_t)_mm_cvtsi128_si32(_mm_srli_si128(bytes, 8));
+    memcpy(out + written, &low, sizeof low);
+    memcpy(out + written + sizeof low, &high, sizeof high);
+  }
+  return written;
+}
+#endif
 
 static int gc_base64_size(const uint8_t *input, uint64_t size, uint64_t stride,
                           uint64_t *decoded) {
@@ -984,6 +1079,9 @@ static int gc_base64_size(const uint8_t *input, uint64_t size, uint64_t stride,
   for (; stride == 1 && digits - i >= 16; i += 16)
     if (vmaxvq_u8(gc_neon_decode(vld1q_u8(input + i))) >= 128)
       break;
+#elif defined(GC_BASE64_SSSE3)
+  if (stride == 1 && digits >= 16 && gc_base64_has_ssse3())
+    i = gc_ssse3_valid_prefix(input, digits);
 #endif
   for (; i < digits; ++i) {
     uint32_t c = gc_scalar(input + i * stride, stride);
@@ -1017,6 +1115,13 @@ static void gc_base64_decode(const uint8_t *input, uint64_t stride, uint8_t *out
     input += 64;
     out += 48;
     size -= 48;
+  }
+#elif defined(GC_BASE64_SSSE3)
+  if (stride == 1 && size >= 12 && gc_base64_has_ssse3()) {
+    uint64_t written = gc_ssse3_decode(input, out, size);
+    input += written / 3 * 4;
+    out += written;
+    size -= written;
   }
 #endif
   while (size >= 3) {
@@ -1128,6 +1233,20 @@ static int gc_base64(GCMemory *m, uint64_t command, GCView *view, uint64_t *fram
   return 0;
 }
 
+static void gc_stage_bytes(GCMemory *m, uint64_t start, const uint8_t *data, uint64_t size) {
+  if (!size)
+    return;
+#ifdef GRAPHC_STANDALONE_OUTPUT
+  if (m == gc_output_memory) {
+    gc_deferred.data = data;
+    gc_deferred.start = start;
+    gc_deferred.size = size;
+    return;
+  }
+#endif
+  memcpy(m->sink + start, data, size);
+}
+
 static int gc_emit(GCMemory *m, const GCView *v, uint64_t kind, uint64_t *out) {
   if (!m->written || *m->written > m->capacity)
     return GC_INVALID_OWNER;
@@ -1136,16 +1255,17 @@ static int gc_emit(GCMemory *m, const GCView *v, uint64_t kind, uint64_t *out) {
   if (kind == GC_BYTES) {
     if (v->count > m->capacity - start)
       return GC_OUTPUT_LIMIT;
-    if (v->count)
-      memcpy(m->sink + start, data, v->count);
+    gc_stage_bytes(m, start, data, v->count);
     *out = v->count;
   } else if (kind == GC_TEXT && (v->block.format & GC_ASCII)) {
     uint64_t available = m->capacity - start;
     uint64_t count = v->count > available ? available : v->count;
-    if (count)
-      memcpy(m->sink + start, data, count);
-    if (count != v->count)
+    if (count != v->count) {
+      if (count)
+        memcpy(m->sink + start, data, count);
       return GC_OUTPUT_LIMIT;
+    }
+    gc_stage_bytes(m, start, data, count);
     *out = count;
   } else if (kind == GC_TEXT) {
     uint64_t cursor = start;
@@ -1357,6 +1477,10 @@ static int gc_store(GCMemory *m, uint64_t command, GCView *v, uint64_t *frame) {
 int graphc_dispatch(GCMemory *m, uint64_t command, uint64_t frame[GC_FRAME_WORDS]) {
   if (!m || !frame)
     return GC_INVALID_OWNER;
+  // DROP has its own barrier in gc_sweep and can retire a terminal buffer
+  // without touching its bytes. Other commands may mutate or stage a new span.
+  if (command != GC_DROP)
+    gc_flush_deferred(m);
   switch (command) {
   case GC_LIMIT:
     frame[0] = m->budget;

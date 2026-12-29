@@ -1,6 +1,10 @@
 #include "graphc/Runtime/Runner.h"
+#include "graphc/Runtime/Executable.h"
 #include "graphc/Runtime/Protocol.h"
 #include <gtest/gtest.h>
+#include <llvm/ADT/ScopeExit.h>
+#include <llvm/ADT/SmallString.h>
+#include <llvm/Support/FileSystem.h>
 
 namespace graphc::test {
 namespace {
@@ -40,6 +44,37 @@ TEST(Runner, ReproductionPinsApplyToEveryLinkedObjectBeforeWorkerStart) {
   EXPECT_EQ(runner.execute(e, F, {41}, nullptr, nullptr, nullptr, &pins), Value(42));
   pins.erase(F);
   expectFailure("nonreproducible", rejected, F);
+}
+
+TEST(Runner, CancelledNativeExportLeavesNoOutputOrStaging) {
+  llvm::SmallString<128> path;
+  ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("graphc-native-cancel", path));
+  std::filesystem::path directory(path.str().str());
+  llvm::scope_exit cleanup([&] {
+    std::error_code error;
+    std::filesystem::remove_all(directory, error);
+  });
+  const auto database = directory / "program.db";
+  const auto output = directory / "program";
+  Store store(database.string());
+  auto tx = store.begin();
+  tx.put(makeFunction(F, unary, x));
+  auto snapshot = tx.commit();
+  Engine engine(store, snapshot);
+  registerCompiler(engine, Target::native());
+  auto units = compileUnits(engine, F, 1, UnitOutput::Object);
+  std::atomic<bool> cancel{true};
+  InvocationControl control{&cancel};
+  try {
+    linkCachedExecutable(snapshot, F, units, output, DefaultMemoryBytes,
+                         {database, {}, control});
+    FAIL() << "expected native export cancellation";
+  } catch (const Error &error) {
+    EXPECT_EQ(error.code, "cancelled");
+  }
+  EXPECT_FALSE(std::filesystem::exists(output));
+  for (const auto &entry : std::filesystem::directory_iterator(directory))
+    EXPECT_FALSE(entry.path().filename().string().starts_with(".graphc-link-"));
 }
 
 TEST(Runner, PureGridRetainsFullGuardIndexAndChecksClosurePins) {

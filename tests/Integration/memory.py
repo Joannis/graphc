@@ -78,6 +78,13 @@ def seed(call):
             ["add", ["emit", 65], ["let", ["alloc", "bytes", a], ["memory_used"]]],
             ["memory", "output"],
         ),
+        function(
+            "staged_output", ["i64"], "i64",
+            ["let", ["emit_text", "prefix:"],
+             ["let", ["let", ["base64_decode", ["input_view"]], ["emit_bytes", m]],
+              ["emit", a]]],
+            io,
+        ),
         function("append", ["string", {"view": "string"}], "string", changed(["extend", m, b])),
         function(
             "unicode",
@@ -599,6 +606,27 @@ def native_input_text(db, work):
         assert json.loads(child.stdout) == expected, child
 
 
+def native_output_staging(db, work):
+    binary = Path(work) / "staged_output"
+    subprocess.run(
+        [tools / "graphc", "build", db, "-O2", "--entry", "staged_output", "--exe", binary],
+        capture_output=True, check=True, timeout=60,
+    )
+    for incoming, argument, status, expected in (
+        (b"AGJj/w==", "33", 0, b"prefix:\0bc\xff!"),
+        (b"", "33", 0, b"prefix:!"),
+        (b"AGJj/w==", "256", 2, "byte_range"),
+        (b"AGJj/w!=", "33", 2, "assertion"),
+        (b"A" * (16 * 1024 * 1024 + 1), "33", 1, "limit"),
+    ):
+        result = subprocess.run([binary, argument], input=incoming, capture_output=True, timeout=10)
+        assert result.returncode == status, result
+        if status:
+            assert not result.stdout and json.loads(result.stderr)["error"] == expected, result
+        else:
+            assert result.stdout == expected and not result.stderr, result
+
+
 def native(db, work, ids):
     # Multiple functions use the same descriptor type. A rejected argument
     # belongs to the invoked function, independent of declaration order.
@@ -701,4 +729,5 @@ with tempfile.TemporaryDirectory() as work:
         structural(agent.call, ids)
     command(db, work)
     native_input_text(db, work)
+    native_output_staging(db, work)
     native(db, work, ids)

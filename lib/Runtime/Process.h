@@ -16,6 +16,7 @@ using OnCall = std::function<std::optional<std::string>(std::string_view)>;
 // needed for the input snapshot, large arguments and linked object bytes.
 struct WorkerTimings {
   uint64_t startup = 0, transfer = 0, link = 0, links = 0, processes = 0;
+  uint64_t setup = 0, response = 0, exit = 0;
   uint64_t templateFallbacks = 0, templateStartupFailures = 0;
   bool transferred = false, activated = false;
 };

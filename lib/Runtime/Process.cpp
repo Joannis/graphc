@@ -274,6 +274,8 @@ std::string exchange(ProcessKind kind, int fd, pid_t pid,
     }
   }
   std::string response;
+  const auto beforeResponse = timings ? Clock::now() : Deadline{};
+  Deadline activation{};
   bool linkSeen = false;
   while (true) {
     waitFor(fd, POLLIN, deadline, pid, cancel);
@@ -296,6 +298,7 @@ std::string exchange(ProcessKind kind, int fd, pid_t pid,
     }
     if (timings && !timings->activated && response.starts_with(TestRunMagic)) {
       timings->activated = true;
+      activation = Clock::now();
       response.erase(0, TestRunMagic.size());
     }
     if (response.size() > limit)
@@ -307,6 +310,14 @@ std::string exchange(ProcessKind kind, int fd, pid_t pid,
         sendAll(fd, *result, deadline, pid, cancel);
         response.clear();
       }
+    }
+  }
+  if (timings) {
+    if (activation == Deadline{})
+      timings->setup += elapsed(beforeResponse);
+    else {
+      timings->setup += duration_cast<nanoseconds>(activation - beforeResponse).count();
+      timings->response += elapsed(activation);
     }
   }
   if ((response.starts_with(CallMagic) || response.starts_with(StreamMagic) ||
@@ -337,7 +348,10 @@ std::string supervise(ProcessKind kind, std::vector<std::string> command,
   check(pair.remote.finish());
   auto response = exchange(kind, pair.local.fd, child->pid, input, deadline, limit, onCall,
                            cancel, timings);
+  const auto beforeExit = timings ? Clock::now() : Deadline{};
   reap(*child, deadline, cancel);
+  if (timings)
+    timings->exit += elapsed(beforeExit);
   check(pair.local.finish());
   return response;
 }
@@ -390,8 +404,10 @@ std::optional<std::string> WorkerTemplate::run(std::span<const std::string_view>
   // The PID remains reserved throughout response and footprint validation.
   auto response = exchange(ProcessKind::Worker, pair.local.fd, child, input, deadline, limit,
                            {}, cancel, &timings, true);
+  const auto beforeExit = Clock::now();
   sendAll(control, std::string_view(&TemplateComplete, 1), deadline, pid, cancel);
   auto status = number(receiveExact(control, 8, deadline, pid, cancel));
+  timings.exit += elapsed(beforeExit);
   if (status > std::numeric_limits<int>::max())
     throw Error("worker", "invalid isolated test exit status");
   check(pair.local.finish());

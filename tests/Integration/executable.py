@@ -87,16 +87,17 @@ with tempfile.TemporaryDirectory() as work:
     assert other["executable"] == linked["executable"]
     assert program.read_bytes() == duplicate.read_bytes()
 
-    if (sys.platform == "darwin" and Path("/var/db/xcode_select_link").exists()
-            and not Path("/usr/local/lib").exists()):
-        def export(name, *args):
-            target = root / name
-            report = graph("build", db, "--entry", "twice", *args, "--exe", target)
-            return report, target
+    def export(name, *args):
+        target = root / name
+        report = graph("build", db, "--entry", "twice", *args, "--exe", target)
+        return report, target
 
-        warm, another = export("warm", "--policy", "release", "-O2")
-        assert warm["link_executions"] == 1, warm  # Optimized profile has its own entry.
-        hit, copied = export("cached copy", "--policy", "release", "-O2")
+    warm, another = export("warm", "--policy", "release", "-O2")
+    assert warm["link_executions"] == 1, warm  # Optimized profile has its own entry.
+    hit, copied = export("cached copy", "--policy", "release", "-O2")
+    if (hit["native_cache_hit"] or os.environ.get("GRAPHC_EXPECT_LINUX_NATIVE_CACHE") == "1"
+            or (sys.platform == "darwin" and Path("/var/db/xcode_select_link").exists()
+                and not Path("/usr/local/lib").exists())):
         assert hit["link_executions"] == hit["host_compile_executions"] == 0, hit
         assert hit["native_cache_hit"] and hit["stats"]["compilation_executions"] == 0
         assert copied.read_bytes() == another.read_bytes() and native(copied, 40) == "42"
@@ -138,6 +139,43 @@ with tempfile.TemporaryDirectory() as work:
         assert full["link_executions"] == full["host_compile_executions"] == 1
         assert native(first, 40) == "41" and native(second, 40) == "42"
         assert second.read_bytes() == fresh.read_bytes()
+
+        leaf = function(53, "leaf", ["i64"], "i64", ["add", ["arg", 0], 3])
+        redirect = {"op": "graph.mutate", "args": {"id": helper["args"]["id"],
+                    "body": ["call", leaf["args"]["id"], ["arg", 0]]}}
+        graph("apply", separate, payload={"changes": [leaf, redirect]})
+        redirected = root / "redirected dependency"
+        dependency = graph("build", separate, "--entry", "main", "--exe", redirected)
+        assert dependency["host_object_cache_hit"] and not dependency["native_cache_hit"]
+        reference = root / "fresh dependency"
+        graph("build", separate, "--entry", "main", "--exe", reference, "--no-cache")
+        assert native(redirected, 40) == "43" and redirected.read_bytes() == reference.read_bytes()
+
+        def cache_reader(number):
+            return export(f"concurrent hit {number}", "--policy", "release", "-O2")
+
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            for report, output in pool.map(cache_reader, range(2)):
+                assert report["native_cache_hit"] and report["link_executions"] == 0
+                assert output.read_bytes() == another.read_bytes()
+
+        # The entry signature is part of the driver, including a same-width
+        # type change. Check the new ABI against an independent export.
+        signature_db = root / "signature.sqlite"
+        signed = function(61, "main", ["i64"], "i64", ["arg", 0])
+        graph("apply", signature_db, payload={"changes": [signed]})
+        graph("build", signature_db, "--exe", root / "signed")
+        change = function(61, "main", ["bool"], "bool", ["arg", 0])
+        patch = {"op": "graph.mutate", "args": {"id": signed["args"]["id"],
+                "payload": change["args"]["payload"]}}
+        graph("apply", signature_db, "--allow-spec-changes", payload={"changes": [patch]})
+        boolean = root / "boolean"
+        changed_abi = graph("build", signature_db, "--exe", boolean)
+        assert not changed_abi["host_object_cache_hit"] and not changed_abi["native_cache_hit"]
+        independent = root / "fresh boolean"
+        graph("build", signature_db, "--exe", independent, "--no-cache")
+        assert boolean.read_bytes() == independent.read_bytes()
+        assert native(boolean, "true") == "true"
 
     target = root / "same destination"
     def race(n):
