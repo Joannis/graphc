@@ -58,10 +58,12 @@ def graph(kind, capacities, steps):
 
 def model(budget, stride, capacities, steps):
     # The outer allocation is borrowed first and ends up at local 1.
+    # RFC 0170: explicit string owners start compact and widen independently.
+    widths = [1 if stride == 4 else stride] * 2
     caps = capacities.copy()
     used = 0
     for i in [1, 0]:
-        charge = 48 + caps[i] * stride
+        charge = 48 + caps[i] * widths[i]
         if used + charge > budget:
             return [-2 - i] * (4 * len(steps) + 2), used, 1 - i
         used += charge
@@ -70,27 +72,43 @@ def model(budget, stride, capacities, steps):
     for op, receiver, value in steps:
         items = sequences[receiver]
         capacity = caps[receiver]
+        width = widths[receiver]
         if op == "clear":
             items.clear()
             answer = 0
         elif op == "put":
             if items:
+                if stride == 4 and width == 1 and value >= 128:
+                    used += capacity * 3
+                    if used > budget:
+                        # Unlike try_push, put has no recoverable failure result.
+                        return None, None, None
+                    widths[receiver] = 4
                 items[-1] = value
             answer = len(items) or -1
         else:
             reserve = op == "try_reserve"
             tail = [] if reserve else [value] if op == "try_push" else sequences[1 - receiver]
             minimum = value if reserve else len(items) + len(tail)
-            extra = (budget - used) // stride
-            answer = int(0 <= minimum <= capacity + extra)
+            if stride == 4 and tail:
+                if (op == "try_push" and value >= 128) or (
+                    op == "try_extend" and widths[1 - receiver] == 4
+                ):
+                    width = 4
+            # Reserve promotion and growth atomically, retaining width on failure.
+            promotion = (width - widths[receiver]) * capacity
+            extra = (budget - used - promotion) // width
+            answer = int(extra >= 0 and 0 <= minimum <= capacity + extra)
             if answer:
+                used += promotion
+                widths[receiver] = width
                 if minimum > capacity:
                     if reserve:
                         target = minimum
                     else:
                         growth = capacity if extra >= capacity else (extra + 1) // 2
                         target = max(minimum, capacity + growth)
-                    used += (target - capacity) * stride
+                    used += (target - capacity) * width
                     caps[receiver] = target
                 items.extend(tail)
         observations.extend([answer, caps[receiver], len(items), items[-1] if items else -1])
@@ -186,8 +204,27 @@ def table_program(rng, mapped):
 
 def check(call, tx, fn, reference, wrong_at, cache):
     subject = call("create", tx=tx, kind="function", payload=fn)["id"]
+    guards = 0
+    if reference(wrong_at)[0] is None:
+        wrong_at = MAX_BYTES
     for budget in BUDGETS:
         expected, peak, allocations = reference(budget)
+        pre = ["eq", ["memory_limit"], budget]
+        if expected is None:
+            guards += 1
+            err = call("execute", tx=tx, id=subject, args=[], memory_bytes=budget, error=True)
+            assert err["error"] == "allocation" and err["location"]["operation"] == "put", err
+            claim = contract(subject, True, pre=pre)
+            cid = call("create", tx=tx, kind="contract", payload=claim)["id"]
+            proof = call("verify", tx=tx, id=cid, error=True, verbose=True)["results"][0]
+            assert proof["status"] == "disproven" and proof["details"]["memory_scope"] == "fresh_arena"
+            witness = proof["details"]["counterexample"]
+            assert witness["canonical"] and witness["memory_bytes"] == budget
+            assert witness["reason"] == "allocation" and witness["location"] == err["location"]
+            if cache:
+                repeat = call("verify", tx=tx, id=cid, error=True, verbose=True)
+                assert repeat["results"][0] == proof and repeat["stats"]["solver_checks"] == 0
+            continue
         observed = call("execute", tx=tx, id=subject, args=[], memory_bytes=budget)
         assert observed["result"] == expected, (budget, fn, observed, expected)
         assert observed["memory"] == {
@@ -199,7 +236,6 @@ def check(call, tx, fn, reference, wrong_at, cache):
         match = ["eq", ["result"], value]
         released = ["eq", ["memory_used"], 0]
         post = ["and", match, ["and", ["eq", ["memory_peak"], peak], released]]
-        pre = ["eq", ["memory_limit"], budget]
         claim = contract(subject, post, pre=pre)
         cid = call("create", tx=tx, kind="contract", payload=claim)["id"]
         proof = call("verify", tx=tx, id=cid, verbose=True)["results"][0]
@@ -217,9 +253,11 @@ def check(call, tx, fn, reference, wrong_at, cache):
             witness = failure["details"]["counterexample"]
             assert witness["canonical"] and witness["memory_bytes"] == budget
             assert witness["actual"] == observed["result"]
+    return guards
 
 
 def run(options):
+    guards = 0
     rng = random.Random(options.seed)
     # A sequence of bulk copies can double the number of symbolic writes
     # at each step. Give these stress tests a separate solver allowance.
@@ -255,7 +293,7 @@ def run(options):
             tx = client.call("begin")["tx"]
             budget = BUDGETS[(i + 11) % len(BUDGETS)]
             try:
-                check(client.call, tx, fn, reference, budget, not options.no_cache)
+                guards += check(client.call, tx, fn, reference, budget, not options.no_cache)
             except AssertionError as error:
                 raise AssertionError((options.seed, i, fn)) from error
             client.call("abort", tx=tx)
@@ -265,8 +303,8 @@ def run(options):
             {
                 "seed": options.seed,
                 "programs": options.programs,
-                "proven": cases,
-                "disproven": options.programs,
+                "proven": cases - guards,
+                "disproven": options.programs + guards,
                 "warm": 0 if options.no_cache else cases,
             }
         )
