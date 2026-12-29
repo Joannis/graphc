@@ -97,9 +97,10 @@ encodes a specific refactor. These numbers cannot establish general speedup.
 
 ## Capability reuse over stdio
 
-`reuse.py` measures scripted selections of standard padded Base64 and
-signed minimum. Initialize a separate project for each revision with
-its matching release tools. Run the same `tiktoken` version on both arms.
+`reuse.py` measures scripted selections of text and byte encoders for
+standard padded Base64 and of signed minimum. Initialize a separate
+project for each revision with its matching release tools. Run the same
+script and `tiktoken` version on both arms.
 
 ```sh
 dir=/path/to/release/build
@@ -107,16 +108,20 @@ project=$(mktemp -d)
 "$dir/graphc" init "$project" --jobs 3
 python3 benchmarks/compact_mcp/reuse.py --bin "$dir" --project "$project" --mode semantic
 python3 benchmarks/compact_mcp/reuse.py --bin "$dir" --project "$project" --mode compact
+python3 benchmarks/compact_mcp/reuse.py --bin "$dir" --project "$project" --mode selection
 ```
 
 Choose `semantic` for the nested request available before RFC 0173.
-The same fixtures and isolated execution workers check both forms.
+The `compact` arm measures RFC 0173 and the `selection` arm opts into
+[RFC 0178](../../docs/rfcs/0178-compact-selection-replies.md).
+The same fixtures and isolated execution workers check all three forms.
 The script saves each call's exact stdio request and response, the selected
-function pin, and elapsed time. It counts argument JSON, the advertised
-workflow schema, structured content and the full call envelope separately.
-The setup trace contains initialization and tools/list once per client.
-The session total includes setup and both measured calls. Retries count
-additional scripted calls after a failed attempt. Both fixtures must
-succeed on their first attempt. The separate lookup of the immutable
-snapshot is excluded from session and call measurements.
-No model runs. Use `o200k_base` through tiktoken only for measurement.
+function pin and evidence scope, and elapsed time. It counts argument JSON,
+the advertised workflow schema, structured content and the full call envelope
+separately. A follow-up creates and executes a typed function calling the
+selected function in the pinned view, then discards the draft. Each round
+trip is included in the task total. Setup contains initialization and
+tools/list once per client and a separate initial snapshot lookup.
+The session totals count setup once for all cases. Retries count additional
+scripted calls after a failed attempt. All fixtures must succeed on their
+first attempt. Token counts are scripted `o200k_base` stdio counts.

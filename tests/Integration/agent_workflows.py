@@ -11,7 +11,8 @@ sys.path.insert(0, str(ROOT / "examples"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "compact_mcp"))
 from agent import Client
 from base64_filter import MAIN, SOLVER, changes
-from reuse import BASE64, MEMORY, MINIMUM
+from reuse import (BASE64, BASE64_BYTES, BASE64_BYTES_EXAMPLE, MEMORY, MINIMUM,
+                   SELECTION_REPLY, revision_hex)
 
 THRESHOLD = "d86c1568-fbfc-4dc9-b0a2-1975497ec570"
 ALTERNATE = "d86c1568-fbfc-4dc9-b0a2-1975497ec571"
@@ -38,10 +39,13 @@ def threshold_changes():
 
 def compact_workflow(binary, project):
     initialized = subprocess.run([binary / "graphc", "init", project, "--jobs", "3"],
-                                 check=True, capture_output=True, timeout=180, text=True)
+                                 capture_output=True, timeout=180, text=True)
+    assert initialized.returncode == 0, (initialized.stdout, initialized.stderr)
     seed = json.loads(initialized.stdout)
     assert seed["verification"]["ok"], seed
     db = project / ".graphc" / "graph.sqlite"
+    lock = json.loads((db.parent / "graphc.lock").read_text())
+    assert lock["packages"]["std.encoding"]["manifest"]["version"] == "3.1.0", lock
     flags = ("--structured-only", "--no-mutation-testing", "--allow-spec-changes")
     with Client(binary / "graph-mcp", db, *flags) as client:
         call = client.call
@@ -73,6 +77,47 @@ def compact_workflow(binary, project):
         assert call("workflow", **dict(typed, request=dict(BASE64, external="live")),
                     error=True)["error"] == "field"
 
+        bytes_req = dict(BASE64_BYTES, reply=SELECTION_REPLY)
+        bytes_typed = dict(typed, request=bytes_req, examples=[BASE64_BYTES_EXAMPLE])
+        selected_bytes = call("workflow", **bytes_typed)
+        legacy_bytes = call("workflow", **dict(bytes_typed, request=BASE64_BYTES))
+        assert set(selected_bytes) == {"status", "id", "revision", "evidence"}, selected_bytes
+        assert selected_bytes["status"] == "reused"
+        assert selected_bytes["id"] == legacy_bytes["id"] != reused["id"]
+        assert selected_bytes["evidence"] == legacy_bytes["evidence"] == "known_answers"
+        assert revision_hex(selected_bytes, "selection") == legacy_bytes["revision"]
+        assert call("workflow", **bytes_typed) == selected_bytes
+        consumer = call("begin")
+        assert consumer["base"] == pin["snapshot"]
+        wrapper = call("create", tx=consumer["tx"], kind="function", payload={
+            "interface": {"params": [{"view": "bytes"}], "result": "bytes"},
+            "effects": ["memory"], "body": ["call", selected_bytes["id"], ["arg", 0]]})
+        observed = call("execute", tx=consumer["tx"], id=wrapper["id"],
+                        args=BASE64_BYTES_EXAMPLE["args"])
+        assert observed["result"] == BASE64_BYTES_EXAMPLE["expected"]
+        inline = dict(action="inline", target=selected_bytes["id"], id=wrapper["id"], expect=1,
+                      if_revision=revision_hex(selected_bytes, "selection"))
+        refactor = call("refactor", tx=consumer["tx"], steps=[inline], summary_only=True,
+                        verify=False)
+        assert refactor["change_count"] == 1 and refactor["review"], refactor
+        conflict = call("refactor", tx=consumer["tx"], error=True,
+                        steps=[dict(inline, if_revision="0" * 64)])
+        assert conflict["error"] == "conflict", conflict
+        call("abort", tx=consumer["tx"])
+        package_bytes = call("stdlib.describe", **pin,
+                             request={"capability": bytes_req["capability"]})["items"][0]
+        assert package_bytes["subject"] == selected_bytes["id"] and package_bytes["direct"]
+        assert package_bytes["package"] == "std.encoding", package_bytes
+        wrong_bytes = dict(BASE64_BYTES_EXAMPLE, expected={"hex": "2d5f383d"})
+        rejected = call("workflow", **dict(bytes_typed, examples=[wrong_bytes]))
+        assert rejected["status"] == "no_match" and rejected["format"] == "graphc.workflow/1"
+        assert "known_answer_mismatch" in str(rejected), rejected
+        forbidden = call("workflow", **dict(bytes_typed, request=dict(bytes_req, effects=[])))
+        assert forbidden["status"] == "no_match" and "forbidden_effect" in str(forbidden)
+        bad_reply = call("workflow", **dict(bytes_typed, request=dict(bytes_req, reply="selection/0")),
+                         error=True)
+        assert bad_reply["error"] == "field", bad_reply
+
         reader = call("stdlib.describe", **pin, request={"capability": "io.read_at"})["items"][0]
         read_request = {"capability": reader["key"], "params": reader["signature"]["params"],
                         "output": reader["signature"]["result"], "effects": reader["effects"]}
@@ -87,6 +132,11 @@ def compact_workflow(binary, project):
         minimum = dict(MINIMUM, ensures=min_law, evidence=["formal_proof"])
         arithmetic = call("workflow", intent="discover", request=minimum, **pin)
         assert arithmetic["status"] == "reused" and arithmetic["evidence"] == "checked_contract", arithmetic
+        selected_min = call("workflow", intent="discover", **pin,
+                            request=dict(minimum, reply=SELECTION_REPLY))
+        assert selected_min["id"] == arithmetic["id"]
+        assert selected_min["evidence"] == arithmetic["evidence"]
+        assert revision_hex(selected_min, "selection") == arithmetic["revision"]
         assert call("execute", id=arithmetic["id"], args=[11, -8], **pin)["result"] == -8
 
         package = call("stdlib.describe", **pin, request={"capability": "math.min"},
@@ -123,6 +173,8 @@ def compact_workflow(binary, project):
         choices = call("workflow", intent="discover", request=sorting, **pin)
         assert choices["status"] == "ambiguous" and len(choices["candidates"]) == 2, choices
         assert choices == call("workflow", intent="discover", request=sorting, **pin)
+        assert choices == call("workflow", intent="discover", **pin,
+                               request=dict(sorting, reply=SELECTION_REPLY))
         for selected in choices["candidates"]:
             chosen = call("workflow", intent="discover", request=sorting, id=selected, **pin)
             assert chosen["status"] == "reused" and chosen["id"] == selected, chosen
@@ -146,15 +198,31 @@ def compact_workflow(binary, project):
         current = call("workflow", **dict(base, revision=staged["snapshot"]), examples=[example])
         assert current["status"] == "reused" and "preview" not in current, current
         call("abort", tx=draft["tx"])
+        draft = call("begin")
+        base = dict(intent="implement", tx=draft["tx"], revision=draft["snapshot"],
+                    examples=[BASE64_BYTES_EXAMPLE])
+        full = call("workflow", **base, request=BASE64_BYTES)
+        projected = call("workflow", **base, request=bytes_req)
+        assert full == projected and projected["status"] == "preview", projected
+        staged = call("stage_review", tx=draft["tx"], review=projected["preview"]["review"])
+        assert staged["staged"] and staged["change_count"] == 1, staged
+        current = call("workflow", **dict(base, revision=staged["snapshot"]), request=bytes_req)
+        assert current == selected_bytes, current
+        call("abort", tx=draft["tx"])
         head = call("history")["head"]
         assert head == seed["commit"], head
 
     with Client(binary / "graph-mcp", db, *flags, "--no-cache") as fresh:
         assert fresh.call("workflow", **typed) == reused
+        assert fresh.call("workflow", **bytes_typed) == selected_bytes
         assert fresh.call("workflow", intent="discover", request=minimum, **pin) == arithmetic
+    with Client(binary / "graph-mcp", db, *flags, "--policy", "tested") as tested:
+        assert tested.call("workflow", **bytes_typed) == dict(selected_bytes, launch_policy="tested")
     with Client(binary / "graph-mcp", db, "--structured-only",
                 "--tools", "graph.workflow,stdlib.find") as limited:
         blocked = limited.call("workflow", **typed, error=True)
+        assert blocked["error"] == "operation", blocked
+        blocked = limited.call("workflow", **bytes_typed, error=True)
         assert blocked["error"] == "operation", blocked
     with Client(binary / "graph-mcp", db, "--structured-only", "--tools", "graph.workflow") as limited:
         blocked = limited.call("workflow", **typed, error=True)

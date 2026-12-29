@@ -3,6 +3,7 @@
 #include "graphc/API/JSON.h"
 #include "graphc/Packages/Package.h"
 #include "graphc/Runtime/Input.h"
+#include "llvm/Support/Base64.h"
 #include <algorithm>
 
 namespace graphc {
@@ -88,6 +89,14 @@ void boundedDetail(Object &result, std::string key, Value detail) {
     result[std::move(key)] = std::move(detail);
   else
     result[key + "_omitted"] = true;
+}
+
+std::string selectionRevision(const Digest &revision) {
+  auto encoded = llvm::encodeBase64(revision.bytes);
+  std::ranges::replace(encoded, '+', '-');
+  std::ranges::replace(encoded, '/', '_');
+  std::erase(encoded, '=');
+  return encoded;
 }
 } // namespace
 
@@ -347,13 +356,16 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
 
   if (!request)
     return finish("needs_input", missing({"request"}));
+  const auto *reply = compact ? request->find("reply") : nullptr;
   if (compact) {
     if (json(*request).size() > 4096)
       throw Error("limit", "compact capability request exceeds 4 KiB");
     fields(*request,
            {"capability", "input", "params", "output", "effects", "target", "memory_bytes",
             "requires", "ensures", "properties", "evidence", "evidence_policy", "features",
-            "sizes", "constraints", "required_effects"});
+            "sizes", "constraints", "required_effects", "reply"});
+    if (reply && *reply != "selection/1")
+      throw Error("field", "compact workflow reply must be selection/1");
     if (args.find("refs"))
       throw Error("field", "preview aliases separately from capability selection");
   } else
@@ -387,6 +399,7 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
     if (!needed.empty())
       return finish("needs_input", std::move(needed));
     auto criteria = request->object();
+    criteria.erase("reply");
     const auto &key = request->at("capability").string();
     if (key.empty() || key.size() > 128)
       throw Error("range", "capability key must contain 1..128 bytes");
@@ -591,12 +604,24 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
                   missing({"compatible pinned implementation or reviewed changes"}));
   result["id"] = found.front();
   auto subject = api::id(result);
-  result["revision"] = snapshot.at(subject).revision.hex();
+  const auto &subjectRevision = snapshot.at(subject).revision;
+  result["revision"] = subjectRevision.hex();
   result["evidence"] = examples.empty() ? "checked_contract"
                        : formal         ? "library_match_and_examples"
                                         : "known_answers";
+  auto reused = [&]() -> Value {
+    if (!reply)
+      return finish("reused");
+    Object selection{{"status", "reused"},
+                     {"id", result.at("id")},
+                     {"revision", selectionRevision(subjectRevision)},
+                     {"evidence", result.at("evidence")}};
+    if (result.at("launch_policy") != "default")
+      options.policy.identify(selection, "launch_policy");
+    return selection;
+  };
   if (intent != "implement" || examples.empty())
-    return finish("reused");
+    return reused();
   Array tests;
   for (const auto &example : examples) {
     auto test = example.object();
@@ -616,6 +641,6 @@ Value Session::workflow(const Value &args, const std::atomic<bool> *cancel,
             tests, [&](const Value &prior) { return prior.at("args").at("id") == id.str(); }))
       tests.emplace_back(Object{{"op", "graph.add_test"}, {"args", std::move(test)}});
   }
-  return tests.empty() ? finish("reused") : preview(tests);
+  return tests.empty() ? reused() : preview(tests);
 }
 } // namespace graphc

@@ -1459,6 +1459,7 @@ Array toolList(const ToolSelection &selection) {
           {"description",
            "Reuse {capability, input|params, output, effects?} with examples or a checked "
            "contract. Pure by default. Effects \"memory\" permits graph memory. "
+           "Use reply \"selection/1\" for id, Base64url revision and evidence on reuse. "
            "Discovery also accepts {name, interface:{params,result}, effects, target?, "
            "memory_bytes?} or {semantic:stdlib.find request}. Implement previews "
            "{install:{lock or manifest}}. Pinned draft repair takes id and "
